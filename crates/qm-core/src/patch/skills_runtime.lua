@@ -363,9 +363,7 @@ do
         local fallback = ({ mortar = "rifle_skill_3", artillery = "comms_skill_3", airstrike = "comms_skill_2",
           drop = "comms_skill_1" })[g.kind]
         if fallback then return _G[fallback] end
-        -- A new skill: its sprite on the blank button.
-        img = imageOf(g.sprite)
-        if img then return framed(img) end
+        -- A thrown or rifle grenade's sprite is the icon only with sprite_icon (set above).
       end
       if n <= 3 then return slotIcon(class, n) end
       -- A new skill with no picture of its own: the blank button (or the game's plain circle).

@@ -731,7 +731,7 @@
             "class": { "$ref": "#/definitions/spec" },
             "slot": { "type": "integer", "minimum": 1, "description": "1 to 3: one of the class's own skills; 4 and up: new skills above them." },
             "unlock": { "type": "integer", "minimum": 1, "description": "The skill level it comes with (its slot, or 3 for a new skill, unless set)." },
-            "icon": { "$ref": "#/definitions/path", "description": "The skill's icon (a game skill's own, a replaced one too, or the sprite on the blank skill button for a new one, unless set)." },
+            "icon": { "$ref": "#/definitions/path", "description": "The skill's icon. Unless set, a game slot keeps its own (a replaced one too), and a new slot shows the game's icon for a mortar, artillery, air strike or drop, else the blank skill button." },
             "backdrop": { "type": "boolean", "description": "The icon is drawn on the game's blank skill button, as the game's skill icons are." },
             "sprite_icon": { "type": "boolean", "description": "The grenade's sprite, on the game's blank skill button, is the icon." }
           }

@@ -27,6 +27,7 @@ fragSound1, fragSound2, fragSound3, tossFrag = snd("fragSound1"), snd("fragSound
 fragReady1 = snd("fragReady1")
 neg1 = snd("neg1")
 limonka = { getWidth = function() return 40 end, getHeight = function() return 30 end }
+whiteCircle = { getWidth = function() return 46 end, getHeight = function() return 46 end }
 function randNbr(n) return 1 end
 function stepScale() return 1 end
 function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
@@ -189,9 +190,16 @@ eq(light.skill4Timer, 89, "and counts down with the game's skill timers")
 displayAbilityMenuz(1)
 check(gameDrew, "the game's skills are drawn")
 eq(drawn and drawn.y, 332, "and the fourth icon above the third")
-eq(drawn and drawn.scale, 0.75, "a grenade's sprite standing in for an icon is drawn small")
 local icon4, sprite4 = S.icon("light", 4)
-eq(icon4, limonka, "a fourth skill with no icon shows the grenade's sprite")
+eq(icon4, whiteCircle, "a fourth skill's grenade with no icon shows the blank button, not its sprite")
+check(not sprite4, "not flagged as a sprite")
+-- With sprite_icon the grenade's sprite is the icon.
+G.giveSkill("light", 4, g, { sprite_icon = true })
+drawn = nil
+displayAbilityMenuz(1)
+eq(drawn and drawn.scale, 0.75, "a grenade's sprite standing in for an icon is drawn small")
+icon4, sprite4 = S.icon("light", 4)
+eq(icon4, limonka, "with sprite_icon a fourth skill shows the grenade's sprite")
 check(sprite4, "flagged as a sprite (no blank button outside the game)")
 -- sprite_icon: the grenade's sprite is the icon, on the blank skill button.
 G.giveSkill("light", 3, g2, { sprite_icon = true })

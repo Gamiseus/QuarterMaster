@@ -439,8 +439,8 @@ pub struct OrdnanceSkill {
     pub slot: u32,
     /// Slot 4 only: the skill level it comes with (3, after the third, unless set).
     pub unlock: Option<u32>,
-    /// The button's image (a game slot's own icon, or the grenade's sprite on the blank skill
-    /// button for a new one, unless set).
+    /// The button's image. Unless set, a game slot keeps its own icon, and a new slot shows the
+    /// game's icon for a called-in kind, else the blank skill button.
     pub icon: Option<String>,
     /// The icon drawn on the game's blank skill button.
     #[serde(default)]

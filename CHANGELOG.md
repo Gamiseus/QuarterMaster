@@ -31,6 +31,7 @@ Versions are `Major.Minor.Patch`.
 - images: a replacement within a pixel of the original's shape at the original's size (a scaled copy whose sides rounded apart, as Make debris cuts its pieces) no longer counts as another shape, so it is not reported as stretched
 - ordnance and vehicles: a mod's thrown and rifle rounds carry who fired them into their explosion, so `deflect_behind` applies to rockets and grenades too, and the game no longer logs "SHOOTER BEHIND GOT A NIL" for each one that reaches a deflecting vehicle
 - item pools: `[pools.supply]` reaches every supply crate the game opens; the crate buttons, the cargo drop and a crate shot open kept the game's list before
+- skills: a thrown or rifle grenade on a new skill slot (4 and up) shows the blank skill button unless it has an `icon` or `sprite_icon`; it no longer takes its sprite as the icon by itself
 
 ## 2.2.2
 
