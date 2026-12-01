@@ -325,8 +325,17 @@ fn a_legacy_copy_runs_like_its_base_mod() {
     assert_eq!(find(&p, &fix).unwrap().undo, UndoRecord::Remove);
     assert_eq!(p.disabled_patches, [base], "the base stays off");
     // The switch is in the history, under a kind older versions read, and can go back.
-    let last = find(&p, &fix).unwrap().provenance.history.last().cloned().unwrap();
-    assert_eq!((last.what, last.detail.as_str()), (FixEventKind::Rebound, RUN_LIKE_EVENT));
+    let last = find(&p, &fix)
+        .unwrap()
+        .provenance
+        .history
+        .last()
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (last.what, last.detail.as_str()),
+        (FixEventKind::Rebound, RUN_LIKE_EVENT)
+    );
     assert!(copy_switched_to_base(&find(&p, &fix).unwrap()));
     // Switching to the mode it has already logs nothing.
     let events = find(&p, &fix).unwrap().provenance.history.len();
@@ -337,7 +346,13 @@ fn a_legacy_copy_runs_like_its_base_mod() {
     op_glue_run_as(&mut p, Some(&raw), &glue_id, RunAs::Legacy).unwrap();
     assert_eq!(p.glue_patches[0].run_as, None);
     assert_eq!(p.glue_patches[0].base_mod_id.as_deref(), Some("gcore"));
-    let last = find(&p, &fix).unwrap().provenance.history.last().cloned().unwrap();
+    let last = find(&p, &fix)
+        .unwrap()
+        .provenance
+        .history
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(last.detail, RUN_LAST_EVENT);
     assert!(!copy_switched_to_base(&find(&p, &fix).unwrap()));
 
@@ -367,7 +382,10 @@ fn a_copy_of_a_copy_runs_like_the_first_bases_mod() {
     assert_eq!(copy_base_mod(&p, &raw, &first).as_deref(), Some("other"));
     assert!(copy_superseded(&p, &first.id));
     assert!(!copy_superseded(&p, &second.id));
-    assert_eq!(copy_fix(&p, &second.id).map(ProfileFix::kind), Some("adjusted_copy"));
+    assert_eq!(
+        copy_fix(&p, &second.id).map(ProfileFix::kind),
+        Some("adjusted_copy")
+    );
 
     // A copy of a patch that is not loaded runs last either way.
     let gone = GluePatchEntry {
@@ -397,7 +415,10 @@ fn undo_with_a_later_fix_on_the_same_patch() {
         find(&p, &second).unwrap().undo,
         UndoRecord::RestorePriority(Some(10))
     );
-    assert_eq!(later_on_same_patch(&p, &order), std::slice::from_ref(&second));
+    assert_eq!(
+        later_on_same_patch(&p, &order),
+        std::slice::from_ref(&second)
+    );
     assert!(later_on_same_patch(&p, &second).is_empty());
 
     // Undoing the newest puts the earlier priority back.
@@ -426,12 +447,28 @@ fn a_replaced_anchor_fix_comes_back_on_undo() {
         ordinal: Some(n),
     };
     let label = Some("Place 1".to_string());
-    let first =
-        op_anchor_set(&mut p, Some(&raw), id, vec![rung(0)], vec![site(1)], label, prov()).unwrap();
+    let first = op_anchor_set(
+        &mut p,
+        Some(&raw),
+        id,
+        vec![rung(0)],
+        vec![site(1)],
+        label,
+        prov(),
+    )
+    .unwrap();
     assert_eq!(find(&p, &first).unwrap().undo, UndoRecord::Remove);
     // Moving another place replaces the fix; undo puts the first one back.
-    let second =
-        op_anchor_set(&mut p, Some(&raw), id, vec![rung(1)], vec![site(2)], None, prov()).unwrap();
+    let second = op_anchor_set(
+        &mut p,
+        Some(&raw),
+        id,
+        vec![rung(1)],
+        vec![site(2)],
+        None,
+        prov(),
+    )
+    .unwrap();
     assert!(find(&p, &first).is_none());
     assert!(matches!(
         &find(&p, &second).unwrap().undo,
@@ -441,7 +478,13 @@ fn a_replaced_anchor_fix_comes_back_on_undo() {
     let back: Vec<&ProfileFix> = fixes(&p).collect();
     assert_eq!(back.len(), 1);
     assert_eq!(back[0].label, "Place 1");
-    let FixChange::Anchor { patch, anchors, sites, .. } = &back[0].change else {
+    let FixChange::Anchor {
+        patch,
+        anchors,
+        sites,
+        ..
+    } = &back[0].change
+    else {
         panic!("an anchor fix");
     };
     assert_eq!(patch.id, id);
@@ -998,13 +1041,21 @@ fn fix_labels_use_mod_and_patch_names() {
         "gcore/mod.json",
         r#"{"id": "gcore", "name": "GCore", "version": "1.0.0"}"#,
     );
-    write(t.path(), "gcore/qm.toml", &toml("gcore:halt", "Halt sound", "after"));
+    write(
+        t.path(),
+        "gcore/qm.toml",
+        &toml("gcore:halt", "Halt sound", "after"),
+    );
     write(
         t.path(),
         "other/mod.json",
         r#"{"id": "other", "name": "Tactical Overhaul", "version": "1.0.0"}"#,
     );
-    write(t.path(), "other/qm.toml", &toml("other:a", "Halt order", "before"));
+    write(
+        t.path(),
+        "other/qm.toml",
+        &toml("other:a", "Halt order", "before"),
+    );
     let raw = plan::load_raw(t.path(), None).unwrap();
     let mut p = migrate(&old_profile(|_| {}), &raw, None).unwrap();
     let prov = || Provenance::new(FixSource::Resolver);
@@ -1148,8 +1199,7 @@ fn a_replaced_apply_as_fix_comes_back_on_undo() {
     let label = Some("Run it as separate edits".to_string());
     let first = op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Edits, label, prov()).unwrap();
     assert_eq!(find(&p, &first).unwrap().label, "Run it as separate edits");
-    let second =
-        op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Literal, None, prov()).unwrap();
+    let second = op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Literal, None, prov()).unwrap();
     assert!(find(&p, &first).is_none(), "one running ApplyAs per patch");
     let f = find(&p, &second).unwrap();
     assert_eq!(f.label, "Run Clear pathfinding on Halt as one replacement");
@@ -1178,7 +1228,10 @@ fn a_replaced_apply_as_fix_comes_back_on_undo() {
     ));
     assert_eq!(back[0].undo, UndoRecord::Remove);
     let back_id = back[0].id.clone();
-    assert_eq!(modes(&raw, &p)[HALT], (ApplyAs::Edits, vec![back_id.clone()]));
+    assert_eq!(
+        modes(&raw, &p)[HALT],
+        (ApplyAs::Edits, vec![back_id.clone()])
+    );
     undo(&mut p, Some(&raw), &back_id).unwrap();
     assert_eq!(fixes(&p).count(), 0);
     assert_eq!(modes(&raw, &p)[HALT].0, ApplyAs::Literal);
@@ -1197,8 +1250,7 @@ fn setting_apply_as_keeps_a_paused_one_paused() {
     let prov = || Provenance::new(FixSource::Resolver);
     let first = op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Edits, None, prov()).unwrap();
     find_mut(&mut p, &first).unwrap().paused = true;
-    let second =
-        op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Edits, None, prov()).unwrap();
+    let second = op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Edits, None, prov()).unwrap();
     assert!(find(&p, &first).unwrap().paused, "kept, paused");
     assert_eq!(find(&p, &second).unwrap().undo, UndoRecord::Remove);
     assert_eq!(
@@ -1228,7 +1280,11 @@ fn an_apply_as_fix_follows_a_renamed_patch_and_rebinds() {
     let id = op_apply_as_set(&mut p, Some(&raw), HALT, ApplyAs::Edits, None, prov).unwrap();
 
     // The author renames the patch: the plan follows it by its content (Rebound).
-    write(t.path(), "gcore/qm.toml", &GCORE_AT.replace(HALT, "gcore:halt"));
+    write(
+        t.path(),
+        "gcore/qm.toml",
+        &GCORE_AT.replace(HALT, "gcore:halt"),
+    );
     let raw2 = plan::load_raw(t.path(), None).unwrap();
     let plan = compile_plan(&p, vec!["gcore".into()], HashMap::new());
     let a = applied_for(&raw2, &plan).unwrap();
@@ -1283,7 +1339,11 @@ fn an_old_reader_keeps_an_apply_as_fix() {
     let stored = serde_json::to_value(&p.fixes).unwrap();
     let old: Vec<Lenient<OldFix>> = serde_json::from_value(stored.clone()).unwrap();
     assert!(old[0].error().is_some(), "an unknown kind");
-    assert_eq!(serde_json::to_value(&old).unwrap(), stored, "written back as read");
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        stored,
+        "written back as read"
+    );
 
     // This launcher keeps a mode it does not know the same way.
     let mut later = stored.clone();
@@ -1375,7 +1435,10 @@ fn a_skip_hunk_fix_is_stored_compiled_and_round_trips() {
     // The plan skips the edit, runs the patch as edits and names the fix.
     let plan = compile_plan(&p, vec!["amod".into(), "bmod".into()], HashMap::new());
     assert_eq!(plan.skip_hunks.len(), 1);
-    assert!(plan.apply_as.is_empty(), "the bound skip turns edits mode on");
+    assert!(
+        plan.apply_as.is_empty(),
+        "the bound skip turns edits mode on"
+    );
     let s = skips(&raw, &p);
     assert_eq!(s["bmod:b"], (vec![0], ApplyAs::Edits, vec![id.clone()]));
     assert_eq!(s["amod:a"], (Vec::new(), ApplyAs::Literal, Vec::new()));
@@ -1386,7 +1449,10 @@ fn a_skip_hunk_fix_is_stored_compiled_and_round_trips() {
         .iter()
         .find(|b| b.key.starts_with("hunk:"))
         .unwrap();
-    assert_eq!((b.key.as_str(), b.fix_id.as_str()), ("hunk:bmod:b:0", id.as_str()));
+    assert_eq!(
+        (b.key.as_str(), b.fix_id.as_str()),
+        ("hunk:bmod:b:0", id.as_str())
+    );
     assert_eq!(b.status, qm_core::handshake::BindingStatus::Bound);
 
     // Paused: nothing is skipped and the patch runs as its author wrote it.
@@ -1447,7 +1513,10 @@ fn undo_puts_back_every_skipped_edit_a_new_choice_replaced() {
     let key = hunk_key(&raw, "amod:a", 0, None).unwrap();
     let skip_a = op_hunk_skip(&mut p, Some(&raw), "amod:a", key, None, prov()).unwrap();
     let keep = keep_a(&mut p, &raw);
-    assert!(find(&p, &skip_a).is_some() && find(&p, &keep).is_some(), "both run");
+    assert!(
+        find(&p, &skip_a).is_some() && find(&p, &keep).is_some(),
+        "both run"
+    );
 
     let key = hunk_key(&raw, "amod:a", 0, Some("bmod:b".into())).unwrap();
     let keep_b = op_hunk_skip(&mut p, Some(&raw), "amod:a", key, None, prov()).unwrap();
@@ -1511,7 +1580,10 @@ fn keep_a_on_one_line_and_keep_b_on_another_both_stay() {
     assert!(find(&p, &first).is_some(), "the line-a choice stays");
     assert_eq!(find(&p, &second).unwrap().undo, UndoRecord::Remove);
     let s = skips(&raw, &p);
-    assert_eq!((s["amod:a"].0.clone(), s["bmod:b"].0.clone()), (vec![1], vec![0]));
+    assert_eq!(
+        (s["amod:a"].0.clone(), s["bmod:b"].0.clone()),
+        (vec![1], vec![0])
+    );
     assert!(running_clashes(&p, &find(&p, &first).unwrap()).is_empty());
 
     // Keep B on line a replaces Keep A there, and only there.
@@ -1519,7 +1591,9 @@ fn keep_a_on_one_line_and_keep_b_on_another_both_stay() {
     let third = op_hunk_skip(&mut p, Some(&raw), "amod:a", key, None, prov()).unwrap();
     assert!(find(&p, &first).is_none());
     assert!(find(&p, &second).is_some());
-    assert!(matches!(&find(&p, &third).unwrap().undo, UndoRecord::RestoreHunk { patch, .. } if patch.id == "bmod:b"));
+    assert!(
+        matches!(&find(&p, &third).unwrap().undo, UndoRecord::RestoreHunk { patch, .. } if patch.id == "bmod:b")
+    );
 }
 
 /// A paused Keep A does not block Keep B on the same line; resuming Keep A then clashes with
@@ -1649,7 +1723,11 @@ fn an_old_reader_keeps_a_skip_hunk_fix() {
     let stored = serde_json::to_value(&p.fixes).unwrap();
     let old: Vec<Lenient<OldFix>> = serde_json::from_value(stored.clone()).unwrap();
     assert!(old[0].error().is_some(), "an unknown kind");
-    assert_eq!(serde_json::to_value(&old).unwrap(), stored, "written back as read");
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        stored,
+        "written back as read"
+    );
 }
 
 // ---- StackRule fixes (D55, Task 22) ----
@@ -1712,7 +1790,11 @@ fn set_rule(
     site: SiteKey,
     side: Side,
 ) -> Option<String> {
-    let (b, a) = if below { (Some(TACT), None) } else { (None, Some(TACT)) };
+    let (b, a) = if below {
+        (Some(TACT), None)
+    } else {
+        (None, Some(TACT))
+    };
     op_stack_set(
         p,
         Some(raw),
@@ -1766,9 +1848,17 @@ fn a_stack_rule_fix_is_stored_compiled_and_round_trips() {
     assert_eq!(rules[0].site, Some(line(1)));
     assert!(rules[0].below.is_some() && rules[0].above.is_none());
     assert_eq!(fix_ids, &vec![id.clone()]);
-    assert!(specs[TACT].0.is_empty(), "the other patch gets it in prepare");
+    assert!(
+        specs[TACT].0.is_empty(),
+        "the other patch gets it in prepare"
+    );
     let a = applied_for(&raw, &plan).unwrap();
-    let b: Vec<_> = a.report.bindings.iter().filter(|b| b.fix_id == id).collect();
+    let b: Vec<_> = a
+        .report
+        .bindings
+        .iter()
+        .filter(|b| b.fix_id == id)
+        .collect();
     assert_eq!(b.len(), 2);
     assert!(b
         .iter()
@@ -1804,7 +1894,12 @@ fn an_opposite_stack_rule_replaces_the_older_one() {
         "{:?}",
         f.undo
     );
-    assert_eq!(compile_plan(&p, Vec::new(), HashMap::new()).stack_rules.len(), 1);
+    assert_eq!(
+        compile_plan(&p, Vec::new(), HashMap::new())
+            .stack_rules
+            .len(),
+        1
+    );
     undo(&mut p, Some(&raw), &second).unwrap();
     let back: Vec<&ProfileFix> = fixes(&p).collect();
     assert_eq!(back.len(), 1);
@@ -1817,8 +1912,18 @@ fn an_opposite_stack_rule_replaces_the_older_one() {
     let restored = back[0].id.clone();
     find_mut(&mut p, &restored).unwrap().paused = true;
     let prov = Provenance::new(FixSource::OrderView);
-    let newer = op_stack_set(&mut p, Some(&raw), TACT, line(1), Side::After, Some(CORE), None, None, prov)
-        .unwrap();
+    let newer = op_stack_set(
+        &mut p,
+        Some(&raw),
+        TACT,
+        line(1),
+        Side::After,
+        Some(CORE),
+        None,
+        None,
+        prov,
+    )
+    .unwrap();
     let paused = find(&p, &restored).unwrap().clone();
     assert_eq!(running_clashes(&p, &paused), std::slice::from_ref(&newer));
     undo(&mut p, Some(&raw), &newer).unwrap();
@@ -1827,8 +1932,18 @@ fn an_opposite_stack_rule_replaces_the_older_one() {
     // A rule of the other block at another line stays.
     let other_line = set_rule(&mut p, &raw, true, line(2), Side::After).unwrap();
     let prov = Provenance::new(FixSource::OrderView);
-    op_stack_set(&mut p, Some(&raw), TACT, line(1), Side::After, Some(CORE), None, None, prov)
-        .unwrap();
+    op_stack_set(
+        &mut p,
+        Some(&raw),
+        TACT,
+        line(1),
+        Side::After,
+        Some(CORE),
+        None,
+        None,
+        prov,
+    )
+    .unwrap();
     assert!(find(&p, &other_line).is_some());
 }
 
@@ -1841,12 +1956,25 @@ fn undo_puts_back_every_stack_rule_a_new_rule_replaced() {
     const THIRD: &str = "third:c";
     let rule = |p: &mut ModProfile, id: &str, below: &str| {
         let prov = Provenance::new(FixSource::OrderView);
-        op_stack_set(p, Some(&raw), id, line(1), Side::After, Some(below), None, None, prov)
-            .unwrap()
+        op_stack_set(
+            p,
+            Some(&raw),
+            id,
+            line(1),
+            Side::After,
+            Some(below),
+            None,
+            None,
+            prov,
+        )
+        .unwrap()
     };
     let r1 = rule(&mut p, CORE, TACT);
     let r3 = rule(&mut p, THIRD, CORE);
-    assert!(find(&p, &r1).is_some() && find(&p, &r3).is_some(), "both run");
+    assert!(
+        find(&p, &r1).is_some() && find(&p, &r3).is_some(),
+        "both run"
+    );
 
     let new = rule(&mut p, CORE, THIRD);
     assert!(find(&p, &r1).is_none() && find(&p, &r3).is_none());
@@ -1901,9 +2029,7 @@ fn a_stack_rule_fix_pauses_replaces_and_undoes() {
     undo(&mut p, Some(&raw), &second).unwrap();
     let back: Vec<&ProfileFix> = fixes(&p).collect();
     assert_eq!(back.len(), 1);
-    assert!(
-        matches!(&back[0].change, FixChange::StackRule { below: Some(b), .. } if b.id == TACT)
-    );
+    assert!(matches!(&back[0].change, FixChange::StackRule { below: Some(b), .. } if b.id == TACT));
     let back_id = back[0].id.clone();
 
     // Another line or side is another slot.
@@ -1995,7 +2121,11 @@ fn an_old_reader_keeps_a_stack_rule_fix() {
     let stored = serde_json::to_value(&p.fixes).unwrap();
     let old: Vec<Lenient<OldFix>> = serde_json::from_value(stored.clone()).unwrap();
     assert!(old[0].error().is_some(), "an unknown kind");
-    assert_eq!(serde_json::to_value(&old).unwrap(), stored, "written back as read");
+    assert_eq!(
+        serde_json::to_value(&old).unwrap(),
+        stored,
+        "written back as read"
+    );
     // A side this launcher does not know is kept the same way.
     let mut later = stored.clone();
     later[0]["change"]["side"] = serde_json::json!("inside");

@@ -2,9 +2,9 @@ name = "Faction weapons"
 part = 3
 order = 4
 section = "Weapons: `[[weapons]]`"
-summary = "A weapon reskinned with new art, sound and stats, a new weapon based on another, and random pools."
+summary = "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, and a weapon swapped in everywhere."
 open = "faction.toml"
-try_next = ["Swap the placeholders in weapons/ for your art and sound.", "Give the new weapon a class (template faction-classes)."]
+try_next = ["Swap the placeholders in weapons/ for your art and sound.", "Give the new weapon to a class (template faction-classes).", "Give a weapon another's behaviour with [weapon_kinds] (template faction-weapon-kinds)."]
 [[examples]]
 section = "Weapons: `[[weapons]]`"
 block = 1
@@ -20,4 +20,8 @@ file = "faction.toml"
 [[examples]]
 section = "Swapping a weapon everywhere: `[spawn_swap]`"
 block = 1
+file = "faction.toml"
+[[examples]]
+section = "Random pools: `[pools.<pool>]`"
+block = 2
 file = "faction.toml"

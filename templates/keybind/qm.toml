@@ -11,6 +11,7 @@ source = "keybind.lua"
 name = "includes/example_mod_keybind"
 before = "main.lua"
 
+# Load it once the game's own files are loaded.
 [[patches]]
 [patches.pattern]
 id = "example_mod:keybind_require"

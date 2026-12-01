@@ -545,7 +545,10 @@ pub fn plan(
                     );
                     o.apply_as = true;
                     o.suggested = true;
-                    let a_name = a_mod.as_deref().map(|m| names.mod_name(m)).unwrap_or_default();
+                    let a_name = a_mod
+                        .as_deref()
+                        .map(|m| names.mod_name(m))
+                        .unwrap_or_default();
                     o.note = edits_note(a, &a_name, &b_name);
                     offers.push(o);
                 }
@@ -604,7 +607,14 @@ fn edits_note(a: &Patch, a_name: &str, b_name: &str) -> Option<String> {
         ));
     }
     let hunks = p.normalized().ok()?;
-    let line = |k: usize| p.pattern.lines().nth(k).map(str::trim).unwrap_or_default().to_string();
+    let line = |k: usize| {
+        p.pattern
+            .lines()
+            .nth(k)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string()
+    };
     let inserts: Vec<(Option<usize>, usize)> = hunks
         .iter()
         .filter_map(|h| match h {

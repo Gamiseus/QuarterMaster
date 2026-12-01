@@ -22,27 +22,32 @@ pub mod copy;
 pub mod edits;
 pub mod faction;
 pub mod fingerprint;
-pub mod ordnance;
 pub mod linemap;
 pub mod loader;
 pub mod menu;
 pub mod module;
 pub mod order;
+pub mod ordnance;
 pub mod origin;
 pub mod parity;
 pub mod pattern;
 pub mod plan;
+pub mod pools;
 pub mod regex;
+#[cfg(test)]
+mod runtime_tests;
 pub mod stack;
 pub mod table;
 pub mod vars;
+pub mod vehicles;
+pub mod weapons;
 
 #[cfg(test)]
-mod menu_runtime_tests;
+mod events_runtime_tests;
 #[cfg(test)]
 mod input_runtime_tests;
 #[cfg(test)]
-mod events_runtime_tests;
+mod menu_runtime_tests;
 
 pub type Priority = i32;
 
@@ -103,7 +108,23 @@ pub struct PatchFile {
     /// An older loader warns about the unknown key and shows images at their pixel size.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sprites: std::collections::BTreeMap<String, SpriteRule>,
+
+    /// Tables the game reads while it runs (`[pools]`, ...; see [`DATA_TABLES`]), handed to
+    /// `QM.Data.apply` as written. An older loader warns about the unknown keys.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub data: std::collections::BTreeMap<String, toml::Value>,
 }
+
+/// The `qm.toml` tables that go to the game as data, through `QM.Data` (`data_runtime.lua`).
+pub const DATA_TABLES: &[&str] = &[
+    "pools",
+    "strings",
+    "buffs",
+    "vehicles",
+    "perks",
+    "abilities",
+    "conditions",
+];
 
 /// `qm.toml` as written. A patch is either an entry of `[[patches]]` holding one table named
 /// after its type (`[patches.pattern]`), or an entry of the list named after its type
@@ -130,17 +151,51 @@ struct RawPatchFile {
     asset_choices: Vec<crate::lenient::Lenient<compat::AssetChoiceEntry>>,
     #[serde(default)]
     sprites: std::collections::BTreeMap<String, SpriteRule>,
+    #[serde(default)]
+    pools: Option<toml::Value>,
+    #[serde(default)]
+    strings: Option<toml::Value>,
+    #[serde(default)]
+    buffs: Option<toml::Value>,
+    #[serde(default)]
+    vehicles: Option<toml::Value>,
+    #[serde(default)]
+    perks: Option<toml::Value>,
+    #[serde(default)]
+    abilities: Option<toml::Value>,
+    #[serde(default)]
+    conditions: Option<toml::Value>,
 }
 
 impl From<RawPatchFile> for PatchFile {
     fn from(raw: RawPatchFile) -> Self {
         // Patch ids without an `id` key are numbered by position, so the order of the file is kept.
         let mut all: Vec<(usize, Patch)> = Vec::new();
-        all.extend(raw.patches.into_iter().map(|p| (p.span().start, p.into_inner())));
-        all.extend(raw.pattern.into_iter().map(|p| (p.span().start, Patch::Pattern(p.into_inner()))));
-        all.extend(raw.regex.into_iter().map(|p| (p.span().start, Patch::Regex(p.into_inner()))));
-        all.extend(raw.module.into_iter().map(|p| (p.span().start, Patch::Module(p.into_inner()))));
-        all.extend(raw.copy.into_iter().map(|p| (p.span().start, Patch::Copy(p.into_inner()))));
+        all.extend(
+            raw.patches
+                .into_iter()
+                .map(|p| (p.span().start, p.into_inner())),
+        );
+        all.extend(
+            raw.pattern
+                .into_iter()
+                .map(|p| (p.span().start, Patch::Pattern(p.into_inner()))),
+        );
+        all.extend(
+            raw.regex
+                .into_iter()
+                .map(|p| (p.span().start, Patch::Regex(p.into_inner()))),
+        );
+        all.extend(
+            raw.module
+                .into_iter()
+                .map(|p| (p.span().start, Patch::Module(p.into_inner()))),
+        );
+        all.extend(
+            raw.copy
+                .into_iter()
+                .map(|p| (p.span().start, Patch::Copy(p.into_inner()))),
+        );
         all.sort_by_key(|(at, _)| *at);
         PatchFile {
             manifest: raw.manifest,
@@ -149,6 +204,18 @@ impl From<RawPatchFile> for PatchFile {
             overrides: raw.overrides,
             asset_choices: raw.asset_choices,
             sprites: raw.sprites,
+            data: [
+                ("pools", raw.pools),
+                ("strings", raw.strings),
+                ("buffs", raw.buffs),
+                ("vehicles", raw.vehicles),
+                ("perks", raw.perks),
+                ("abilities", raw.abilities),
+                ("conditions", raw.conditions),
+            ]
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k.to_string(), v)))
+            .collect(),
         }
     }
 }

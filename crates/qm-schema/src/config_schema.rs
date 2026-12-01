@@ -476,7 +476,10 @@ fn normalize_submenus(options: &mut [ConfigOptionDef]) {
     }
     // Break loops: walk each submenu's parents; one that comes back to itself goes to the top.
     let parent_of = |options: &[ConfigOptionDef], id: &str| -> Option<String> {
-        options.iter().find(|o| o.id == id).and_then(|o| o.submenu.clone())
+        options
+            .iter()
+            .find(|o| o.id == id)
+            .and_then(|o| o.submenu.clone())
     };
     for i in 0..options.len() {
         if options[i].option_type != ConfigOptionType::Submenu {

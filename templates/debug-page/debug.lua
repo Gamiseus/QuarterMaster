@@ -1,5 +1,4 @@
--- Example Mod: a page for the mod's author, only in debug mode.
--- Wiki: Part 10, Debug mode; Part 6, Mod Operations.
+-- Example Mod: a page for the mod's author, only in debug mode. Loaded by qm.toml.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 

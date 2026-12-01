@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use wildmatch::WildMatch;
 
 use qm_core::handshake::{PatchExecutionRecord, PatchOutcomeStatus};
+use qm_core::patch::edits;
 use qm_core::patch::fingerprint::site_context;
 use qm_core::patch::linemap::{match_filter, match_filter_lines};
 use qm_core::patch::origin::{self, FileTrace, JournalEdit, LineOrigin};
-use qm_core::patch::edits;
 use qm_core::patch::pattern::{find_split_windows, Window};
 use qm_core::patch::table::PatchTable;
 use qm_core::patch::{InsertPosition, Patch, PatternPatch, RegexPatch};
@@ -871,7 +871,10 @@ pub(crate) fn find_uses(
         let Some(a) = pattern_of(table, rec) else {
             continue;
         };
-        if !original.windows(&a.pattern, is_at(a), is_exact(a)).is_empty() {
+        if !original
+            .windows(&a.pattern, is_at(a), is_exact(a))
+            .is_empty()
+        {
             continue;
         }
         let mut found: Vec<usize> = Vec::new();
@@ -917,10 +920,7 @@ pub(crate) fn find_uses(
                     continue;
                 }
                 let code = output_lines(table, other);
-                if missing
-                    .iter()
-                    .all(|&k| code.iter().any(|l| line_hit(l, k)))
-                {
+                if missing.iter().all(|&k| code.iter().any(|l| line_hit(l, k))) {
                     found.push(g);
                 }
             }
@@ -1031,9 +1031,7 @@ fn offers_apply_as(a: Host, c: &Classified) -> bool {
     let Host::Pattern(a) = a else {
         return false;
     };
-    c.kind == ConsumerKind::Split
-        && !a.split_windows()
-        && (!is_at(a) || a.normalized().is_ok())
+    c.kind == ConsumerKind::Split && !a.split_windows() && (!is_at(a) || a.normalized().is_ok())
 }
 
 #[cfg(test)]

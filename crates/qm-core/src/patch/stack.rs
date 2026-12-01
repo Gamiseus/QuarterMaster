@@ -70,7 +70,10 @@ pub enum SlotReason {
     AboveDependent(usize),
     LoadOrder,
     /// No slot is below every dependency and above every dependent; the dependency wins.
-    Unsatisfiable { below: usize, above: usize },
+    Unsatisfiable {
+        below: usize,
+        above: usize,
+    },
     /// Placed, or kept, by rule `i` of the rules given (D55).
     Rule(usize),
     /// Placed by an author hint (D57): this insert's own (`item` none) or item `item`'s.
@@ -649,10 +652,11 @@ fn rules_here(
         if r.side.is_some_and(|s| s != side) {
             continue;
         }
-        let Some(item) = chain
-            .iter()
-            .position(|c| ctx.lines.block(c.block).is_some_and(|b| b.patch_ix == r.other))
-        else {
+        let Some(item) = chain.iter().position(|c| {
+            ctx.lines
+                .block(c.block)
+                .is_some_and(|b| b.patch_ix == r.other)
+        }) else {
             continue;
         };
         if let Some(key) = &r.site {
@@ -660,7 +664,10 @@ fn rules_here(
                 continue;
             };
             let lines = original.get_or_insert_with(|| orig.get());
-            let builtin = |i: usize| ctx.lines.uid_is_builtin(u32::try_from(i).unwrap_or(u32::MAX));
+            let builtin = |i: usize| {
+                ctx.lines
+                    .uid_is_builtin(u32::try_from(i).unwrap_or(u32::MAX))
+            };
             if !line_matches(key, lines, builtin, u) {
                 continue;
             }

@@ -3,26 +3,26 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+use qm_core::compile::LuaCompiler;
 use qm_core::dump::PatchRegion;
 use qm_core::handshake::{
     FixBinding, GluePatchEntry, InvalidRung, LaunchConfig, LoadError, OverrideReport,
     PatchExecutionRecord, PatchOutcomeStatus, RunAs, SuspendedRung,
 };
-use qm_core::compile::LuaCompiler;
 use qm_core::patch::edits::{self, ApplyAs, EditsRefusal};
 use qm_core::patch::origin::FileTrace;
 use qm_core::patch::table::{PatchTable, TracedApply};
-use qm_core::prepare::{simulate_buffer, FileView};
 use qm_core::patch::{InsertPosition, OnFailurePolicy, Patch, PatternPatch, Priority, Target};
+use qm_core::prepare::{simulate_buffer, FileView};
 
 pub use crate::consumer::{ConsumerInfo, ConsumerKind, RungHint, SiteLoss};
 pub use crate::failure_groups::{FailureGroup, FailureMember, FailureReason, InferredEdge};
-pub use crate::stacks::{SharedStack, StackBlock};
-use crate::stacks::shared_stacks;
 pub use crate::resolution::{
     apply_suggestion, check_resolution, compare_resolution, resolve_conflict, ResolutionCheck,
     ResolutionImpact, NOT_IMPORTED,
 };
+use crate::stacks::shared_stacks;
+pub use crate::stacks::{SharedStack, StackBlock};
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -304,7 +304,7 @@ pub enum ConflictResolutionSuggestion {
 pub struct DetectedConflict {
     pub id: String,
     pub severity: String, // "error" | "warning" | "info"
-    pub kind: String,     // "broken_anchor_order" | "duplicate_module" | "shadowed_file" | "patch_aborts_file" | "target_is_module" | ...
+    pub kind: String, // "broken_anchor_order" | "duplicate_module" | "shadowed_file" | "patch_aborts_file" | "target_is_module" | ...
     pub target_file: String,
     pub mod_a_id: String,
     pub mod_b_id: Option<String>,
@@ -406,7 +406,10 @@ pub fn simulate_and_analyze_patches_with(
             mod_dir: patch_table.mod_dir.clone(),
             ..PatchTable::default()
         };
-        let options = SimulationOptions { launch: Some(launch), ..options };
+        let options = SimulationOptions {
+            launch: Some(launch),
+            ..options
+        };
         let mut report = simulate_and_analyze_patches_with(&empty, vanilla_files, options);
         report.load_errors.push(launch_config_load_error(error));
         return report;
@@ -420,10 +423,9 @@ pub fn simulate_and_analyze_patches_with(
     let mut compile_check = CompileCheck {
         ran: options.compiler.is_some(),
         files_checked: 0,
-        note: options
-            .compiler
-            .is_none()
-            .then(|| "The game's lua51.dll was not found, so patched files were not compiled.".to_string()),
+        note: options.compiler.is_none().then(|| {
+            "The game's lua51.dll was not found, so patched files were not compiled.".to_string()
+        }),
     };
     let mut uncheckable: Vec<String> = Vec::new();
     let mut losses: Vec<SiteLoss> = Vec::new();
@@ -433,16 +435,22 @@ pub fn simulate_and_analyze_patches_with(
 
     // 1. Modules: the one the DLL preloads last wins (G7); one named like a game file
     // replaces it (G1).
-    let modules = crate::diagnostics_extra::module_report(patch_table, prepared.order(), vanilla_files);
+    let modules =
+        crate::diagnostics_extra::module_report(patch_table, prepared.order(), vanilla_files);
     let module_registrations = modules.registrations;
     conflicts.extend(modules.conflicts);
     // Every module compiles as the game loads it (§6.2); a patch on a module never runs.
     if let Some(compiler) = options.compiler {
         conflicts.extend(crate::diagnostics_extra::module_compile_conflicts(
-            compiler, patch_table, prepared.order(),
+            compiler,
+            patch_table,
+            prepared.order(),
         ));
     }
-    conflicts.extend(crate::diagnostics_extra::module_target_warnings(patch_table, vanilla_files));
+    conflicts.extend(crate::diagnostics_extra::module_target_warnings(
+        patch_table,
+        vanilla_files,
+    ));
     conflicts.extend(crate::diagnostics_extra::var_conflicts(patch_table));
 
     // 2. Simulate each vanilla file the targets name, once, in alphabetical order (G2).
@@ -463,19 +471,29 @@ pub fn simulate_and_analyze_patches_with(
                 Ok((buf, traced)) => (buf, traced, false),
                 Err(message) => {
                     let rerun = crate::diagnostics_extra::rerun_without_abort(
-                        patch_table, launch, &target, vanilla_src,
+                        patch_table,
+                        launch,
+                        &target,
+                        vanilla_src,
                     );
                     let rec = rerun
                         .as_ref()
                         .and_then(|(_, t, i)| i.and_then(|i| t.records.get(i)));
-                    conflicts.push(crate::diagnostics_extra::abort_conflict(&target, &message, rec));
+                    conflicts.push(crate::diagnostics_extra::abort_conflict(
+                        &target, &message, rec,
+                    ));
                     match rerun {
                         Some((buf, traced, _)) => (buf, traced, true),
                         None => continue,
                     }
                 }
             };
-        let TracedApply { mut records, trace: game_trace, lines: line_map, .. } = traced;
+        let TracedApply {
+            mut records,
+            trace: game_trace,
+            lines: line_map,
+            ..
+        } = traced;
         for shadow in modules.shadows.iter().filter(|s| s.file == target) {
             crate::diagnostics_extra::mark_shadowed(&mut records, shadow);
         }
@@ -491,7 +509,10 @@ pub fn simulate_and_analyze_patches_with(
                 if !runs.is_empty() {
                     rec.regions = runs
                         .into_iter()
-                        .map(|(start_line, end_line)| PatchRegion { start_line, end_line })
+                        .map(|(start_line, end_line)| PatchRegion {
+                            start_line,
+                            end_line,
+                        })
                         .collect();
                 } else {
                     rec.regions = view.regions(&rec.regions);
@@ -559,7 +580,12 @@ pub fn simulate_and_analyze_patches_with(
         // 3. Places pattern patches lost to other patches, with the patch that took each.
         let file_line = |n: usize| view.line(n).unwrap_or_else(|| view.line_at_or_after(n));
         let file_losses = crate::consumer::find_losses(
-            patch_table, &target, &prepared_buf, &game_trace, &records, &file_line,
+            patch_table,
+            &target,
+            &prepared_buf,
+            &game_trace,
+            &records,
+            &file_line,
         );
 
         // 4. Diagnose any broken anchors (`ZeroMatches`) on this file using Tier 1 & Tier 2,
@@ -598,21 +624,34 @@ pub fn simulate_and_analyze_patches_with(
                 conflicts.push(c);
             }
         }
-        for m in crate::consumer::find_multi_matches(patch_table, &target, &prepared_buf, &records) {
+        for m in crate::consumer::find_multi_matches(patch_table, &target, &prepared_buf, &records)
+        {
             if let Some(rec) = records.get(m.record) {
                 conflicts.push(multi_match_note(&target, rec, &m));
             }
         }
         kept_anchors.extend(crate::consumer::find_kept_anchors(
-            patch_table, &target, &prepared_buf, &game_trace, &records,
+            patch_table,
+            &target,
+            &prepared_buf,
+            &game_trace,
+            &records,
         ));
         // Patches that anchor on another patch's code, and the failures that follow (G10).
         let uses = crate::consumer::find_uses(patch_table, &prepared_buf, &game_trace, &records);
-        inferred_edges.extend(crate::failure_groups::inferred_edges(&target, &records, &uses));
-        failure_groups.extend(crate::failure_groups::failure_groups(&target, &records, &uses));
+        inferred_edges.extend(crate::failure_groups::inferred_edges(
+            &target, &records, &uses,
+        ));
+        failure_groups.extend(crate::failure_groups::failure_groups(
+            &target, &records, &uses,
+        ));
         // Two patches that change one line of the game's file (D49).
         conflicts.extend(crate::same_line::same_line_edits(
-            patch_table, &target, &prepared_buf, &game_trace, &records,
+            patch_table,
+            &target,
+            &prepared_buf,
+            &game_trace,
+            &records,
         ));
 
         // 5. Overlaps: a patch removed (without writing back) lines another mod's patch wrote.
@@ -678,13 +717,23 @@ pub fn simulate_and_analyze_patches_with(
         if target.ends_with(".lua") && mods_touching.len() > 1 {
             let to_file = |n: usize| view.line_at_or_after(n);
             conflicts.extend(crate::placement::check_placement(
-                patch_table, &target, game_src, &game_trace, &records, &to_file,
+                patch_table,
+                &target,
+                game_src,
+                &game_trace,
+                &records,
+                &to_file,
             ));
         }
 
         let patched_line_count = lines.len();
         let stacks = shared_stacks(
-            &target, patch_table.stack_mode, &line_map, &records, &game_trace.text, &view,
+            &target,
+            patch_table.stack_mode,
+            &line_map,
+            &records,
+            &game_trace.text,
+            &view,
             &prepared_buf,
         );
         traces.insert(target.clone(), Arc::new(view.trace));
@@ -701,7 +750,11 @@ pub fn simulate_and_analyze_patches_with(
 
     // N10: what the code means, in the order the game runs it (D69). Warnings and notes only.
     let analysis = crate::semantic::analyze(
-        patch_table, prepared.order(), vanilla_files, &traces, &files_touched,
+        patch_table,
+        prepared.order(),
+        vanilla_files,
+        &traces,
+        &files_touched,
     );
     conflicts.extend(analysis.conflicts);
 
@@ -843,7 +896,10 @@ fn compile_conflict(
     records: &[PatchExecutionRecord],
     err: &qm_core::compile::FileCompileError,
 ) -> DetectedConflict {
-    let a = err.breaking_record.or(err.line_record).and_then(|i| records.get(i));
+    let a = err
+        .breaking_record
+        .or(err.line_record)
+        .and_then(|i| records.get(i));
     let b = err
         .line_record
         .filter(|&i| Some(i) != err.breaking_record)
@@ -1003,9 +1059,9 @@ fn diagnose_broken_anchor(
             // simulation saw that patch take it; regex patches get neither.
             if let Patch::Pattern(pat_patch) = failing_patch {
                 if let Some(earlier_rec) = consumer_rec.or_else(|| {
-                    file_records
-                        .iter()
-                        .find(|r| r.priority <= failed_rec.priority && r.mod_id != failed_rec.mod_id)
+                    file_records.iter().find(|r| {
+                        r.priority <= failed_rec.priority && r.mod_id != failed_rec.mod_id
+                    })
                 }) {
                     if culprit_mod_id.is_none() {
                         culprit_mod_id = Some(earlier_rec.mod_id.clone());
@@ -1038,10 +1094,11 @@ fn diagnose_broken_anchor(
                         });
                     } else if is_at {
                         // No offer: an `at` gets no copy.
-                    } else if let Some(s) = consumer
-                        .zip(consumer_rec)
-                        .and_then(|(c, rec)| reanchored_glue(target, failed_rec, pat_patch, c, rec, full_table, solo_sites))
-                    {
+                    } else if let Some(s) = consumer.zip(consumer_rec).and_then(|(c, rec)| {
+                        reanchored_glue(
+                            target, failed_rec, pat_patch, c, rec, full_table, solo_sites,
+                        )
+                    }) {
                         suggestions.push(s);
                     }
                 }
@@ -1102,7 +1159,10 @@ fn reanchored_glue(
     full_table: &PatchTable,
     sites: usize,
 ) -> Option<ConflictResolutionSuggestion> {
-    if !matches!(consumer.kind, ConsumerKind::Rewritten1to1 | ConsumerKind::ReplacedByBlock) {
+    if !matches!(
+        consumer.kind,
+        ConsumerKind::Rewritten1to1 | ConsumerKind::ReplacedByBlock
+    ) {
         return None;
     }
     let side = match victim.position {
@@ -1146,7 +1206,10 @@ fn reanchored_glue(
             times: Some(sites),
             overwrite: false,
             id: Some(id),
-            name: Some(format!("Glue: {} + {}", consumer_rec.mod_id, failed_rec.mod_id)),
+            name: Some(format!(
+                "Glue: {} + {}",
+                consumer_rec.mod_id, failed_rec.mod_id
+            )),
             priority: Some(failed_rec.priority),
             description: None,
             requires: Vec::new(),
@@ -1191,7 +1254,9 @@ mod tests {
         };
         cfg.save_to_mod_dir(dir.path()).unwrap();
         assert_eq!(
-            launch_config_of(dir.path()).save_identity_override.as_deref(),
+            launch_config_of(dir.path())
+                .save_identity_override
+                .as_deref(),
             Some("mnb_x")
         );
     }
@@ -1204,17 +1269,31 @@ mod tests {
             ..PatchTable::default()
         };
         let vanilla = HashMap::from([("main.lua".to_string(), "local x = 1\n".to_string())]);
-        assert!(simulate_and_analyze_patches(&table, &vanilla).load_errors.is_empty());
+        assert!(simulate_and_analyze_patches(&table, &vanilla)
+            .load_errors
+            .is_empty());
 
         std::fs::create_dir_all(dir.path().join("qm")).unwrap();
-        std::fs::write(dir.path().join("qm").join("launch-config.json"), "{\"vanilla_mode\":").unwrap();
+        std::fs::write(
+            dir.path().join("qm").join("launch-config.json"),
+            "{\"vanilla_mode\":",
+        )
+        .unwrap();
         let report = simulate_and_analyze_patches(&table, &vanilla);
         assert_eq!(report.load_errors.len(), 1, "{:?}", report.load_errors);
         let e = &report.load_errors[0];
         assert_eq!(e.folder, "qm/launch-config.json");
         assert!(e.mod_id.is_empty());
-        assert!(e.message.starts_with("launch-config.json is not valid: "), "{}", e.message);
-        assert!(e.message.ends_with("The game would start with no mods"), "{}", e.message);
+        assert!(
+            e.message.starts_with("launch-config.json is not valid: "),
+            "{}",
+            e.message
+        );
+        assert!(
+            e.message.ends_with("The game would start with no mods"),
+            "{}",
+            e.message
+        );
         // The builtins are still prepared from the defaults.
         assert_eq!(launch_config_of(dir.path()).save_identity_override, None);
 
@@ -1268,7 +1347,13 @@ mod tests {
         })
     }
 
-    fn pattern(mod_id: &str, id: &str, anchor: &str, position: InsertPosition, payload: &str) -> Patch {
+    fn pattern(
+        mod_id: &str,
+        id: &str,
+        anchor: &str,
+        position: InsertPosition,
+        payload: &str,
+    ) -> Patch {
         Patch::Pattern(PatternPatch {
             group: None,
             pattern: anchor.to_string(),
@@ -1300,7 +1385,9 @@ mod tests {
         let mut table = PatchTable::default();
         table.targets.insert("main.lua".to_string());
         for (i, (p, prio)) in patches.into_iter().enumerate() {
-            table.patches.push((p, prio, PathBuf::from(format!("M{i}/qm.toml"))));
+            table
+                .patches
+                .push((p, prio, PathBuf::from(format!("M{i}/qm.toml"))));
         }
         let vanilla = HashMap::from([("main.lua".to_string(), src.to_string())]);
         simulate_and_analyze_patches(&table, &vanilla)
@@ -1317,25 +1404,66 @@ end
     fn inserting_inside_another_mods_output_is_not_an_overlap() {
         let r = simulate(
             vec![
-                (pattern("gcore", "gcore:halt", "  stop()", InsertPosition::At, "  stop()
-  clear_path()"), 10),
-                (pattern("to", "to:6", "  clear_path()", InsertPosition::After, "  log_halt()"), 20),
+                (
+                    pattern(
+                        "gcore",
+                        "gcore:halt",
+                        "  stop()",
+                        InsertPosition::At,
+                        "  stop()
+  clear_path()",
+                    ),
+                    10,
+                ),
+                (
+                    pattern(
+                        "to",
+                        "to:6",
+                        "  clear_path()",
+                        InsertPosition::After,
+                        "  log_halt()",
+                    ),
+                    20,
+                ),
             ],
             HALT_SRC,
         );
         let f = &r.files_touched[0];
-        assert_eq!(r.traces["main.lua"].text, "function halt()
+        assert_eq!(
+            r.traces["main.lua"].text,
+            "function halt()
   stop()
   clear_path()
   log_halt()
 end
-");
-        assert!(r.conflicts.iter().all(|c| c.kind != "overlapping_region"), "{:?}", r.conflicts);
+"
+        );
+        assert!(
+            r.conflicts.iter().all(|c| c.kind != "overlapping_region"),
+            "{:?}",
+            r.conflicts
+        );
         // Exact regions and attribution: gcore wrote lines 2-3 (2 kept), to wrote line 4.
-        let gcore = f.records.iter().find(|x| x.patch_id == "gcore:halt").unwrap();
-        assert_eq!(gcore.regions, vec![PatchRegion { start_line: 2, end_line: 3 }]);
+        let gcore = f
+            .records
+            .iter()
+            .find(|x| x.patch_id == "gcore:halt")
+            .unwrap();
+        assert_eq!(
+            gcore.regions,
+            vec![PatchRegion {
+                start_line: 2,
+                end_line: 3
+            }]
+        );
         let to = f.records.iter().find(|x| x.patch_id == "to:6").unwrap();
-        assert_eq!(to.regions, vec![PatchRegion { start_line: 4, end_line: 4 }]);
+        assert_eq!(
+            to.regions,
+            vec![PatchRegion {
+                start_line: 4,
+                end_line: 4
+            }]
+        );
         assert_eq!(f.attributed_lines[3].mod_id.as_deref(), Some("to"));
         assert_eq!(f.attributed_lines[0].mod_id, None);
     }
@@ -1345,12 +1473,28 @@ end
     fn replacing_another_mods_line_is_an_overlap() {
         let r = simulate(
             vec![
-                (pattern("a", "a:1", "  stop()", InsertPosition::At, "  stop_now()"), 10),
-                (pattern("b", "b:1", "  stop_now()", InsertPosition::At, "  stop_later()"), 20),
+                (
+                    pattern("a", "a:1", "  stop()", InsertPosition::At, "  stop_now()"),
+                    10,
+                ),
+                (
+                    pattern(
+                        "b",
+                        "b:1",
+                        "  stop_now()",
+                        InsertPosition::At,
+                        "  stop_later()",
+                    ),
+                    20,
+                ),
             ],
             HALT_SRC,
         );
-        let overlaps: Vec<_> = r.conflicts.iter().filter(|c| c.kind == "overlapping_region").collect();
+        let overlaps: Vec<_> = r
+            .conflicts
+            .iter()
+            .filter(|c| c.kind == "overlapping_region")
+            .collect();
         assert_eq!(overlaps.len(), 1, "{:?}", r.conflicts);
         assert_eq!(overlaps[0].patch_a_id, "a:1");
         assert_eq!(overlaps[0].patch_b_id.as_deref(), Some("b:1"));
@@ -1367,19 +1511,54 @@ end
 ";
         let r = simulate(
             vec![
-                (pattern("wrap", "wrap:1", "  move()", InsertPosition::At, "  if ready then
-  move()"), 10),
-                (pattern("wrap", "wrap:2", "  draw()", InsertPosition::At, "  draw()
-  end"), 11),
-                (pattern("log", "log:1", "  move()", InsertPosition::After, "  log_move()"), 20),
+                (
+                    pattern(
+                        "wrap",
+                        "wrap:1",
+                        "  move()",
+                        InsertPosition::At,
+                        "  if ready then
+  move()",
+                    ),
+                    10,
+                ),
+                (
+                    pattern(
+                        "wrap",
+                        "wrap:2",
+                        "  draw()",
+                        InsertPosition::At,
+                        "  draw()
+  end",
+                    ),
+                    11,
+                ),
+                (
+                    pattern(
+                        "log",
+                        "log:1",
+                        "  move()",
+                        InsertPosition::After,
+                        "  log_move()",
+                    ),
+                    20,
+                ),
             ],
             src,
         );
-        let p: Vec<_> = r.conflicts.iter().filter(|c| c.kind == "placement_changed").collect();
+        let p: Vec<_> = r
+            .conflicts
+            .iter()
+            .filter(|c| c.kind == "placement_changed")
+            .collect();
         assert_eq!(p.len(), 1, "{:?}", r.conflicts);
         assert_eq!(p[0].patch_a_id, "log:1");
         assert_eq!(p[0].mod_b_id.as_deref(), Some("wrap"));
-        assert!(p[0].description.contains("deeper inside a block"), "{}", p[0].description);
+        assert!(
+            p[0].description.contains("deeper inside a block"),
+            "{}",
+            p[0].description
+        );
     }
 
     /// Code added next to another mod's code at the same depth is fine.
@@ -1391,12 +1570,24 @@ end
 ";
         let r = simulate(
             vec![
-                (pattern("a", "a:1", "  move()", InsertPosition::After, "  a()"), 10),
-                (pattern("b", "b:1", "  move()", InsertPosition::After, "  b()"), 20),
+                (
+                    pattern("a", "a:1", "  move()", InsertPosition::After, "  a()"),
+                    10,
+                ),
+                (
+                    pattern("b", "b:1", "  move()", InsertPosition::After, "  b()"),
+                    20,
+                ),
             ],
             src,
         );
-        assert!(r.conflicts.iter().all(|c| !c.kind.starts_with("placement") && c.kind != "anchor_in_comment"), "{:?}", r.conflicts);
+        assert!(
+            r.conflicts
+                .iter()
+                .all(|c| !c.kind.starts_with("placement") && c.kind != "anchor_in_comment"),
+            "{:?}",
+            r.conflicts
+        );
     }
 
     /// Another mod comments out a block; code added inside it never runs.
@@ -1409,23 +1600,68 @@ end
 ";
         let r = simulate(
             vec![
-                (pattern("off", "off:1", "  move()", InsertPosition::At, "  --[[
-  move()"), 10),
-                (pattern("off", "off:2", "  draw()", InsertPosition::At, "  draw()
-  ]]"), 11),
-                (pattern("log", "log:1", "  move()", InsertPosition::After, "  log_move()"), 20),
+                (
+                    pattern(
+                        "off",
+                        "off:1",
+                        "  move()",
+                        InsertPosition::At,
+                        "  --[[
+  move()",
+                    ),
+                    10,
+                ),
+                (
+                    pattern(
+                        "off",
+                        "off:2",
+                        "  draw()",
+                        InsertPosition::At,
+                        "  draw()
+  ]]",
+                    ),
+                    11,
+                ),
+                (
+                    pattern(
+                        "log",
+                        "log:1",
+                        "  move()",
+                        InsertPosition::After,
+                        "  log_move()",
+                    ),
+                    20,
+                ),
             ],
             src,
         );
-        assert!(r.conflicts.iter().any(|c| c.kind == "placement_in_comment" && c.patch_a_id == "log:1"), "{:?}", r.conflicts);
+        assert!(
+            r.conflicts
+                .iter()
+                .any(|c| c.kind == "placement_in_comment" && c.patch_a_id == "log:1"),
+            "{:?}",
+            r.conflicts
+        );
     }
 
     /// Large files keep their full text in the trace even though attributed lines are trimmed.
     #[test]
     fn large_files_keep_the_full_text() {
-        let src: String = (0..2000).map(|i| format!("line{i}
-")).collect();
-        let r = simulate(vec![(pattern("a", "a:1", "line1000", InsertPosition::After, "added"), 10)], &src);
+        let src: String = (0..2000)
+            .map(|i| {
+                format!(
+                    "line{i}
+"
+                )
+            })
+            .collect();
+        let r = simulate(
+            vec![(
+                pattern("a", "a:1", "line1000", InsertPosition::After, "added"),
+                10,
+            )],
+            &src,
+        );
         assert!(r.files_touched[0].attributed_lines.len() < 20);
         assert_eq!(r.traces["main.lua"].text.lines().count(), 2001);
     }
@@ -1436,19 +1672,40 @@ end
         table.targets.insert("main.lua".to_string());
         // Priorities say a, b, c; the profile rule moves c first. a and b also demand to run
         // before each other, a cycle the engine must break and report.
-        table.patches.push((insert_after_anchor("ma", "a", &["mb:b"]), 10, PathBuf::from("A/qm.toml")));
-        table.patches.push((insert_after_anchor("mb", "b", &["ma:a"]), 20, PathBuf::from("B/qm.toml")));
-        table.patches.push((insert_after_anchor("mc", "c", &[]), 30, PathBuf::from("C/qm.toml")));
+        table.patches.push((
+            insert_after_anchor("ma", "a", &["mb:b"]),
+            10,
+            PathBuf::from("A/qm.toml"),
+        ));
+        table.patches.push((
+            insert_after_anchor("mb", "b", &["ma:a"]),
+            20,
+            PathBuf::from("B/qm.toml"),
+        ));
+        table.patches.push((
+            insert_after_anchor("mc", "c", &[]),
+            30,
+            PathBuf::from("C/qm.toml"),
+        ));
         table.order_rules = vec![qm_core::patch::order::OrderRule {
             patch: "mc:c".into(),
             before: vec!["ma:*".into(), "mb:*".into()],
             after: vec![],
         }];
-        let vanilla = HashMap::from([("main.lua".to_string(), "-- anchor
-".to_string())]);
+        let vanilla = HashMap::from([(
+            "main.lua".to_string(),
+            "-- anchor
+"
+            .to_string(),
+        )]);
 
         let report = simulate_and_analyze_patches(&table, &vanilla);
-        let ids: Vec<String> = table.ordered().order.iter().map(|&i| table.patches[i].0.id().unwrap().to_string()).collect();
+        let ids: Vec<String> = table
+            .ordered()
+            .order
+            .iter()
+            .map(|&i| table.patches[i].0.id().unwrap().to_string())
+            .collect();
         let file = &report.files_touched[0];
         let applied: Vec<&str> = file.records.iter().map(|r| r.patch_id.as_str()).collect();
         assert_eq!(applied, ids);
@@ -1527,8 +1784,12 @@ end
 
         let mut table = PatchTable::default();
         table.targets.insert("main.lua".to_string());
-        table.patches.push((to_patch, 20, PathBuf::from("TacticalOverhaul/qm.toml")));
-        table.patches.push((gcore_patch, 100, PathBuf::from("GCore/qm.toml")));
+        table
+            .patches
+            .push((to_patch, 20, PathBuf::from("TacticalOverhaul/qm.toml")));
+        table
+            .patches
+            .push((gcore_patch, 100, PathBuf::from("GCore/qm.toml")));
 
         let mut vanilla_files = HashMap::new();
         vanilla_files.insert("main.lua".to_string(), vanilla_main.to_string());
@@ -1552,17 +1813,30 @@ end
             } if move_mod_id == "gcore" && before_mod_id == "tactical_overhaul"
         )));
         assert!(
-            !conflict.suggestions.iter().any(|s| matches!(s, ConflictResolutionSuggestion::GenerateGluePatch { .. })),
+            !conflict
+                .suggestions
+                .iter()
+                .any(|s| matches!(s, ConflictResolutionSuggestion::GenerateGluePatch { .. })),
             "{:?}",
             conflict.suggestions
         );
         let apply_as = conflict.suggestions.iter().find_map(|s| match s {
-            ConflictResolutionSuggestion::ApplyAs { patch_id, mod_id, explanation } => Some((patch_id, mod_id, explanation)),
+            ConflictResolutionSuggestion::ApplyAs {
+                patch_id,
+                mod_id,
+                explanation,
+            } => Some((patch_id, mod_id, explanation)),
             _ => None,
         });
         let (patch_id, mod_id, explanation) = apply_as.expect("an ApplyAs suggestion");
-        assert_eq!((patch_id.as_str(), mod_id.as_str()), ("gcore:main_lua:halt", "gcore"));
-        assert_eq!(explanation, "Run 'H-key clearUnitWaypoints' as separate edits instead of one replacement.");
+        assert_eq!(
+            (patch_id.as_str(), mod_id.as_str()),
+            ("gcore:main_lua:halt", "gcore")
+        );
+        assert_eq!(
+            explanation,
+            "Run 'H-key clearUnitWaypoints' as separate edits instead of one replacement."
+        );
         assert_eq!(conflict.kind, "broken_anchor_order");
     }
 
@@ -1571,7 +1845,13 @@ end
 
     /// Replaces every `x()` line with a block that starts and ends with a comment.
     fn block_b() -> Patch {
-        let mut b = pattern("b", "b:block", "  x()", InsertPosition::At, "  -- b starts\n  b_first()\n  b_last()\n  -- b ends");
+        let mut b = pattern(
+            "b",
+            "b:block",
+            "  x()",
+            InsertPosition::At,
+            "  -- b starts\n  b_first()\n  b_last()\n  -- b ends",
+        );
         if let Patch::Pattern(x) = &mut b {
             x.times = None;
         }
@@ -1593,7 +1873,9 @@ end
             .filter(|c| c.patch_a_id == patch)
             .flat_map(|c| &c.suggestions)
             .find_map(|s| match s {
-                ConflictResolutionSuggestion::GenerateGluePatch { glue_patch, .. } => Some(glue_patch.clone()),
+                ConflictResolutionSuggestion::GenerateGluePatch { glue_patch, .. } => {
+                    Some(glue_patch.clone())
+                }
                 _ => None,
             })
     }
@@ -1643,13 +1925,26 @@ end
     fn no_glue_on_the_first_earlier_record_alone() {
         let r = simulate(
             vec![
-                (pattern("c", "c:other", "  y()", InsertPosition::After, "  c()"), 5),
-                (pattern("a", "a:replace", "  x()", InsertPosition::At, "  z()"), 15),
-                (pattern("a", "a:add", "  x()", InsertPosition::After, "  a()"), 20),
+                (
+                    pattern("c", "c:other", "  y()", InsertPosition::After, "  c()"),
+                    5,
+                ),
+                (
+                    pattern("a", "a:replace", "  x()", InsertPosition::At, "  z()"),
+                    15,
+                ),
+                (
+                    pattern("a", "a:add", "  x()", InsertPosition::After, "  a()"),
+                    20,
+                ),
             ],
             "function f()\n  x()\n  y()\nend\n",
         );
-        let c = r.conflicts.iter().find(|c| c.patch_a_id == "a:add").expect("a conflict for a:add");
+        let c = r
+            .conflicts
+            .iter()
+            .find(|c| c.patch_a_id == "a:add")
+            .expect("a conflict for a:add");
         assert!(glue_of(&r, "a:add").is_none(), "{:?}", c.suggestions);
     }
 
@@ -1662,16 +1957,30 @@ end
         .unwrap();
         let r = simulate(
             vec![
-                (pattern("b", "b:block", "  halt_x()", InsertPosition::At, "  b_first()\n  b_last()"), 10),
+                (
+                    pattern(
+                        "b",
+                        "b:block",
+                        "  halt_x()",
+                        InsertPosition::At,
+                        "  b_first()\n  b_last()",
+                    ),
+                    10,
+                ),
                 (Patch::Regex(regex), 20),
             ],
             "function f()\n  halt_x()\nend\n",
         );
-        let c = r.conflicts.iter().find(|c| c.patch_a_id == "a:re").expect("a conflict for a:re");
+        let c = r
+            .conflicts
+            .iter()
+            .find(|c| c.patch_a_id == "a:re")
+            .expect("a conflict for a:re");
         assert!(
             c.suggestions.iter().all(|s| !matches!(
                 s,
-                ConflictResolutionSuggestion::GenerateGluePatch { .. } | ConflictResolutionSuggestion::ApplyAs { .. }
+                ConflictResolutionSuggestion::GenerateGluePatch { .. }
+                    | ConflictResolutionSuggestion::ApplyAs { .. }
             )),
             "{:?}",
             c.suggestions
@@ -1687,15 +1996,28 @@ end
         }
         let r = simulate(
             vec![
-                (pattern("b", "b:line", "  x()", InsertPosition::At, "  b()"), 10),
-                (pattern("a", "a:add", "  x()", InsertPosition::After, "  a()"), 20),
+                (
+                    pattern("b", "b:line", "  x()", InsertPosition::At, "  b()"),
+                    10,
+                ),
+                (
+                    pattern("a", "a:add", "  x()", InsertPosition::After, "  a()"),
+                    20,
+                ),
                 (off, 30),
             ],
             "function f()\n  x()\n  y()\nend\n",
         );
         let f = &r.files_touched[0];
-        assert!(f.records.iter().any(|x| x.patch_id == "d:off" && x.status == PatchOutcomeStatus::SkippedDisabled));
-        let c = r.conflicts.iter().find(|c| c.patch_a_id == "a:add").expect("a conflict for a:add");
+        assert!(f
+            .records
+            .iter()
+            .any(|x| x.patch_id == "d:off" && x.status == PatchOutcomeStatus::SkippedDisabled));
+        let c = r
+            .conflicts
+            .iter()
+            .find(|c| c.patch_a_id == "a:add")
+            .expect("a conflict for a:add");
         assert!(
             c.suggestions.iter().any(|s| matches!(
                 s,
@@ -1725,9 +2047,13 @@ end
         let extra = a.extra().clone();
         let mut full = PatchTable::default();
         full.targets.insert("main.lua".to_string());
-        full.patches.push((a.clone(), 10, PathBuf::from("A/qm.toml")));
         full.patches
-            .push((insert_after_anchor("b", "b:two", &[]), 20, PathBuf::from("B/qm.toml")));
+            .push((a.clone(), 10, PathBuf::from("A/qm.toml")));
+        full.patches.push((
+            insert_after_anchor("b", "b:two", &[]),
+            20,
+            PathBuf::from("B/qm.toml"),
+        ));
         full.mods = vec![
             ModMeta {
                 id: "a".to_string(),
@@ -1762,7 +2088,9 @@ end
         let mut table = PatchTable::default();
         table.targets.insert("main.lua".to_string());
         for (i, (p, prio)) in patches.into_iter().enumerate() {
-            table.patches.push((p, prio, PathBuf::from(format!("M{i}/qm.toml"))));
+            table
+                .patches
+                .push((p, prio, PathBuf::from(format!("M{i}/qm.toml"))));
         }
         table
     }
@@ -1790,11 +2118,23 @@ end
     #[test]
     fn prepared_main_lua_keeps_file_numbers() {
         let r = simulate(
-            vec![(pattern("to", "to:6", "  stop()", InsertPosition::After, "  log_halt()"), 20)],
+            vec![(
+                pattern(
+                    "to",
+                    "to:6",
+                    "  stop()",
+                    InsertPosition::After,
+                    "  log_halt()",
+                ),
+                20,
+            )],
             HALT_SRC,
         );
         let f = &r.files_touched[0];
-        assert_eq!(r.traces["main.lua"].text, "function halt()\n  stop()\n  log_halt()\nend\n");
+        assert_eq!(
+            r.traces["main.lua"].text,
+            "function halt()\n  stop()\n  log_halt()\nend\n"
+        );
         assert_eq!((f.original_line_count, f.patched_line_count), (3, 4));
         let numbered: Vec<(usize, &str, Option<&str>)> = f
             .attributed_lines
@@ -1810,8 +2150,18 @@ end
                 (4, "end", None),
             ]
         );
-        assert_eq!(f.records[0].regions, vec![PatchRegion { start_line: 3, end_line: 3 }]);
-        assert!(f.records[0].warnings.is_empty(), "{:?}", f.records[0].warnings);
+        assert_eq!(
+            f.records[0].regions,
+            vec![PatchRegion {
+                start_line: 3,
+                end_line: 3
+            }]
+        );
+        assert!(
+            f.records[0].warnings.is_empty(),
+            "{:?}",
+            f.records[0].warnings
+        );
     }
 
     /// A patch anchored on QuarterMaster's own prefix never matches (D42), in the game and in
@@ -1820,8 +2170,26 @@ end
     #[test]
     fn a_match_on_the_prefix_is_simulated_like_the_dll() {
         let patches = vec![
-            (pattern("to", "to:6", "  stop()", InsertPosition::After, "  log_halt()"), 20),
-            (pattern("hook", "hook:1", &first_prefix_line(), InsertPosition::After, "-- after qm"), 30),
+            (
+                pattern(
+                    "to",
+                    "to:6",
+                    "  stop()",
+                    InsertPosition::After,
+                    "  log_halt()",
+                ),
+                20,
+            ),
+            (
+                pattern(
+                    "hook",
+                    "hook:1",
+                    &first_prefix_line(),
+                    InsertPosition::After,
+                    "-- after qm",
+                ),
+                30,
+            ),
         ];
         let table = table_of(patches.clone());
         let r = simulate(patches, HALT_SRC);
@@ -1832,9 +2200,15 @@ end
         );
         let hook = f.records.iter().find(|x| x.patch_id == "hook:1").unwrap();
         assert_eq!(hook.status, PatchOutcomeStatus::ZeroMatches);
-        assert!(qm_core::prepare::is_builtin_match(hook), "{:?}", hook.warnings);
         assert!(
-            hook.warnings.iter().any(|w| w.starts_with(qm_core::prepare::BUILTIN_MATCH_SKIPPED)),
+            qm_core::prepare::is_builtin_match(hook),
+            "{:?}",
+            hook.warnings
+        );
+        assert!(
+            hook.warnings
+                .iter()
+                .any(|w| w.starts_with(qm_core::prepare::BUILTIN_MATCH_SKIPPED)),
             "{:?}",
             hook.warnings
         );
@@ -1851,7 +2225,12 @@ end
         };
         assert!(!text.contains("-- after qm"));
         let key = |r: &PatchExecutionRecord| {
-            (r.patch_id.clone(), r.status, r.matched_count, r.warnings.clone())
+            (
+                r.patch_id.clone(),
+                r.status,
+                r.matched_count,
+                r.warnings.clone(),
+            )
         };
         assert_eq!(
             records.iter().map(key).collect::<Vec<_>>(),
@@ -1869,7 +2248,13 @@ end
             return;
         };
         let patches = vec![(
-            pattern("hook", "hook:1", "end", InsertPosition::After, "if qm_never then"),
+            pattern(
+                "hook",
+                "hook:1",
+                "end",
+                InsertPosition::After,
+                "if qm_never then",
+            ),
             30,
         )];
         let table = table_of(patches);
@@ -1877,7 +2262,10 @@ end
         let r = simulate_and_analyze_patches_with(
             &table,
             &vanilla,
-            SimulationOptions { compiler: Some(&lua), launch: None },
+            SimulationOptions {
+                compiler: Some(&lua),
+                launch: None,
+            },
         );
         let c = r
             .conflicts
@@ -1885,7 +2273,11 @@ end
             .find(|c| c.kind == "compile_error")
             .unwrap_or_else(|| panic!("no compile error: {:?}", r.conflicts));
         assert_eq!(c.patch_a_id, "hook:1");
-        assert!(c.description.contains("block opened at line 4"), "{}", c.description);
+        assert!(
+            c.description.contains("block opened at line 4"),
+            "{}",
+            c.description
+        );
     }
 
     /// R1 row 3: a profile rule against a rung is ignored, and the simulation reports it as
@@ -1894,7 +2286,13 @@ end
     fn the_order_results_reach_the_simulation_report() {
         use qm_core::patch::anchor::{AnchorSource, Rung};
         use qm_core::patch::order::OrderRule;
-        let mut a = pattern("to", "to:6", "  stop()", InsertPosition::After, "  log_halt()");
+        let mut a = pattern(
+            "to",
+            "to:6",
+            "  stop()",
+            InsertPosition::After,
+            "  log_halt()",
+        );
         a.extra_mut().rungs = vec![(
             Rung {
                 within: Some("gcore:halt".to_string()),
@@ -1907,7 +2305,13 @@ end
             },
         )];
         a.extra_mut().fix_ids = vec!["fx_1".to_string()];
-        let b = pattern("gcore", "gcore:halt", "  stop()", InsertPosition::At, "  stop()\n  clear_path()");
+        let b = pattern(
+            "gcore",
+            "gcore:halt",
+            "  stop()",
+            InsertPosition::At,
+            "  stop()\n  clear_path()",
+        );
         let mut table = PatchTable::default();
         table.targets.insert("main.lua".to_string());
         table.patches.push((a, 10, PathBuf::from("TO/qm.toml")));
@@ -1927,7 +2331,11 @@ end
             r.traces["main.lua"].text,
             "function halt()\n  stop()\n  clear_path()\n  log_halt()\nend\n"
         );
-        let to = r.files_touched[0].records.iter().find(|x| x.patch_id == "to:6").unwrap();
+        let to = r.files_touched[0]
+            .records
+            .iter()
+            .find(|x| x.patch_id == "to:6")
+            .unwrap();
         assert_eq!(to.fix_ids, ["fx_1"]);
         assert_eq!(to.anchoring.as_ref().unwrap().sites[0].rung, Some(0));
         assert!(r.suspended_rungs.is_empty() && r.invalid_rungs.is_empty());
@@ -1948,28 +2356,74 @@ end
         let src = "a()\nb()\nend\nend\n";
         let r = simulate(
             vec![
-                (with(pattern("g", "g:1", "a()\nb()", InsertPosition::At, "a()\nx()\ny()\nz()\nb()"), Some(ApplyAs::Edits)), 10),
-                (pattern("g", "g:2", "a()", InsertPosition::At, "a()\nw()"), 20),
-                (with(pattern("g", "g:3", "end", InsertPosition::At, "end\nq()\nend"), Some(ApplyAs::Edits)), 30),
-                (pattern("g", "g:4", "b()", InsertPosition::After, "-- after"), 40),
+                (
+                    with(
+                        pattern(
+                            "g",
+                            "g:1",
+                            "a()\nb()",
+                            InsertPosition::At,
+                            "a()\nx()\ny()\nz()\nb()",
+                        ),
+                        Some(ApplyAs::Edits),
+                    ),
+                    10,
+                ),
+                (
+                    pattern("g", "g:2", "a()", InsertPosition::At, "a()\nw()"),
+                    20,
+                ),
+                (
+                    with(
+                        pattern("g", "g:3", "end", InsertPosition::At, "end\nq()\nend"),
+                        Some(ApplyAs::Edits),
+                    ),
+                    30,
+                ),
+                (
+                    pattern("g", "g:4", "b()", InsertPosition::After, "-- after"),
+                    40,
+                ),
             ],
             src,
         );
         let v = |id: &str| r.runs_as.iter().find(|v| v.patch_id == id).cloned();
         let one = v("g:1").expect("g:1");
         assert_eq!((one.asks, one.runs_as), (ApplyAs::Edits, ApplyAs::Edits));
-        assert_eq!(one.edits, Some(EditCounts { kept: 2, inserted: 3, changed: 0, removed: 0 }));
+        assert_eq!(
+            one.edits,
+            Some(EditCounts {
+                kept: 2,
+                inserted: 3,
+                changed: 0,
+                removed: 0
+            })
+        );
         assert_eq!(one.text, "Runs as 3 insertions");
         let two = v("g:2").expect("g:2");
-        assert_eq!((two.asks, two.runs_as), (ApplyAs::Literal, ApplyAs::Literal));
+        assert_eq!(
+            (two.asks, two.runs_as),
+            (ApplyAs::Literal, ApplyAs::Literal)
+        );
         assert_eq!(two.edits.map(|e| e.inserted), Some(1));
         assert_eq!(two.text, "Runs as one replacement");
         let three = v("g:3").expect("g:3");
-        assert_eq!((three.runs_as, three.refused), (ApplyAs::Literal, Some(EditsRefusal::Ambiguous)));
-        assert_eq!(three.text, "Runs as one replacement (the lines are ambiguous)");
+        assert_eq!(
+            (three.runs_as, three.refused),
+            (ApplyAs::Literal, Some(EditsRefusal::Ambiguous))
+        );
+        assert_eq!(
+            three.text,
+            "Runs as one replacement (the lines are ambiguous)"
+        );
         assert!(v("g:4").is_none(), "only `at` patches");
         assert_eq!(
-            runs_as_text(&EditCounts { kept: 1, inserted: 1, changed: 2, removed: 1 }),
+            runs_as_text(&EditCounts {
+                kept: 1,
+                inserted: 1,
+                changed: 2,
+                removed: 1
+            }),
             "Runs as 1 insertion, 2 changed lines and 1 removed line"
         );
     }

@@ -208,7 +208,7 @@ pub fn builtin_vanilla_profile(existing: Option<&ModProfile>) -> ModProfile {
         auto_follow: false,
         fix_journal: Vec::new(),
         migration_error: None,
-            dismissed_conflicts: Vec::new(),
+        dismissed_conflicts: Vec::new(),
         faction_picks: BTreeMap::new(),
     }
 }
@@ -223,7 +223,8 @@ pub fn builtin_vanilla_slot(existing: Option<&SaveProfile>) -> SaveProfile {
         tags: SaveTags::default(),
         locked_vanilla: true,
         builtin: true,
-        created_at: existing.map_or_else(|| jiff::Zoned::now().to_string(), |s| s.created_at.clone()),
+        created_at: existing
+            .map_or_else(|| jiff::Zoned::now().to_string(), |s| s.created_at.clone()),
         last_played_at: existing.and_then(|s| s.last_played_at.clone()),
         active_mods_fingerprint: HashMap::new(),
         backups: existing.map(|s| s.backups.clone()).unwrap_or_default(),
@@ -391,13 +392,23 @@ fn read_patch_report_json(game_dir: &Path) -> (serde_json::Value, Option<String>
     let path = game_dir.join("Mods").join("qm").join("patch-report.json");
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (serde_json::Value::Null, None),
-        Err(e) => return (serde_json::Value::Null, Some(format!("patch-report.json could not be read: {e}"))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return (serde_json::Value::Null, None)
+        }
+        Err(e) => {
+            return (
+                serde_json::Value::Null,
+                Some(format!("patch-report.json could not be read: {e}")),
+            )
+        }
     };
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
     match serde_json::from_str::<serde_json::Value>(raw) {
         Ok(v) => (v, None),
-        Err(e) => (serde_json::Value::Null, Some(format!("patch-report.json is not valid: {e}"))),
+        Err(e) => (
+            serde_json::Value::Null,
+            Some(format!("patch-report.json is not valid: {e}")),
+        ),
     }
 }
 
@@ -430,8 +441,7 @@ pub fn resolve_profile_order(
     profile: &ModProfile,
     manifests: &[ModManifest],
 ) -> LoadOrderResolution {
-    let by_id: HashMap<&str, &ModManifest> =
-        manifests.iter().map(|m| (m.id.as_str(), m)).collect();
+    let by_id: HashMap<&str, &ModManifest> = manifests.iter().map(|m| (m.id.as_str(), m)).collect();
     let enabled: Vec<ModManifest> = profile
         .enabled_mods
         .iter()
@@ -449,7 +459,11 @@ pub fn resolve_profile_order(
 /// the plan activation would write, without staging anything.
 pub fn build_plan_for(profile: &ModProfile, manifests: &[ModManifest]) -> LoadOrderPlan {
     let resolution = resolve_profile_order(profile, manifests);
-    let enabled = resolution.ordered_mods.iter().map(|e| e.mod_id.clone()).collect();
+    let enabled = resolution
+        .ordered_mods
+        .iter()
+        .map(|e| e.mod_id.clone())
+        .collect();
     let priorities = resolution
         .ordered_mods
         .iter()
@@ -489,10 +503,16 @@ fn recovered_slot_name(id: &str) -> String {
         .filter(|w| !w.is_empty())
         .map(|w| {
             let mut c = w.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or_default()
         })
         .collect();
-    if words.is_empty() { id.to_string() } else { words.join(" ") }
+    if words.is_empty() {
+        id.to_string()
+    } else {
+        words.join(" ")
+    }
 }
 
 /// A slot id that is a plain folder name inside `saves/`.
@@ -505,7 +525,10 @@ fn is_slot_folder_name(id: &str) -> bool {
 }
 
 fn set_aside(file: &Path) -> std::io::Result<PathBuf> {
-    let name = file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let name = file
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut n = 1;
     let backup = loop {
         let candidate = file.with_file_name(format!("{name}.unreadable-{n}"));
@@ -521,7 +544,9 @@ fn set_aside(file: &Path) -> std::io::Result<PathBuf> {
 /// or parsed.
 fn read_builtin<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T>, String> {
     match fs::read_to_string(file) {
-        Ok(raw) => serde_json::from_str(&raw).map(Some).map_err(|e| e.to_string()),
+        Ok(raw) => serde_json::from_str(&raw)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -621,12 +646,18 @@ impl QuarterMasterPaths {
 
     /// The pending notices about unreadable profile files, oldest first.
     pub fn take_profile_notices(&self) -> Vec<String> {
-        let mut q = self.profile_notices.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = self
+            .profile_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut q.pending)
     }
 
     fn queue_profile_notice(&self, notice: String) {
-        let mut q = self.profile_notices.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = self
+            .profile_notices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if q.seen.insert(notice.clone()) {
             q.pending.push(notice);
         }
@@ -655,17 +686,24 @@ impl QuarterMasterPaths {
                 };
                 match serde_json::from_str::<ModProfile>(&raw) {
                     Ok(prof) => profiles.push(prof),
-                    Err(e) => self.queue_profile_notice(back_up_unreadable(&p_file, &e.to_string())),
+                    Err(e) => {
+                        self.queue_profile_notice(back_up_unreadable(&p_file, &e.to_string()))
+                    }
                 }
             }
         }
         if !found_any {
             let installed = self.list_installed_mods();
-            let enabled_mods: Vec<String> = installed.iter().map(|m| m.manifest.id.clone()).collect();
+            let enabled_mods: Vec<String> =
+                installed.iter().map(|m| m.manifest.id.clone()).collect();
             // With mods already installed, the user sees the stacking notice before the first
             // launch (D3); with none, it is a new profile (D40).
             let (stacking, notices_seen, line_rules_v2) = if enabled_mods.is_empty() {
-                (Some(StackMode::Dependencies), new_profile_notices(), Some(true))
+                (
+                    Some(StackMode::Dependencies),
+                    new_profile_notices(),
+                    Some(true),
+                )
             } else {
                 (None, Vec::new(), None)
             };
@@ -724,7 +762,7 @@ impl QuarterMasterPaths {
                 auto_follow: false,
                 fix_journal: Vec::new(),
                 migration_error: None,
-            dismissed_conflicts: Vec::new(),
+                dismissed_conflicts: Vec::new(),
                 faction_picks: BTreeMap::new(),
             };
             let _ = self.save_profile(&default_prof);
@@ -771,9 +809,9 @@ impl QuarterMasterPaths {
     /// Rewrites both built-in files in their canonical form. A file that cannot be read is
     /// first kept as `<name>.unreadable-<n>`.
     pub fn repair_vanilla_builtins(&self) -> Result<(), String> {
-        let profile = self.vanilla_profile_on_disk().or_else(|why| {
-            set_aside_builtin(&self.vanilla_profile_file(), &why).map(|()| None)
-        })?;
+        let profile = self
+            .vanilla_profile_on_disk()
+            .or_else(|why| set_aside_builtin(&self.vanilla_profile_file(), &why).map(|()| None))?;
         self.save_profile(&builtin_vanilla_profile(profile.as_ref()))?;
         let slot = self
             .vanilla_slot_on_disk()
@@ -805,12 +843,19 @@ impl QuarterMasterPaths {
         profile: &mut ModProfile,
         raw: Option<&qm_core::patch::plan::RawLoad>,
     ) -> Result<Vec<crate::fixes::ZipRename>, String> {
-        let renamed = raw.map(|raw| crate::fixes::rename_zip_stems(profile, raw)).unwrap_or_default();
+        let renamed = raw
+            .map(|raw| crate::fixes::rename_zip_stems(profile, raw))
+            .unwrap_or_default();
         self.save_profile(profile)?;
         Ok(renamed)
     }
 
-    pub fn clone_profile(&self, source_id: &str, new_id: &str, new_name: &str) -> Result<ModProfile, String> {
+    pub fn clone_profile(
+        &self,
+        source_id: &str,
+        new_id: &str,
+        new_name: &str,
+    ) -> Result<ModProfile, String> {
         let mut src = self.get_profile(source_id)?;
         let now = jiff::Zoned::now().to_string();
         src.id = new_id.to_string();
@@ -821,7 +866,10 @@ impl QuarterMasterPaths {
         self.save_profile(&src)?;
 
         // Also copy per-profile saveModSettings.lua if present
-        let src_settings = self.profiles_dir.join(source_id).join("saveModSettings.lua");
+        let src_settings = self
+            .profiles_dir
+            .join(source_id)
+            .join("saveModSettings.lua");
         let dst_settings = self.profiles_dir.join(new_id).join("saveModSettings.lua");
         if src_settings.is_file() {
             let _ = fs::copy(&src_settings, &dst_settings);
@@ -855,7 +903,13 @@ impl QuarterMasterPaths {
         let prof_id = if let Some(cid) = custom_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
             let sanitized: String = cid
                 .chars()
-                .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c.to_ascii_lowercase() } else { '_' })
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '_' || c == '-' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '_'
+                    }
+                })
                 .collect();
             let cleaned = sanitized.trim_matches('_');
             if cleaned.is_empty() {
@@ -868,7 +922,13 @@ impl QuarterMasterPaths {
         } else {
             let sanitized: String = trimmed_name
                 .chars()
-                .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c.to_ascii_lowercase() } else { '_' })
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '_' || c == '-' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '_'
+                    }
+                })
                 .collect();
             let base = sanitized.trim_matches('_');
             let base = if base.is_empty() { "profile" } else { base };
@@ -887,7 +947,8 @@ impl QuarterMasterPaths {
             .filter(|s| !s.is_empty())
             .unwrap_or("default");
 
-        let prof = if let Some(clone_id) = clone_from_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let prof = if let Some(clone_id) = clone_from_id.map(|s| s.trim()).filter(|s| !s.is_empty())
+        {
             let src = self.get_profile(clone_id)?;
             let mut cloned = src;
             cloned.id = prof_id.clone();
@@ -905,7 +966,9 @@ impl QuarterMasterPaths {
             ModProfile {
                 id: prof_id.clone(),
                 name: trimmed_name.to_string(),
-                description: description.map(|s| s.trim().to_string()).unwrap_or_default(),
+                description: description
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default(),
                 created_at: now.clone(),
                 updated_at: now,
                 enabled_mods: Vec::new(),
@@ -934,7 +997,7 @@ impl QuarterMasterPaths {
                 auto_follow: false,
                 fix_journal: Vec::new(),
                 migration_error: None,
-            dismissed_conflicts: Vec::new(),
+                dismissed_conflicts: Vec::new(),
                 faction_picks: BTreeMap::new(),
             }
         };
@@ -961,7 +1024,9 @@ impl QuarterMasterPaths {
             return Err("Profile ID cannot be empty or whitespace".to_string());
         }
         if profile_id.chars().any(|c| c.is_whitespace()) {
-            return Err(format!("Profile ID '{profile_id}' cannot contain whitespace"));
+            return Err(format!(
+                "Profile ID '{profile_id}' cannot contain whitespace"
+            ));
         }
         if profile_id == "."
             || profile_id.contains("..")
@@ -1025,13 +1090,20 @@ impl QuarterMasterPaths {
         Ok(prof)
     }
 
-    pub fn delete_profile(&self, profile_id: &str, active_profile_id: &str) -> Result<String, String> {
+    pub fn delete_profile(
+        &self,
+        profile_id: &str,
+        active_profile_id: &str,
+    ) -> Result<String, String> {
         let trimmed_id = profile_id.trim();
         if trimmed_id == "vanilla" {
             return Err("Cannot delete protected 'vanilla' profile".to_string());
         }
         if trimmed_id == active_profile_id.trim() {
-            return Err(format!("Cannot delete currently active profile '{}'", trimmed_id));
+            return Err(format!(
+                "Cannot delete currently active profile '{}'",
+                trimmed_id
+            ));
         }
 
         let dir = self.sanitize_and_resolve_profile_dir(profile_id)?;
@@ -1069,14 +1141,12 @@ impl QuarterMasterPaths {
             }
         }
 
-        let store_a = ModSettingsStore::from_path(
-            &self.profiles_dir.join(id_a).join("saveModSettings.lua"),
-        )
-        .unwrap_or_default();
-        let store_b = ModSettingsStore::from_path(
-            &self.profiles_dir.join(id_b).join("saveModSettings.lua"),
-        )
-        .unwrap_or_default();
+        let store_a =
+            ModSettingsStore::from_path(&self.profiles_dir.join(id_a).join("saveModSettings.lua"))
+                .unwrap_or_default();
+        let store_b =
+            ModSettingsStore::from_path(&self.profiles_dir.join(id_b).join("saveModSettings.lua"))
+                .unwrap_or_default();
 
         let mut setting_diffs = Vec::new();
         for (mod_id, opts_a) in &store_a.mods {
@@ -1139,7 +1209,11 @@ impl QuarterMasterPaths {
                 continue;
             };
             let is_slot = dir.join("active").is_dir() || dir.join("backups").is_dir();
-            if id == VANILLA_ID || id.starts_with('.') || !is_slot || profiles.iter().any(|s| s.id == id) {
+            if id == VANILLA_ID
+                || id.starts_with('.')
+                || !is_slot
+                || profiles.iter().any(|s| s.id == id)
+            {
                 continue;
             }
             let file = dir.join("save_profile.json");
@@ -1156,7 +1230,10 @@ impl QuarterMasterPaths {
                 id: id.clone(),
                 name,
                 is_vanilla_clean: false,
-                tags: SaveTags { modded, edited: false },
+                tags: SaveTags {
+                    modded,
+                    edited: false,
+                },
                 locked_vanilla: false,
                 builtin: false,
                 created_at: jiff::Zoned::now().to_string(),
@@ -1327,11 +1404,21 @@ impl QuarterMasterPaths {
         }
         let base: String = name
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
             .collect::<String>()
             .trim_matches('-')
             .to_string();
-        let base = if base.is_empty() || base == VANILLA_ID { "slot".to_string() } else { base };
+        let base = if base.is_empty() || base == VANILLA_ID {
+            "slot".to_string()
+        } else {
+            base
+        };
         let mut id = base.clone();
         let mut n = 2;
         while existing.iter().any(|s| s.id == id) || self.saves_dir.join(&id).exists() {
@@ -1362,7 +1449,8 @@ impl QuarterMasterPaths {
             return Err("The Vanilla save slot cannot be deleted.".to_string());
         }
         let trash = self.saves_dir.join(".deleted");
-        fs::create_dir_all(&trash).map_err(|e| format!("Failed to create {}: {e}", trash.display()))?;
+        fs::create_dir_all(&trash)
+            .map_err(|e| format!("Failed to create {}: {e}", trash.display()))?;
         let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
         let mut dest = trash.join(format!("{id}-{stamp}"));
         let mut n = 2;
@@ -1403,7 +1491,8 @@ impl QuarterMasterPaths {
         for fname in SAVE_FILES {
             let f = active_dir.join(fname);
             if f.is_file() {
-                fs::remove_file(&f).map_err(|e| format!("Failed to remove {}: {e}", f.display()))?;
+                fs::remove_file(&f)
+                    .map_err(|e| format!("Failed to remove {}: {e}", f.display()))?;
             }
         }
         let settings = self.load_settings();
@@ -1412,7 +1501,8 @@ impl QuarterMasterPaths {
                 for fname in SAVE_FILES {
                     let f = live.join(fname);
                     if f.is_file() {
-                        fs::remove_file(&f).map_err(|e| format!("Failed to remove {}: {e}", f.display()))?;
+                        fs::remove_file(&f)
+                            .map_err(|e| format!("Failed to remove {}: {e}", f.display()))?;
                     }
                 }
             }
@@ -1651,11 +1741,7 @@ impl QuarterMasterPaths {
     }
 
     /// Deletes a backup snapshot from `saves/<save_profile_id>/backups/<backup_id>`.
-    pub fn delete_save_backup(
-        &self,
-        save_profile_id: &str,
-        backup_id: &str,
-    ) -> Result<(), String> {
+    pub fn delete_save_backup(&self, save_profile_id: &str, backup_id: &str) -> Result<(), String> {
         let snap_dir = self
             .saves_dir
             .join(save_profile_id)
@@ -1890,7 +1976,11 @@ impl QuarterMasterPaths {
             self.save_save_profile(&sp)?;
             return Ok(Some(sp.name));
         }
-        let taken: Vec<String> = self.list_save_profiles().into_iter().map(|s| s.name.to_lowercase()).collect();
+        let taken: Vec<String> = self
+            .list_save_profiles()
+            .into_iter()
+            .map(|s| s.name.to_lowercase())
+            .collect();
         let mut name = profile.name.clone();
         let mut n = 2;
         while taken.contains(&name.to_lowercase()) {
@@ -1912,7 +2002,10 @@ impl QuarterMasterPaths {
     /// Stages the profile and makes it active; the result carries notices for the user. The
     /// plan is read back after the overwrite overlay, and any error or skipped entry fails
     /// activation with `ActivateError::InvalidPlan` (§7.3).
-    pub fn activate_profile_reporting(&self, profile_id: &str) -> Result<Activation, ActivateError> {
+    pub fn activate_profile_reporting(
+        &self,
+        profile_id: &str,
+    ) -> Result<Activation, ActivateError> {
         self.stage_and_activate(profile_id, false, ActivateExtras::default())
     }
 
@@ -1984,7 +2077,8 @@ impl QuarterMasterPaths {
                 let mut p = profile;
                 p.migration_error = Some(why.clone());
                 let _ = self.save_profile(&p);
-                let warning = new.then(|| format!("Your earlier fixes could not be imported yet: {why}"));
+                let warning =
+                    new.then(|| format!("Your earlier fixes could not be imported yet: {why}"));
                 (p, warning)
             }
         }
@@ -1993,7 +2087,10 @@ impl QuarterMasterPaths {
     /// Like `activate_profile_reporting`, but stages no mods and a plan with no mods, for a
     /// "Launch without mods" run (D16). The save slot, save identity and console setting are
     /// the profile's own, and the overwrite bucket is not overlaid.
-    pub fn activate_profile_without_mods(&self, profile_id: &str) -> Result<Activation, ActivateError> {
+    pub fn activate_profile_without_mods(
+        &self,
+        profile_id: &str,
+    ) -> Result<Activation, ActivateError> {
         self.stage_and_activate(profile_id, true, ActivateExtras::default())
     }
 
@@ -2063,9 +2160,16 @@ impl QuarterMasterPaths {
         let mut active_mods_map = HashMap::new();
         let mut ordered_mod_ids = Vec::new();
 
-        let staged: &[_] = if without_mods { &[] } else { &resolution.ordered_mods };
+        let staged: &[_] = if without_mods {
+            &[]
+        } else {
+            &resolution.ordered_mods
+        };
         for entry in staged {
-            let pinned_ver = profile.pinned_versions.get(&entry.mod_id).map(|s| s.as_str());
+            let pinned_ver = profile
+                .pinned_versions
+                .get(&entry.mod_id)
+                .map(|s| s.as_str());
             let inst_opt = if pinned_ver.is_some() {
                 self.get_mod_version(&entry.mod_id, pinned_ver)
             } else {
@@ -2311,12 +2415,15 @@ impl QuarterMasterPaths {
     /// Deploys the active profile to the physical game directory.
     /// Creates the `<game_dir>/Mods` junction pointing to `profiles/<profile_id>/Mods/`
     /// and copies `dll_source` to `<game_dir>/winmm.dll`. The caller owns the DLL ownership check.
-    pub fn deploy_profile_to_game(&self, profile_id: &str, dll_source: &Path) -> Result<(), String> {
+    pub fn deploy_profile_to_game(
+        &self,
+        profile_id: &str,
+        dll_source: &Path,
+    ) -> Result<(), String> {
         let settings = self.load_settings();
-        let game_exe = settings
-            .game_exe_path
-            .as_ref()
-            .ok_or_else(|| "Mud and Blood executable (mnb.exe) path is not configured.".to_string())?;
+        let game_exe = settings.game_exe_path.as_ref().ok_or_else(|| {
+            "Mud and Blood executable (mnb.exe) path is not configured.".to_string()
+        })?;
         let game_dir = game_exe
             .parent()
             .ok_or_else(|| "Invalid game directory".to_string())?;
@@ -2384,8 +2491,8 @@ impl QuarterMasterPaths {
 
         let winmm = game_dir.join("winmm.dll");
         if winmm.is_file() {
-            let bytes = fs::read(&winmm)
-                .map_err(|e| format!("Failed to read {}: {e}", winmm.display()))?;
+            let bytes =
+                fs::read(&winmm).map_err(|e| format!("Failed to read {}: {e}", winmm.display()))?;
             let hash = qm_schema::sha256_hex(&bytes);
             if !known_dll_hashes.contains(&hash) {
                 return Err(format!(
@@ -2402,12 +2509,15 @@ impl QuarterMasterPaths {
 
     /// Spawns Mud and Blood for `profile` with `method`. Does no activation, deploy or backup;
     /// the caller prepares the game folder first.
-    pub fn spawn_game_process(&self, profile: &ModProfile, method: LaunchMethod) -> Result<u32, String> {
+    pub fn spawn_game_process(
+        &self,
+        profile: &ModProfile,
+        method: LaunchMethod,
+    ) -> Result<u32, String> {
         let settings = self.load_settings();
-        let game_exe = settings
-            .game_exe_path
-            .clone()
-            .ok_or_else(|| "Mud and Blood executable (mnb.exe) path is not configured.".to_string())?;
+        let game_exe = settings.game_exe_path.clone().ok_or_else(|| {
+            "Mud and Blood executable (mnb.exe) path is not configured.".to_string()
+        })?;
         let game_dir = game_exe
             .parent()
             .ok_or_else(|| "Invalid game directory".to_string())?;
@@ -2437,7 +2547,9 @@ impl QuarterMasterPaths {
                         .arg("steam://rungameid/1391530")
                         .spawn()
                         .map(|child| child.id())
-                        .map_err(|e| format!("Failed to launch Steam at {}: {e}", steam_exe.display()))
+                        .map_err(|e| {
+                            format!("Failed to launch Steam at {}: {e}", steam_exe.display())
+                        })
                 } else {
                     crate::winproc::system_command("cmd")
                         .args(["/C", "start", "", "steam://rungameid/1391530"])
@@ -2546,7 +2658,11 @@ fn install_winmm_dll(src: &Path, game_dir: &Path) -> Result<String, String> {
     let tmp = game_dir.join(WINMM_TMP_NAME);
     if let Err(e) = fs::copy(src, &tmp) {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to copy {} to {}: {e}", src.display(), tmp.display()));
+        return Err(format!(
+            "Failed to copy {} to {}: {e}",
+            src.display(),
+            tmp.display()
+        ));
     }
     if let Err(e) = fs::rename(&tmp, &dest) {
         let _ = fs::remove_file(&tmp);
@@ -2604,7 +2720,14 @@ impl QuarterMasterPaths {
                     log_files.reverse();
                     if let Some(latest_log) = log_files.first() {
                         if let Ok(raw_log) = fs::read_to_string(latest_log) {
-                            for line in raw_log.lines().rev().take(200).collect::<Vec<_>>().into_iter().rev() {
+                            for line in raw_log
+                                .lines()
+                                .rev()
+                                .take(200)
+                                .collect::<Vec<_>>()
+                                .into_iter()
+                                .rev()
+                            {
                                 let level = if line.contains("ERROR") || line.contains("[ERR]") {
                                     "ERROR"
                                 } else if line.contains("WARN") {
@@ -2744,7 +2867,11 @@ fn capture_untracked_into_overwrite(profile_mods_dir: &Path, overwrite_dir: &Pat
         .ok()
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .and_then(|v| v.get("enabled_mods")?.as_array().cloned())
-        .map(|ids| ids.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     let placed_at = fs::metadata(&plan_file).and_then(|m| m.modified()).ok();
     for entry in entries.filter_map(|e| e.ok()) {
@@ -2759,7 +2886,10 @@ fn capture_untracked_into_overwrite(profile_mods_dir: &Path, overwrite_dir: &Pat
             };
             for f in walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()) {
                 let changed = f.file_type().is_file()
-                    && f.metadata().ok().and_then(|m| m.modified().ok()).is_some_and(|t| t > since);
+                    && f.metadata()
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .is_some_and(|t| t > since);
                 if !changed {
                     continue;
                 }
@@ -2833,7 +2963,10 @@ mod tests {
 
         assert!(over.join("from_game").join("x.txt").is_file());
         assert!(over.join("mod_a").join("saved.dat").is_file());
-        assert!(!over.join("mod_a").join("qm.toml").exists(), "the launcher's copy stays out");
+        assert!(
+            !over.join("mod_a").join("qm.toml").exists(),
+            "the launcher's copy stays out"
+        );
         assert!(!over.join("qm").exists());
     }
 
@@ -2844,7 +2977,12 @@ mod tests {
 
         // Create base profile
         let prof = paths
-            .create_profile("Tactical Realism", None, Some("default"), Some("Test description"))
+            .create_profile(
+                "Tactical Realism",
+                None,
+                Some("default"),
+                Some("Test description"),
+            )
             .expect("create_profile should succeed");
         assert_eq!(prof.id, "tactical_realism");
         assert_eq!(prof.name, "Tactical Realism");
@@ -2853,7 +2991,12 @@ mod tests {
 
         // Clone profile
         let cloned = paths
-            .create_profile("Tactical Hardcore", Some("tactical_realism"), Some("slot_2"), None)
+            .create_profile(
+                "Tactical Hardcore",
+                Some("tactical_realism"),
+                Some("slot_2"),
+                None,
+            )
             .expect("cloning profile should succeed");
         assert_eq!(cloned.id, "tactical_hardcore");
         assert_eq!(cloned.linked_save_profile_id, "slot_2");
@@ -2909,9 +3052,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let paths = QuarterMasterPaths::resolve(Some(temp.path()));
 
-        let prof = paths
-            .create_profile("To Delete", None, None, None)
-            .unwrap();
+        let prof = paths.create_profile("To Delete", None, None, None).unwrap();
         assert!(paths.get_profile(&prof.id).is_ok());
 
         // Active profile guard
@@ -3055,11 +3196,17 @@ mod tests {
         let mut prof = builtin_vanilla_profile(None);
         prof.id = "p".into();
         let plan = build_plan(&prof, Vec::new(), HashMap::new());
-        assert_eq!(plan.schema_version, 3, "no Phase E field: the plan is as before");
+        assert_eq!(
+            plan.schema_version, 3,
+            "no Phase E field: the plan is as before"
+        );
         assert!(plan.factions.is_empty());
-        assert!(!serde_json::to_string(&prof).unwrap().contains("faction_picks"));
+        assert!(!serde_json::to_string(&prof)
+            .unwrap()
+            .contains("faction_picks"));
 
-        prof.faction_picks.insert("allied".into(), "eastern_front".into());
+        prof.faction_picks
+            .insert("allied".into(), "eastern_front".into());
         let plan = build_plan(&prof, Vec::new(), HashMap::new());
         assert_eq!(plan.schema_version, 4);
         assert_eq!(plan.faction_pick("allied"), Some("eastern_front"));
@@ -3083,13 +3230,24 @@ mod tests {
             before: vec!["b".into()],
             after: Vec::new(),
         }];
-        let plan = build_plan(&prof, vec!["gcore".into()], HashMap::from([("gcore".into(), 10)]));
+        let plan = build_plan(
+            &prof,
+            vec!["gcore".into()],
+            HashMap::from([("gcore".into(), 10)]),
+        );
         assert_eq!(plan.schema_version, 3);
-        assert!(plan.generator.as_deref().unwrap_or("").starts_with("quartermaster "));
+        assert!(plan
+            .generator
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("quartermaster "));
         assert_eq!(plan.stack_mode(), StackMode::Legacy);
         assert!(plan.stacking.is_some());
         let v = serde_json::to_value(&plan).unwrap();
-        assert_eq!(v["disabled_patches"], serde_json::json!(["gcore:main_lua:16"]));
+        assert_eq!(
+            v["disabled_patches"],
+            serde_json::json!(["gcore:main_lua:16"])
+        );
         assert_eq!(v["patch_priorities"], serde_json::json!({"x": 7}));
         assert_eq!(v["mod_priorities"], serde_json::json!({"gcore": 10}));
         assert_eq!(
@@ -3106,8 +3264,10 @@ mod tests {
         let manifests = vec![
             manifest(r#"{"id": "base", "name": "Base", "version": "1.0.0", "load_priority": 80}"#),
             // Lower priority, but it loads after base.
-            manifest(r#"{"id": "compat_base", "name": "C", "version": "1.0.0", "load_priority": 5,
-                "relationships": {"requires": {"base": ">=1.0.0"}}}"#),
+            manifest(
+                r#"{"id": "compat_base", "name": "C", "version": "1.0.0", "load_priority": 5,
+                "relationships": {"requires": {"base": ">=1.0.0"}}}"#,
+            ),
             manifest(r#"{"id": "other", "name": "O", "version": "1.0.0", "load_priority": 50}"#),
             manifest(r#"{"id": "off", "name": "Off", "version": "1.0.0"}"#),
         ];
@@ -3117,7 +3277,10 @@ mod tests {
         let plan = build_plan_for(&prof, &manifests);
         assert_eq!(plan.enabled_mods, ["base", "compat_base", "other"]);
         let prio = |id: &str| plan.mod_priority(&[id]);
-        assert_eq!((prio("base"), prio("compat_base"), prio("other")), (Some(80), Some(5), Some(90)));
+        assert_eq!(
+            (prio("base"), prio("compat_base"), prio("other")),
+            (Some(80), Some(5), Some(90))
+        );
         assert_eq!(prio("off"), None);
     }
 
@@ -3144,10 +3307,18 @@ mod tests {
         assert_eq!(p.stacking, Some(StackMode::Dependencies));
         assert_eq!(p.notices_seen, [NOTICE_STACKING, NOTICE_LINE_RULES]);
         paths.activate_profile(&p.id).unwrap();
-        assert_eq!(staged_plan(&paths, &p.id).stack_mode(), StackMode::Dependencies);
+        assert_eq!(
+            staged_plan(&paths, &p.id).stack_mode(),
+            StackMode::Dependencies
+        );
         let v: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(paths.profiles_dir.join(&p.id).join("Mods/qm/load-order.json"))
-                .unwrap(),
+            &fs::read_to_string(
+                paths
+                    .profiles_dir
+                    .join(&p.id)
+                    .join("Mods/qm/load-order.json"),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(v["stacking"], "dependencies");
@@ -3174,7 +3345,10 @@ mod tests {
         assert_eq!(def.enabled_mods, ["gcore"]);
         assert_eq!(def.stacking, None);
         assert!(!def.stacking_acknowledged());
-        assert_eq!(def.line_rules_v2, None, "the older rules until the notice is answered");
+        assert_eq!(
+            def.line_rules_v2, None,
+            "the older rules until the notice is answered"
+        );
     }
 
     #[test]
@@ -3198,7 +3372,10 @@ mod tests {
         paths.activate_profile("default").unwrap();
         let plan = staged_plan(&paths, "default");
         assert!(!plan.line_rules_v2());
-        assert!(plan.line_rules_v2.is_none(), "an old profile's plan is unchanged");
+        assert!(
+            plan.line_rules_v2.is_none(),
+            "an old profile's plan is unchanged"
+        );
         let raw = fs::read_to_string(paths.profiles_dir.join("default/profile.json")).unwrap();
         assert!(!raw.contains("line_rules_v2"));
         // "Keep the older order" and "Use the new order".
@@ -3206,12 +3383,22 @@ mod tests {
             old.line_rules_v2 = answer;
             paths.save_profile(&old).unwrap();
             paths.activate_profile("default").unwrap();
-            assert_eq!(staged_plan(&paths, "default").line_rules_v2(), on, "{answer:?}");
+            assert_eq!(
+                staged_plan(&paths, "default").line_rules_v2(),
+                on,
+                "{answer:?}"
+            );
         }
         // A clone keeps the source's value.
         old.line_rules_v2 = None;
         paths.save_profile(&old).unwrap();
-        assert_eq!(paths.clone_profile("default", "c2", "C2").unwrap().line_rules_v2, None);
+        assert_eq!(
+            paths
+                .clone_profile("default", "c2", "C2")
+                .unwrap()
+                .line_rules_v2,
+            None
+        );
     }
 
     #[test]
@@ -3223,7 +3410,10 @@ mod tests {
         assert!(!p.stacking_acknowledged());
         assert_eq!(p.stack_mode(), StackMode::Legacy);
         paths.activate_profile("default").unwrap();
-        assert_eq!(staged_plan(&paths, "default").stack_mode(), StackMode::Legacy);
+        assert_eq!(
+            staged_plan(&paths, "default").stack_mode(),
+            StackMode::Legacy
+        );
         let plan = staged_plan(&paths, "default");
         assert!(plan.stacking.is_some(), "written explicitly");
         // Seeing the notice alone keeps the older order.
@@ -3231,8 +3421,15 @@ mod tests {
         assert!(!p.mark_notice_seen(NOTICE_STACKING));
         paths.save_profile(&p).unwrap();
         paths.activate_profile("default").unwrap();
-        assert_eq!(staged_plan(&paths, "default").stack_mode(), StackMode::Legacy);
-        for mode in [StackMode::Dependencies, StackMode::LoadOrder, StackMode::Legacy] {
+        assert_eq!(
+            staged_plan(&paths, "default").stack_mode(),
+            StackMode::Legacy
+        );
+        for mode in [
+            StackMode::Dependencies,
+            StackMode::LoadOrder,
+            StackMode::Legacy,
+        ] {
             p.stacking = Some(mode);
             paths.save_profile(&p).unwrap();
             paths.activate_profile("default").unwrap();
@@ -3279,7 +3476,11 @@ mod tests {
         p.enabled_mods = vec!["gone".into()];
         p.disabled_patches = vec!["gone:main_lua:1".into()];
         paths.save_profile(&p).unwrap();
-        let overwrite = paths.profiles_dir.join("default").join("overwrite").join("dropped");
+        let overwrite = paths
+            .profiles_dir
+            .join("default")
+            .join("overwrite")
+            .join("dropped");
         fs::create_dir_all(&overwrite).unwrap();
         fs::write(overwrite.join("qm.toml"), "[mod]").unwrap();
         paths.activate_profile_without_mods("default").unwrap();
@@ -3296,7 +3497,11 @@ mod tests {
     #[test]
     fn overwrite_bucket_cannot_replace_plan() {
         let (_t, paths) = paths_with_default();
-        let overwrite = paths.profiles_dir.join("default").join("overwrite").join("qm");
+        let overwrite = paths
+            .profiles_dir
+            .join("default")
+            .join("overwrite")
+            .join("qm");
         fs::create_dir_all(&overwrite).unwrap();
         fs::write(
             overwrite.join("load-order.json"),
@@ -3307,12 +3512,16 @@ mod tests {
         fs::write(overwrite.join("notes.txt"), "kept").unwrap();
         let a = paths.activate_profile_reporting("default").unwrap();
         assert!(
-            a.warnings.iter().any(|w| w.contains("overwrite/qm/load-order.json")),
+            a.warnings
+                .iter()
+                .any(|w| w.contains("overwrite/qm/load-order.json")),
             "{:?}",
             a.warnings
         );
         assert!(
-            a.warnings.iter().any(|w| w.contains("overwrite/qm/launch-config.json")),
+            a.warnings
+                .iter()
+                .any(|w| w.contains("overwrite/qm/launch-config.json")),
             "{:?}",
             a.warnings
         );
@@ -3323,7 +3532,10 @@ mod tests {
         let cfg = LaunchConfig::load_from_mod_dir(&staged).unwrap().unwrap();
         assert_eq!(cfg.profile_id.as_deref(), Some("default"));
         // Other overwrite files still overlay as before.
-        assert_eq!(fs::read_to_string(staged.join("qm").join("notes.txt")).unwrap(), "kept");
+        assert_eq!(
+            fs::read_to_string(staged.join("qm").join("notes.txt")).unwrap(),
+            "kept"
+        );
     }
 
     #[test]
@@ -3339,7 +3551,9 @@ mod tests {
         }
         assert!(legacy.unwrap_err().contains("load-order.json"));
         // The journal holds no half-done swap.
-        assert!(StateJournal::load(&paths.journal_file).pending_transaction.is_none());
+        assert!(StateJournal::load(&paths.journal_file)
+            .pending_transaction
+            .is_none());
         // The next activation writes a clean plan again.
         paths.activate_profile("default").unwrap();
         staged_plan(&paths, "default");
@@ -3354,7 +3568,10 @@ mod tests {
         let file = staged.join("qm").join("launch-config.json");
         fs::write(&file, "{\"profile_id\": ").unwrap();
         let err = check_staged_plan(&staged).unwrap_err();
-        assert!(err.starts_with("launch-config.json is not valid: "), "{err}");
+        assert!(
+            err.starts_with("launch-config.json is not valid: "),
+            "{err}"
+        );
         fs::remove_file(&file).unwrap();
         let err = check_staged_plan(&staged).unwrap_err();
         assert!(err.contains("launch-config.json is missing"), "{err}");
@@ -3380,7 +3597,9 @@ mod tests {
         fs::remove_file(qm.join("patch-report.json")).unwrap();
         fs::create_dir_all(qm.join("patch-report.json")).unwrap();
         let (_, e) = read_patch_report_json(dir.path());
-        assert!(e.unwrap().starts_with("patch-report.json could not be read: "));
+        assert!(e
+            .unwrap()
+            .starts_with("patch-report.json could not be read: "));
     }
 
     #[test]
@@ -3403,7 +3622,11 @@ mod tests {
         assert!(!profiles.iter().any(|p| p.id == "default"));
         assert!(profiles.iter().any(|p| p.id == VANILLA_ID));
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("profile.json.unreadable-1"), "{}", notices[0]);
+        assert!(
+            notices[0].contains("profile.json.unreadable-1"),
+            "{}",
+            notices[0]
+        );
         let backup = file.with_file_name("profile.json.unreadable-1");
         assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
         // No default was synthesized over it.
@@ -3411,7 +3634,11 @@ mod tests {
         // A second broken file gets the next number.
         fs::write(&file, "nope").unwrap();
         let (_, notices) = paths.list_profiles_reporting();
-        assert!(notices[0].contains("profile.json.unreadable-2"), "{}", notices[0]);
+        assert!(
+            notices[0].contains("profile.json.unreadable-2"),
+            "{}",
+            notices[0]
+        );
         assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
     }
 
@@ -3439,7 +3666,10 @@ mod tests {
 
         // Listing the slots keeps a broken sidecar too.
         fs::write(&slot, "{again").unwrap();
-        assert!(paths.list_save_profiles().iter().any(|s| s.id == VANILLA_ID));
+        assert!(paths
+            .list_save_profiles()
+            .iter()
+            .any(|s| s.id == VANILLA_ID));
         let kept = slot.with_file_name("save_profile.json.unreadable-2");
         assert_eq!(fs::read_to_string(kept).unwrap(), "{again");
         assert!(matches!(paths.vanilla_slot_on_disk(), Ok(Some(_))));
@@ -3453,7 +3683,11 @@ mod tests {
         assert!(paths.get_profile("default").is_err());
         let notices = paths.take_profile_notices();
         assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("profile.json.unreadable-1"), "{}", notices[0]);
+        assert!(
+            notices[0].contains("profile.json.unreadable-1"),
+            "{}",
+            notices[0]
+        );
         assert!(paths.take_profile_notices().is_empty());
     }
 
@@ -3485,7 +3719,9 @@ mod tests {
             .share_mode(0)
             .open(live.join("saveMNB3.lua"))
             .unwrap();
-        let err = paths.create_save_backup_strict(&slot, "trial 1").unwrap_err();
+        let err = paths
+            .create_save_backup_strict(&slot, "trial 1")
+            .unwrap_err();
         assert!(err.contains("saveMNB3.lua"), "{err}");
         assert_eq!(snapshots(), 0, "no snapshot of the older save is kept");
         // The legacy backup still counts copy errors as made.
@@ -3494,7 +3730,10 @@ mod tests {
         drop(lock);
 
         let b = paths.create_save_backup_strict(&slot, "trial 1").unwrap();
-        assert_eq!(fs::read_to_string(b.path.join("saveMNB3.lua")).unwrap(), "new");
+        assert_eq!(
+            fs::read_to_string(b.path.join("saveMNB3.lua")).unwrap(),
+            "new"
+        );
     }
 
     #[cfg(windows)]
@@ -3503,7 +3742,11 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let (_t, paths) = paths_with_default();
         let file = paths.profiles_dir.join("default").join("profile.json");
-        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&file)
+            .unwrap();
         let (profiles, notices) = paths.list_profiles_reporting();
         assert!(!profiles.iter().any(|p| p.id == "default"));
         assert_eq!(notices.len(), 1, "{notices:?}");
@@ -3557,7 +3800,11 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n != "profile.json")
             .collect();
-        assert!(left.iter().all(|n| !n.ends_with(".tmp") && !n.contains("unreadable")), "{left:?}");
+        assert!(
+            left.iter()
+                .all(|n| !n.ends_with(".tmp") && !n.contains("unreadable")),
+            "{left:?}"
+        );
     }
 
     #[test]
@@ -3566,7 +3813,11 @@ mod tests {
         let paths = QuarterMasterPaths::resolve(Some(temp.path()));
         // A new data folder where the built-in files are written before anything lists slots.
         paths.repair_vanilla_builtins().unwrap();
-        let ids: Vec<String> = paths.list_save_profiles().into_iter().map(|s| s.id).collect();
+        let ids: Vec<String> = paths
+            .list_save_profiles()
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
         assert_eq!(ids, ["default", VANILLA_ID]);
     }
 
@@ -3578,7 +3829,11 @@ mod tests {
         for (id, sidecar) in [("default", None), ("eastern-front", Some("{broken"))] {
             let active = paths.saves_dir.join(id).join("active");
             fs::create_dir_all(&active).unwrap();
-            fs::write(active.join("saveMNB3.lua"), format!("{id} campaign _qm_meta")).unwrap();
+            fs::write(
+                active.join("saveMNB3.lua"),
+                format!("{id} campaign _qm_meta"),
+            )
+            .unwrap();
             let file = paths.saves_dir.join(id).join("save_profile.json");
             match sidecar {
                 Some(text) => fs::write(&file, text).unwrap(),
@@ -3595,14 +3850,26 @@ mod tests {
         assert_eq!(ids, ["default", "eastern-front", VANILLA_ID]);
         let ef = slots.iter().find(|s| s.id == "eastern-front").unwrap();
         assert_eq!(ef.name, "Eastern Front");
-        assert!(ef.tags.modded, "the save's QuarterMaster stamp marks it modded");
+        assert!(
+            ef.tags.modded,
+            "the save's QuarterMaster stamp marks it modded"
+        );
         assert_eq!(slots[0].name, "Primary Campaign & Classic Save");
         // The saves are where they were, and the broken sidecar is kept beside the new one.
         let dir = paths.saves_dir.join("eastern-front");
-        assert_eq!(fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(), "eastern-front campaign _qm_meta");
-        assert_eq!(fs::read_to_string(dir.join("save_profile.json.unreadable-1")).unwrap(), "{broken");
+        assert_eq!(
+            fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(),
+            "eastern-front campaign _qm_meta"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("save_profile.json.unreadable-1")).unwrap(),
+            "{broken"
+        );
         assert!(dir.join("save_profile.json").is_file());
-        assert_eq!(fs::read_to_string(paths.saves_dir.join("default/active/saveMNB3.lua")).unwrap(), "default campaign _qm_meta");
+        assert_eq!(
+            fs::read_to_string(paths.saves_dir.join("default/active/saveMNB3.lua")).unwrap(),
+            "default campaign _qm_meta"
+        );
     }
 
     #[test]
@@ -3611,7 +3878,10 @@ mod tests {
         paths.list_save_profiles();
         let dir = paths.saves_dir.join("campaign-two");
         fs::create_dir_all(dir.join("active")).unwrap();
-        for (id, when, text) in [("b1", "2026-11-01T10:00:00Z", "older"), ("b2", "2026-11-20T10:00:00Z", "newest")] {
+        for (id, when, text) in [
+            ("b1", "2026-11-01T10:00:00Z", "older"),
+            ("b2", "2026-11-20T10:00:00Z", "newest"),
+        ] {
             let snap = dir.join("backups").join(id);
             fs::create_dir_all(&snap).unwrap();
             fs::write(snap.join("saveMNB3.lua"), text).unwrap();
@@ -3622,16 +3892,30 @@ mod tests {
                 path: snap.clone(),
                 size_bytes: text.len() as u64,
             };
-            fs::write(snap.join("backup_meta.json"), serde_json::to_string(&entry).unwrap()).unwrap();
+            fs::write(
+                snap.join("backup_meta.json"),
+                serde_json::to_string(&entry).unwrap(),
+            )
+            .unwrap();
         }
-        let slot = paths.list_save_profiles().into_iter().find(|s| s.id == "campaign-two").expect("recovered");
+        let slot = paths
+            .list_save_profiles()
+            .into_iter()
+            .find(|s| s.id == "campaign-two")
+            .expect("recovered");
         assert_eq!(slot.backups.len(), 2);
-        assert_eq!(fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(), "newest");
+        assert_eq!(
+            fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(),
+            "newest"
+        );
         // A slot that has its saves keeps them.
         fs::write(dir.join("active/saveMNB3.lua"), "played since").unwrap();
         fs::remove_file(dir.join("save_profile.json")).unwrap();
         paths.list_save_profiles();
-        assert_eq!(fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(), "played since");
+        assert_eq!(
+            fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(),
+            "played since"
+        );
     }
 
     #[test]
@@ -3652,10 +3936,16 @@ mod tests {
         .unwrap();
         let report = paths.check_save_compatibility(&profile);
         assert!(!report.is_safe);
-        assert_eq!(report.missing_mods_from_save, [("eastern_front".to_string(), "1.0.0".to_string())]);
+        assert_eq!(
+            report.missing_mods_from_save,
+            [("eastern_front".to_string(), "1.0.0".to_string())]
+        );
         let mut with = profile.clone();
         with.enabled_mods.push("eastern_front".into());
-        assert!(paths.check_save_compatibility(&with).is_safe, "with the mod on there is nothing to say");
+        assert!(
+            paths.check_save_compatibility(&with).is_safe,
+            "with the mod on there is nothing to say"
+        );
     }
 
     #[test]
@@ -3664,9 +3954,19 @@ mod tests {
         let mut p = paths.get_profile("default").unwrap();
         p.linked_save_profile_id = "eastern-front".into();
         paths.save_profile(&p).unwrap();
-        assert_eq!(paths.ensure_linked_slot("default").unwrap().as_deref(), Some("Eastern Front"));
-        assert!(paths.list_save_profiles().iter().any(|s| s.id == "eastern-front"));
-        assert_eq!(paths.ensure_linked_slot("default").unwrap(), None, "made once");
+        assert_eq!(
+            paths.ensure_linked_slot("default").unwrap().as_deref(),
+            Some("Eastern Front")
+        );
+        assert!(paths
+            .list_save_profiles()
+            .iter()
+            .any(|s| s.id == "eastern-front"));
+        assert_eq!(
+            paths.ensure_linked_slot("default").unwrap(),
+            None,
+            "made once"
+        );
         // A link that is not a folder name is left alone.
         p.linked_save_profile_id = "../x".into();
         paths.save_profile(&p).unwrap();

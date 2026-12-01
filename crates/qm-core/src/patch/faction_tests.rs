@@ -135,7 +135,10 @@ fn red_army_mod(mods: &Path) -> PathBuf {
 }
 
 fn loaded(root: &Path) -> LoadedFaction {
-    load_mod_faction("redarmy", 50, root).expect("faction loads")
+    load_mod_faction("redarmy", 50, root)
+        .into_iter()
+        .next()
+        .expect("faction loads")
 }
 
 #[test]
@@ -299,7 +302,10 @@ fn plan_of(extra: &str) -> crate::handshake::LoadOrderPlan {
     .unwrap()
 }
 
-fn run_harness_with(scenario: &str, plan: Option<&crate::handshake::LoadOrderPlan>) -> Option<String> {
+fn run_harness_with(
+    scenario: &str,
+    plan: Option<&crate::handshake::LoadOrderPlan>,
+) -> Option<String> {
     let (Some(lua), Some(engine)) = (lua_exe(), decompiled_engine()) else {
         eprintln!(
             "skipping Lua runtime test: needs a Lua interpreter and the decompiled game sources"
@@ -379,9 +385,16 @@ fn excluded_names_go_into_the_factions_data() {
     let lf = loaded(&red_army_mod(dir.path()));
     let none = faction_data_lua(std::slice::from_ref(&lf), None);
     assert!(!none.contains("excluded"), "no plan, no list");
-    let other = plan_of(r#", "asset_exclusions": {"faction:other": ["allied_idle"], "redarmy": ["x"]}"#);
-    assert_eq!(faction_data_lua(std::slice::from_ref(&lf), Some(&other)), none, "another source's list is not this faction's");
-    let plan = plan_of(r#", "asset_exclusions": {"faction:red_army": ["allied_idle", "sounds/vo/allied/contact1"]}"#);
+    let other =
+        plan_of(r#", "asset_exclusions": {"faction:other": ["allied_idle"], "redarmy": ["x"]}"#);
+    assert_eq!(
+        faction_data_lua(std::slice::from_ref(&lf), Some(&other)),
+        none,
+        "another source's list is not this faction's"
+    );
+    let plan = plan_of(
+        r#", "asset_exclusions": {"faction:red_army": ["allied_idle", "sounds/vo/allied/contact1"]}"#,
+    );
     let data = faction_data_lua(std::slice::from_ref(&lf), Some(&plan));
     assert!(
         data.contains(r#"["excluded"]={["allied_idle"]=true,["sounds/vo/allied/contact1"]=true,}"#),
@@ -396,7 +409,10 @@ fn candidate(dir: &Path, folder: &str, id: &str, side: &str, priority: i32) -> L
         "faction.toml",
         &format!("schema = 1\nid = \"{id}\"\nname = \"{id}\"\nreplaces = \"{side}\"\n"),
     );
-    load_mod_faction(&folder.to_lowercase(), priority, &root).expect("faction loads")
+    load_mod_faction(&folder.to_lowercase(), priority, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads")
 }
 
 /// Phase E D82: a picked faction wins its side whatever the priorities are.
@@ -431,14 +447,22 @@ fn a_picked_faction_beats_the_priority() {
     assert_eq!(ids(&p), ["red_army", "volkssturm"]);
     assert!(p.notes.is_empty());
     assert_eq!(p.skipped.len(), 1);
-    assert!(p.skipped[0].contains("'polish' also replaces the Allies; 'red' is picked"), "{:?}", p.skipped);
+    assert!(
+        p.skipped[0].contains("'polish' also replaces the Allies; 'red' is picked"),
+        "{:?}",
+        p.skipped
+    );
 
     // A pick that names no loaded faction of that side: the priority decides, with a note.
     let plan = plan_of(r#", "factions": {"allied": "gone", "axis": "red_army"}"#);
     let p = pick_active_for(all(), Some(&plan));
     assert_eq!(ids(&p), ["polish_army", "volkssturm"]);
     assert_eq!(p.notes.len(), 2, "{:?}", p.notes);
-    assert!(p.notes[0].contains("picked for the Allies ('gone')"), "{:?}", p.notes);
+    assert!(
+        p.notes[0].contains("picked for the Allies ('gone')"),
+        "{:?}",
+        p.notes
+    );
     // A pick for a side no faction replaces says nothing.
     let plan = plan_of(r#", "factions": {"axis": "gone"}"#);
     let only_allied = vec![candidate(dir.path(), "Red", "red_army", "allied", 10)];
@@ -535,14 +559,21 @@ print('MAGAZINES OK')"#,
             assert!(text.contains("elseif(player.deployedTroops[idz].weapon.tag == \"m1\""));
             let compile = std::process::Command::new(lua_exe().unwrap_or_else(|| "lua".into()))
                 .arg("-e")
-                .arg(format!("assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a')))", {
-                    let p = dir.path().join(target.replace('/', "_"));
-                    fs::write(&p, &text).unwrap();
-                    p.display().to_string()
-                }))
+                .arg(format!(
+                    "assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a')))",
+                    {
+                        let p = dir.path().join(target.replace('/', "_"));
+                        fs::write(&p, &text).unwrap();
+                        p.display().to_string()
+                    }
+                ))
                 .output();
             if let Ok(out) = compile {
-                assert!(out.status.success(), "{target} no longer compiles: {}", String::from_utf8_lossy(&out.stderr));
+                assert!(
+                    out.status.success(),
+                    "{target} no longer compiles: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
             }
         }
     }
@@ -574,17 +605,29 @@ fn sarge_title_patches_match_the_vanilla_sources() {
     write(
         &root,
         "faction.toml",
-        &RED_ARMY.replace("cadet = \"Kursant\"\n", "cadet = \"Kursant\"\nsarge = \"Starshina\"\n"),
+        &RED_ARMY.replace(
+            "cadet = \"Kursant\"\n",
+            "cadet = \"Kursant\"\nsarge = \"Starshina\"\n",
+        ),
     );
     let lf = loaded(&root);
-    assert_eq!(lf.faction.ranks.as_ref().and_then(|r| r.sarge.as_deref()), Some("Starshina"));
+    assert_eq!(
+        lf.faction.ranks.as_ref().and_then(|r| r.sarge.as_deref()),
+        Some("Starshina")
+    );
     let mut files: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     let mut seen = Vec::new();
     for patch in build_faction_patches(&[lf], None) {
-        let Some(id) = patch.id().filter(|id| id.starts_with("qm_factions_sarge")).map(str::to_string) else {
+        let Some(id) = patch
+            .id()
+            .filter(|id| id.starts_with("qm_factions_sarge"))
+            .map(str::to_string)
+        else {
             continue;
         };
-        let Patch::Regex(p) = &patch else { panic!("{id} is a regex patch") };
+        let Patch::Regex(p) = &patch else {
+            panic!("{id} is a regex patch")
+        };
         let target = p.target.primary().to_string();
         let text = files
             .entry(target.clone())
@@ -602,21 +645,278 @@ fn sarge_title_patches_match_the_vanilla_sources() {
     }
     assert_eq!(seen.len(), 5, "{seen:?}");
     let urb = &files["includes/urb_engine.lua"];
-    assert!(urb.contains(r#"if((__qm_is_sarge and __qm_is_sarge(grunt) or grunt.name == "Sarge")) then"#));
+    assert!(urb
+        .contains(r#"if((__qm_is_sarge and __qm_is_sarge(grunt) or grunt.name == "Sarge")) then"#));
     assert!(urb.contains(r#"anounceStuff((__qm_sarge_text and __qm_sarge_text("HEADS UP, SARGE IN THE AO!!") or "HEADS UP, SARGE IN THE AO!!"))"#));
     assert!(urb.contains(r#".name = (__qm_sarge_text and __qm_sarge_text("Sarge") or "Sarge")"#));
-    assert!(urb.contains(r#"__qm_sarge_text("There is only one Sarge. \nAnd he died on your watch!!")"#));
-    assert!(!urb.contains(r#"name == "Sarge" and"#), "both finds are patched");
+    assert!(urb
+        .contains(r#"__qm_sarge_text("There is only one Sarge. \nAnd he died on your watch!!")"#));
+    assert!(
+        !urb.contains(r#"name == "Sarge" and"#),
+        "both finds are patched"
+    );
     if let Some(lua) = lua_exe() {
         for (target, text) in &files {
             let p = dir.path().join(target.replace('/', "_"));
             fs::write(&p, text).unwrap();
             let out = Command::new(&lua)
                 .arg("-e")
-                .arg(format!("assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a')))", p.display()))
+                .arg(format!(
+                    "assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a')))",
+                    p.display()
+                ))
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{target} does not compile: {}", String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{target} does not compile: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
     }
+}
+
+/// [intro], promotion_skill and the weapon traits: each patch lands where the Eastern Front
+/// mod's own patches did, and the patched files still compile.
+#[test]
+fn intro_promotion_and_trait_patches_match_the_vanilla_sources() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    if !base.join("includes/urb_engine.lua").is_file() {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    let extra = r#"
+[intro]
+date = "October 24, 1943"
+unit = "Razvedvzvod, 117th Guards Rifle Regiment"
+lines = ["Red Army Mod loaded!"]
+
+[[weapons]]
+tag = "ptrd"
+based_on = "boysRifle"
+kind = "at_rifle"
+
+[[weapons]]
+tag = "mosinBramit"
+based_on = "springfield"
+suppressed = true
+reveal_chance = 3
+
+[weapon_kinds.at_rifle]
+like = "boysRifle"
+ammo = "magazine"
+"#;
+    let text = RED_ARMY
+        .replace(
+            "cadet = \"Kursant\"\n",
+            "cadet = \"Kursant\"\npromotion_skill = [5, 5, 5]\n",
+        )
+        .replace("[hooks]", &format!("{extra}\n[hooks]"));
+    write(&root, "faction.toml", &text);
+    let lf = loaded(&root);
+    let mut files: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut seen = Vec::new();
+    for patch in build_faction_patches(&[lf], None) {
+        let Some(id) = patch.id().map(str::to_string) else {
+            continue;
+        };
+        let want = match id.as_str() {
+            "qm_factions_promotion_skill" => 3,
+            s if s.starts_with("qm_factions_intro") => 1,
+            _ => continue,
+        };
+        let (target, entry) = match &patch {
+            Patch::Regex(p) => {
+                let target = p.target.primary().to_string();
+                let text = files
+                    .entry(target.clone())
+                    .or_insert_with(|| fs::read_to_string(base.join(&target)).unwrap());
+                let mut rope = crop::Rope::from(text.as_str());
+                let entry = p.apply(&target, &mut rope, Path::new("test")).unwrap();
+                *text = rope.to_string();
+                (target, entry)
+            }
+            Patch::Pattern(p) => {
+                let target = p.target.primary().to_string();
+                let text = files
+                    .entry(target.clone())
+                    .or_insert_with(|| fs::read_to_string(base.join(&target)).unwrap());
+                let mut rope = crop::Rope::from(text.as_str());
+                let entry = p.apply(&target, &mut rope, Path::new("test")).unwrap();
+                *text = rope.to_string();
+                (target, entry)
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            entry.matched_count, want,
+            "{id} on {target}: {:?}",
+            entry.warnings
+        );
+        seen.push(id);
+    }
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    let urb = &files["includes/urb_engine.lua"];
+    let draw = &files["includes/drawFiles.lua"];
+    assert!(draw.contains(r#"(__qm_intro_date or "June 6, 1944")"#));
+    assert!(draw.contains(r#"(__qm_intro_unit or "Company C, 116th Regiment, 29th div")"#));
+    assert!(draw.contains("for __qm_i, __qm_line in ipairs(__qm_intro_lines) do"));
+    for n in [("1", "5"), ("2", "10"), ("3", "15")] {
+        assert!(
+            urb.contains(&format!(
+                "skill + (__qm_promotion_skill and __qm_promotion_skill[{}] or {})",
+                n.0, n.1
+            )),
+            "rank {}",
+            n.0
+        );
+    }
+    assert!(
+        urb.contains("specID)].skill + 15\n") || urb.contains("specID)].skill + 15\r\n"),
+        "the Sniper's class bonus is left alone"
+    );
+    let Some(lua) = lua_exe() else { return };
+    for (target, text) in &files {
+        let p = dir.path().join(target.replace('/', "_"));
+        fs::write(&p, text).unwrap();
+        let out = Command::new(&lua)
+            .arg("-e")
+            .arg(format!(
+                "assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a')))",
+                p.display()
+            ))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{target} does not compile: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// A faction's weapon behaviour brings the weapon hooks for the keys it sets, and no others.
+#[test]
+fn weapon_behaviour_brings_its_hooks() {
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    let quiet = r#"
+[[weapons]]
+tag = "mosinBramit"
+based_on = "springfield"
+suppressed = true
+
+[hooks]"#;
+    write(&root, "faction.toml", &RED_ARMY.replace("\n[hooks]", quiet));
+    let ids = |lf: LoadedFaction| -> Vec<String> {
+        crate::patch::weapons::build_weapon_patches(&[], &[lf])
+            .iter()
+            .filter_map(|p| p.id().map(str::to_string))
+            .collect()
+    };
+    assert_eq!(
+        ids(loaded(&root)),
+        ["qm_weapons_suppressed", "qm_weapons_reveal_chance"]
+    );
+    write(&root, "faction.toml", RED_ARMY);
+    assert!(ids(loaded(&root)).is_empty(), "no behaviour, no hooks");
+    let kind = r#"
+[[weapons]]
+tag = "ptrd"
+based_on = "boysRifle"
+kind = "at_rifle"
+
+[weapon_kinds.at_rifle]
+like = "boysRifle"
+ammo = "magazine"
+
+[hooks]"#;
+    write(&root, "faction.toml", &RED_ARMY.replace("\n[hooks]", kind));
+    let got = ids(loaded(&root));
+    assert!(
+        got.iter().any(|i| i == "qm_weapons_ammo_fire_ai"),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().any(|i| i == "qm_weapons_vehicle_burst"),
+        "like copies every key: {got:?}"
+    );
+    assert!(
+        !got.iter().any(|i| i.starts_with("qm_weapons_fires")),
+        "{got:?}"
+    );
+}
+
+/// A file with an `[axis]` half: two factions, one per side, sharing the id. Picking keeps the
+/// shared part on one active half only, whichever halves win.
+#[test]
+fn both_halves_share_once() {
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    let half = "\n[axis]\nname = \"Wehrmacht\"\nspawn_swap = { k98 = \"pps43\" }\n";
+    write(&root, "faction.toml", &format!("{RED_ARMY}{half}"));
+    let halves = load_mod_faction("redarmy", 50, &root);
+    assert_eq!(halves.len(), 2);
+    assert_eq!(halves[1].faction.replaces, Side::Axis);
+    assert_eq!(halves[1].faction.id, "red_army");
+    assert!(
+        !halves[1].faction.weapons.is_empty(),
+        "each half has a copy until picked"
+    );
+
+    // Both halves win: the Allied one keeps what they share.
+    let active = pick_active_for(halves.clone(), None).active;
+    assert_eq!(active.len(), 2);
+    let allied = active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Allied)
+        .unwrap();
+    let axis = active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Axis)
+        .unwrap();
+    assert!(!allied.faction.weapons.is_empty() && allied.faction.hooks.is_some());
+    assert!(
+        axis.faction.weapons.is_empty()
+            && axis.faction.hooks.is_none()
+            && axis.faction.text.is_empty()
+    );
+    assert_eq!(
+        axis.faction.spawn_swap.get("k98").map(String::as_str),
+        Some("pps43"),
+        "its own part stays"
+    );
+    let data = faction_data_lua(&active, None);
+    assert_eq!(data.matches("hooks.lua").count(), 1, "hooks load once");
+    let patches = build_faction_patches(&active, None);
+    let Patch::Pattern(expected) = &patches[0] else {
+        panic!()
+    };
+    assert!(expected.payload.contains(r#"["allied"]="red_army""#));
+    assert!(expected.payload.contains(r#"["axis"]="red_army""#));
+
+    // Another mod's Allies win: this mod's Germans carry the shared part themselves.
+    let other_root = dir.path().join("Usa");
+    write(
+        &other_root,
+        "faction.toml",
+        "schema = 1\nid = \"us_army\"\nname = \"US Army\"\nreplaces = \"allied\"\n",
+    );
+    let mut candidates = load_mod_faction("usa", 60, &other_root);
+    candidates.extend(halves);
+    let active = pick_active_for(candidates, None).active;
+    assert_eq!(active.len(), 2);
+    let axis = active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Axis)
+        .unwrap();
+    assert_eq!(axis.mod_id, "redarmy");
+    assert!(!axis.faction.weapons.is_empty() && axis.faction.hooks.is_some());
+    let allied = active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Allied)
+        .unwrap();
+    assert_eq!(allied.mod_id, "usa");
 }

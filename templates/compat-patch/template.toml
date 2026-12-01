@@ -1,8 +1,8 @@
 name = "A compatibility patch"
 part = 7
-order = 3
+order = 2
 section = "Compatibility patches"
-summary = "A small mod that makes two other mods work together: it turns a patch off and orders another."
+summary = "A small mod that makes two other mods work together: it turns a patch off, orders another and anchors a third."
 open = "qm.toml"
 try_next = ["Let the launcher write one for you: Patches tab, Fixes, Save as compatibility patch."]
 [[examples]]

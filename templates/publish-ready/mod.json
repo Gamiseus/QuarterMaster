@@ -4,9 +4,13 @@
   "id": "example_mod",
   "name": "Example Mod",
   "version": "1.0.0",
-  "authors": ["Your Name"],
-  "description": "A short sentence about what the mod does.",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A mod with a README, a changelog, an update source and a [publish] table, ready for the Release view.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
-  "update_keys": ["GitHub:your-name/your-repo#ExampleMod.zip"]
+  "update_keys": [
+    "GitHub:your-name/your-repo#ExampleMod.zip"
+  ]
 }

@@ -8,11 +8,11 @@
     )
 )]
 
+use jiff::Zoned;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
-use jiff::Zoned;
 
 // Exports for convenience
 pub use log::{debug, error, info, trace, warn, LevelFilter};
@@ -126,7 +126,8 @@ pub fn init(log_dir: &Path) -> Result<(), SetLoggerError> {
             .into_owned(),
     };
 
-    log::set_logger(LOGGER.get_or_init(|| logger)).map(|_| log::set_max_level(LevelFilter::Info))?;
+    log::set_logger(LOGGER.get_or_init(|| logger))
+        .map(|_| log::set_max_level(LevelFilter::Info))?;
     for e in open_errors {
         error!("{e}");
     }
@@ -153,7 +154,8 @@ pub fn record_crash(panic_info: &str) {
 
     // Read whatever was logged in latest.log so far
     let latest_path = logger.log_dir.join("latest.log");
-    let session_log = fs::read_to_string(&latest_path).unwrap_or_else(|_| "<could not read session log>".to_string());
+    let session_log = fs::read_to_string(&latest_path)
+        .unwrap_or_else(|_| "<could not read session log>".to_string());
 
     let report = format!(
         "================================================================================\n\
@@ -176,13 +178,22 @@ pub fn record_crash(panic_info: &str) {
 
 /// Remove oldest crash files until at most `max_count` remain.
 fn prune_crashes(crashes_dir: &Path, max_count: usize) {
-    let Ok(entries) = fs::read_dir(crashes_dir) else { return };
+    let Ok(entries) = fs::read_dir(crashes_dir) else {
+        return;
+    };
 
     let mut crash_files: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() && path.extension().is_some_and(|ext| ext == "log" || ext == "txt") {
-            let mtime = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if path.is_file()
+            && path
+                .extension()
+                .is_some_and(|ext| ext == "log" || ext == "txt")
+        {
+            let mtime = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
             crash_files.push((path, mtime));
         }
     }
@@ -241,6 +252,9 @@ mod tests {
         prune_crashes(&crashes_dir, 10);
 
         let final_count = fs::read_dir(&crashes_dir).unwrap().count();
-        assert_eq!(final_count, 10, "Crashes directory should be capped at 10 files");
+        assert_eq!(
+            final_count, 10,
+            "Crashes directory should be capped at 10 files"
+        );
     }
 }

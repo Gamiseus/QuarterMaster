@@ -1,9 +1,9 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
-# Example Mod: your own Lua file.
-# Three patches: register example.lua under a name the game can require, load it once the
-# game's files are loaded, and call its update every frame.
+# Example Mod: your own Lua files.
+# example.lua is registered under a name the game can require, loaded once the game's own files
+# are loaded, and called every frame. extra_functions.lua is added to the end of a game file.
 # Change first: the code in example.lua.
-# Wiki: Part 5, Module patches: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#module-patches
+# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#module-patches
 
 [manifest]
 version = "1.0.0"
@@ -36,3 +36,11 @@ payload = '''
 if ExampleMod and ExampleMod.update then ExampleMod.update(dt) end
 '''
 match_indent = true
+
+# Add extra_functions.lua to the end of a game file, so its functions live there.
+[[patches]]
+[patches.copy]
+id = "example_mod:extra_functions"
+target = "includes/urb_engine.lua"
+position = "append"            # or "prepend"
+sources = ["extra_functions.lua"]

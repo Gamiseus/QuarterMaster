@@ -5,6 +5,7 @@
   import { centredOn, fmt, normalTurn, sizedAround, wholeBox, ZOOMS } from "../../../lib/engine/sprites";
   import { engine, isDirty } from "../../../lib/stores/engine.svelte";
   import { refKey, sprites, type Ground } from "../../../lib/stores/sprites.svelte";
+  import DebrisMaker from "./DebrisMaker.svelte";
   import LayerCard from "./LayerCard.svelte";
   import SpriteCanvas from "./SpriteCanvas.svelte";
   import SpritePicker from "./SpritePicker.svelte";
@@ -25,6 +26,8 @@
   let matching = $state(false);
   /** Set while the "save first?" question waits. */
   let asking = $state<{ resolve: (go: boolean) => void } | null>(null);
+  /** The debris maker is open. */
+  let debris = $state(false);
 
   $effect(() => {
     const f = folder;
@@ -396,6 +399,7 @@
         {/each}
       </div>
       <button type="button" class="toggle" aria-pressed={sprites.blinking} disabled={!sprites.mine || !sprites.other} title="Shows one image, then the other, to spot what differs." onclick={() => (sprites.blinking = !sprites.blinking)}>Blink</button>
+      <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title="Cut jagged pieces from your sprite, sized like a vehicle's debris, as a start for its debris images." onclick={() => (debris = true)}>Make debris</Button>
       {#if box && sprites.mine}
         <span class="legend small" title="The space the game gives the image. Its code sees this size; your sprite is placed inside it.">
           <span class="swatch box-swatch" aria-hidden="true"></span>Game's box {fmt(box.w)} x {fmt(box.h)}
@@ -416,6 +420,15 @@
     {/if}
   </section>
 </div>
+
+<DebrisMaker
+  bind:open={debris}
+  {folder}
+  url={sprites.mine?.url ?? null}
+  name={sprites.mine?.item.name ?? "your sprite"}
+  path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
+  global={use?.global ?? null}
+/>
 
 <SpritePicker
   bind:open={() => picking !== null, (v) => {

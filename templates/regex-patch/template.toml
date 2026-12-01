@@ -1,15 +1,16 @@
-name = "Regex patches"
+name = "Regex patches and variables"
 part = 4
-order = 4
+order = 3
 section = "Regex patches"
-summary = "Two regex patches: a number in the game's code changed, and a line added after a function."
+summary = "Regex patches: a number in the game's code set from a variable, and a line added inside a function."
 open = "qm.toml"
-try_next = ["Halve the cooldown again, or match another skill timer."]
-[[examples]]
-section = "Regex patches"
-block = 1
-file = "qm.toml"
+aliases = ["vars"]
+try_next = ["Change the value in [vars], or use the variable in another patch.", "Match another skill timer the same way."]
 [[examples]]
 section = "Regex patches"
 block = 2
+file = "qm.toml"
+[[examples]]
+section = "Variables: `[vars]`"
+block = 1
 file = "qm.toml"

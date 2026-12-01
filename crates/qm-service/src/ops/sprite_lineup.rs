@@ -769,7 +769,7 @@ impl Service {
         Some(imgs)
     }
 
-    fn game_listing(&self) -> QmResult<Arc<VanillaAssetListing>> {
+    pub(crate) fn game_listing(&self) -> QmResult<Arc<VanillaAssetListing>> {
         self.vanilla_files()
             .and_then(|v| v.listing.clone())
             .ok_or_else(|| {

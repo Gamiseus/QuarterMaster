@@ -82,8 +82,11 @@ fn table(patches: Vec<PatternPatch>, mode: StackMode) -> PatchTable {
     for (i, p) in patches.into_iter().enumerate() {
         let m = p.mod_id.clone().unwrap_or_default();
         let prio = i32::try_from(i).expect("small") * 10;
-        t.patches
-            .push((Patch::Pattern(p), prio, PathBuf::from(format!("{m}/qm.toml"))));
+        t.patches.push((
+            Patch::Pattern(p),
+            prio,
+            PathBuf::from(format!("{m}/qm.toml")),
+        ));
     }
     let meta = |id: &str, ix: u32| ModMeta {
         id: id.to_string(),
@@ -159,14 +162,19 @@ fn keep_a_and_keep_b_in_both_orders() {
                 assert_eq!(text.matches(kept).count(), 1, "{what}");
                 assert!(!text.contains(gone), "{what}");
                 assert!(!text.contains("local b = 2\n"), "{what}");
-                assert!(text.contains("local d = 4") && text.contains("local e = 5"), "{what}");
+                assert!(
+                    text.contains("local d = 4") && text.contains("local e = 5"),
+                    "{what}"
+                );
                 assert_eq!(text.matches("local a = 1").count(), 1, "{what}");
                 assert_eq!(text.matches("local c = 3").count(), 1, "{what}");
                 // The skipped patch says so.
                 let skipper = if keep_a { "bmod:skip:1" } else { "amod:skip:1" };
                 let w = &record(&records, skipper).warnings;
                 assert!(
-                    w.iter().any(|w| w.starts_with("hunk_skipped:0: the change to 'local b = 2' is skipped")),
+                    w.iter()
+                        .any(|w| w
+                            .starts_with("hunk_skipped:0: the change to 'local b = 2' is skipped")),
                     "{what}: {w:?}"
                 );
             }
@@ -218,7 +226,10 @@ fn a_skipped_line_matches_only_the_game_s_text_or_the_kept_patch_s() {
     );
     let (text, records) = run(&t, &src());
     assert!(applied(&records, "bmod:skip:1"), "{text}");
-    assert!(text.contains("local b = 7") && text.contains("local e = 5"), "{text}");
+    assert!(
+        text.contains("local b = 7") && text.contains("local e = 5"),
+        "{text}"
+    );
     // A kept patch that is not loaded: only the game's text matches.
     let t = table(
         vec![
@@ -241,7 +252,11 @@ fn a_skipped_line_matches_only_the_game_s_text_or_the_kept_patch_s() {
 #[test]
 fn a_relaxed_line_never_adds_a_place() {
     let src = "function f()\n  x = 1\n  y = 2\n  z = 3\nend\nfunction g()\n  x = 1\n  w = 9\n  z = 3\nend\n";
-    let halt = at_patch("bmod:halt:1", "x = 1\ny = 2\nz = 3", "x = 1\ny = 5\nz = 3\nq = 0");
+    let halt = at_patch(
+        "bmod:halt:1",
+        "x = 1\ny = 2\nz = 3",
+        "x = 1\ny = 5\nz = 3\nq = 0",
+    );
     // Keep A's change to `y` (A: y = 2 -> y = 8).
     let a = at_patch("amod:halt:1", "y = 2", "y = 8");
     // C owns g()'s middle line.
@@ -253,17 +268,27 @@ fn a_relaxed_line_never_adds_a_place() {
         );
         let (text, records) = run(&t, src);
         let r = record(&records, "bmod:halt:1");
-        assert_eq!((r.status, r.matched_count), (PatchOutcomeStatus::Applied, 1), "{text}");
+        assert_eq!(
+            (r.status, r.matched_count),
+            (PatchOutcomeStatus::Applied, 1),
+            "{text}"
+        );
         assert_eq!(text.matches("q = 0").count(), 1, "{text}");
         let g = text.find("function g").expect("g");
         assert!(text.find("q = 0").expect("q") < g, "{text}");
         assert!(text.contains("  w = 10\n  z = 3\nend\n"), "{text}");
     }
     // Without A, the skipped line is the game's: one place, as before.
-    let t = table(vec![skipping(halt, 0, Some("amod:halt:1"))], StackMode::Legacy);
+    let t = table(
+        vec![skipping(halt, 0, Some("amod:halt:1"))],
+        StackMode::Legacy,
+    );
     let (text, records) = run(&t, src);
     assert_eq!(record(&records, "bmod:halt:1").matched_count, 1, "{text}");
-    assert!(text.contains("  y = 2\n") && !text.contains("y = 5"), "{text}");
+    assert!(
+        text.contains("  y = 2\n") && !text.contains("y = 5"),
+        "{text}"
+    );
 }
 
 /// The kept patch replaced one line with two: the second is its own new line, which the
@@ -277,7 +302,10 @@ fn a_kept_change_of_one_line_into_two_still_matches() {
     );
     let (text, records) = run(&t, &src());
     assert!(applied(&records, "bmod:skip:1"), "{text}");
-    assert!(text.contains("local bb = 21\n  local c = 3\n  local e = 5\n"), "{text}");
+    assert!(
+        text.contains("local bb = 21\n  local c = 3\n  local e = 5\n"),
+        "{text}"
+    );
 }
 
 /// Task 13b: a third patch's `at` keeps the kept patch's changed line. The keeper owns the
@@ -303,7 +331,10 @@ fn a_kept_change_that_another_at_keeps_still_matches() {
             assert!(applied(&records, "bmod:skip:1"), "{what}");
             assert_eq!(text.matches("local b = 20\n").count(), 1, "{what}");
             assert!(!text.contains("local b = 200"), "{what}");
-            assert!(text.contains("local q = 9") && text.contains("local e = 5"), "{what}");
+            assert!(
+                text.contains("local q = 9") && text.contains("local e = 5"),
+                "{what}"
+            );
         }
     }
 }

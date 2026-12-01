@@ -74,13 +74,13 @@ A mod is a folder with any of: `mod.json` (its name and version), `qm.toml` (cha
 
 The launcher's **Mod Engine** (the switch at the bottom of the sidebar) is a workshop for the mods in your workspace folder:
 
-- about 50 templates, each a small working mod for one part of the kit, to start a mod from or add to one;
+- 31 templates, each a small working mod for one area of the kit, to start a mod from or add to one;
 - an editor that knows QuarterMaster's files, with suggestions and the checks `qm lint` runs as you type, and Lua checked with the game's own Lua;
 - the Patch Studio: pick the game's lines to change, write the code, and see the file as the game would load it before saving;
 - the Sprites view: line your image up over the game's, by dragging or in one click, and save where it sits into the mod, whatever the file's resolution;
 - Test in game, which runs the game with only your mod and what it requires, and Release, which sets the version, writes the changelog and packs the zip.
 
-Built-in helpers cover faction mods without code (units, weapons, classes, voices, vehicles, ranks), new grenades, rifle grenades, mortars, artillery, air strikes and supply drops, class skills, game events for your Lua, and image sizes independent of a file's resolution.
+Built-in helpers cover faction mods without code (units, weapons, classes, voices, vehicles and their variants, ranks), new grenades, rifle grenades, mortars, artillery, air strikes and supply drops, class skills, buffs, perks, commander abilities, battle conditions, loot pools, vehicle numbers and swaps, text written into the game's code, game events for your Lua, and image sizes independent of a file's resolution.
 
 ## Building from source
 

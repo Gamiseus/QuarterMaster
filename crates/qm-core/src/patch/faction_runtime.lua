@@ -13,6 +13,7 @@ local R = {
   hooks = {},         -- list of hook tables from hooks.lua files
   vehicle_names = {}, -- vehicle tag -> display name
   ranks = {},         -- side -> { soldier = {...}, officer = {...}, recruit, cadet }
+  intro_lines = {},   -- side -> [intro] lines
   counts = {},
 }
 
@@ -226,6 +227,11 @@ end
 function R.load_ranks(f)
   if not f.ranks then return end
   R.ranks[f.replaces] = f.ranks
+  -- Read by the promotion patch; a missing rank keeps the game's gain.
+  local gains = f.ranks.promotion_skill
+  if f.replaces == "allied" and type(gains) == "table" and #gains > 0 then
+    _G.__qm_promotion_skill = gains
+  end
   local title = f.ranks.sarge
   if f.replaces ~= "allied" or type(title) ~= "string" then return end
   _G.__qm_sarge_title = title
@@ -235,6 +241,26 @@ function R.load_ranks(f)
       rawset(_G, key, _G.__qm_sarge_text(rawget(_G, key)))
     end
   end
+end
+
+-- [intro]: read by the intro patches in drawFiles.lua.
+function R.load_intro(f)
+  local i = f.intro
+  if type(i) ~= "table" then return end
+  if f.replaces == "allied" then
+    if i.date then _G.__qm_intro_date = i.date end
+    if i.unit then _G.__qm_intro_unit = i.unit end
+  end
+  if type(i.lines) == "table" and #i.lines > 0 then R.intro_lines[f.replaces] = i.lines end
+end
+
+-- The first screen's lines: the Allied faction's, then the German one's.
+function R.collect_intro_lines()
+  local list = {}
+  for _, side in ipairs({ "allied", "axis" }) do
+    for _, l in ipairs(R.intro_lines[side] or {}) do list[#list + 1] = l end
+  end
+  if #list > 0 then _G.__qm_intro_lines = list end
 end
 
 -- The Sarge's title in a text: "Sarge", "SARGE" and the word "sarge" become the faction's.
@@ -282,6 +308,23 @@ function R.wrap_ranks()
   end end)
 end
 
+-- [buffs]: defined with QM.Buffs before the weapons and skills that give them; a class's buff
+-- is held by every soldier of the class on the faction's side.
+function R.load_buffs(f)
+  local B = _G.QM and _G.QM.Buffs
+  if not B then return end
+  for id, def in pairs(f.buffs or {}) do B.define(id, def) end
+  for spec, c in pairs(f.classes or {}) do
+    if c.buff then B.class(spec, c.buff, f.replaces) end
+  end
+end
+
+-- [strings]: text the game draws, replaced where it is drawn (QM.Strings).
+function R.apply_strings(f)
+  local S = _G.QM and _G.QM.Strings
+  if S and f.strings and next(f.strings) then S.load(f.id, f.strings) end
+end
+
 function R.apply_text(f)
   local text = f.text or {}
   -- Partial class strings first, so a whole string from [text] wins.
@@ -310,6 +353,13 @@ function R.load_weapons(f)
   for _, w in ipairs(f.weapons or {}) do
     local tag = w.tag
     local def = { mode = w.mode, based_on = w.based_on, stats = w.stats or {}, faction = f.id }
+    -- Behaviour ([weapon_kinds] and the weapon's own keys, already merged): QM.Weapons keeps it
+    -- by tag, and the weapon hooks in the game's code read it there.
+    local b = w.behaviour
+    if type(b) == "table" and next(b) ~= nil then
+      local W = _G.QM and _G.QM.Weapons
+      if W and W.set then W.set(tag, b) else R.log("weapon " .. tag .. ": this QuarterMaster has no QM.Weapons; its behaviour is left out") end
+    end
     if w.top and not R.left_out(f, "top_" .. tag) then
       local img = R.image(f.root, w.top)
       if img then R.set_asset(f, "top_" .. tag, img, w.top) end
@@ -372,10 +422,18 @@ function R.load_weapons(f)
     R.swap_any = true
   end
   for name, edit in pairs(f.pools or {}) do
-    local p = R.pools[name] or { add = {}, remove = {} }
-    for _, t in ipairs(edit.add or {}) do p.add[#p.add + 1] = t end
-    for _, t in ipairs(edit.remove or {}) do p.remove[t] = true end
-    R.pools[name] = p
+    local P = _G.QM and _G.QM.Pools
+    if P and P.ITEM[name] ~= nil then
+      -- An item pool: QM.Pools keeps it, and the game's lists go through it.
+      P.edit(name, edit)
+    else
+      local p = R.pools[name] or { add = {}, remove = {}, weights = {} }
+      for _, t in ipairs(edit.add or {}) do p.add[#p.add + 1] = t end
+      for _, t in ipairs(edit.remove or {}) do p.remove[t] = true end
+      for t, n in pairs(edit.weights or {}) do p.weights[t] = n end
+      if edit.only then p.only = edit.only end
+      R.pools[name] = p
+    end
   end
 end
 
@@ -463,6 +521,12 @@ function R.load_vehicles(f)
       end
     end
     if v.name then R.vehicle_names[v.tag] = v.name end
+    -- Numbers, deflection and swap: QM.Vehicles sets them as the vehicle spawns.
+    local VQ = _G.QM and _G.QM.Vehicles
+    if VQ and (v.stats or v.scale or v.deflect or v.deflect_behind or v.swap) then
+      VQ.set(v.tag, { stats = v.stats, scale = v.scale, deflect = v.deflect,
+        deflect_behind = v.deflect_behind, swap = v.swap })
+    end
     if v.spawner and v.call_signs and #v.call_signs > 0 then
       R.wrap_spawner(v.spawner, v.tag, v.call_signs)
     end
@@ -616,7 +680,17 @@ function R.wrap_pools()
       end
       for _, t in ipairs(edit.add) do list[#list + 1] = t end
       local added = #edit.add
+      -- With only or weights, the pool is a list of its own: drawn from it alone.
+      local fixed = nil
+      if edit.only or next(edit.weights or {}) ~= nil then
+        local P = _G.QM and _G.QM.Pools
+        if P then
+          P.edits["faction:" .. name] = { add = edit.add, remove = edit.remove, weights = edit.weights or {}, only = edit.only }
+          fixed = P.apply("faction:" .. name, vp.list)
+        end
+      end
       R.wrap(vp.fn, function(orig) return function(...)
+        if fixed and #fixed > 0 then return fixed[R.rand(#fixed)] end
         if #list == 0 then return orig(...) end
         -- An added weapon comes up as often as it would in the faction's own list.
         if added > 0 and R.rand(added + kept) <= added then
@@ -724,6 +798,89 @@ function R.variant_of(side, dude)
   return type(dude) == "table" and R.VARIANTS[side][dude.tag] or nil
 end
 
+-- The faction's [perks]: the game's changed by name, new ones as <faction id>:<key>, each icon
+-- an image of the faction's. Perks are the Allied soldiers'.
+function R.load_perks(f)
+  if not f.perks or next(f.perks) == nil or f.replaces ~= "allied" then return end
+  local P = _G.QM and _G.QM.Perks
+  if not P then R.log("this QuarterMaster has no QM.Perks; the faction's perks are left out") return end
+  for key, p in pairs(f.perks) do
+    local keys = { name = p.name, text = p.text, buff = p.buff, weight = p.weight,
+      classes = p.classes, remove = p.remove }
+    if p.icon then keys.icon_image = R.image(f.root, p.icon) end
+    if p.game then P.change(p.game, keys) else P.define(f.id .. ":" .. key, keys) end
+  end
+end
+
+-- The faction's [[vehicle_variants]]: each part's image the faction's, its numbers through
+-- QM.Vehicles; a vehicle's own weight among its variants.
+function R.load_vehicle_variants(f)
+  local VQ = _G.QM and _G.QM.Vehicles
+  if not VQ or not VQ.variant then
+    if f.vehicle_variants and #f.vehicle_variants > 0 then R.log("this QuarterMaster has no vehicle variants; they are left out") end
+    return
+  end
+  for _, v in ipairs(f.vehicles or {}) do
+    if v.weight then VQ.base(v.tag, v.weight) end
+  end
+  for _, vr in ipairs(f.vehicle_variants or {}) do
+    local images = {}
+    for part, rel in pairs(vr.parts or {}) do images[part] = R.image(f.root, rel) end
+    local debris = {}
+    for _, rel in ipairs(vr.debris or {}) do
+      local img = R.image(f.root, rel)
+      if img then debris[#debris + 1] = img end
+    end
+    VQ.variant(vr.of, vr.id, { weight = vr.weight, name = vr.name, images = images,
+      debris = #debris > 0 and debris or nil, stats = vr.stats, scale = vr.scale, deflect = vr.deflect,
+      deflect_behind = vr.deflect_behind, call_signs = vr.call_signs })
+  end
+end
+
+-- The faction's [abilities]: the game's changed by name, new ones as <faction id>:<key>, each
+-- icon an image of the faction's. Abilities are the player's, the Allied side's.
+function R.load_abilities(f)
+  if not f.abilities or next(f.abilities) == nil or f.replaces ~= "allied" then return end
+  local A = _G.QM and _G.QM.Abilities
+  if not A then R.log("this QuarterMaster has no QM.Abilities; the faction's abilities are left out") return end
+  for key, a in pairs(f.abilities) do
+    local keys = {}
+    for k, v in pairs(a) do if k ~= "game" and k ~= "icon" then keys[k] = v end end
+    if a.icon then keys.icon_image = R.image(f.root, a.icon) end
+    if a.game then A.change(a.game, keys) else A.define(f.id .. ":" .. key, keys) end
+  end
+end
+
+-- The faction's [conditions]: the game's changed by name, new ones as <faction id>:<key>, each
+-- image the faction's. Battle conditions are the Campaign's, the Allied player's.
+function R.load_conditions(f)
+  if not f.conditions or next(f.conditions) == nil or f.replaces ~= "allied" then return end
+  local C = _G.QM and _G.QM.Conditions
+  if not C then R.log("this QuarterMaster has no QM.Conditions; the faction's conditions are left out") return end
+  for key, c in pairs(f.conditions) do
+    local keys = {}
+    for k, v in pairs(c) do if k ~= "game" and k ~= "icon" then keys[k] = v end end
+    if c.icon then keys.icon_image = R.image(f.root, c.icon) end
+    if c.game then C.change(c.game, keys) else C.define(f.id .. ":" .. key, keys) end
+  end
+end
+
+-- on_vehicle_created(vehicle, tag, side): every vehicle of a side the faction holds, once its
+-- numbers are set.
+function R.wrap_vehicles()
+  local wants = false
+  for _, h in ipairs(R.hooks) do
+    if type(h.on_vehicle_created) == "function" then wants = true end
+  end
+  local E = _G.QM and _G.QM.Events
+  if not wants or not E or type(E.on) ~= "function" then return end
+  E.on("vehicle_spawned", function(v)
+    if type(v) == "table" and R.factions[v.faction] then
+      R.call_hooks("on_vehicle_created", v, v.tag, v.faction)
+    end
+  end, "qm:faction")
+end
+
 function R.wrap_soldiers()
   local wants = false
   for _, h in ipairs(R.hooks) do
@@ -798,6 +955,34 @@ end
 
 -- [[explosions]] and [[ordnance]]: registered with QM.Explosions and QM.Ordnance. A grenade's
 -- image becomes the global qmf_<faction>_<grenade>, the name its particle is drawn by.
+-- An ordnance entry's replaces (game ordnance name -> "allied", "axis" or "both", as checked),
+-- less any side another mod's faction holds: that faction's own choice wins there.
+function R.replace_sides(f, id, replaces)
+  if type(replaces) ~= "table" then return nil end
+  local out = {}
+  for name, word in pairs(replaces) do
+    out[name] = R.swap_sides(f, id, name, word)
+  end
+  return next(out) and out or nil
+end
+
+-- One side word, less any side another mod's faction holds.
+function R.swap_sides(f, id, key, word)
+  if word ~= "allied" and word ~= "axis" and word ~= "both" then return nil end
+  local sides = word == "both" and { "allied", "axis" } or { word }
+  local keep = {}
+  for _, side in ipairs(sides) do
+    local holder = R.factions[side]
+    if holder == nil or holder.mod_id == f.mod_id then
+      keep[#keep + 1] = side
+    else
+      R.log("ordnance " .. id .. ": replacing " .. key .. " leaves the " .. (side == "allied" and "Allies" or "Germans") .. " to " .. tostring(holder.name) .. ", which holds that side")
+    end
+  end
+  if #keep == 2 then return "both" end
+  return keep[1]
+end
+
 function R.load_ordnance(f)
   local X, G = _G.QM and _G.QM.Explosions, _G.QM and _G.QM.Ordnance
   if not (X and G) then
@@ -825,7 +1010,8 @@ function R.load_ordnance(f)
     end
     local skill = nil
     if g.skill_class and g.skill_slot then
-      skill = { class = g.skill_class, slot = g.skill_slot, unlock = g.skill_unlock }
+      skill = { class = g.skill_class, slot = g.skill_slot, unlock = g.skill_unlock,
+        sprite_icon = g.skill_sprite_icon or nil, backdrop = g.skill_backdrop or nil }
       if g.skill_icon then
         local icon = R.image(f.root, g.skill_icon)
         if icon then
@@ -847,18 +1033,17 @@ function R.load_ordnance(f)
       cooldown = g.cooldown,
       tension = g.tension,
       spin = g.spin,
+      speed = g.speed,
+      replaces = R.replace_sides(f, g.id, g.replaces),
       impact = g.impact or nil,
       skill = skill,
       kind = g.kind,
       shots = g.shots,
       spread = g.spread,
-      replaces_frag = g.replaces_frag and f.replaces or nil,
-      replaces_rifle_grenade = g.replaces_rifle_grenade and f.replaces or nil,
-      replaces_mortar = g.replaces_mortar and f.replaces or nil,
-      replaces_artillery = g.replaces_artillery and f.replaces or nil,
-      replaces_bombing = g.replaces_bombing and f.replaces or nil,
-      replaces_strafing = g.replaces_strafing and f.replaces or nil,
-      replaces_drop = g.replaces_drop and f.replaces or nil,
+      wall_immune = g.wall_immune,
+      wall_pass = g.wall_pass,
+      wall_pass_range = g.wall_pass_range,
+      scatter = g.scatter,
     })
   end
 end
@@ -885,11 +1070,16 @@ function R.load_skills(f)
       name = s.name,
       description = s.description,
       icon = icon,
+      backdrop = s.backdrop or nil,
+      sprite_icon = s.sprite_icon or nil,
       cooldown = s.cooldown,
       unlock = s.unlock,
       game = s.game_slot and (s.game_class .. ":" .. s.game_slot) or nil,
       ordnance = s.ordnance,
       remove = s.remove or nil,
+      buff = s.buff,
+      buff_radius = s.buff_radius,
+      buff_targets = s.buff_targets,
     })
   end
 end
@@ -906,8 +1096,18 @@ function R.summary(f)
   if f.vehicles and #f.vehicles > 0 then parts[#parts + 1] = #f.vehicles .. " vehicles" end
   if f.ordnance and #f.ordnance > 0 then parts[#parts + 1] = #f.ordnance .. " ordnance" end
   if f.skills and #f.skills > 0 then parts[#parts + 1] = #f.skills .. " skills" end
-  if f.ranks then parts[#parts + 1] = "rank names" end
-  if #parts == 0 then parts[1] = "text and sounds only" end
+  if f.ranks then
+    if f.ranks.promotion_skill and #f.ranks.promotion_skill > 0 then parts[#parts + 1] = "promotion skill" end
+    if (f.ranks.soldier and #f.ranks.soldier > 0) or (f.ranks.officer and #f.ranks.officer > 0)
+      or f.ranks.recruit or f.ranks.cadet or f.ranks.sarge then
+      parts[#parts + 1] = "rank names"
+    end
+  end
+  if f.intro then parts[#parts + 1] = "intro" end
+  if #parts == 0 then
+    local shared = (f.text and next(f.text)) or (f.sprites and next(f.sprites)) or (f.sounds and next(f.sounds))
+    parts[1] = shared and "text and sounds only" or "nothing of its own on this side"
+  end
   return table.concat(parts, ", ")
 end
 
@@ -927,22 +1127,31 @@ function R.apply(data)
     R.try(label .. " unit art", R.load_frames, f)
     R.try(label .. " sprites and sounds", R.load_sprites_and_sounds, f)
     R.try(label .. " text", R.apply_text, f)
+    R.try(label .. " strings", R.apply_strings, f)
+    R.try(label .. " buffs", R.load_buffs, f)
     R.try(label .. " weapons", R.load_weapons, f)
     R.try(label .. " classes", R.load_classes, f)
     R.try(label .. " voices", R.load_voices, f)
     R.try(label .. " vehicles", R.load_vehicles, f)
+    R.try(label .. " vehicle variants", R.load_vehicle_variants, f)
+    R.try(label .. " perks", R.load_perks, f)
     R.try(label .. " ordnance", R.load_ordnance, f)
     R.try(label .. " skills", R.load_skills, f)
+    R.try(label .. " abilities", R.load_abilities, f)
+    R.try(label .. " conditions", R.load_conditions, f)
     R.try(label .. " ranks", R.load_ranks, f)
+    R.try(label .. " intro", R.load_intro, f)
     R.try(label .. " names", R.wrap_names, f)
     R.try(label .. " hooks", R.load_hooks, f)
     R.log(f.name .. " replaces the " .. (side == "allied" and "Allies" or "Germans") .. ": " .. R.summary(f))
   end
   R.try("weapons", R.wrap_weapon_creator)
   R.try("ranks", R.wrap_ranks)
+  R.try("intro", R.collect_intro_lines)
   R.try("weapon pools", R.wrap_pools)
   if R.factions.allied then R.try("classes", R.wrap_spec_click) end
   R.try("soldier hooks", R.wrap_soldiers)
+  R.try("vehicle hooks", R.wrap_vehicles)
   R.try("profile", R.apply_profile, player)
   R.try("new profile", R.wrap_new_profile)
   if R.counts.voices then R.log(R.counts.voices .. " voice lines replaced") end
@@ -961,12 +1170,21 @@ function R.apply(data)
   _G.QMFactions = api
   _G.__qm_vehicle_label = function(v)
     if type(v) ~= "table" then return "" end
-    return R.vehicle_names[v.tag] or v.tag
+    local VQ = _G.QM and _G.QM.Vehicles
+    local variant = VQ and VQ.label and VQ.label(v)
+    return variant or R.vehicle_names[v.tag] or v.tag
   end
 
+  -- Once for each side the hooks' mod holds: a file with two halves loads its hooks once,
+  -- and hears of both.
   for _, h in ipairs(R.hooks) do
     if type(h.on_enable) == "function" then
-      R.try(h.__faction.id .. " hooks.on_enable", h.on_enable, api.active[h.__faction.replaces])
+      for _, side in ipairs({ "allied", "axis" }) do
+        local f = R.factions[side]
+        if f and f.mod_id == h.__faction.mod_id then
+          R.try(h.__faction.id .. " hooks.on_enable", h.on_enable, api.active[side])
+        end
+      end
     end
   end
 end

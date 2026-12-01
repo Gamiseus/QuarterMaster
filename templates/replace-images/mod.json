@@ -1,0 +1,17 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A game image replaced at four times its resolution, new images given a size, and a replacement lined up with the game's. No code.",
+  "category": "Visuals",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "sprite_sizes",
+    "sprite_transforms"
+  ]
+}

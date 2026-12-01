@@ -148,9 +148,7 @@ fn delta(cur: &SimulationReport, next: &SimulationReport, files: &[String]) -> D
         r.conflicts
             .iter()
             .filter(|c| {
-                c.severity != "info"
-                    && !crate::semantic::is_semantic(c)
-                    && inside(&c.target_file)
+                c.severity != "info" && !crate::semantic::is_semantic(c) && inside(&c.target_file)
             })
             .map(|c| c.id.clone())
             .collect()

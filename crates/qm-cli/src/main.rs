@@ -6,8 +6,9 @@ use std::sync::Arc;
 use qm_core::patch::table::PatchTable;
 use qm_manager::{
     decode_profile_code, lint_mod_directory, package_mod_release, register_windows_protocols,
-    resolve_load_order, scaffold_new_mod, simulate_and_analyze_patches_with, SimulationOptions,
+    resolve_load_order, scaffold_new_mod, simulate_and_analyze_patches_with,
     ConflictResolutionSuggestion, DetectedConflict, LaunchMethod, QuarterMasterPaths,
+    SimulationOptions,
 };
 use qm_schema::{compare_saves, generate_mod_json_schema, generate_qm_toml_schema};
 use qm_service::testing::NullSink;
@@ -209,8 +210,13 @@ fn handle_url_scheme(url: &str) -> ExitCode {
             return ExitCode::FAILURE;
         }
         // Nothing is downloaded from a link: the launcher installs mods, after its own checks.
-        println!("This link asks to install a mod from: {}", shown(install_url, 200));
-        println!("Nothing was downloaded. Open QuarterMaster and install the mod from its Browse tab.");
+        println!(
+            "This link asks to install a mod from: {}",
+            shown(install_url, 200)
+        );
+        println!(
+            "Nothing was downloaded. Open QuarterMaster and install the mod from its Browse tab."
+        );
         return ExitCode::SUCCESS;
     }
     println!("This link is not one QuarterMaster knows. Nothing was done.");
@@ -241,7 +247,11 @@ fn profile_link_summary(pack: &qm_manager::devtools::ModpackManifest) -> String 
         pack.mods.len()
     );
     for m in pack.mods.iter().take(20) {
-        out.push_str(&format!("\n  - {} {}", shown(&m.name, 48), shown(&m.version, 16)));
+        out.push_str(&format!(
+            "\n  - {} {}",
+            shown(&m.name, 48),
+            shown(&m.version, 16)
+        ));
     }
     if pack.mods.len() > 20 {
         out.push_str(&format!("\n  ... and {} more", pack.mods.len() - 20));
@@ -448,8 +458,19 @@ fn simulate_with_compile_check(
     let lua = game_exe
         .and_then(Path::parent)
         .and_then(qm_core::compile::LuaCompiler::find)
-        .and_then(|p| qm_core::compile::LuaCompiler::load(&p).map_err(|e| eprintln!("{e}")).ok());
-    simulate_and_analyze_patches_with(table, vanilla, SimulationOptions { compiler: lua.as_ref(), launch: None })
+        .and_then(|p| {
+            qm_core::compile::LuaCompiler::load(&p)
+                .map_err(|e| eprintln!("{e}"))
+                .ok()
+        });
+    simulate_and_analyze_patches_with(
+        table,
+        vanilla,
+        SimulationOptions {
+            compiler: lua.as_ref(),
+            launch: None,
+        },
+    )
 }
 
 fn cmd_validate(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
@@ -501,7 +522,8 @@ fn cmd_validate(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), Strin
             target_mod_dir.display()
         )
     })?;
-    let sim = simulate_with_compile_check(&table, &vanilla_files, settings.game_exe_path.as_deref());
+    let sim =
+        simulate_with_compile_check(&table, &vanilla_files, settings.game_exe_path.as_deref());
 
     if json_output {
         let combined = serde_json::json!({
@@ -659,7 +681,8 @@ fn cmd_test_patches(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), S
         });
 
     let table = PatchTable::load_strict(&target_mod_dir).map_err(|e| format!("{e:#}"))?;
-    let sim = simulate_with_compile_check(&table, &vanilla_files, settings.game_exe_path.as_deref());
+    let sim =
+        simulate_with_compile_check(&table, &vanilla_files, settings.game_exe_path.as_deref());
 
     for f in &sim.files_touched {
         if let Some(ref tf) = target_filter {
@@ -691,7 +714,11 @@ fn cmd_test_patches(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), S
                 rec.mod_id,
                 rec.patch_name,
                 rec.matched_count,
-                if lines.is_empty() { "none".to_string() } else { lines.join(", ") }
+                if lines.is_empty() {
+                    "none".to_string()
+                } else {
+                    lines.join(", ")
+                }
             );
         }
     }
@@ -1007,7 +1034,11 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
                 i += 1;
                 out_dir = PathBuf::from(args.get(i).ok_or("--out needs a folder")?);
             }
-            other => return Err(format!("Unknown option '{other}'. Usage: qm pack <mod_dir> [--out <folder>]")),
+            other => {
+                return Err(format!(
+                    "Unknown option '{other}'. Usage: qm pack <mod_dir> [--out <folder>]"
+                ))
+            }
         }
         i += 1;
     }
@@ -1053,7 +1084,12 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
     }
 
     let created = scaffold_new_mod(&parent_dir, mod_id, mod_name, author, template)?;
-    println!("Created '{}' from the '{}' template in {}", mod_name, template, created.display());
+    println!(
+        "Created '{}' from the '{}' template in {}",
+        mod_name,
+        template,
+        created.display()
+    );
     println!("Next: cd into it and run `qm lint .`  (its README.md lists the other steps)");
     Ok(())
 }
@@ -1116,6 +1152,7 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
             "ok": !report.has_errors(),
             "diagnostics": diags,
             "faction": report.faction,
+            "other": report.other,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
     } else {
@@ -1135,8 +1172,11 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                     println!("  weapons: {reskins} reskinned, {new} new");
                 }
                 if !f.spawn_swap.is_empty() {
-                    let swaps: Vec<String> =
-                        f.spawn_swap.iter().map(|(a, b)| format!("{a} -> {b}")).collect();
+                    let swaps: Vec<String> = f
+                        .spawn_swap
+                        .iter()
+                        .map(|(a, b)| format!("{a} -> {b}"))
+                        .collect();
                     println!("  swapped weapons: {}", swaps.join(", "));
                 }
                 if !f.classes.is_empty() {
@@ -1158,8 +1198,100 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                         .collect();
                     println!("  vehicles: {}", names.join(", "));
                 }
+                if !f.grenade_reskins.is_empty() {
+                    println!("  grenades reskinned: {}", f.grenade_reskins.join(", "));
+                }
+                let traits: Vec<String> = f
+                    .weapons
+                    .iter()
+                    .filter_map(|w| {
+                        let mut t = Vec::new();
+                        if let Some(k) = &w.kind {
+                            t.push(format!("kind {k}"));
+                        }
+                        if let Some(p) = &w.replaces_pickup {
+                            t.push(format!("the {p} pick-up"));
+                        }
+                        // Each key the weapon ends up with, as faction.toml writes it.
+                        if let Ok(serde_json::Value::Object(map)) =
+                            serde_json::to_value(&w.behaviour)
+                        {
+                            for (k, v) in map {
+                                let v = match v {
+                                    serde_json::Value::String(s) => s,
+                                    other => other.to_string(),
+                                };
+                                t.push(format!("{k} {v}"));
+                            }
+                        }
+                        (!t.is_empty()).then(|| format!("{} ({})", w.tag, t.join(", ")))
+                    })
+                    .collect();
+                if !traits.is_empty() {
+                    println!("  weapon behaviour: {}", traits.join("; "));
+                }
+                if let Some(r) = f.ranks.as_ref().filter(|r| !r.promotion_skill.is_empty()) {
+                    let gains: Vec<String> =
+                        r.promotion_skill.iter().map(|n| format!("+{n}")).collect();
+                    println!("  promotion skill: {}", gains.join(", "));
+                }
+                if let Some(i) = &f.intro {
+                    let mut parts = Vec::new();
+                    if let Some(d) = &i.date {
+                        parts.push(format!("date \"{d}\""));
+                    }
+                    if i.unit.is_some() {
+                        parts.push("unit".to_string());
+                    }
+                    if !i.lines.is_empty() {
+                        parts.push(format!("{} line(s)", i.lines.len()));
+                    }
+                    println!("  intro: {}", parts.join(", "));
+                }
                 if !f.text.is_empty() {
                     println!("  game strings: {}", f.text.len());
+                }
+                if let Some(o) = &report.other {
+                    println!();
+                    println!(
+                        "{} ({}) also replaces the {} ([{}] in the file).",
+                        o.name,
+                        o.id,
+                        o.replaces.label(),
+                        o.replaces.as_str()
+                    );
+                    for (tag, frames) in o.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
+                        println!("  unit art for '{tag}': {} frames", frames.len());
+                    }
+                    if !o.spawn_swap.is_empty() {
+                        let swaps: Vec<String> = o
+                            .spawn_swap
+                            .iter()
+                            .map(|(a, b)| format!("{a} -> {b}"))
+                            .collect();
+                        println!("  swapped weapons: {}", swaps.join(", "));
+                    }
+                    if !o.classes.is_empty() {
+                        let names: Vec<&str> = o.classes.keys().map(|s| s.as_str()).collect();
+                        println!("  classes: {}", names.join(", "));
+                    }
+                    let voice_files: usize = o.voices.iter().map(|v| v.exact.len()).sum();
+                    if voice_files > 0 {
+                        println!("  voice lines: {voice_files}");
+                    }
+                    if !o.vehicles.is_empty() {
+                        let tags: Vec<&str> = o.vehicles.iter().map(|v| v.tag.as_str()).collect();
+                        println!("  vehicles: {}", tags.join(", "));
+                    }
+                    if o.names.is_some() {
+                        println!("  names: its own");
+                    }
+                    if o.ranks.is_some() {
+                        println!("  ranks: its own");
+                    }
+                    println!(
+                        "  weapons, ordnance, images, sounds and text: shared with the other side"
+                    );
                 }
                 println!("\nPASSED");
             }
@@ -1239,7 +1371,10 @@ mod tests {
         assert_eq!(shown("abcdef", 3), "abc...");
     }
 
-    fn conflict(severity: &str, suggestions: Vec<ConflictResolutionSuggestion>) -> DetectedConflict {
+    fn conflict(
+        severity: &str,
+        suggestions: Vec<ConflictResolutionSuggestion>,
+    ) -> DetectedConflict {
         DetectedConflict {
             id: format!("{severity}-1"),
             severity: severity.into(),
@@ -1260,14 +1395,29 @@ mod tests {
     #[test]
     fn info_notes_are_listed_apart_and_keep_the_no_errors_line() {
         let text = conflicts_text(&[conflict("info", Vec::new()), conflict("info", Vec::new())]);
-        assert!(text.contains("Zero broken anchors or errors detected"), "{text}");
+        assert!(
+            text.contains("Zero broken anchors or errors detected"),
+            "{text}"
+        );
         assert!(text.contains("Notes (2):"), "{text}");
         assert!(!text.contains("Detected Conflicts"), "{text}");
 
-        let text = conflicts_text(&[conflict("warning", Vec::new()), conflict("info", Vec::new())]);
-        assert!(text.contains("Detected Conflicts & 3-Tier Resolutions (1):"), "{text}");
-        assert!(text.contains("[WARNING] main.lua — a warning finding"), "{text}");
-        assert!(text.contains("Notes (1):\n  [INFO] main.lua — a info finding"), "{text}");
+        let text = conflicts_text(&[
+            conflict("warning", Vec::new()),
+            conflict("info", Vec::new()),
+        ]);
+        assert!(
+            text.contains("Detected Conflicts & 3-Tier Resolutions (1):"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[WARNING] main.lua — a warning finding"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Notes (1):\n  [INFO] main.lua — a info finding"),
+            "{text}"
+        );
         assert!(!text.contains("Zero broken anchors"), "{text}");
     }
 

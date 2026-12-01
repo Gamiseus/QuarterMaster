@@ -20,19 +20,19 @@ use crate::handshake::{
     LoadError, LoadOrderPlan, PatchExecutionRecord, PatchOutcomeStatus, StackMode, SuspendedRung,
 };
 use crate::patch::anchor::{self, Ladder, OriginalLines};
-use crate::patch::linemap::{CommitInfo, Edit, LineMap, Removed, NO_INDEX};
-use crate::patch::origin::{self, FileTrace, JournalEdit};
-use crate::patch::vars;
 use crate::patch::copy::CopyPatch;
 use crate::patch::edits::{Keeper, Normalized, SkipAt};
+use crate::patch::linemap::{CommitInfo, Edit, LineMap, Removed, NO_INDEX};
 use crate::patch::order::{
     self, author_after, author_before, order_patches_full, patch_name, CopyPred, OrderResult,
     OrderRule, Strength,
 };
+use crate::patch::origin::{self, FileTrace, JournalEdit};
 use crate::patch::plan::{
     self, Applied, ModGraph, ModMeta, PatchExtra, PlanReport, RawLoad, GLUE_MOD,
 };
 use crate::patch::stack::{RuleSource, StackHint, StackRuleBound};
+use crate::patch::vars;
 use crate::patch::{ApplyCtx, OnFailurePolicy, Patch, Priority, StackCtx, Target};
 use crate::prepare::{canonical_path, PreparedBuffer, MATCHED_QM_STARTUP_CODE};
 use crate::sys::{preload_module, LuaFunc, LuaState, LuaTable};
@@ -60,8 +60,7 @@ const DID_NOT_APPLY: &str = ", which did not apply";
 pub fn skipped_for_requirement(r: &PatchExecutionRecord) -> bool {
     let code = format!("{NEEDS_PATCH}:");
     r.status == PatchOutcomeStatus::SkippedByPolicy
-        && r
-            .warnings
+        && r.warnings
             .iter()
             .any(|w| w.starts_with(&code) && w.ends_with(DID_NOT_APPLY))
 }
@@ -506,9 +505,7 @@ impl PatchTable {
             .patches
             .iter()
             .enumerate()
-            .filter_map(|(ix, (patch, _, _))| {
-                Some((u32::try_from(ix).ok()?, patch.stack_hint()?))
-            })
+            .filter_map(|(ix, (patch, _, _))| Some((u32::try_from(ix).ok()?, patch.stack_hint()?)))
             .collect();
         Prepared {
             stamp: self.stamp(),
@@ -575,7 +572,10 @@ impl PatchTable {
         let mut out: Vec<Vec<StackRuleBound>> = vec![Vec::new(); self.patches.len()];
         for (i, (patch, _, _)) in self.patches.iter().enumerate() {
             for spec in &patch.extra().stack_rules {
-                let named = [(spec.below.as_deref(), true), (spec.above.as_deref(), false)];
+                let named = [
+                    (spec.below.as_deref(), true),
+                    (spec.above.as_deref(), false),
+                ];
                 for (name, me_below) in named {
                     let Some(name) = name else { continue };
                     for o in order::matching_patches(name, &self.patches) {
@@ -707,7 +707,14 @@ impl PatchTable {
         }
         self.mods.len().hash(&mut h);
         for m in &self.mods {
-            (&m.id, &m.requires, &m.load_after, &m.load_before, &m.provides).hash(&mut h);
+            (
+                &m.id,
+                &m.requires,
+                &m.load_after,
+                &m.load_before,
+                &m.provides,
+            )
+                .hash(&mut h);
         }
         std::mem::discriminant(&self.stack_mode).hash(&mut h);
         // Only when on, so a table on today's rules keeps its stamp.
@@ -829,7 +836,9 @@ impl PatchTable {
             .find(|(_, _, s)| *s == source)
             .or_else(|| modules.last())?;
         let (patch_id, mod_id) = record_names(patch, path, name);
-        let patch_name = patch.name().map_or_else(|| patch_id.clone(), str::to_string);
+        let patch_name = patch
+            .name()
+            .map_or_else(|| patch_id.clone(), str::to_string);
         Some(crate::RecordOwner {
             mod_id,
             patch_id,
@@ -855,12 +864,13 @@ impl PatchTable {
         use crate::{
             apply_patches, dump_patched, dump_vanilla, get_log_path, getvar, is_dump_all,
             record_asset_winners, record_clean_exit, record_diagnostics, record_lua_crash,
-            reload_patches, removevar,
-            set_dump_all, setvar,
+            reload_patches, removevar, set_dump_all, setvar,
         };
 
         let log_path_str = get_log_path().unwrap_or_default();
-        let (debug, dev) = crate::RUNTIME.get().map_or((false, false), |q| (q.debug, q.dev));
+        let (debug, dev) = crate::RUNTIME
+            .get()
+            .map_or((false, false), |q| (q.debug, q.dev));
         // What a diagnostic test run watches (Phase E D89); empty for a normal launch.
         let diagnostics = crate::RUNTIME
             .get()
@@ -1003,7 +1013,9 @@ impl PatchTable {
             // inside lines only unless a value holds a newline.
             let total = inner.text.lines().count();
             if trace.lines.len() != total {
-                warn!("variable interpolation changed the line count of '{target}'; origins padded");
+                warn!(
+                    "variable interpolation changed the line count of '{target}'; origins padded"
+                );
                 trace.lines.resize(total, origin::LineOrigin::Vanilla(0));
             }
             // The pre-vars text stays for the anchor picker: patterns match it.
@@ -1029,11 +1041,13 @@ impl PatchTable {
         patch_ix: usize,
     ) -> ApplyCtx<'a> {
         let rules = prep.stack_rules(patch_ix);
-        let hint = self.patches.get(patch_ix).and_then(|(p, _, _)| p.stack_hint());
+        let hint = self
+            .patches
+            .get(patch_ix)
+            .and_then(|(p, _, _)| p.stack_hint());
         // In Legacy only stack rules and author hints move code (D55, D57).
-        let stacks = self.stack_mode != StackMode::Legacy
-            || !rules.is_empty()
-            || !prep.hints().is_empty();
+        let stacks =
+            self.stack_mode != StackMode::Legacy || !rules.is_empty() || !prep.hints().is_empty();
         ApplyCtx {
             lines,
             stack: stacks.then(|| StackCtx {
@@ -1145,7 +1159,9 @@ impl PatchTable {
                         path,
                         target,
                         *prio,
-                        copy.id.clone().unwrap_or_else(|| format!("{mod_id}:copy:{id_tail}")),
+                        copy.id
+                            .clone()
+                            .unwrap_or_else(|| format!("{mod_id}:copy:{id_tail}")),
                         mod_id.clone(),
                         status,
                         (0, Some(1)),
@@ -1223,7 +1239,17 @@ impl PatchTable {
                     .clone()
                     .unwrap_or_else(|| "Copy Patch".to_string());
                 if let Some(j) = journal.as_deref_mut() {
-                    record_edits(j, record, &rope, &out.entry, &out.edits, &info, &patch_id, &patch_name, &mod_id);
+                    record_edits(
+                        j,
+                        record,
+                        &rope,
+                        &out.entry,
+                        &out.edits,
+                        &info,
+                        &patch_id,
+                        &patch_name,
+                        &mod_id,
+                    );
                     removed_log.extend(info.removed);
                 }
                 patch_count += 1;
@@ -1407,7 +1433,10 @@ impl PatchTable {
                 Patch::Regex(x) => x.apply_in(target, &mut candidate_rope, path, &ctx),
                 // Filtered out above; never reached.
                 _ => {
-                    warn!("Skipping {} patch '{patch_id}' in the pattern pass", patch.type_name());
+                    warn!(
+                        "Skipping {} patch '{patch_id}' in the pattern pass",
+                        patch.type_name()
+                    );
                     continue;
                 }
             };
@@ -1470,7 +1499,17 @@ impl PatchTable {
                         c.push(to_u32(record));
                     }
                     if let Some(j) = journal.as_deref_mut() {
-                        record_edits(j, record, &rope, &out.entry, &out.edits, &info, &patch_id, &patch_name, &mod_id);
+                        record_edits(
+                            j,
+                            record,
+                            &rope,
+                            &out.entry,
+                            &out.edits,
+                            &info,
+                            &patch_id,
+                            &patch_name,
+                            &mod_id,
+                        );
                         removed_log.extend(info.removed);
                     }
                     if out.touches_builtin {
@@ -1633,7 +1672,6 @@ impl PatchTable {
         Ok(())
     }
 }
-
 
 impl InnerApply {
     fn into_tuple(self) -> (String, PatchDebug, Vec<PatchExecutionRecord>) {
@@ -1883,7 +1921,13 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].status, PatchOutcomeStatus::Applied);
         assert_eq!(records[0].matched_count, 1);
-        assert_eq!(records[0].regions[0], PatchRegion { start_line: 3, end_line: 3 });
+        assert_eq!(
+            records[0].regions[0],
+            PatchRegion {
+                start_line: 3,
+                end_line: 3
+            }
+        );
         assert!(debug.find_entry_at_line(3).is_some());
     }
 
@@ -2007,8 +2051,14 @@ match_indent = true
         let idx_manual = patched.find("m60_ready =").unwrap();
 
         assert!(idx_early < idx_late, "ModEarly must run before ModLate");
-        assert!(idx_late < idx_vol, "ModLate auto-assets must run before setOptionVolume()");
-        assert!(idx_vol < idx_manual, "Manual patch must run after setOptionVolume()");
+        assert!(
+            idx_late < idx_vol,
+            "ModLate auto-assets must run before setOptionVolume()"
+        );
+        assert!(
+            idx_vol < idx_manual,
+            "Manual patch must run after setOptionVolume()"
+        );
     }
 
     fn stamp_patch(id: &str, payload: &str) -> Patch {
@@ -2079,77 +2129,122 @@ match_indent = true
         assert_eq!(t.stamp(), base);
 
         let changed: Vec<(&str, Box<dyn Fn(&mut PatchTable)>)> = vec![
-            ("mod.json requires", Box::new(|t| {
-                t.mods[0].requires.insert("b".to_string());
-            })),
-            ("mod.json load_after", Box::new(|t| {
-                t.mods[0].load_after.insert("b".to_string());
-            })),
-            ("mod.json load_before", Box::new(|t| {
-                t.mods[1].load_before.insert("a".to_string());
-            })),
-            ("mod.json provides", Box::new(|t| {
-                t.mods[1].provides.insert("lib".to_string());
-            })),
-            ("a rung", Box::new(|t| {
-                t.patches[0].0.extra_mut().rungs.push((
-                    Rung {
-                        within: Some("b:two".to_string()),
-                        ..Rung::default()
-                    },
-                    AnchorSource::Profile {
-                        fix_id: "f1".to_string(),
-                    },
-                ));
-            })),
-            ("PatchExtra fix ids", Box::new(|t| {
-                t.patches[1].0.extra_mut().fix_ids.push("f2".to_string());
-            })),
-            ("PatchExtra changed_by", Box::new(|t| {
-                t.patches[1].0.extra_mut().changed_by.push("compat".to_string());
-            })),
-            ("PatchExtra apply_as", Box::new(|t| {
-                t.patches[1].0.extra_mut().apply_as =
-                    Some(crate::patch::edits::ApplyAs::Edits);
-            })),
-            ("PatchExtra skip_hunks", Box::new(|t| {
-                t.patches[1].0.extra_mut().skip_hunks.push(plan::HunkSkip {
-                    ordinal: 0,
-                    vanilla: "x".to_string(),
-                    keep: Some("a:one".to_string()),
-                });
-            })),
-            ("stack hint", Box::new(|t| {
-                if let Patch::Pattern(p) = &mut t.patches[0].0 {
-                    p.stack = Some(StackHint::First.into());
-                }
-            })),
-            ("patch requires", Box::new(|t| {
-                if let Patch::Pattern(p) = &mut t.patches[1].0 {
-                    p.requires.push("a:one".to_string());
-                }
-            })),
-            ("stack_mode", Box::new(|t| t.stack_mode = StackMode::Dependencies)),
+            (
+                "mod.json requires",
+                Box::new(|t| {
+                    t.mods[0].requires.insert("b".to_string());
+                }),
+            ),
+            (
+                "mod.json load_after",
+                Box::new(|t| {
+                    t.mods[0].load_after.insert("b".to_string());
+                }),
+            ),
+            (
+                "mod.json load_before",
+                Box::new(|t| {
+                    t.mods[1].load_before.insert("a".to_string());
+                }),
+            ),
+            (
+                "mod.json provides",
+                Box::new(|t| {
+                    t.mods[1].provides.insert("lib".to_string());
+                }),
+            ),
+            (
+                "a rung",
+                Box::new(|t| {
+                    t.patches[0].0.extra_mut().rungs.push((
+                        Rung {
+                            within: Some("b:two".to_string()),
+                            ..Rung::default()
+                        },
+                        AnchorSource::Profile {
+                            fix_id: "f1".to_string(),
+                        },
+                    ));
+                }),
+            ),
+            (
+                "PatchExtra fix ids",
+                Box::new(|t| {
+                    t.patches[1].0.extra_mut().fix_ids.push("f2".to_string());
+                }),
+            ),
+            (
+                "PatchExtra changed_by",
+                Box::new(|t| {
+                    t.patches[1]
+                        .0
+                        .extra_mut()
+                        .changed_by
+                        .push("compat".to_string());
+                }),
+            ),
+            (
+                "PatchExtra apply_as",
+                Box::new(|t| {
+                    t.patches[1].0.extra_mut().apply_as = Some(crate::patch::edits::ApplyAs::Edits);
+                }),
+            ),
+            (
+                "PatchExtra skip_hunks",
+                Box::new(|t| {
+                    t.patches[1].0.extra_mut().skip_hunks.push(plan::HunkSkip {
+                        ordinal: 0,
+                        vanilla: "x".to_string(),
+                        keep: Some("a:one".to_string()),
+                    });
+                }),
+            ),
+            (
+                "stack hint",
+                Box::new(|t| {
+                    if let Patch::Pattern(p) = &mut t.patches[0].0 {
+                        p.stack = Some(StackHint::First.into());
+                    }
+                }),
+            ),
+            (
+                "patch requires",
+                Box::new(|t| {
+                    if let Patch::Pattern(p) = &mut t.patches[1].0 {
+                        p.requires.push("a:one".to_string());
+                    }
+                }),
+            ),
+            (
+                "stack_mode",
+                Box::new(|t| t.stack_mode = StackMode::Dependencies),
+            ),
             ("line_rules_v2", Box::new(|t| t.line_rules_v2 = true)),
             ("disabled", Box::new(|t| t.patches[0].0.set_disabled(true))),
             ("priority", Box::new(|t| t.patches[0].1 = 20)),
-            ("order rule", Box::new(|t| {
-                t.order_rules.push(OrderRule {
-                    patch: "b:two".to_string(),
-                    before: vec!["a:one".to_string()],
-                    after: Vec::new(),
-                });
-            })),
-            ("compat rule", Box::new(|t| {
-                t.compat_rules.push((
-                    OrderRule {
+            (
+                "order rule",
+                Box::new(|t| {
+                    t.order_rules.push(OrderRule {
                         patch: "b:two".to_string(),
                         before: vec!["a:one".to_string()],
                         after: Vec::new(),
-                    },
-                    "compat".to_string(),
-                ));
-            })),
+                    });
+                }),
+            ),
+            (
+                "compat rule",
+                Box::new(|t| {
+                    t.compat_rules.push((
+                        OrderRule {
+                            patch: "b:two".to_string(),
+                            before: vec!["a:one".to_string()],
+                            after: Vec::new(),
+                        },
+                        "compat".to_string(),
+                    ));
+                }),
+            ),
         ];
         for (what, change) in changed {
             let mut t = stamp_table();
@@ -2255,17 +2350,30 @@ match_indent = true
         let base = at_table().stamp();
         assert_eq!(at_table().stamp(), base, "deterministic");
         let changed: Vec<(&str, Box<dyn Fn(&mut PatternPatch)>)> = vec![
-            ("payload", Box::new(|p| p.payload = "local x = 1\n-- B".to_string())),
-            ("pattern", Box::new(|p| p.pattern = "local x = *".to_string())),
+            (
+                "payload",
+                Box::new(|p| p.payload = "local x = 1\n-- B".to_string()),
+            ),
+            (
+                "pattern",
+                Box::new(|p| p.pattern = "local x = *".to_string()),
+            ),
             ("match_indent", Box::new(|p| p.match_indent = true)),
-            ("apply_as", Box::new(|p| p.apply_as = Some(Lenient::Ok(ApplyAs::Edits)))),
+            (
+                "apply_as",
+                Box::new(|p| p.apply_as = Some(Lenient::Ok(ApplyAs::Edits))),
+            ),
         ];
         for (what, change) in changed {
             let mut t = at_table();
             if let Patch::Pattern(p) = &mut t.patches[0].0 {
                 change(p);
             }
-            assert_ne!(t.stamp(), base, "{what} of an `at` patch must change the stamp");
+            assert_ne!(
+                t.stamp(),
+                base,
+                "{what} of an `at` patch must change the stamp"
+            );
         }
         // A before/after payload is still not read by `prepare`.
         let mut t = at_table();
@@ -2296,10 +2404,16 @@ match_indent = true
         }
         assert!(t.stale_reason(&prep).is_some());
         let (after, _, _) = t.apply_prepared(&prep, "main.lua", src).unwrap();
-        assert!(after.contains("-- C\n-- D\n") && !after.contains("-- A"), "{after}");
+        assert!(
+            after.contains("-- C\n-- D\n") && !after.contains("-- A"),
+            "{after}"
+        );
         assert_eq!(take_stale_warnings().len(), 1);
         let fresh = t.prepare();
-        assert_eq!(fresh.hunks(0).map(|h| h.as_ref().map(Vec::len)), Some(Ok(2)));
+        assert_eq!(
+            fresh.hunks(0).map(|h| h.as_ref().map(Vec::len)),
+            Some(Ok(2))
+        );
         assert!(fresh.hunks(1).is_none(), "only `at` patches have hunks");
     }
 
@@ -2327,7 +2441,10 @@ match_indent = true
         let why = t.stale_reason(&prep).expect("the stamp no longer fits");
         assert!(why.contains("out of date"), "{why}");
         let (after, _, records) = t.apply_prepared(&prep, "main.lua", src).unwrap();
-        assert_eq!(after, "local x = 1\n-- A\n-- B\n", "rebuilt, not the stale order");
+        assert_eq!(
+            after, "local x = 1\n-- A\n-- B\n",
+            "rebuilt, not the stale order"
+        );
         assert_eq!(records[0].patch_id, "b:two");
         let traced = t.apply_prepared_traced(&prep, "main.lua", src).unwrap();
         assert_eq!(traced.text, after);
@@ -2389,40 +2506,101 @@ match_indent = true
         let mut t = PatchTable::default();
         t.targets.insert("main.lua".to_string());
         for (i, p) in patches.into_iter().enumerate() {
-            t.patches.push((p, 10 + i as i32, PathBuf::from("M/qm.toml")));
+            t.patches
+                .push((p, 10 + i as i32, PathBuf::from("M/qm.toml")));
         }
         t
     }
 
     fn regions(rec: &PatchExecutionRecord) -> Vec<(usize, usize)> {
-        rec.regions.iter().map(|r| (r.start_line, r.end_line)).collect()
+        rec.regions
+            .iter()
+            .map(|r| (r.start_line, r.end_line))
+            .collect()
     }
 
     #[test]
     fn regions_are_exact_when_a_later_patch_writes_inside_another() {
         // b inserts inside a's block: a's region is split, not stretched over b's line.
         let t = line_table(vec![
-            line_patch("a:1", "first", InsertPosition::After, "x\ny", None, OnFailurePolicy::Warn),
-            line_patch("b:1", "x", InsertPosition::After, "z", None, OnFailurePolicy::Warn),
+            line_patch(
+                "a:1",
+                "first",
+                InsertPosition::After,
+                "x\ny",
+                None,
+                OnFailurePolicy::Warn,
+            ),
+            line_patch(
+                "b:1",
+                "x",
+                InsertPosition::After,
+                "z",
+                None,
+                OnFailurePolicy::Warn,
+            ),
         ]);
-        let (text, debug, records) = t.apply_patches_offline("main.lua", "first\nlast\n").unwrap();
+        let (text, debug, records) = t
+            .apply_patches_offline("main.lua", "first\nlast\n")
+            .unwrap();
         assert_eq!(text, "first\nx\nz\ny\nlast\n");
         assert_eq!(regions(&records[0]), vec![(2, 2), (4, 4)]);
         assert_eq!(regions(&records[1]), vec![(3, 3)]);
-        assert_eq!(debug.find_entry_at_line(3).unwrap().patch_source.patch_id.as_deref(), Some("b:1"));
-        assert_eq!(debug.find_entry_at_line(4).unwrap().patch_source.patch_id.as_deref(), Some("a:1"));
+        assert_eq!(
+            debug
+                .find_entry_at_line(3)
+                .unwrap()
+                .patch_source
+                .patch_id
+                .as_deref(),
+            Some("b:1")
+        );
+        assert_eq!(
+            debug
+                .find_entry_at_line(4)
+                .unwrap()
+                .patch_source
+                .patch_id
+                .as_deref(),
+            Some("a:1")
+        );
 
         // An `at` that deletes another patch's line before a third patch's output: the
         // regions after it move up exactly.
         let t = line_table(vec![
-            line_patch("a:1", "first", InsertPosition::After, "x\ny", None, OnFailurePolicy::Warn),
-            line_patch("c:1", "last", InsertPosition::Before, "w", None, OnFailurePolicy::Warn),
-            line_patch("b:1", "x", InsertPosition::At, "", None, OnFailurePolicy::Warn),
+            line_patch(
+                "a:1",
+                "first",
+                InsertPosition::After,
+                "x\ny",
+                None,
+                OnFailurePolicy::Warn,
+            ),
+            line_patch(
+                "c:1",
+                "last",
+                InsertPosition::Before,
+                "w",
+                None,
+                OnFailurePolicy::Warn,
+            ),
+            line_patch(
+                "b:1",
+                "x",
+                InsertPosition::At,
+                "",
+                None,
+                OnFailurePolicy::Warn,
+            ),
         ]);
-        let (text, _, records) = t.apply_patches_offline("main.lua", "first\nlast\n").unwrap();
+        let (text, _, records) = t
+            .apply_patches_offline("main.lua", "first\nlast\n")
+            .unwrap();
         assert_eq!(text, "first\n\ny\nw\nlast\n");
-        let by_id: HashMap<&str, Vec<(usize, usize)>> =
-            records.iter().map(|r| (r.patch_id.as_str(), regions(r))).collect();
+        let by_id: HashMap<&str, Vec<(usize, usize)>> = records
+            .iter()
+            .map(|r| (r.patch_id.as_str(), regions(r)))
+            .collect();
         assert_eq!(by_id["a:1"], vec![(3, 3)]);
         assert_eq!(by_id["b:1"], vec![(2, 2)]);
         assert_eq!(by_id["c:1"], vec![(4, 4)]);
@@ -2444,14 +2622,32 @@ match_indent = true
         assert_eq!(records[0].status, PatchOutcomeStatus::SkippedByPolicy);
         assert!(records[0].regions.is_empty());
         assert!(debug.entries[0].regions.is_empty());
-        assert_eq!(debug.entries.len(), 1, "the entry stays, so later entries keep their index");
+        assert_eq!(
+            debug.entries.len(),
+            1,
+            "the entry stays, so later entries keep their index"
+        );
     }
 
     #[test]
     fn line_records_attribute_each_line_to_its_last_writer() {
         let t = line_table(vec![
-            line_patch("a:1", "first", InsertPosition::After, "x\ny", None, OnFailurePolicy::Warn),
-            line_patch("b:1", "y", InsertPosition::At, "Y", None, OnFailurePolicy::Warn),
+            line_patch(
+                "a:1",
+                "first",
+                InsertPosition::After,
+                "x\ny",
+                None,
+                OnFailurePolicy::Warn,
+            ),
+            line_patch(
+                "b:1",
+                "y",
+                InsertPosition::At,
+                "Y",
+                None,
+                OnFailurePolicy::Warn,
+            ),
         ]);
         let prep = t.prepare();
         let buf = crate::prepare::PreparedBuffer {
@@ -2464,7 +2660,9 @@ match_indent = true
         assert_eq!(a.line_records, vec![NO_RECORD, 0, 1, NO_RECORD]);
         assert_eq!(a.records[1].patch_id, "b:1");
         // The traced path gives the same map.
-        let traced = t.apply_prepared_buffer_traced(&prep, "main.lua", &buf).unwrap();
+        let traced = t
+            .apply_prepared_buffer_traced(&prep, "main.lua", &buf)
+            .unwrap();
         assert_eq!(traced.lines.line_records(), a.line_records);
         assert_eq!(traced.text, a.text);
     }
@@ -2472,8 +2670,22 @@ match_indent = true
     #[test]
     fn an_unterminated_last_line_is_touched_not_anchored() {
         let t = line_table(vec![
-            line_patch("a:1", "end", InsertPosition::After, "tail", None, OnFailurePolicy::Warn),
-            line_patch("b:1", "start", InsertPosition::Before, "head", None, OnFailurePolicy::Warn),
+            line_patch(
+                "a:1",
+                "end",
+                InsertPosition::After,
+                "tail",
+                None,
+                OnFailurePolicy::Warn,
+            ),
+            line_patch(
+                "b:1",
+                "start",
+                InsertPosition::Before,
+                "head",
+                None,
+                OnFailurePolicy::Warn,
+            ),
         ]);
         let traced = t
             .apply_prepared_traced(&t.prepare(), "main.lua", "start\nend")
@@ -2482,9 +2694,15 @@ match_indent = true
         assert_eq!(traced.text, "head\nstart\nendtail\n");
         use crate::patch::linemap::{LineKind, Side};
         let kinds: Vec<_> = traced.lines.tags().iter().map(|t| t.kind).collect();
-        assert_eq!(kinds, vec![LineKind::Inserted, LineKind::Vanilla, LineKind::Modified]);
+        assert_eq!(
+            kinds,
+            vec![LineKind::Inserted, LineKind::Vanilla, LineKind::Modified]
+        );
         assert!(traced.lines.chain(1, Side::After).is_empty());
         assert_eq!(traced.lines.chain(1, Side::Before).len(), 1);
-        assert_eq!(traced.trace, origin::trace("start\nend", traced.trace.edits.clone()));
+        assert_eq!(
+            traced.trace,
+            origin::trace("start\nend", traced.trace.edits.clone())
+        );
     }
 }

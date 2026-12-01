@@ -1,0 +1,32 @@
+name = "Faction art and sound"
+part = 3
+order = 3
+section = "Unit art: `[units.<unit>]`"
+summary = "A faction's soldiers drawn with frames of its own, the Sherman reskinned, its own voice lines, and other game images and sounds replaced while it is active."
+open = "faction.toml"
+aliases = ["faction-unit-art", "faction-vehicles", "faction-images-sounds", "faction-voices"]
+try_next = ["Draw the other frames (aim, fire, reload1 to reload10 ...); the wiki lists them all.", "Record lines named like the game's (contact1.wav, pinned3.wav ...) into voices/.", "Find other image and sound names in the game's main.lua and includes/."]
+[[examples]]
+section = "Unit art: `[units.<unit>]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Voices: `[voices]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Other images and sounds: `[sprites]`, `[sounds]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Vehicles: `[[vehicles]]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Numbers, glancing blows and swaps"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Variants: `[[vehicle_variants]]`"
+block = 1
+file = "faction.toml"

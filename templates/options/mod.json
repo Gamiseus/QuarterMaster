@@ -7,7 +7,10 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Options in the game's Mod Settings and the launcher: a checkbox, a choice, a button, read from Lua.",
+  "description": "Options in the game's Mod Settings and the launcher: a checkbox, a choice, a button, a submenu and an option shown only when it applies, read from Lua.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "config_submenus"
+  ]
 }

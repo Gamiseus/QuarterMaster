@@ -157,7 +157,7 @@ check(G.blast({ qmOrdnance = "broken" }, 0, 0), "a failing on_blast still counts
 
 -- QM.Skills: a fourth skill, a grenade's and one that acts at once.
 local drawn, gameDrew = nil, false
-love = { graphics = { draw = function(img, x, y) drawn = { x = x, y = y } end, setColor = function() end },
+love = { graphics = { draw = function(img, x, y, r, sx) drawn = { x = x, y = y, scale = sx } end, setColor = function() end },
   math = { colorFromBytes = function(...) return ... end } }
 Button = { new = function(x, y, w, h, label, status, over, text) return { X = x, Y = y, label = label, text = text } end }
 function tellTime(t) return t .. "s left" end
@@ -189,6 +189,17 @@ eq(light.skill4Timer, 89, "and counts down with the game's skill timers")
 displayAbilityMenuz(1)
 check(gameDrew, "the game's skills are drawn")
 eq(drawn and drawn.y, 332, "and the fourth icon above the third")
+eq(drawn and drawn.scale, 0.75, "a grenade's sprite standing in for an icon is drawn small")
+local icon4, sprite4 = S.icon("light", 4)
+eq(icon4, limonka, "a fourth skill with no icon shows the grenade's sprite")
+check(sprite4, "flagged as a sprite (no blank button outside the game)")
+-- sprite_icon: the grenade's sprite is the icon, on the blank skill button.
+G.giveSkill("light", 3, g2, { sprite_icon = true })
+local s3 = S.get("light", 3)
+eq(s3 and s3.icon, "limonka", "sprite_icon makes the grenade's sprite the icon")
+eq(s3 and s3.backdrop, true, "on the blank button")
+G.giveSkill("medic", 3, g2, { sprite_icon = true, icon = "limonka" })
+eq(S.get("medic", 3) and S.get("medic", 3).backdrop, nil, "an icon holds over sprite_icon")
 local used = 0
 S.add({ class = "medic", name = "Patch up", cooldown = 30, use = function(dude) used = used + 1 end })
 player.deployedTroops[2].spec, player.deployedTroops[2].skillUpgrade = "medic", 3
@@ -479,24 +490,73 @@ eq(lootCount("loot_ration"), 3, "the Allies' own crate holds the swap's contents
 eq(opened, 1, "and on_open runs")
 eq(player.lootables[1].argument, 1, "a crate not opened keeps its count")
 
+-- The contact grenade: a side's swap flies in place of the game's, which still counts it.
+function throwContactGrenade(i, gear, x, y)
+  local d = player.deployedTroops[i]
+  d.contactFrag = (d.contactFrag or 1) - 1
+  local p = { typez = "contactGrenade", sprite = "contactFragPart", x = d.x, y = d.y }
+  table.insert(player.particles, p)
+  return "thrown"
+end
+local pwm = G.register({ id = "example_mod:pwm", sprite = "limonka", explosion = "faustExplosion", range = 200,
+  spin = 0, impact = true, replaces = "contact_frag", sides = "allied" })
+local cd, cd2 = player.deployedTroops[1], player.deployedTroops[2]
+local cdFaction, cd2Faction = cd.faction, cd2.faction
+cd.faction, cd.contactFrag, cd2.faction = "allied", 2, "axis"
+local before = #player.particles
+eq(throwContactGrenade(1, nil, cd.x + 400, cd.y), "thrown", "the game's contact throw still runs")
+eq(#player.particles, before + 1, "one grenade in the air")
+local cp = player.particles[#player.particles]
+eq(cp.qmOrdnance, pwm.id, "the swap flies in its place")
+check(cp.qmImpact and cp.spin == 0, "with its impact and spin")
+eq(cp.targetx, cd.x + 200, "no farther than its range")
+eq(cd.contactFrag, 1, "the game counted the grenade")
+throwContactGrenade(2, nil, 0, 0)
+eq(player.particles[#player.particles].typez, "contactGrenade", "the other side's stays the game's")
+
+-- Any of the game's throws, by name, with a table of name = side: a rifle ordnance flies flat in
+-- place of the Germans' molotov, and goes off as the game's smoke.
+function throwMolotov(i, gear, x, y)
+  local d = player.deployedTroops[i]
+  d.molotov = (d.molotov or 1) - 1
+  table.insert(player.particles, { typez = "molotov", x = d.x, y = d.y })
+  return "molotov"
+end
+local smoked
+function smokeBlast(x, y) smoked = { x, y } end
+local flat = G.register({ id = "example_mod:flat", kind = "rifle", sprite = "limonka", explosion = "smoke",
+  speed = 420, replaces = { molotov = "axis" } })
+check(flat and G.throwSwaps.molotov and G.throwSwaps.molotov.axis == flat, "a table of name = side")
+cd.faction = "axis"
+before = #player.particles
+eq(throwMolotov(1, nil, cd.x + 100, cd.y), "molotov", "the game's molotov throw still runs")
+eq(#player.particles, before + 1, "one in the air")
+local fp = player.particles[#player.particles]
+check(fp.qmOrdnance == flat.id and fp.velocity == 420, "the stand-in, at its speed")
+check(G.blast(fp, 5, 6) and smoked and smoked[1] == 5, "it goes off as the game's smoke")
+check(not G.replace("banana", "both", flat), "the game has no banana")
+check(not G.replace("mortar", "both", flat), "a rifle grenade can't be the mortar")
+check(G.swapFrag("axis", "example_mod:pwm") and G.swaps.axis == pwm, "the calls from before replace still work")
+cd.faction, cd2.faction = cdFaction, cd2Faction
+
 -- A faction's [[explosions]] and [[ordnance]], through the faction runtime.
 if arg[4] then
   dofile(arg[4])
   local R = __qm_factions_runtime
   R.image = function() return limonka end
   R.load_ordnance({
-    id = "red_army", replaces = "axis", root = "mods/RedArmy",
+    id = "red_army", mod_id = "redarmy", replaces = "axis", root = "mods/RedArmy",
     explosions = { { id = "red_army:blast", based_on = "contact", numbers = { fragRadius = 120 } } },
     ordnance = { { id = "red_army:limonka", sprite = "weapons/limonka.png", explosion = "red_army:blast",
-      range = 800, spin = 0, impact = true, skill_class = "light", skill_slot = 1, replaces_frag = true },
+      range = 800, spin = 0, speed = 450, impact = true, skill_class = "light", skill_slot = 1, replaces = { frag = "axis" } },
       { id = "red_army:vog", kind = "rifle", sprite = "weapons/vog.png", explosion = "rifleGrenadeExplosion",
-        replaces_rifle_grenade = true },
-      { id = "red_army:hvy", kind = "mortar", explosion = "hvyExplosion", shots = 3, replaces_mortar = true },
+        replaces = { rifle_grenade = "axis" } },
+      { id = "red_army:hvy", kind = "mortar", explosion = "hvyExplosion", shots = 3, replaces = { mortar = "axis" } },
       { id = "red_army:katyusha", kind = "artillery", explosion = "artyExplosion", shots = 12,
-        replaces_artillery = true },
+        replaces = { artillery = "axis" } },
       { id = "red_army:il2", kind = "airstrike", explosion = "bombExplosion", plane = "planes/il2.png",
-        replaces_bombing = true, replaces_strafing = true },
-      { id = "red_army:lend_lease", kind = "drop", explosion = "", contents = { "loot_ration" }, replaces_drop = true } },
+        replaces = { bombing = "axis", strafing = "axis" } },
+      { id = "red_army:lend_lease", kind = "drop", explosion = "", contents = { "loot_ration" }, replaces = { supply_drop = "axis" } } },
   })
   local il2 = G.byId["red_army:il2"]
   eq(il2 and il2.plane, "qmf_red_army_il2_plane", "a faction air strike's plane has its own global")
@@ -534,6 +594,33 @@ if arg[4] then
   check(fg and fg.impact, "and impact")
   eq(G.skills["light:1"], fg, "it takes the class skill")
   eq(G.swaps.axis, fg, "and the faction's side throws it for frags")
+  eq(fg and fg.speed, 450, "and its speed")
+  local sp = G.launch({ x = 0, y = 0, rotation = 0 }, fg, 100, 0)
+  eq(sp and sp.velocity, 450, "it flies at its speed")
+  -- Side words: "both", and a side another mod's faction holds is left to it.
+  R.factions.allied = { id = "us_army", name = "US Army", mod_id = "usarmy", replaces = "allied" }
+  R.factions.axis = { id = "red_army", name = "Red Army", mod_id = "redarmy", replaces = "axis" }
+  local f = { id = "red_army", mod_id = "redarmy", replaces = "axis" }
+  eq(R.swap_sides(f, "x", "contact_frag", "both"), "axis", "both, less the side another mod holds")
+  eq(R.swap_sides(f, "x", "contact_frag", "allied"), nil, "a side another mod holds is left to it")
+  R.factions.allied = { id = "red_army", name = "Red Army", mod_id = "redarmy", replaces = "allied" }
+  eq(R.swap_sides(f, "x", "contact_frag", "both"), "both", "both sides of the same mod")
+  R.factions.allied = nil
+  eq(R.swap_sides(f, "x", "contact_frag", "allied"), "allied", "a side nobody holds")
+  eq(R.swap_sides(f, "x", "contact_frag", nil), nil, "none")
+  R.factions.axis = nil
+  -- Its button keeps the slot's icon, a faction's [sprites] replacement included, not the grenade's sprite.
+  local factionIcon = { getWidth = function() return 46 end, getHeight = function() return 47 end }
+  light_skill_1 = factionIcon
+  local icon, isSprite = S.icon("light", 1)
+  eq(icon, factionIcon, "a faction grenade on a game slot shows the slot's icon")
+  eq(isSprite, nil, "drawn at icon size")
+  -- A faction's [[skills]] entry with sprite_icon: the ordnance's sprite, on the blank button.
+  R.load_skills({ id = "red_army", root = "mods/RedArmy", skills = {
+    { class = "rifle", slot = 2, ordnance = "red_army:limonka", sprite_icon = true } } })
+  local rs = S.get("rifle", 2)
+  eq(rs and rs.icon, "qmf_red_army_limonka", "a faction skill's sprite_icon is its ordnance's sprite")
+  eq(rs and rs.backdrop, true, "on the blank button")
 end
 
 if failures > 0 then

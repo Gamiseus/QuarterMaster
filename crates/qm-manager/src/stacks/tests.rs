@@ -254,10 +254,34 @@ fn code_after_another_mods_new_line_is_its_own_stack() {
 fn a_stack_after_a_function_header_is_inside_the_function() {
     let patches = || {
         vec![
-            pat("main.lua", "gcore:1", "function love.load()", InsertPosition::After, "  g()"),
-            pat("main.lua", "to:1", "function love.load()", InsertPosition::After, "  t()"),
-            pat("main.lua", "gcore:2", "function love.load()", InsertPosition::Before, "g2()"),
-            pat("main.lua", "to:2", "function love.load()", InsertPosition::Before, "t2()"),
+            pat(
+                "main.lua",
+                "gcore:1",
+                "function love.load()",
+                InsertPosition::After,
+                "  g()",
+            ),
+            pat(
+                "main.lua",
+                "to:1",
+                "function love.load()",
+                InsertPosition::After,
+                "  t()",
+            ),
+            pat(
+                "main.lua",
+                "gcore:2",
+                "function love.load()",
+                InsertPosition::Before,
+                "g2()",
+            ),
+            pat(
+                "main.lua",
+                "to:2",
+                "function love.load()",
+                InsertPosition::Before,
+                "t2()",
+            ),
         ]
     };
     let s = stacks(&table(patches(), StackMode::Dependencies), "main.lua", SRC);
@@ -452,14 +476,14 @@ fn a_stack_rule_shows_its_fix_and_the_line_key() {
         }
     }
     let s = stacks(&t, "conf.lua", SRC);
-    let after = s.iter().find(|x| x.side == Side::After).expect("after stack");
+    let after = s
+        .iter()
+        .find(|x| x.side == Side::After)
+        .expect("after stack");
     assert_eq!(ids(&after.blocks), ["gcore:1", "to:1"]);
     assert!(after.moved);
     assert_eq!(after.site, key);
-    assert_eq!(
-        after.stack_key,
-        format!("conf.lua#{}#1#after", key.context)
-    );
+    assert_eq!(after.stack_key, format!("conf.lua#{}#1#after", key.context));
     assert_eq!(after.blocks[1].rule_fix_id.as_deref(), Some("fx_1"));
     assert_eq!(
         after.blocks[1].reason,
@@ -470,7 +494,10 @@ fn a_stack_rule_shows_its_fix_and_the_line_key() {
     assert!(after.blocks[0].rule_fix_id.is_none());
     assert!(after.blocks.iter().all(|b| b.locked_reason.is_none()));
     // The before stack has its own key.
-    let before = s.iter().find(|x| x.side == Side::Before).expect("before stack");
+    let before = s
+        .iter()
+        .find(|x| x.side == Side::Before)
+        .expect("before stack");
     assert_eq!(before.site, key);
     assert_ne!(before.stack_key, after.stack_key);
 }

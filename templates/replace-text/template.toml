@@ -1,7 +1,12 @@
-name = "Replace a game text"
+name = "Replace text and fonts"
 part = 2
-order = 7
+order = 3
 section = "Text files"
-summary = "A game text string (the M1's description) replaced by a .txt file. No code."
-open = "assets/text/weaponText_m1.txt"
-try_next = ["Find other text names in the game's includes/localisation.lua and add a file for each."]
+summary = "A game text (the M1's description) replaced by a .txt file, text written into the game's code replaced where it is drawn, and how to replace a font. No code."
+open = "qm.toml"
+aliases = ["replace-font"]
+try_next = ["Find other text names in the game's includes/localisation.lua and add a file for each.", "Save a font you may share as assets/fonts/impact.ttf."]
+[[examples]]
+section = "Text written into the code: `[strings]`"
+block = 1
+file = "qm.toml"

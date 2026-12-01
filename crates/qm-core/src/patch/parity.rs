@@ -399,10 +399,14 @@ pub fn check_linemap(
         }
     }
     if t.trace.lines != oracle.lines {
-        return Err(format!("{file}: the map's line origins differ from the replay"));
+        return Err(format!(
+            "{file}: the map's line origins differ from the replay"
+        ));
     }
     if t.trace.removed != oracle.removed {
-        return Err(format!("{file}: the map's removed lines differ from the replay"));
+        return Err(format!(
+            "{file}: the map's removed lines differ from the replay"
+        ));
     }
     for (i, (tag, owner)) in tags.iter().zip(&owners).enumerate() {
         let want = match owner {
@@ -436,9 +440,8 @@ pub fn check_linemap(
             ));
         }
     }
-    let first_uid = |b: u32| -> Option<u32> {
-        tags.iter().filter(|t| t.block == b).map(|t| t.uid).min()
-    };
+    let first_uid =
+        |b: u32| -> Option<u32> { tags.iter().filter(|t| t.block == b).map(|t| t.uid).min() };
     for (b, info) in t.lines.blocks().iter().enumerate() {
         if !info.implicit {
             continue;

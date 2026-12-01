@@ -1,8 +1,8 @@
-name = "Faction names and text"
+name = "Faction names and words"
 part = 3
 order = 2
 section = "Names: `[names]`"
-summary = "A faction's soldier names from text files, vehicle call signs, rank names, and a game text of its own."
+summary = "A faction's soldier names from text files, vehicle call signs, a game text, the opening's words, and rank names with the skill each promotion gives."
 open = "faction.toml"
 try_next = ["Add a last name per line to names/last.txt.", "Find other text names in the game's includes/localisation.lua."]
 [[examples]]
@@ -11,6 +11,10 @@ block = 2
 file = "faction.toml"
 [[examples]]
 section = "Text: `[text]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "The opening: `[intro]`"
 block = 1
 file = "faction.toml"
 [[examples]]

@@ -799,7 +799,9 @@ fn load_for_init(
                     (table, lua_vars, Some(prep))
                 }
                 Err(e) => {
-                    error!("Failed to load patches from mod directory, running without mods: {e:#}");
+                    error!(
+                        "Failed to load patches from mod directory, running without mods: {e:#}"
+                    );
                     mods_folder_error = Some(LoadError {
                         mod_id: String::new(),
                         folder: mod_dir.display().to_string(),
@@ -1068,7 +1070,10 @@ impl QuarterMaster {
         let log_dir = mod_dir.join("qm").join("log");
 
         if let Err(e) = log::init(&log_dir) {
-            let _ = writeln!(std::io::stderr(), "QuarterMaster: could not start the logger: {e:?}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "QuarterMaster: could not start the logger: {e:?}"
+            );
         }
 
         info!("========================================================");
@@ -1272,7 +1277,10 @@ impl QuarterMaster {
                     let owner = self.owner_of_chunk_line(source, line as usize);
                     trace.push(GlobalChange {
                         name: (*name).to_string(),
-                        patch_id: owner.as_ref().map(|o| o.patch_id.clone()).unwrap_or_default(),
+                        patch_id: owner
+                            .as_ref()
+                            .map(|o| o.patch_id.clone())
+                            .unwrap_or_default(),
                         mod_id: owner.map(|o| o.mod_id).unwrap_or_default(),
                         source: (*source).to_string(),
                         line,
@@ -1338,7 +1346,10 @@ impl QuarterMaster {
         let loc_re = Regex::new(r#"([A-Za-z0-9_./\\-]+\.lua):(\d+)"#).ok();
         let (crashing_file, crashing_line) = loc_re
             .as_ref()
-            .and_then(|re| re.captures(error_message).or_else(|| re.captures(traceback)))
+            .and_then(|re| {
+                re.captures(error_message)
+                    .or_else(|| re.captures(traceback))
+            })
             .map(|c| {
                 (
                     c.get(1)
@@ -1361,9 +1372,7 @@ impl QuarterMaster {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             let found = dbg_map.iter().find(|(k, _)| {
-                *k == file_key
-                    || k.ends_with(file_key.as_str())
-                    || file_key.ends_with(k.as_str())
+                *k == file_key || k.ends_with(file_key.as_str()) || file_key.ends_with(k.as_str())
             });
 
             if let Some((_, file_dbg)) = found {
@@ -1399,10 +1408,10 @@ impl QuarterMaster {
         // Also check if `[qm mod_name "source.lua"]:line` appeared in traceback
         if suspected_mod_id.is_none() {
             let mod_chunk_re = Regex::new(r#"\[qm\s+([^\s"]+)\s+"([^"]+)"\]:(\d+)"#).ok();
-            if let Some(cap) = mod_chunk_re
-                .as_ref()
-                .and_then(|re| re.captures(error_message).or_else(|| re.captures(traceback)))
-            {
+            if let Some(cap) = mod_chunk_re.as_ref().and_then(|re| {
+                re.captures(error_message)
+                    .or_else(|| re.captures(traceback))
+            }) {
                 let group = |i: usize| cap.get(i).map_or("", |m| m.as_str());
                 // The chunk names the module, not its mod: look the mod up (§6.2).
                 if let Some(owner) = self.module_owner(group(1), group(2)) {
@@ -1479,8 +1488,8 @@ impl QuarterMaster {
         self.degraded.store(true, Ordering::SeqCst);
         let _ = guard::guarded(|| self.record_degrade(&message));
 
-        let prepared = guard::guarded(|| self.builtin_text(buf_ptr, size, name_ptr))
-            .and_then(|text| text);
+        let prepared =
+            guard::guarded(|| self.builtin_text(buf_ptr, size, name_ptr)).and_then(|text| text);
         self.load_prepared(state, prepared, buf_ptr, size, name_ptr, mode_ptr)
     }
 
@@ -1518,7 +1527,9 @@ impl QuarterMaster {
         mode_ptr: *const u8,
     ) -> u32 {
         match prepared {
-            Ok(Some(text)) => (self.loadbuffer)(state, text.as_ptr(), text.len(), name_ptr, mode_ptr),
+            Ok(Some(text)) => {
+                (self.loadbuffer)(state, text.as_ptr(), text.len(), name_ptr, mode_ptr)
+            }
             Ok(None) => (self.loadbuffer)(state, buf_ptr, size, name_ptr, mode_ptr),
             Err(why) => {
                 let name = unsafe { CStr::from_ptr(name_ptr as _) };
@@ -1580,7 +1591,10 @@ impl QuarterMaster {
             ));
         }
         if let Some(e) = &report.plan_error {
-            out.push((Notice::Error, format!("QuarterMaster loaded no mods: {e}. See patch-report.json.")));
+            out.push((
+                Notice::Error,
+                format!("QuarterMaster loaded no mods: {e}. See patch-report.json."),
+            ));
         }
         for w in &report.plan_warnings {
             out.push((Notice::Warn, format!("QuarterMaster: {w}.")));
@@ -1595,10 +1609,17 @@ impl QuarterMaster {
             out.push((Notice::Warn, format!("QuarterMaster: {}.", r.reason)));
         }
         for r in &report.invalid_rungs {
-            out.push((Notice::Warn, format!("QuarterMaster: {} ({}).", r.detail, r.patch_id)));
+            out.push((
+                Notice::Warn,
+                format!("QuarterMaster: {} ({}).", r.detail, r.patch_id),
+            ));
         }
         for o in &report.overrides {
-            let level = if o.status == "applied" { Notice::Info } else { Notice::Warn };
+            let level = if o.status == "applied" {
+                Notice::Info
+            } else {
+                Notice::Warn
+            };
             out.push((level, format!("QuarterMaster: {}.", o.detail)));
         }
         for e in &report.load_errors {
@@ -1616,7 +1637,10 @@ impl QuarterMaster {
             let also = if e.skipped_dependents.is_empty() {
                 String::new()
             } else {
-                format!(" Also skipped, because they require it: {}.", e.skipped_dependents.join(", "))
+                format!(
+                    " Also skipped, because they require it: {}.",
+                    e.skipped_dependents.join(", ")
+                )
             };
             out.push((
                 Notice::Error,
@@ -1650,7 +1674,9 @@ impl QuarterMaster {
         if !self.degraded_notice_shown.swap(true, Ordering::SeqCst) {
             error!("{DEGRADED_NOTICE}");
         }
-        let name = unsafe { CStr::from_ptr(name_ptr as _) }.to_str().unwrap_or_default();
+        let name = unsafe { CStr::from_ptr(name_ptr as _) }
+            .to_str()
+            .unwrap_or_default();
         if prepare::chunk_file(name).is_root(prepare::MAIN_LUA) {
             self.show_load_errors_once();
             let runtime = self.runtime.read().unwrap_or_else(PoisonError::into_inner);
@@ -1799,7 +1825,9 @@ impl QuarterMaster {
                         })
                         .collect();
                     // Keyed by the canonical path the crash lookup compares.
-                    let key = file.game_path().map_or_else(|| pretty_name.clone(), str::to_string);
+                    let key = file
+                        .game_path()
+                        .map_or_else(|| pretty_name.clone(), str::to_string);
                     dbg_map.insert(
                         key,
                         FileDebug {
@@ -1848,13 +1876,7 @@ impl QuarterMaster {
             debug.as_ref(),
         );
 
-        (self.loadbuffer)(
-            state,
-            patched.as_ptr(),
-            patched.len(),
-            name_ptr,
-            mode_ptr,
-        )
+        (self.loadbuffer)(state, patched.as_ptr(), patched.len(), name_ptr, mode_ptr)
     }
 }
 

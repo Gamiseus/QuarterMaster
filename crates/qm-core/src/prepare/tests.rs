@@ -61,7 +61,10 @@ fn prepare_buffer_equals_the_old_inline_code() {
         ("@main.lua", "local x = 1"),
         ("@main.lua", ""),
         ("@includes/external.lua", EXTERNAL),
-        ("@includes/external.lua", "function uploadScoresHelper(h, s)\nend\n"),
+        (
+            "@includes/external.lua",
+            "function uploadScoresHelper(h, s)\nend\n",
+        ),
         ("@includes/external.lua", "local nothing = 1\n"),
         ("@includes/other.lua", MAIN),
         ("=[love \"main.lua\"]", MAIN),
@@ -241,11 +244,21 @@ fn regex_inserts_at_the_vanilla_edges_are_not_builtin_matches() {
         ),
     ]);
     let prep = t.prepare();
-    let out = dll_transform(&t, &prep, &LaunchConfig::default(), "@main.lua", MAIN, false);
+    let out = dll_transform(
+        &t,
+        &prep,
+        &LaunchConfig::default(),
+        "@main.lua",
+        MAIN,
+        false,
+    );
     let recs = records_of(&out);
     for id in ["first", "last"] {
         let r = recs.iter().find(|r| r.patch_id == id).unwrap();
-        assert!(r.status == crate::handshake::PatchOutcomeStatus::Applied, "{id}: {r:?}");
+        assert!(
+            r.status == crate::handshake::PatchOutcomeStatus::Applied,
+            "{id}: {r:?}"
+        );
         assert!(!is_builtin_match(r), "{id}: {:?}", r.warnings);
     }
 }
@@ -333,7 +346,10 @@ fn identity_line_and_payload_lines_count_as_builtin_matches() {
     ));
     match &out {
         DllOutcome::Patched { text, .. } => {
-            assert!(text.starts_with(STEAM_SAFETY_PAYLOAD), "nothing inside the block");
+            assert!(
+                text.starts_with(STEAM_SAFETY_PAYLOAD),
+                "nothing inside the block"
+            );
             assert!(!text.contains("-- after qm"));
         }
         other => panic!("{other:?}"),
@@ -372,7 +388,10 @@ fn an_at_on_the_identity_line_is_refused() {
         .find(|w| w.starts_with(BUILTIN_MATCH_SKIPPED))
         .unwrap_or_else(|| panic!("{:?}", at.warnings));
     assert!(skip.contains("line 2 of 'conf.lua'"), "{skip}");
-    let after = recs.iter().find(|r| r.patch_id == "after_identity").unwrap();
+    let after = recs
+        .iter()
+        .find(|r| r.patch_id == "after_identity")
+        .unwrap();
     assert_eq!(after.status, PatchOutcomeStatus::Applied);
     match &out {
         DllOutcome::Patched { text, .. } => assert!(
@@ -387,8 +406,18 @@ fn an_at_on_the_identity_line_is_refused() {
         serde_json::to_string(recs).unwrap()
     );
     // Without an override the line is the game's own, so the `at` applies.
-    let plain = dll_transform(&t, &prep, &LaunchConfig::default(), "@conf.lua", CONF, false);
-    let at = records_of(&plain).iter().find(|r| r.patch_id == "at_identity").unwrap();
+    let plain = dll_transform(
+        &t,
+        &prep,
+        &LaunchConfig::default(),
+        "@conf.lua",
+        CONF,
+        false,
+    );
+    let at = records_of(&plain)
+        .iter()
+        .find(|r| r.patch_id == "at_identity")
+        .unwrap();
     assert_eq!(at.status, PatchOutcomeStatus::Applied);
 }
 
@@ -409,7 +438,12 @@ fn regex_edits_on_the_defused_line() {
     let mut t = PatchTable::default();
     Target::Single("external.lua".to_string()).insert_into(&mut t.targets);
     for p in [
-        ext_regex("rewrite", r"uploadScoresHelper\(handle", "at", "uploadScoresHelper(h"),
+        ext_regex(
+            "rewrite",
+            r"uploadScoresHelper\(handle",
+            "at",
+            "uploadScoresHelper(h",
+        ),
         ext_regex(
             "inline",
             r"function uploadScoresHelper\(handle, scorez\)",
@@ -436,7 +470,10 @@ fn regex_edits_on_the_defused_line() {
     match &out {
         DllOutcome::Patched { text, .. } => {
             let defused = "function uploadScoresHelper(handle, scorez) return false end function _disabled_uploadScoresHelper(handle, scorez)";
-            assert!(text.contains(&format!("-- regex before\n{defused}\n")), "{text}");
+            assert!(
+                text.contains(&format!("-- regex before\n{defused}\n")),
+                "{text}"
+            );
             assert!(!text.contains("send(scorez)"));
         }
         other => panic!("{other:?}"),
@@ -616,7 +653,10 @@ fn chunk_names_name_one_file() {
         ("@C:\\Games\\MnB\\main.lua", game("C:/Games/MnB/main.lua")),
         ("@domain.lua", game("domain.lua")),
         ("@x/main.lua", game("x/main.lua")),
-        ("=[love \"main.lua\"]", ChunkFile::Love("main.lua".to_string())),
+        (
+            "=[love \"main.lua\"]",
+            ChunkFile::Love("main.lua".to_string()),
+        ),
         (
             "=[qm includes/ser \"lib\\ser.lua\"]",
             ChunkFile::Module {
@@ -639,10 +679,21 @@ fn chunk_names_name_one_file() {
 
 #[test]
 fn root_files_match_by_root_path() {
-    for path in ["main.lua", "C:/Games/MnB/main.lua", "/game/main.lua", "d:/main.lua"] {
+    for path in [
+        "main.lua",
+        "C:/Games/MnB/main.lua",
+        "/game/main.lua",
+        "d:/main.lua",
+    ] {
         assert!(is_root_file(path, MAIN_LUA), "{path}");
     }
-    for path in ["domain.lua", "x/main.lua", "C:/Games/MnB/domain.lua", "1:/main.lua", ""] {
+    for path in [
+        "domain.lua",
+        "x/main.lua",
+        "C:/Games/MnB/domain.lua",
+        "1:/main.lua",
+        "",
+    ] {
         assert!(!is_root_file(path, MAIN_LUA), "{path}");
     }
     assert!(is_root_file("includes/external.lua", EXTERNAL_LUA));
@@ -777,7 +828,14 @@ fn a_dot_slash_target_patches_at_main_lua() {
         let t = main_table(target);
         assert!(t.needs_patching("@main.lua"), "{target}");
         let prep = t.prepare();
-        match dll_transform(&t, &prep, &LaunchConfig::default(), "@main.lua", MAIN, false) {
+        match dll_transform(
+            &t,
+            &prep,
+            &LaunchConfig::default(),
+            "@main.lua",
+            MAIN,
+            false,
+        ) {
             DllOutcome::Patched { text, records, .. } => {
                 assert!(text.contains("local x = 1\n-- mod\n"), "{target}");
                 assert_eq!(records.len(), 1, "{target}");
@@ -887,7 +945,9 @@ fn a_main_lua_append_ending_in_return_stays_after_the_footer() {
     let rec = &sim.records[0];
     assert_eq!(rec.status, PatchOutcomeStatus::Applied);
     assert!(
-        rec.warnings.iter().any(|w| w.starts_with(COPY_AFTER_FOOTER_RETURN)),
+        rec.warnings
+            .iter()
+            .any(|w| w.starts_with(COPY_AFTER_FOOTER_RETURN)),
         "{:?}",
         rec.warnings
     );

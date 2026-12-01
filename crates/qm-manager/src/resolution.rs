@@ -243,13 +243,18 @@ pub fn resolve_conflict(
 
 /// The mods of `mod_dir` as activation would read them for `profile`: their priorities come
 /// from its plan.
-fn raw_for(profile: &ModProfile, manifests: &[ModManifest], mod_dir: &Path) -> Result<RawLoad, String> {
+fn raw_for(
+    profile: &ModProfile,
+    manifests: &[ModManifest],
+    mod_dir: &Path,
+) -> Result<RawLoad, String> {
     if !mod_dir.is_dir() {
         return Ok(RawLoad::default());
     }
     let plan = build_plan_for(profile, manifests);
-    plan::load_raw(mod_dir, Some(&plan))
-        .map_err(|e| format!("The fix could not be checked: the profile's mods could not be read: {e:#}"))
+    plan::load_raw(mod_dir, Some(&plan)).map_err(|e| {
+        format!("The fix could not be checked: the profile's mods could not be read: {e:#}")
+    })
 }
 
 /// The simulation of `profile` as activation would stage it, over its mods `raw`.
@@ -262,7 +267,8 @@ fn simulate_profile(
 ) -> Result<SimulationReport, String> {
     let plan = build_plan_for(profile, manifests);
     // Through JSON, as the game reads the plan.
-    let json = serde_json::to_string(&plan).map_err(|e| format!("The fix could not be checked: {e}"))?;
+    let json =
+        serde_json::to_string(&plan).map_err(|e| format!("The fix could not be checked: {e}"))?;
     let applied = plan::apply_plan_with(raw, &LoadOrderPlan::parse(&json), FpMode::All);
     let table = PatchTable::from_applied(applied, raw.mod_dir.clone());
     Ok(simulate_and_analyze_patches_with(&table, vanilla, options))

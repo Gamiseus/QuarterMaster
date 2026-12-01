@@ -460,6 +460,34 @@ before = TEST_WEAPONS_CREATED or 0
 weaponCreator({}, "m1")
 eq((TEST_WEAPONS_CREATED or 0) - before, per_call, "a second apply does not double the hooks")
 
+-- Weapon behaviour: handed to QM.Weapons by tag, where the game's hooks read it.
+__qm_factions_runtime.load_weapons({ id = "red_army", root = "", replaces = "allied", weapons = {
+  { tag = "ptrd", mode = "new", based_on = "boysRifle", stats = { ammo = 1, maxAmmo = 1 },
+    behaviour = { ammo = "magazine", when_empty = "reload", heavy_hits = true, suppressed = false } },
+  { tag = "pps43s", mode = "new", based_on = "m3", stats = {}, behaviour = { suppressed = true, reveal_chance = 2 } },
+} })
+local pb = QM.Weapons.get("ptrd")
+check(pb and pb.ammo == "magazine" and pb.when_empty == "reload" and pb.heavy_hits == true, "the PTRD's behaviour")
+local tw = {}
+weaponCreator(tw, "ptrd")
+eq(tw.class, "atRifle", "a main-weapon AT rifle keeps its base class")
+check(not __qm_wk_charges(tw) and __qm_wk_heavy_hits(tw), "its checks read its behaviour")
+weaponCreator(tw, "m1")
+check(not __qm_wk_heavy_hits(tw), "the same table as another gun gets that gun's")
+weaponCreator(tw, "pps43s")
+check(__qm_wk_suppressed(tw) and __qm_wk_reveal_chance(tw) == 2, "suppressed and reveal_chance")
+check(QM.Weapons.get("pps43") == nil, "a weapon without behaviour has none")
+
+-- [intro] and promotion_skill.
+__qm_factions_runtime.load_intro({ replaces = "axis", intro = { date = "x", lines = { "Axis line" } } })
+__qm_factions_runtime.load_intro({ replaces = "allied", intro = { date = "October 24, 1943", unit = "Razvedvzvod", lines = { "Red Army Mod loaded!" } } })
+__qm_factions_runtime.collect_intro_lines()
+eq(__qm_intro_date, "October 24, 1943", "intro date")
+eq(__qm_intro_unit, "Razvedvzvod", "intro unit")
+eq(table.concat(__qm_intro_lines, "|"), "Red Army Mod loaded!|Axis line", "the Allied lines come first")
+__qm_factions_runtime.load_ranks({ replaces = "allied", ranks = { soldier = {}, officer = {}, promotion_skill = { 5, 5, 5 } } })
+eq(__qm_promotion_skill and __qm_promotion_skill[3], 5, "promotion skill for rank 3")
+
 -- The Sarge's title: the game's texts that name him, and the helpers its patched lines call.
 mnb2CallSarge = "Call Sarge, hard hitting experienced hero unit"
 oneSargeTxt = "there's only one Sarge..."

@@ -240,6 +240,83 @@
   },
   "description": "In-memory Lua patch definitions for QuarterMaster.",
   "properties": {
+    "abilities": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "announce": {
+            "type": "string"
+          },
+          "buff": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "cooldown": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "minutes": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ordnance": {
+            "type": "string"
+          },
+          "per_rarity": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "shots",
+                "minutes",
+                "cooldown",
+                "time"
+              ]
+            },
+            "type": "object"
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "sound": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "time": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "vehicle": {
+            "type": "string"
+          },
+          "weight": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike or drop ordnance id called in on a clicked spot; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time added per rarity tier). Needs \"abilities\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]+$"
+      },
+      "type": "object"
+    },
     "asset_choices": {
       "description": "Which source's file is used where two mods this mod requires replace the same sound, image or font. One entry per file.",
       "items": {
@@ -275,6 +352,177 @@
         "type": "object"
       },
       "type": "array"
+    },
+    "buffs": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "properties": {
+          "like": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "stack": {
+            "type": "boolean"
+          },
+          "time": {
+            "oneOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "const": "lasting"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus). Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "type": "object"
+    },
+    "conditions": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "buffs": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "allied",
+                "axis",
+                "both"
+              ]
+            },
+            "type": "object"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "like": {
+            "oneOf": [
+              {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              },
+              {
+                "items": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "loot": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "enum": [
+                    "start",
+                    "front",
+                    "enemy",
+                    "anywhere"
+                  ]
+                },
+                "count": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "item": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ordnance": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "enum": [
+                    "start",
+                    "front",
+                    "enemy",
+                    "anywhere"
+                  ]
+                },
+                "count": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "vehicle_swap": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "weight": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Battle conditions drawn for a Campaign battle, for any mod: a game condition by its name (its title in lower case with underscores: rainy_day, barrage, replacements ...) changes it; any other key is a new condition, \"<mod id>:<key>\" in Lua. title, text, icon (an image's name in the game), weight (1 for a game condition), remove, like (game conditions whose effects it has: names or numbers), buffs (allied, axis or both -> a buff held while it holds), vehicle_swap (tag -> another, \"none\" or weights), loot ([{ item, count, at }]) and ordnance ([{ id, count, at }]) as the battle starts; at is start, front, enemy or anywhere. Needs \"conditions\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]+$"
+      },
+      "type": "object"
     },
     "copy": {
       "description": "copy patches in the short form: each [[copy]] entry is one patch, the same table as [patches.copy] under [[patches]]. Both forms can be mixed in one file.",
@@ -939,6 +1187,118 @@
       },
       "type": "array"
     },
+    "perks": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "buff": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object"
+              }
+            ]
+          },
+          "classes": {
+            "items": {
+              "enum": [
+                "rifle",
+                "light",
+                "gunner",
+                "medic",
+                "comms",
+                "officer",
+                "engy",
+                "scout",
+                "sniper",
+                "commando",
+                "sapper",
+                "intel"
+              ]
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          },
+          "weight": {
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Perks a promoted soldier can draw, for any mod: a game perk by its name (slugger, collector, recon, inglorious_basterd, avenger, mentor, supply_enthusiast, golden_boy, mud_for_blood, liaison_officer, combat_pioneer, psyko, village_burner, shell_shocked, line_backer, oathkeeper, no_mercy, raider, unshaken, eye_for_an_eye, gunfighter) changes it; any other key is a new perk, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), buff (held while he has the perk), weight (1 for a game perk), classes, and remove (a game perk is never drawn). Needs \"perks\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]+$"
+      },
+      "type": "object"
+    },
+    "pools": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "description": "Weapon tags or item names that join the pool; one listed twice comes up twice as often.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "only": {
+            "description": "The whole pool, in place of the game's.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "remove": {
+            "description": "The game's entries taken out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "weights": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "entry = n: in the pool n times; 0 takes it out.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "propertyNames": {
+        "enum": [
+          "allied",
+          "allied_sniper",
+          "grunt",
+          "para",
+          "resistance",
+          "smg",
+          "axis",
+          "axis_crew",
+          "loot",
+          "ammo_loot",
+          "supply"
+        ]
+      },
+      "type": "object"
+    },
     "publish": {
       "description": "Lists the mod on the QuarterMaster site and in the launcher's Browse tab. The game ignores this table. See the modding wiki, Part 11: https://gamiseus.github.io/wiki/",
       "properties": {
@@ -1159,9 +1519,174 @@
       "description": "The size an image is shown at, and where it sits, by the name of its global (e.g. top_m1), whatever the file's resolution. A replaced image takes the original's size without a rule. See the modding wiki, Part 2: https://gamiseus.github.io/wiki/",
       "type": "object"
     },
+    "strings": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "to": {
+                "type": "string"
+              },
+              "whole": {
+                "description": "Only a text that is exactly the key.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "description": "Text the game draws, replaced where it is drawn: sector names, announcements, anything shown on screen, including text written into the game's code. \"OMAHA BEACH\" = \"KURSK\" replaces it wherever it appears in a text; { to = \"...\", whole = true } only a text that is exactly the key. Needs \"strings\" in qm_features. See the modding wiki, Part 2: https://gamiseus.github.io/wiki/",
+      "type": "object"
+    },
     "vars": {
       "additionalProperties": {
         "type": "string"
+      },
+      "type": "object"
+    },
+    "vehicles": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "call_signs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "deflect": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "deflect_behind": {
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "scale": {
+            "additionalProperties": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "propertyNames": {
+              "enum": [
+                "health",
+                "max_health",
+                "armor",
+                "speed",
+                "pivot_speed",
+                "turret_speed",
+                "turret_fov",
+                "vehicle_fov",
+                "detect_range",
+                "skill",
+                "morale",
+                "max_morale",
+                "reload_time",
+                "at_dam",
+                "cannon_ammo",
+                "coax_damage",
+                "coax_max_burst",
+                "coax_max_burst_timer",
+                "coax_current_ammo",
+                "coax_max_ammo",
+                "second_turret_damage",
+                "second_turret_max_burst",
+                "rockets",
+                "max_rockets",
+                "rockets_rof",
+                "operational_timer",
+                "no_fire_timer",
+                "max_passengers",
+                "smoke",
+                "extinguisher"
+              ]
+            },
+            "type": "object"
+          },
+          "stats": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "health",
+                "max_health",
+                "armor",
+                "speed",
+                "pivot_speed",
+                "turret_speed",
+                "turret_fov",
+                "vehicle_fov",
+                "detect_range",
+                "skill",
+                "morale",
+                "max_morale",
+                "reload_time",
+                "at_dam",
+                "cannon_ammo",
+                "coax_damage",
+                "coax_max_burst",
+                "coax_max_burst_timer",
+                "coax_current_ammo",
+                "coax_max_ammo",
+                "second_turret_damage",
+                "second_turret_max_burst",
+                "rockets",
+                "max_rockets",
+                "rockets_rof",
+                "operational_timer",
+                "no_fire_timer",
+                "max_passengers",
+                "smoke",
+                "extinguisher"
+              ]
+            },
+            "type": "object"
+          },
+          "swap": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "description": "Game vehicles' numbers and behaviour for any mod, by vehicle tag, or all, allied, axis for every vehicle or a side's (a tag's own setting wins): stats (a number, or [min, max] rolled as it spawns), scale (multipliers), deflect and deflect_behind (percent of direct anti-tank hits that glance off), swap (another vehicle, \"none\", or { tag = weight }) and call_signs. Needs \"vehicles\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_]+$"
       },
       "type": "object"
     }

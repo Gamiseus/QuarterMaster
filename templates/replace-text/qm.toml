@@ -1,10 +1,19 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
-# Example Mod: a replaced game text.
-# assets/text/weaponText_m1.txt sets the game's text variable weaponText_m1: the M1 Garand's
-# description on the squad screen.
+# Example Mod: a game text replaced, and how to replace a font. No code.
+# assets/text/weaponText_m1.txt sets the game's text weaponText_m1, the M1 Garand's description
+# on the squad screen. The names are the variables in the game's includes/localisation.lua.
+# A font in assets/fonts/ replaces the game's font of the same name: impact.ttf (most of the
+# game's text) or korean.ttf. None comes with this example, because fonts have licences: save
+# one you may share (many under the SIL Open Font Licence are) as assets/fonts/impact.ttf.
+# [strings] replaces text written into the game's code where it is drawn: two campaign sector
+# names and the day count here.
 # Change first: the text in assets/text/weaponText_m1.txt.
-# Wiki: Part 2, Text files: https://gamiseus.github.io/wiki/replacing-art-and-sound/#text-files
-# Try next: the names are the variables in the game's includes/localisation.lua.
+# Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#text-files
 
 [manifest]
 version = "1.0.0"
+
+[strings]
+"OMAHA BEACH" = "DNIEPER CROSSING"      # wherever it appears in a text
+"DDAY + " = "DAY "
+"Berlin" = { to = "Moscow", whole = true }   # only a text that is exactly "Berlin"

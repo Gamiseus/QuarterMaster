@@ -456,7 +456,10 @@ fn a_refused_normalization_runs_literal_with_the_reason() {
         "g()\n",
     );
     let w = &records[0].warnings;
-    assert!(w.iter().any(|w| w.starts_with("edits_refused:ambiguous: ")), "{w:?}");
+    assert!(
+        w.iter().any(|w| w.starts_with("edits_refused:ambiguous: ")),
+        "{w:?}"
+    );
     assert_ne!(records[0].status, PatchOutcomeStatus::Applied);
 }
 

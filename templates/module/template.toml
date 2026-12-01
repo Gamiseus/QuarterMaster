@@ -1,11 +1,11 @@
-name = "Your own Lua file"
+name = "Your own Lua files"
 part = 5
 order = 1
 section = "Module patches"
-summary = "Your own Lua file, loaded with the game and called every frame."
+summary = "Your own Lua file, loaded with the game, called every frame and wrapping a game function, and a file of functions added to a game file."
 open = "example.lua"
-aliases = ["module", "multi_file_engine_hook", "gameplay_patch"]
-try_next = ["Put your code in ExampleMod.update.", "Add a setting or a keybind for it (templates options, keybind)."]
+aliases = ["module", "multi_file_engine_hook", "gameplay_patch", "copy-patch", "wrap-function"]
+try_next = ["Put your code in ExampleMod.update.", "Add a setting or a keybind for it (templates options, keybind).", "Answer the game's events instead of patching its lines (template events)."]
 [[examples]]
 section = "Module patches"
 block = 1
@@ -14,3 +14,11 @@ file = "example.lua"
 section = "Module patches"
 block = 2
 file = "qm.toml"
+[[examples]]
+section = "Copy patches"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Wrapping a game function"
+block = 1
+file = "example.lua"

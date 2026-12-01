@@ -994,7 +994,10 @@ fn profile_layer<'a>(
         .collect();
     for &glue in &glues {
         if superseded.contains(glue.id.as_str()) {
-            info!("Adjusted copy '{}' is replaced by a newer copy of it", glue.id);
+            info!(
+                "Adjusted copy '{}' is replaced by a newer copy of it",
+                glue.id
+            );
             continue;
         }
         let root = root_glue(&glues, glue);
@@ -1104,7 +1107,10 @@ fn profile_layer<'a>(
         let r = &fix.patch;
         let mut b = bind(r, BindKind::Hunk, &mut fps);
         let mut detail = binding_detail(BindKind::Hunk, &r.id, r, &b);
-        if matches!(b.status, BindingStatus::Bound | BindingStatus::Rebound { .. }) {
+        if matches!(
+            b.status,
+            BindingStatus::Bound | BindingStatus::Rebound { .. }
+        ) {
             for &t in &b.targets {
                 match check_hunk(raw, t, &fix.hunk, &mut fps) {
                     Ok(skip) => layer
@@ -1446,8 +1452,7 @@ fn layer_patches_with(
     }
 
     // Factions: at most one per side, compiled into patches QuarterMaster owns.
-    let (active, faction_notes) =
-        crate::patch::faction::choose_active(raw.factions.clone(), plan);
+    let (active, faction_notes) = crate::patch::faction::choose_active(raw.factions.clone(), plan);
     for p in crate::patch::faction::build_faction_patches_with(&active, plan, &compat_excluded) {
         out.push((
             p,
@@ -1468,14 +1473,57 @@ fn layer_patches_with(
     }
 
     // Ordnance: the hooks QM.Ordnance and QM.Explosions need, when a mod asks for them.
-    let faction_ordnance = active
-        .iter()
-        .any(|lf| !lf.faction.ordnance.is_empty() || !lf.faction.explosions.is_empty() || !lf.faction.skills.is_empty());
+    let faction_ordnance = active.iter().any(|lf| {
+        !lf.faction.ordnance.is_empty()
+            || !lf.faction.explosions.is_empty()
+            || !lf.faction.skills.is_empty()
+    });
     for p in crate::patch::ordnance::build_ordnance_patches(&raw.mods, faction_ordnance) {
         out.push((
             p,
             crate::patch::menu::MENU_PATCH_PRIORITY,
             PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+    let faction_walls = active
+        .iter()
+        .any(|lf| lf.faction.ordnance.iter().any(|o| o.wall_pass.is_some()));
+    for p in crate::patch::ordnance::build_wall_patches(&raw.mods, faction_walls) {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+
+    // Weapon behaviour: the hooks QM.Weapons needs, for a mod that asks or a faction's weapons.
+    for p in crate::patch::weapons::build_weapon_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/weapons"),
+            HashMap::new(),
+        ));
+    }
+
+    // Vehicles: the glancing-blow check goes through QM.Vehicles.
+    for p in crate::patch::vehicles::build_vehicle_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/vehicles"),
+            HashMap::new(),
+        ));
+    }
+
+    // Item pools: the hooks that hand the game's item lists to QM.Pools.
+    for p in crate::patch::pools::build_pool_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/pools"),
             HashMap::new(),
         ));
     }
@@ -1503,11 +1551,7 @@ fn layer_patches_with(
 /// copy gets its literal lines (D59).
 fn copy_patch(glue: &GluePatchEntry, plan: Option<&LoadOrderPlan>, mod_id: &str) -> Patch {
     let mut p = glue.patch.clone();
-    p.set_metadata(
-        mod_id.to_string(),
-        glue.id.clone(),
-        Some(glue.name.clone()),
-    );
+    p.set_metadata(mod_id.to_string(), glue.id.clone(), Some(glue.name.clone()));
     let exact = match &p {
         Patch::Pattern(x) if glue.exact => {
             Some(x.pattern.lines().map(|l| l.trim().to_string()).collect())
@@ -1697,14 +1741,23 @@ mod tests {
         ];
         let g = ModGraph::build(&mods);
         assert!(g.depends_on("gmenu", "gcore"));
-        assert!(g.depends_on("GDumper", "GCore"), "transitive and case-insensitive");
-        assert!(g.depends_on("gdumper", "gcore-api"), "a provides key names its mod");
+        assert!(
+            g.depends_on("GDumper", "GCore"),
+            "transitive and case-insensitive"
+        );
+        assert!(
+            g.depends_on("gdumper", "gcore-api"),
+            "a provides key names its mod"
+        );
         assert!(g.depends_on("late", "gcore"), "reverse of load_before");
         assert!(!g.depends_on("gcore", "gmenu"));
         assert!(!g.depends_on("loner", "absent"), "a mod that is not loaded");
         assert_eq!(g.deps("gdumper"), set(&["gcore", "gmenu"]));
         assert_eq!(g.requires_resolved("GMenu"), set(&["gcore"]));
-        assert!(g.requires_resolved("gdumper").is_empty(), "load_after is not requires");
+        assert!(
+            g.requires_resolved("gdumper").is_empty(),
+            "load_after is not requires"
+        );
         assert!(g.mutual_pairs().is_empty());
     }
 
@@ -1719,7 +1772,10 @@ mod tests {
         assert!(!g.depends_on("a", "b"));
         assert!(!g.depends_on("b", "a"));
         assert!(g.depends_on("c", "a"));
-        assert!(g.depends_on("c", "b"), "c still depends on what a depends on");
+        assert!(
+            g.depends_on("c", "b"),
+            "c still depends on what a depends on"
+        );
         assert_eq!(g.mutual_pairs(), [("a".to_string(), "b".to_string())]);
 
         let raw = RawLoad {
@@ -1728,7 +1784,11 @@ mod tests {
         };
         let applied = apply_plan(&raw, &PlanLoad::default());
         assert!(
-            applied.report.warnings.iter().any(|w| w.starts_with("stack_cycle: 'a' and 'b'")),
+            applied
+                .report
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("stack_cycle: 'a' and 'b'")),
             "{:?}",
             applied.report.warnings
         );
@@ -1754,7 +1814,11 @@ mod tests {
     fn duplicate_fallback_ids_get_a_suffix_and_legacy_entries_match_both() {
         let temp = TempDir::new().unwrap();
         let mods = temp.path();
-        write(mods, "m/mod.json", r#"{"id": "m", "name": "M", "version": "1.0.0"}"#);
+        write(
+            mods,
+            "m/mod.json",
+            r#"{"id": "m", "name": "M", "version": "1.0.0"}"#,
+        );
         write(mods, "m/qm.toml", ONE);
         write(mods, "m/qm/More.toml", TWO);
         write(mods, "m/inject.lua", "");
@@ -1762,7 +1826,13 @@ mod tests {
         let got: Vec<(&str, &str, u32)> = raw
             .patches
             .iter()
-            .map(|p| (p.patch.id().unwrap_or_default(), p.source.as_str(), p.ordinal))
+            .map(|p| {
+                (
+                    p.patch.id().unwrap_or_default(),
+                    p.source.as_str(),
+                    p.ordinal,
+                )
+            })
             .collect();
         assert_eq!(
             got,
@@ -1776,7 +1846,9 @@ mod tests {
             Some("m:main_lua:1")
         );
         assert!(
-            raw.warnings.iter().any(|w| w.contains("m:main_lua:1#qm/more.toml")),
+            raw.warnings
+                .iter()
+                .any(|w| w.contains("m:main_lua:1#qm/more.toml")),
             "{:?}",
             raw.warnings
         );
@@ -1794,8 +1866,15 @@ mod tests {
             ids(&applied.patches),
             ["m:main_lua:1", "m:main_lua:1#qm/more.toml"]
         );
-        assert!(applied.patches.iter().all(|(p, prio, _)| p.is_disabled() && *prio == 77));
-        assert!(applied.report.warnings.iter().any(|w| w.contains("#qm/more.toml")));
+        assert!(applied
+            .patches
+            .iter()
+            .all(|(p, prio, _)| p.is_disabled() && *prio == 77));
+        assert!(applied
+            .report
+            .warnings
+            .iter()
+            .any(|w| w.contains("#qm/more.toml")));
         // So does a rule name, bare or with the mod.
         assert_eq!(matching_patches("m:main_lua:1", &applied.patches), [0, 1]);
         // The new id names only the duplicate.
@@ -1852,7 +1931,11 @@ mod tests {
             let (temp, plan) = glue_world(&["other"], base_mod_id);
             let raw = load_raw(temp.path(), plan.plan.as_ref()).unwrap();
             let applied = apply_plan(&raw, &plan);
-            assert_eq!(ids(&applied.patches), ["other:main_lua:1"], "{base_mod_id:?}");
+            assert_eq!(
+                ids(&applied.patches),
+                ["other:main_lua:1"],
+                "{base_mod_id:?}"
+            );
             assert_eq!(
                 applied.report.bindings,
                 [FixBinding {
@@ -1883,7 +1966,12 @@ mod tests {
     fn glue_waits_while_its_base_mod_did_not_load() {
         let broken = "[manifest\nversion = ";
         // (case, enabled mods, how the Mods folder is broken, the detail's end)
-        type Case = (&'static str, &'static [&'static str], fn(&Path), &'static str);
+        type Case = (
+            &'static str,
+            &'static [&'static str],
+            fn(&Path),
+            &'static str,
+        );
         let cases: [Case; 3] = [
             (
                 "failed",
@@ -2020,7 +2108,14 @@ mod tests {
         let applied = apply_plan(&raw, &plan);
         assert_eq!(
             ids(&applied.patches),
-            ["core:main_lua:1", "other:main_lua:1", "glue:x", "glue:y", "glue:z", "glue:w"]
+            [
+                "core:main_lua:1",
+                "other:main_lua:1",
+                "glue:x",
+                "glue:y",
+                "glue:z",
+                "glue:w"
+            ]
         );
         assert!(applied.report.bindings.is_empty());
     }
@@ -2028,7 +2123,10 @@ mod tests {
     #[test]
     fn only_a_fallback_id_names_the_base_mod() {
         assert_eq!(fallback_id_mod("core:main_lua:1"), Some("core"));
-        assert_eq!(fallback_id_mod("core:main_lua:12#qm/more.toml"), Some("core"));
+        assert_eq!(
+            fallback_id_mod("core:main_lua:12#qm/more.toml"),
+            Some("core")
+        );
         assert_eq!(fallback_id_mod("pack:halt_fix"), None);
         assert_eq!(fallback_id_mod("a:b:c"), None);
         assert_eq!(fallback_id_mod("a:b:1:2"), None);
@@ -2077,12 +2175,19 @@ mod tests {
         assert_eq!(core.load_before, set(&["late"]));
         let menu = &raw.mods[1];
         assert_eq!(menu.requires, set(&["gcore"]));
-        assert_eq!(menu.load_after, set(&["gcore"]), "requires are in load_after");
+        assert_eq!(
+            menu.load_after,
+            set(&["gcore"]),
+            "requires are in load_after"
+        );
         assert_eq!(menu.loader_index, 1);
         assert!(!raw.mods[2].manifest_ok);
         assert_eq!(raw.mods[2].id, "plain");
         assert!(!raw.mods[3].manifest_ok);
-        assert!(raw.patches.iter().all(|p| raw.mods.get(p.mod_ix as usize).is_some()));
+        assert!(raw
+            .patches
+            .iter()
+            .all(|p| raw.mods.get(p.mod_ix as usize).is_some()));
         // Only the unreadable mod.json is reported, not the missing one.
         assert_eq!(raw.warnings.len(), 1, "{:?}", raw.warnings);
         assert!(raw.warnings[0].starts_with("Torn: mod.json unreadable"));

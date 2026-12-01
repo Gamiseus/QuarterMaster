@@ -1,0 +1,27 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: images replaced, sized and lined up. No code.
+# assets/sprites/top_m1.png (the M1 Garand from above) is 400x400 in place of the game's 100x100,
+# so it shows in the same box four times sharper. The three example_ images are new; the rules
+# below give them a size. allied_fire.png (an Allied soldier firing) is drawn at twice the
+# resolution on a bigger canvas, off-centre and facing the other way; its rule puts it in place.
+# The images are placeholders.
+# Change first: the images. The Mod Engine's Sprites view lines one up and writes its rule.
+# Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#image-resolution-and-size
+
+[manifest]
+version = "1.0.0"
+
+[sprites.example_badge]
+scale = 0.25               # a quarter of its own pixels: a 400x400 file shows at 100x100
+
+[sprites.top_example_smg]
+like = "top_m3"            # the size another image is shown at
+
+[sprites.side_example_smg]
+size = [150, 100]          # an exact size, in the game's pixels
+
+[sprites.allied_fire]
+offset = [-18, -22]        # 18 pixels left and 22 up
+draw_size = [120, 120]     # drawn at 120x120 inside the box
+rotate = -5                # turned 5 degrees anticlockwise about its middle
+flip = "x"                 # mirrored left to right

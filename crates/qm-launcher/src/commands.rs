@@ -13,6 +13,7 @@ use qm_service::dto::{
     IssueReportRequest, IssueReportResult, LegacyData, LegacyMoveResult, ManualImportResult,
     ManualInstall,
 };
+use qm_service::ops::debris::{DebrisInfo, DebrisSaveRequest, DebrisSaved};
 use qm_service::ops::engine::{
     EngineCheck, EngineFile, EngineLibraryMod, EngineLint, EngineProjects, EngineSymbol,
     EngineTree, EngineWriteRequest,
@@ -1433,6 +1434,24 @@ pub async fn engine_sprite_save(
     req: SpriteSaveRequest,
 ) -> Result<SpriteSaved, QmError> {
     run(&svc, move |s| s.engine_sprite_save(&folder, req)).await
+}
+
+/// The game's debris pieces for a vehicle (their sizes), for the debris maker.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_debris_info(svc: Svc<'_>, tag: String) -> Result<DebrisInfo, QmError> {
+    run(&svc, move |s| s.engine_debris_info(&tag)).await
+}
+
+/// Writes debris pieces cut in the launcher into a workspace mod.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_debris_save(
+    svc: Svc<'_>,
+    folder: String,
+    req: DebrisSaveRequest,
+) -> Result<DebrisSaved, QmError> {
+    run(&svc, move |s| s.engine_debris_save(&folder, req)).await
 }
 
 /// Opens a workspace mod's folder in Explorer; the folder is checked by the backend.

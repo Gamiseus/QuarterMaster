@@ -178,7 +178,9 @@ fn recording_loadbuffer() -> (&'static LoadBuffer, Arc<Mutex<Vec<String>>>) {
     let loadbuffer: &'static LoadBuffer = Box::leak(Box::new(
         move |_s: *mut LuaState, ptr: *const u8, len: usize, _n: *const u8, _m: *const u8| {
             let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-            sink.lock().unwrap().push(String::from_utf8_lossy(bytes).to_string());
+            sink.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(bytes).to_string());
             0
         },
     ));
@@ -199,7 +201,8 @@ fn rig_from_init(launch: Option<&str>) -> Rig {
     }
     let (config, error) = read_launch_config(&mods);
     let (loadbuffer, loaded) = recording_loadbuffer();
-    let (qm, panic) = QuarterMaster::start_runtime(mods.clone(), false, config, error, false, loadbuffer);
+    let (qm, panic) =
+        QuarterMaster::start_runtime(mods.clone(), false, config, error, false, loadbuffer);
     assert!(panic.is_none());
     Rig {
         _dir: dir,
@@ -288,7 +291,10 @@ fn forced_panic_on_main_lua_keeps_steam_safety() {
 
     let report = r.saved_report();
     let degraded = report.dll_degraded.expect("dll_degraded is written");
-    assert!(degraded.contains("injected test panic in @main.lua"), "{degraded}");
+    assert!(
+        degraded.contains("injected test panic in @main.lua"),
+        "{degraded}"
+    );
     let crashes = r.mods.join("qm").join("log").join("crashes");
     assert_eq!(std::fs::read_dir(crashes).unwrap().count(), 1);
 }
@@ -318,7 +324,10 @@ fn after_degrade_every_chunk_is_builtin_only() {
     let (code, conf) = r.load("@conf.lua", CONF);
     assert_eq!(code, 0);
     let conf = conf.unwrap();
-    assert_eq!(conf, prepare::prepare_buffer("@conf.lua", CONF, &r.qm.launch_config).text);
+    assert_eq!(
+        conf,
+        prepare::prepare_buffer("@conf.lua", CONF, &r.qm.launch_config).text
+    );
     assert!(conf.contains("t.identity = \"qm_test\""));
     assert!(!conf.contains("MOD_MARK"));
 
@@ -340,7 +349,10 @@ fn fallback_panic_never_loads_a_safety_chunk_raw() {
     fallback_panics(true);
     let (code, text) = r.load("@main.lua", MAIN);
     assert_eq!(code, LUA_ERRSYNTAX);
-    assert_eq!(text, None, "main.lua must not load without its safety edits");
+    assert_eq!(
+        text, None,
+        "main.lua must not load without its safety edits"
+    );
 
     let (code, text) = r.load("@includes/external.lua", EXTERNAL);
     assert_eq!(code, LUA_ERRSYNTAX);
@@ -360,14 +372,25 @@ fn a_panic_while_init_loads_the_mods_turns_them_off() {
     let r = rig();
     let ok = load_for_init(&r.mods, false, Some("p".to_string()), None);
     assert!(ok.panic.is_none());
-    assert!(ok.prepared.is_some(), "init keeps the Prepared for the report");
+    assert!(
+        ok.prepared.is_some(),
+        "init keeps the Prepared for the report"
+    );
     assert!(!ok.table.patches.is_empty());
     assert!(ok.report.load_errors.is_empty());
 
     panic_in(Some(INIT_PANIC_NAME));
-    let caught = load_for_init(&r.mods, false, Some("p".to_string()), Some("broken".to_string()));
+    let caught = load_for_init(
+        &r.mods,
+        false,
+        Some("p".to_string()),
+        Some("broken".to_string()),
+    );
     let message = caught.panic.expect("the panic is caught");
-    assert!(message.contains("injected test panic in @qm-init"), "{message}");
+    assert!(
+        message.contains("injected test panic in @qm-init"),
+        "{message}"
+    );
     assert!(caught.table.patches.is_empty() && caught.prepared.is_none());
     assert!(caught.lua_vars.is_empty());
     assert_eq!(caught.report.profile_id.as_deref(), Some("p"));
@@ -380,14 +403,27 @@ fn a_panic_while_init_loads_the_mods_turns_them_off() {
 #[test]
 fn a_broken_launch_config_loads_no_mods_and_keeps_the_builtins() {
     PRINTED.with(|p| p.borrow_mut().clear());
-    let r = rig_from_init(Some("{\"vanilla_mode\": true, \"save_identity_override\": \"mnb_x\""));
+    let r = rig_from_init(Some(
+        "{\"vanilla_mode\": true, \"save_identity_override\": \"mnb_x\"",
+    ));
     assert!(!r.qm.is_vanilla);
     assert!(!r.qm.is_degraded());
     assert_eq!(r.qm.launch_config.save_identity_override, None);
-    let error = r.qm.patch_report.read().unwrap().launch_config_error.clone();
+    let error =
+        r.qm.patch_report
+            .read()
+            .unwrap()
+            .launch_config_error
+            .clone();
     let error = error.expect("the report carries the error");
-    assert!(error.starts_with("launch-config.json is not valid: "), "{error}");
-    assert_eq!(r.saved_report().launch_config_error.as_deref(), Some(error.as_str()));
+    assert!(
+        error.starts_with("launch-config.json is not valid: "),
+        "{error}"
+    );
+    assert_eq!(
+        r.saved_report().launch_config_error.as_deref(),
+        Some(error.as_str())
+    );
     assert!(r.qm.runtime.read().unwrap().table.patches.is_empty());
 
     let (code, main) = r.load("@main.lua", MAIN);
@@ -415,7 +451,11 @@ fn a_broken_launch_config_loads_no_mods_and_keeps_the_builtins() {
         .filter(|l| l.contains("launch-config.json is not valid"))
         .collect();
     assert_eq!(shown.len(), 1, "{shown:?}");
-    assert!(shown[0].starts_with("QuarterMaster loaded no mods: "), "{}", shown[0]);
+    assert!(
+        shown[0].starts_with("QuarterMaster loaded no mods: "),
+        "{}",
+        shown[0]
+    );
     assert!(shown[0].contains("default save folder"), "{}", shown[0]);
 }
 
@@ -424,7 +464,13 @@ fn a_missing_launch_config_uses_the_defaults() {
     PRINTED.with(|p| p.borrow_mut().clear());
     let r = rig_from_init(None);
     assert!(!r.qm.is_vanilla);
-    assert!(r.qm.patch_report.read().unwrap().launch_config_error.is_none());
+    assert!(r
+        .qm
+        .patch_report
+        .read()
+        .unwrap()
+        .launch_config_error
+        .is_none());
     assert!(r.saved_report().launch_config_error.is_none());
     let (_, main) = r.load("@main.lua", MAIN);
     let main = main.unwrap();
@@ -435,7 +481,9 @@ fn a_missing_launch_config_uses_the_defaults() {
 
 #[test]
 fn a_valid_launch_config_is_used() {
-    let r = rig_from_init(Some(r#"{"profile_id": "p", "save_identity_override": "mnb_x"}"#));
+    let r = rig_from_init(Some(
+        r#"{"profile_id": "p", "save_identity_override": "mnb_x"}"#,
+    ));
     assert!(!r.qm.is_vanilla);
     assert_eq!(r.saved_report().profile_id.as_deref(), Some("p"));
     let (_, conf) = r.load("@conf.lua", CONF);
@@ -455,7 +503,10 @@ fn degraded_non_utf8_safety_chunk_is_not_loaded_raw() {
     main.push(0xff);
     let (code, text) = r.load_bytes("@main.lua", &main);
     assert_eq!(code, LUA_ERRSYNTAX);
-    assert_eq!(text, None, "main.lua must not load without its safety edits");
+    assert_eq!(
+        text, None,
+        "main.lua must not load without its safety edits"
+    );
 
     let mut external = EXTERNAL.as_bytes().to_vec();
     external.push(0xff);
@@ -498,17 +549,23 @@ fn poisoned_locks_recover() {
     assert!(r.qm.patch_report.is_poisoned());
     assert!(r.qm.runtime.is_poisoned());
 
-    let report = r
-        .qm
-        .build_and_save_crash_report("rust_panic", "boom at main.lua:3", "boom at main.lua:3");
+    let report =
+        r.qm.build_and_save_crash_report("rust_panic", "boom at main.lua:3", "boom at main.lua:3");
     assert_eq!(report.crashing_file.as_deref(), Some("main.lua"));
 
     let (code, text) = r.load("@main.lua", MAIN);
     assert_eq!(code, 0);
     let text = text.unwrap();
-    let mark_line = text.lines().position(|l| l.contains("-- MOD_MARK main")).unwrap() + 1;
+    let mark_line = text
+        .lines()
+        .position(|l| l.contains("-- MOD_MARK main"))
+        .unwrap()
+        + 1;
     assert!(!r.qm.is_degraded());
-    let dbg = r.qm.debug_by_file.read().unwrap_or_else(PoisonError::into_inner);
+    let dbg =
+        r.qm.debug_by_file
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
     assert!(dbg.contains_key("main.lua"));
     drop(dbg);
     // The crash report now attributes the line to the mod.
@@ -574,7 +631,10 @@ fn glue_waits_for_its_base_mod_in_the_dll() {
     assert!(!main.contains("GLUE off"), "the copy waits for its mod");
     let (_, other) = rig.load("@includes/other.lua", OTHER);
     let other = other.unwrap();
-    assert!(other.contains("-- GLUE on"), "the copy of an enabled mod runs");
+    assert!(
+        other.contains("-- GLUE on"),
+        "the copy of an enabled mod runs"
+    );
     assert!(!other.contains("MOD_MARK other"), "and replaces its base");
     assert!(rig.qm.load_errors_shown.load(Ordering::SeqCst));
 }
@@ -582,12 +642,27 @@ fn glue_waits_for_its_base_mod_in_the_dll() {
 #[test]
 fn prepared_is_built_once_at_the_first_buffer() {
     let r = rig();
-    assert!(r.qm.runtime.read().unwrap().prepared.get().is_none(), "not built at init");
+    assert!(
+        r.qm.runtime.read().unwrap().prepared.get().is_none(),
+        "not built at init"
+    );
     r.load("@main.lua", MAIN);
-    let first = r.qm.runtime.read().unwrap().prepared.get().map(|p| p as *const Prepared);
+    let first =
+        r.qm.runtime
+            .read()
+            .unwrap()
+            .prepared
+            .get()
+            .map(|p| p as *const Prepared);
     assert!(first.is_some());
     r.load("@includes/other.lua", OTHER);
-    let again = r.qm.runtime.read().unwrap().prepared.get().map(|p| p as *const Prepared);
+    let again =
+        r.qm.runtime
+            .read()
+            .unwrap()
+            .prepared
+            .get()
+            .map(|p| p as *const Prepared);
     assert_eq!(first, again, "the same Prepared serves every buffer");
 }
 
@@ -600,13 +675,27 @@ fn reload_replaces_prepared() {
         )
     };
     let r = rig_with_plan(Some(&plan("legacy")));
-    assert_eq!(r.qm.runtime.read().unwrap().table.stack_mode, StackMode::Legacy);
+    assert_eq!(
+        r.qm.runtime.read().unwrap().table.stack_mode,
+        StackMode::Legacy
+    );
     let (_, main) = r.load("@main.lua", MAIN);
     assert!(main.unwrap().contains("-- MOD_MARK main"));
-    let first = r.qm.runtime.read().unwrap().prepared.get().map(Prepared::stamp).unwrap();
+    let first =
+        r.qm.runtime
+            .read()
+            .unwrap()
+            .prepared
+            .get()
+            .map(Prepared::stamp)
+            .unwrap();
 
     // Only the stack mode changes: same mods, same patch ids.
-    std::fs::write(r.mods.join("qm").join("load-order.json"), plan("dependencies")).unwrap();
+    std::fs::write(
+        r.mods.join("qm").join("load-order.json"),
+        plan("dependencies"),
+    )
+    .unwrap();
     r.qm.reload().unwrap();
     // The reload keeps the Prepared its load built (built once, as `init` does): the new
     // table's, not the old one's.
@@ -621,14 +710,24 @@ fn reload_replaces_prepared() {
     let (_, other) = r.load("@includes/other.lua", OTHER);
     assert!(other.unwrap().contains("-- MOD_MARK other"));
     let rt = r.qm.runtime.read().unwrap();
-    assert_eq!(rt.prepared.get().map(Prepared::stamp), Some(second), "and used as it is");
+    assert_eq!(
+        rt.prepared.get().map(Prepared::stamp),
+        Some(second),
+        "and used as it is"
+    );
 }
 
 #[test]
 fn failed_reload_keeps_the_old_runtime() {
     let r = rig();
     r.load("@main.lua", MAIN);
-    let before = r.qm.runtime.read().unwrap().prepared.get().map(Prepared::stamp);
+    let before =
+        r.qm.runtime
+            .read()
+            .unwrap()
+            .prepared
+            .get()
+            .map(Prepared::stamp);
     std::fs::write(r.mods.join("qm").join("load-order.json"), "{").unwrap();
     assert!(r.qm.reload().is_err());
     let rt = r.qm.runtime.read().unwrap();
@@ -659,14 +758,23 @@ payload = "-- HOOK upload"
     let (code, text) = r.load("@includes/external.lua", EXTERNAL);
     assert_eq!(code, 0);
     let text = text.unwrap();
-    assert!(text.contains("-- HOOK upload\nfunction uploadScoresHelper(handle, scorez) return false end"));
+    assert!(text
+        .contains("-- HOOK upload\nfunction uploadScoresHelper(handle, scorez) return false end"));
     assert!(text.contains("-- MOD_MARK external"));
 
     let report = r.saved_report();
     assert_eq!(report.builtin_matches, 1);
-    let hook = report.records.iter().find(|x| x.patch_id == "hook_upload").unwrap();
+    let hook = report
+        .records
+        .iter()
+        .find(|x| x.patch_id == "hook_upload")
+        .unwrap();
     assert!(prepare::is_builtin_match(hook), "{:?}", hook.warnings);
-    let mark = report.records.iter().find(|x| x.patch_id == "marker_external").unwrap();
+    let mark = report
+        .records
+        .iter()
+        .find(|x| x.patch_id == "marker_external")
+        .unwrap();
     assert!(!prepare::is_builtin_match(mark));
 }
 
@@ -700,10 +808,16 @@ payload = "function uploadScoresHelper(handle, scorez)"
 
     let report = r.saved_report();
     assert_eq!(report.builtin_matches, 1);
-    let undo = report.records.iter().find(|x| x.patch_id == "undo_defuse").unwrap();
+    let undo = report
+        .records
+        .iter()
+        .find(|x| x.patch_id == "undo_defuse")
+        .unwrap();
     assert_eq!(undo.status, PatchOutcomeStatus::ZeroMatches);
     assert!(
-        undo.warnings.iter().any(|w| w.starts_with(prepare::BUILTIN_MATCH_SKIPPED)),
+        undo.warnings
+            .iter()
+            .any(|w| w.starts_with(prepare::BUILTIN_MATCH_SKIPPED)),
         "{:?}",
         undo.warnings
     );
@@ -738,7 +852,11 @@ fn crash_lines_are_attributed_by_the_record_of_each_line() {
     let text = text.unwrap();
     let first_vanilla = MAIN.lines().next().unwrap();
     let vanilla_line = text.lines().position(|l| l == first_vanilla).unwrap() + 1;
-    let report = r.qm.build_and_save_crash_report("rust_panic", &format!("boom at main.lua:{vanilla_line}"), "");
+    let report = r.qm.build_and_save_crash_report(
+        "rust_panic",
+        &format!("boom at main.lua:{vanilla_line}"),
+        "",
+    );
     assert_eq!(report.suspected_patch_id, None, "a game line has no patch");
 }
 
@@ -762,7 +880,8 @@ fn a_crash_in_a_base_copy_names_the_copy_and_its_fix() {
     assert_eq!(code, 0);
     let text = text.unwrap();
     let line = text.lines().position(|l| l.trim() == "boom()").unwrap() + 1;
-    let report = r.qm.build_and_save_crash_report("lua_runtime", &format!("main.lua:{line}: boom"), "");
+    let report =
+        r.qm.build_and_save_crash_report("lua_runtime", &format!("main.lua:{line}: boom"), "");
     assert_eq!(report.suspected_mod_id.as_deref(), Some("moda"));
     assert_eq!(report.suspected_patch_id.as_deref(), Some("glue:base_a"));
     assert_eq!(report.suspected_fix_ids, ["fx_copy"]);
@@ -811,8 +930,16 @@ exact = true
     let b = main.find("-- RUNG_B").unwrap();
     assert!(main.find("-- RUNG_A").unwrap() > b, "A goes below B's line");
     assert_eq!(rig.saved_report().overridden_rules, [want]);
-    let rec = rig.saved_report().records.into_iter().find(|r| r.patch_id == "a").unwrap();
-    assert_eq!(rec.anchoring.unwrap().sites[0].anchored_on.as_deref(), Some("moda:b"));
+    let rec = rig
+        .saved_report()
+        .records
+        .into_iter()
+        .find(|r| r.patch_id == "a")
+        .unwrap();
+    assert_eq!(
+        rec.anchoring.unwrap().sites[0].anchored_on.as_deref(),
+        Some("moda:b")
+    );
 }
 
 /// A compat override in the DLL: the game gets the change, patch-report.json says so and the
@@ -833,8 +960,18 @@ fn a_compat_override_reaches_the_game_and_the_patch_report() {
         .iter()
         .map(|o| (o.target.as_str(), o.status.as_str()))
         .collect();
-    assert_eq!(got, [("moda:marker_main", "applied"), ("gone:x", "rejected_not_required")]);
-    let rec = report.records.iter().find(|r| r.patch_id == "marker_main").unwrap();
+    assert_eq!(
+        got,
+        [
+            ("moda:marker_main", "applied"),
+            ("gone:x", "rejected_not_required")
+        ]
+    );
+    let rec = report
+        .records
+        .iter()
+        .find(|r| r.patch_id == "marker_main")
+        .unwrap();
     assert_eq!(rec.status, PatchOutcomeStatus::SkippedDisabled);
     assert_eq!(rec.changed_by, ["moda"]);
 }
@@ -859,7 +996,10 @@ fn every_main_lua_name_loads_with_the_builtins() {
         assert!(text.starts_with(STEAM_SAFETY_PAYLOAD), "{name}");
         assert!(text.ends_with(QM_RUNTIME_FOOTER_PAYLOAD), "{name}");
         assert!(text.contains("-- MOD_MARK main"), "{name}");
-        assert!(r.qm.load_errors_shown.load(Ordering::SeqCst), "{name}: main.lua setup ran");
+        assert!(
+            r.qm.load_errors_shown.load(Ordering::SeqCst),
+            "{name}: main.lua setup ran"
+        );
         let records: Vec<(String, PatchOutcomeStatus)> = r
             .saved_report()
             .records
@@ -890,7 +1030,10 @@ fn other_chunk_names_load_without_the_builtins() {
         assert_eq!(rc, 0, "{name:?}");
         assert_eq!(text.as_deref(), Some(buf), "{name:?}");
     }
-    assert!(!r.qm.load_errors_shown.load(Ordering::SeqCst), "no main.lua setup ran");
+    assert!(
+        !r.qm.load_errors_shown.load(Ordering::SeqCst),
+        "no main.lua setup ran"
+    );
     assert!(r.qm.patch_report.read().unwrap().records.is_empty());
     assert!(r.qm.debug_by_file.read().unwrap().is_empty());
     // The love form leaves no dump.
@@ -911,10 +1054,21 @@ fn other_chunk_names_load_without_the_builtins() {
 /// Only the root main.lua and includes/external.lua never load without their safety edits.
 #[test]
 fn safety_chunks_are_root_files() {
-    for name in ["@main.lua", ".\\main.lua", "@C:/MnB/main.lua", "@includes/external.lua"] {
+    for name in [
+        "@main.lua",
+        ".\\main.lua",
+        "@C:/MnB/main.lua",
+        "@includes/external.lua",
+    ] {
         assert!(is_safety_chunk(name.as_bytes()), "{name}");
     }
-    for name in ["@domain.lua", "@x/main.lua", "@external.lua", "=[love \"main.lua\"]", "=stdin"] {
+    for name in [
+        "@domain.lua",
+        "@x/main.lua",
+        "@external.lua",
+        "=[love \"main.lua\"]",
+        "=stdin",
+    ] {
         assert!(!is_safety_chunk(name.as_bytes()), "{name}");
     }
 }
@@ -959,7 +1113,8 @@ name = "includes/ser"
     assert!(r.qm.runtime.read().unwrap().table.load_errors.is_empty());
 
     let trace = "stack traceback:\n\t[qm includes/ser \"ser.lua\"]:3: in function 'f'";
-    let report = r.qm.build_and_save_crash_report("lua_runtime", "attempt to index nil", trace);
+    let report =
+        r.qm.build_and_save_crash_report("lua_runtime", "attempt to index nil", trace);
     assert_eq!(report.suspected_mod_id.as_deref(), Some("modb"));
     assert_eq!(report.suspected_patch_id.as_deref(), Some("modb_ser"));
     assert_eq!(
@@ -976,7 +1131,10 @@ name = "includes/ser"
     let msg = "[qm gone/mod \"x.lua\"]:1: boom";
     let report = r.qm.build_and_save_crash_report("lua_runtime", msg, "");
     assert_eq!(report.suspected_mod_id, None);
-    assert_eq!(report.suspected_patch_name.as_deref(), Some("Module gone/mod (x.lua)"));
+    assert_eq!(
+        report.suspected_patch_name.as_deref(),
+        Some("Module gone/mod (x.lua)")
+    );
 
     // Also while this thread reads the runtime (a crash report from inside a load).
     let _held = r.qm.runtime.read().unwrap();
@@ -993,19 +1151,33 @@ fn run_id_is_copied_into_the_patch_report_and_crash_reports() {
     assert!(!report.clean_exit);
     let (code, _) = r.load("@main.lua", MAIN);
     assert_eq!(code, 0);
-    assert_eq!(r.saved_report().run_id.as_deref(), Some("run-1"), "kept by later saves");
+    assert_eq!(
+        r.saved_report().run_id.as_deref(),
+        Some("run-1"),
+        "kept by later saves"
+    );
 
-    let crash = r.qm.build_and_save_crash_report("lua_runtime", "main.lua:1: boom", "trace");
+    let crash =
+        r.qm.build_and_save_crash_report("lua_runtime", "main.lua:1: boom", "trace");
     assert_eq!(crash.run_id.as_deref(), Some("run-1"));
     let crashes = r.mods.join("qm").join("log").join("crashes");
-    let file = std::fs::read_dir(crashes).unwrap().next().unwrap().unwrap().path();
+    let file = std::fs::read_dir(crashes)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
     let saved: CrashReport = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     assert_eq!(saved.run_id.as_deref(), Some("run-1"));
 
     // Without a run id (an older launcher) neither file has one.
     let r = rig_from_init(None);
     assert_eq!(r.saved_report().run_id, None);
-    assert_eq!(r.qm.build_and_save_crash_report("lua_runtime", "x", "x").run_id, None);
+    assert_eq!(
+        r.qm.build_and_save_crash_report("lua_runtime", "x", "x")
+            .run_id,
+        None
+    );
 }
 
 #[test]
@@ -1033,7 +1205,11 @@ fn record_asset_winners_keeps_the_runs_report() {
             ("sprites/allied_idle", "faction:eastern_front")
         ]
     );
-    assert_eq!(report.records.len(), before.records.len(), "the run's records are kept");
+    assert_eq!(
+        report.records.len(),
+        before.records.len(),
+        "the run's records are kept"
+    );
     // A later call replaces the list.
     r.qm.record_asset_winners("").unwrap();
     assert!(r.saved_report().asset_winners.is_empty());
@@ -1061,7 +1237,11 @@ fn record_clean_exit_marks_the_report_atomically() {
     let report = r.saved_report();
     assert!(report.clean_exit);
     assert_eq!(report.run_id.as_deref(), Some("run-2"));
-    assert_eq!(report.records.len(), kept.records.len(), "the run's records are kept");
+    assert_eq!(
+        report.records.len(),
+        kept.records.len(),
+        "the run's records are kept"
+    );
 }
 
 #[test]
@@ -1085,7 +1265,10 @@ fn record_diagnostics_keeps_the_trace_and_the_hook_callers() {
     assert_eq!(report.run_id.as_deref(), Some("run-4"));
     assert_eq!(report.globals_trace.len(), 2);
     let first = &report.globals_trace[0];
-    assert_eq!((first.name.as_str(), first.seq, first.line), ("loadModSettings", 1, 3));
+    assert_eq!(
+        (first.name.as_str(), first.seq, first.line),
+        ("loadModSettings", 1, 3)
+    );
     assert_eq!(first.source, "@main.lua");
     assert_eq!(first.value_type, "function");
     // The game's own line: no patch.
@@ -1093,10 +1276,20 @@ fn record_diagnostics_keeps_the_trace_and_the_hook_callers() {
     assert_eq!(report.globals_trace[1].identity, "5");
     assert_eq!(report.hook_calls.len(), 2);
     let on_death = &report.hook_calls[0];
-    assert_eq!((on_death.name.as_str(), on_death.total, on_death.callers.len()), ("onDeath", 3, 2));
+    assert_eq!(
+        (
+            on_death.name.as_str(),
+            on_death.total,
+            on_death.callers.len()
+        ),
+        ("onDeath", 3, 2)
+    );
     assert_eq!(on_death.callers[0].calls, 2);
     assert_eq!(on_death.callers[1].patch_id, None);
-    assert!(report.hook_calls[1].missing && !on_death.missing, "a function that was not found");
+    assert!(
+        report.hook_calls[1].missing && !on_death.missing,
+        "a function that was not found"
+    );
     // A later call replaces the result.
     r.qm.record_diagnostics("").unwrap();
     assert!(r.saved_report().globals_trace.is_empty());

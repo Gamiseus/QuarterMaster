@@ -1,8 +1,8 @@
 # Example Mod: a keybind.
-# Press Ctrl+T in the game to print where the mouse points on the map. The key shows in the
-# game's Keybinds screen, under its own tab, where players can change it.
+# Ctrl+T in the game prints where the mouse points on the map. The key shows on the game's
+# Keybinds screen under its own tab, where players can change it.
 # Change first: default (the key), modifiers and name.
-# Wiki: Part 6, Keybinds: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#keybinds
+# Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#keybinds
 
 name = "Example Mod"
 

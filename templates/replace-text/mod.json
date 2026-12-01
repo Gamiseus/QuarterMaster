@@ -7,7 +7,10 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A game text string (the M1's description) replaced by a .txt file. No code.",
+  "description": "A game text (the M1's description) replaced by a .txt file, text written into the game's code replaced where it is drawn, and how to replace a font. No code.",
   "category": "Visuals",
-  "game_version": ">=0.5.3"
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "strings"
+  ]
 }

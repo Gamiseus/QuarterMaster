@@ -1,15 +1,27 @@
 {
   "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
   "schema_version": 1,
-  "id": "compat_example_other",
-  "name": "Example Mod + Other Mod",
+  "id": "example_mod",
+  "name": "Example Mod",
   "version": "1.0.0",
-  "authors": ["Your Name"],
-  "description": "Makes Example Mod and Other Mod work together.",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A small mod that makes two other mods work together: it turns a patch off, orders another and anchors a third.",
   "category": "Gameplay",
+  "game_version": ">=0.5.3",
   "relationships": {
-    "requires": { "example_mod": ">=1.0.0", "other_mod": ">=1.0.0" },
-    "load_after": ["example_mod", "other_mod"]
+    "requires": {
+      "example_mod": ">=1.0.0",
+      "other_mod": ">=1.0.0"
+    },
+    "load_after": [
+      "example_mod",
+      "other_mod"
+    ]
   },
-  "qm_features": ["overrides", "anchors"]
+  "qm_features": [
+    "overrides",
+    "anchors"
+  ]
 }

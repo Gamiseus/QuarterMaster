@@ -441,7 +441,11 @@ fn module_at(mod_id: &str, name: &str, source: &str, content: &str, load_now: bo
     p
 }
 
-fn simulate_with(t: &PatchTable, vanilla: &HashMap<String, String>, lua: &LuaCompiler) -> SimulationReport {
+fn simulate_with(
+    t: &PatchTable,
+    vanilla: &HashMap<String, String>,
+    lua: &LuaCompiler,
+) -> SimulationReport {
     crate::conflict::simulate_and_analyze_patches_with(
         t,
         vanilla,
@@ -461,9 +465,24 @@ fn a_module_that_does_not_compile_blocks_a_launch() {
         return;
     };
     let t = table(vec![
-        (module_at("good", "lib/good", "good.lua", "local M = {}\nreturn M\n", false), 10),
         (
-            module_at("bad", "lib/bad", "src/bad.lua", "local M = {}\nfunction M.f(\nreturn M\n", false),
+            module_at(
+                "good",
+                "lib/good",
+                "good.lua",
+                "local M = {}\nreturn M\n",
+                false,
+            ),
+            10,
+        ),
+        (
+            module_at(
+                "bad",
+                "lib/bad",
+                "src/bad.lua",
+                "local M = {}\nfunction M.f(\nreturn M\n",
+                false,
+            ),
             20,
         ),
     ]);
@@ -474,7 +493,10 @@ fn a_module_that_does_not_compile_blocks_a_launch() {
     assert_eq!(c[0].severity, "error");
     assert_eq!(c[0].id, "compile-module:lib/bad:bad:m");
     assert_eq!(c[0].target_file, "lib/bad");
-    assert_eq!((c[0].mod_a_id.as_str(), c[0].patch_a_id.as_str()), ("bad", "bad:m"));
+    assert_eq!(
+        (c[0].mod_a_id.as_str(), c[0].patch_a_id.as_str()),
+        ("bad", "bad:m")
+    );
     assert!(
         c[0].description
             .starts_with("Module 'lib/bad' from 'bad' (src/bad.lua) does not compile: line 3: "),
@@ -482,7 +504,8 @@ fn a_module_that_does_not_compile_blocks_a_launch() {
         c[0].description
     );
     assert!(
-        c[0].description.ends_with("The game would stop with a Lua error when a mod requires this module."),
+        c[0].description
+            .ends_with("The game would stop with a Lua error when a mod requires this module."),
         "{}",
         c[0].description
     );
@@ -500,21 +523,31 @@ fn load_now_and_replaced_modules_that_do_not_compile() {
         eprintln!("lua51.dll not found; skipped");
         return;
     };
-    let t = table(vec![(module_at("now", "boot", "boot.lua", "if then end\n", true), 10)]);
+    let t = table(vec![(
+        module_at("now", "boot", "boot.lua", "if then end\n", true),
+        10,
+    )]);
     let vanilla = files(&[("main.lua", "local x = 1\n")]);
     let r = simulate_with(&t, &vanilla, &lua);
     let c = of_kind(&r, "compile_error");
     assert_eq!(c.len(), 1, "{:?}", r.conflicts);
     assert!(
-        c[0].description.ends_with("The game would stop with a Lua error when it loads 'main.lua'."),
+        c[0].description
+            .ends_with("The game would stop with a Lua error when it loads 'main.lua'."),
         "{}",
         c[0].description
     );
 
     // `old` (priority 10) is preloaded first and `new` (20) replaces it.
     let t = table(vec![
-        (module_at("old", "util", "util.lua", "return {\n", false), 10),
-        (module_at("new", "util", "util.lua", "return {}\n", false), 20),
+        (
+            module_at("old", "util", "util.lua", "return {\n", false),
+            10,
+        ),
+        (
+            module_at("new", "util", "util.lua", "return {}\n", false),
+            20,
+        ),
     ]);
     let r = simulate_with(&t, &vanilla, &lua);
     assert!(of_kind(&r, "compile_error").is_empty(), "{:?}", r.conflicts);
@@ -523,12 +556,23 @@ fn load_now_and_replaced_modules_that_do_not_compile() {
     assert_eq!(w[0].severity, "warning");
     assert_eq!(w[0].mod_a_id, "old");
     assert_eq!(w[0].mod_b_id.as_deref(), Some("new"));
-    assert!(w[0].description.contains("The game does not use it: 'new' replaces it"), "{}", w[0].description);
+    assert!(
+        w[0].description
+            .contains("The game does not use it: 'new' replaces it"),
+        "{}",
+        w[0].description
+    );
 
     // Swapped: the broken one wins, so it blocks.
     let t = table(vec![
-        (module_at("old", "util", "util.lua", "return {\n", false), 20),
-        (module_at("new", "util", "util.lua", "return {}\n", false), 10),
+        (
+            module_at("old", "util", "util.lua", "return {\n", false),
+            20,
+        ),
+        (
+            module_at("new", "util", "util.lua", "return {}\n", false),
+            10,
+        ),
     ]);
     let r = simulate_with(&t, &vanilla, &lua);
     assert_eq!(of_kind(&r, "compile_error").len(), 1, "{:?}", r.conflicts);
@@ -542,12 +586,42 @@ fn a_patch_on_a_module_source_warns() {
     let mut off = pattern("p", "p:off", "lib/util.lua", "local M = {}", "-- off");
     off.set_disabled(true);
     let t = table(vec![
-        (module_at("lib", "mylib/core", "lib/util.lua", "local M = {}\nreturn M\n", false), 10),
-        (pattern("p", "p:source", "lib/util.lua", "local M = {}", "M.x = 1"), 20),
-        (pattern("p", "p:short", "util.lua", "local M = {}", "M.x = 1"), 20),
-        (pattern("p", "p:name", "mylib/core.lua", "local M = {}", "M.x = 1"), 20),
-        (pattern("p", "p:game", "includes/ser.lua", "local ser = {}", "ser.x = 1"), 20),
-        (pattern("p", "p:other", "nothing.lua", "local M = {}", "M.x = 1"), 20),
+        (
+            module_at(
+                "lib",
+                "mylib/core",
+                "lib/util.lua",
+                "local M = {}\nreturn M\n",
+                false,
+            ),
+            10,
+        ),
+        (
+            pattern("p", "p:source", "lib/util.lua", "local M = {}", "M.x = 1"),
+            20,
+        ),
+        (
+            pattern("p", "p:short", "util.lua", "local M = {}", "M.x = 1"),
+            20,
+        ),
+        (
+            pattern("p", "p:name", "mylib/core.lua", "local M = {}", "M.x = 1"),
+            20,
+        ),
+        (
+            pattern(
+                "p",
+                "p:game",
+                "includes/ser.lua",
+                "local ser = {}",
+                "ser.x = 1",
+            ),
+            20,
+        ),
+        (
+            pattern("p", "p:other", "nothing.lua", "local M = {}", "M.x = 1"),
+            20,
+        ),
         (off, 20),
     ]);
     let vanilla = files(&[
@@ -572,8 +646,15 @@ fn a_patch_on_a_module_source_warns() {
     // A target that also names a game file patches it: no warning.
     let t = table(vec![
         (module_at("lib", "x", "ser.lua", "return {}\n", false), 10),
-        (pattern("p", "p:ser", "ser.lua", "local ser = {}", "ser.x = 1"), 20),
+        (
+            pattern("p", "p:ser", "ser.lua", "local ser = {}", "ser.x = 1"),
+            20,
+        ),
     ]);
     let r = simulate_and_analyze_patches(&t, &vanilla);
-    assert!(of_kind(&r, "target_is_module").is_empty(), "{:?}", r.conflicts);
+    assert!(
+        of_kind(&r, "target_is_module").is_empty(),
+        "{:?}",
+        r.conflicts
+    );
 }

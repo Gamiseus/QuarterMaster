@@ -106,7 +106,11 @@ pub enum Binding {
     Global,
     /// A local, parameter or upvalue: the function that declares it (`SourceIndex::
     /// function_path`), the declaring line's text (trimmed) and its 1-based line.
-    Local { function: String, decl: String, line: usize },
+    Local {
+        function: String,
+        decl: String,
+        line: usize,
+    },
 }
 
 impl Binding {
@@ -115,9 +119,18 @@ impl Binding {
     pub fn same(&self, other: &Binding) -> bool {
         match (self, other) {
             (Binding::Global, Binding::Global) => true,
-            (Binding::Local { function: a, decl: x, .. }, Binding::Local { function: b, decl: y, .. }) => {
-                a == b && x == y
-            }
+            (
+                Binding::Local {
+                    function: a,
+                    decl: x,
+                    ..
+                },
+                Binding::Local {
+                    function: b,
+                    decl: y,
+                    ..
+                },
+            ) => a == b && x == y,
             _ => false,
         }
     }
@@ -260,25 +273,31 @@ impl SourceIndex {
     }
 
     pub fn function_name(&self, f: usize) -> &str {
-        self.functions.get(f).map(|f| f.name.as_str()).unwrap_or("<main>")
+        self.functions
+            .get(f)
+            .map(|f| f.name.as_str())
+            .unwrap_or("<main>")
     }
 
     /// The line of function `f`'s `end`.
     pub fn end_line(&self, f: usize) -> usize {
-        self.functions.get(f).map(|f| f.end_line).unwrap_or(self.lines.len())
+        self.functions
+            .get(f)
+            .map(|f| f.end_line)
+            .unwrap_or(self.lines.len())
     }
 }
 
 const KEYWORDS: [&str; 22] = [
-    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if",
-    "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+    "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
 ];
 
 /// Tokens after which an expression goes on (`local x = a.b` followed by one of them is not a
 /// plain copy).
 const GOES_ON: [&str; 22] = [
-    "(", "[", "{", ".", ":", "..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=",
-    ">=", "and", "or", ",", "=",
+    "(", "[", "{", ".", ":", "..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=", ">=",
+    "and", "or", ",", "=",
 ];
 
 fn is_keyword(s: &str) -> bool {
@@ -345,7 +364,10 @@ impl<'a> Walker<'a> {
     }
 
     fn line_of(&self, k: usize) -> usize {
-        self.toks.get(k).map(|t| t.line).unwrap_or(self.filled.max(1))
+        self.toks
+            .get(k)
+            .map(|t| t.line)
+            .unwrap_or(self.filled.max(1))
     }
 
     /// A name token that is not a keyword.
@@ -396,16 +418,24 @@ impl<'a> Walker<'a> {
             && !self.is_field(k)
             && matches!(self.text(k), "end" | "until" | "else" | "elseif");
         let first = if closer && self.stack.len() > 1 {
-            LineFacts { dead: self.facts_in(self.stack.len() - 1).dead, ..facts }
+            LineFacts {
+                dead: self.facts_in(self.stack.len() - 1).dead,
+                ..facts
+            }
         } else {
             facts
         };
-        self.out.lines.push(LineFacts { code: true, ..first });
+        self.out.lines.push(LineFacts {
+            code: true,
+            ..first
+        });
         self.filled = line;
     }
 
     fn is_local(&self, name: &str) -> bool {
-        self.stack.iter().any(|f| f.locals.iter().any(|(l, _)| l == name))
+        self.stack
+            .iter()
+            .any(|f| f.locals.iter().any(|(l, _)| l == name))
     }
 
     fn declare(&mut self, name: &str, line: usize) {
@@ -417,7 +447,11 @@ impl<'a> Walker<'a> {
     /// The innermost declaration of local `name` in scope: (function, line).
     fn resolve(&self, name: &str) -> Option<(usize, usize)> {
         self.stack.iter().rev().find_map(|f| {
-            f.locals.iter().rev().find(|(l, _)| l == name).map(|(_, line)| (f.function, *line))
+            f.locals
+                .iter()
+                .rev()
+                .find(|(l, _)| l == name)
+                .map(|(_, line)| (f.function, *line))
         })
     }
 
@@ -452,7 +486,12 @@ impl<'a> Walker<'a> {
 
     fn push(&mut self, kind: BlockKind, line: usize, function: usize) {
         let parent = self.stack.last().map(|f| f.block).unwrap_or(0);
-        self.out.blocks.push(Block { kind, line, parent, function });
+        self.out.blocks.push(Block {
+            kind,
+            line,
+            parent,
+            function,
+        });
         self.stack.push(Frame {
             kind,
             block: self.out.blocks.len() - 1,
@@ -524,7 +563,11 @@ impl<'a> Walker<'a> {
             .collect();
         let value = constant(&toks)?;
         let (first, last) = (self.toks.get(k + 1)?, self.toks.get(end - 1)?);
-        let condition = self.src.get(first.start..last.end).unwrap_or("").to_string();
+        let condition = self
+            .src
+            .get(first.start..last.end)
+            .unwrap_or("")
+            .to_string();
         self.out.guards.push(Guard {
             line: self.line_of(k),
             condition,
@@ -597,7 +640,12 @@ impl<'a> Walker<'a> {
             .or(if assigned { pending } else { None })
             .unwrap_or_else(|| "<anonymous>".to_string());
         let method = shown.contains(':');
-        self.out.functions.push(Function { name: shown, line, end_line: 0, parent });
+        self.out.functions.push(Function {
+            name: shown,
+            line,
+            end_line: 0,
+            parent,
+        });
         self.push(BlockKind::Function, line, f);
         if method {
             self.declare("self", line);
@@ -649,7 +697,10 @@ impl<'a> Walker<'a> {
             if let Some((name, end)) = self.chain(j + 1, false) {
                 let ends = end >= self.toks.len()
                     || !(GOES_ON.contains(&self.text(end))
-                        || matches!(self.kind(end), Some(TokenKind::String | TokenKind::LongString)));
+                        || matches!(
+                            self.kind(end),
+                            Some(TokenKind::String | TokenKind::LongString)
+                        ));
                 if ends && !self.base_is_local(&name) {
                     let local = names.first().cloned().unwrap_or_default();
                     self.capture_locals.insert(local.clone());
@@ -718,11 +769,21 @@ impl<'a> Walker<'a> {
         }
         let (line, function) = (self.line_of(k), self.function());
         let method = more.is_empty() && self.text(j + 1) == "function";
-        for t in std::iter::once(&name).chain(&more).filter(|t| t.contains('.')) {
+        for t in std::iter::once(&name)
+            .chain(&more)
+            .filter(|t| t.contains('.'))
+        {
             let local = self.base_is_local(t);
             let base = t.split('.').next().unwrap_or(t);
             let own_table = local && self.table_locals.contains(base);
-            self.out.field_writes.push(FieldWrite { name: t.clone(), line, function, local, method, own_table });
+            self.out.field_writes.push(FieldWrite {
+                name: t.clone(),
+                line,
+                function,
+                local,
+                method,
+                own_table,
+            });
         }
         if !more.is_empty() {
             return;
@@ -737,7 +798,14 @@ impl<'a> Walker<'a> {
         };
         if !self.base_is_local(&name) {
             let empty = kind == DefKind::Table && self.text(j + 2) == "}";
-            self.out.defs.push(Def { name, kind, line, function, body: None, empty });
+            self.out.defs.push(Def {
+                name,
+                kind,
+                line,
+                function,
+                body: None,
+                empty,
+            });
             if kind == DefKind::Function {
                 self.pending_def = Some(self.out.defs.len() - 1);
             }
@@ -784,9 +852,16 @@ impl<'a> Walker<'a> {
     fn file_use(&mut self, func: &str, arg: usize, k: usize) {
         let write = match func {
             "love.filesystem.write" | "love.filesystem.append" => true,
-            "love.filesystem.read" | "love.filesystem.load" | "love.filesystem.lines" | "io.lines" => false,
+            "love.filesystem.read"
+            | "love.filesystem.load"
+            | "love.filesystem.lines"
+            | "io.lines" => false,
             "io.open" => {
-                let mode = if self.text(arg + 1) == "," { self.literal(arg + 2) } else { None };
+                let mode = if self.text(arg + 1) == "," {
+                    self.literal(arg + 2)
+                } else {
+                    None
+                };
                 mode.is_some_and(|m| m.contains(['w', 'a']))
             }
             _ => return,
@@ -810,8 +885,13 @@ impl<'a> Walker<'a> {
             return;
         }
         let called = matches!(self.text(k + 1), "(" | "{")
-            || matches!(self.kind(k + 1), Some(TokenKind::String | TokenKind::LongString))
-            || (k >= 2 && self.text(k - 1) == "(" && matches!(self.text(k - 2), "pcall" | "xpcall"));
+            || matches!(
+                self.kind(k + 1),
+                Some(TokenKind::String | TokenKind::LongString)
+            )
+            || (k >= 2
+                && self.text(k - 1) == "("
+                && matches!(self.text(k - 2), "pcall" | "xpcall"));
         if !called || self.text(k.wrapping_sub(1)) == "local" {
             return;
         }
@@ -832,10 +912,14 @@ impl<'a> Walker<'a> {
         let mut out = Vec::new();
         let mut j = from;
         while j < to {
-            if self.kind(j) == Some(TokenKind::Name) && self.text(j) == "isDown" && self.text(j + 1) == "(" {
+            if self.kind(j) == Some(TokenKind::Name)
+                && self.text(j) == "isDown"
+                && self.text(j + 1) == "("
+            {
                 // Back over `love.keyboard.` to see a `not` in front.
                 let mut s = j;
-                while s >= 2 && self.text(s - 1) == "." && self.kind(s - 2) == Some(TokenKind::Name) {
+                while s >= 2 && self.text(s - 1) == "." && self.kind(s - 2) == Some(TokenKind::Name)
+                {
                     s -= 2;
                 }
                 let negated = s > 0 && self.text(s - 1) == "not";
@@ -849,7 +933,8 @@ impl<'a> Walker<'a> {
                     a += 1;
                 }
                 j = a;
-            } else if self.is_name(j) && !self.is_field(j) && self.text(j.wrapping_sub(1)) != "not" {
+            } else if self.is_name(j) && !self.is_field(j) && self.text(j.wrapping_sub(1)) != "not"
+            {
                 if let Some(m) = self.modifier_locals.get(self.text(j)) {
                     out.extend(m.iter().copied());
                 }
@@ -892,7 +977,12 @@ impl<'a> Walker<'a> {
         let modifiers = self.modifiers_in(k + 1, end);
         let function = self.function();
         for (key, line) in found {
-            self.out.keys.push(KeyCheck { key, modifiers: modifiers.clone(), line, function });
+            self.out.keys.push(KeyCheck {
+                key,
+                modifiers: modifiers.clone(),
+                line,
+                function,
+            });
         }
     }
 
@@ -902,15 +992,25 @@ impl<'a> Walker<'a> {
             return;
         };
         let called = matches!(self.text(j), "(" | "{")
-            || matches!(self.kind(j), Some(TokenKind::String | TokenKind::LongString));
+            || matches!(
+                self.kind(j),
+                Some(TokenKind::String | TokenKind::LongString)
+            );
         if called {
-            self.out.calls.push(Call { name, line: self.line_of(k) });
+            self.out.calls.push(Call {
+                name,
+                line: self.line_of(k),
+            });
         }
     }
 
     /// `Button.new(x, y, w, h, "label", ...)` at `k`: the fifth argument, when it is a literal.
     fn button_at(&mut self, k: usize) {
-        if self.text(k) != "Button" || self.text(k + 1) != "." || self.text(k + 2) != "new" || self.text(k + 3) != "(" {
+        if self.text(k) != "Button"
+            || self.text(k + 1) != "."
+            || self.text(k + 2) != "new"
+            || self.text(k + 3) != "("
+        {
             return;
         }
         let (mut depth, mut commas) = (0usize, 0usize);
@@ -925,7 +1025,10 @@ impl<'a> Walker<'a> {
                     if self.text(j + 1) == "," || self.text(j + 1) == ")" {
                         if let Some(label) = self.literal(j).filter(|l| !l.is_empty()) {
                             let line = self.line_of(k);
-                            self.out.buttons.push(ButtonLabel { label: label.to_string(), line });
+                            self.out.buttons.push(ButtonLabel {
+                                label: label.to_string(),
+                                line,
+                            });
                         }
                     }
                     return;
@@ -941,8 +1044,10 @@ impl<'a> Walker<'a> {
         if self.text(k) != "menuPage" {
             return;
         }
-        let after = matches!(self.text(k + 1), "==" | "=") && self.kind(k + 2) == Some(TokenKind::Number);
-        let before = k >= 2 && self.text(k - 1) == "==" && self.kind(k - 2) == Some(TokenKind::Number);
+        let after =
+            matches!(self.text(k + 1), "==" | "=") && self.kind(k + 2) == Some(TokenKind::Number);
+        let before =
+            k >= 2 && self.text(k - 1) == "==" && self.kind(k - 2) == Some(TokenKind::Number);
         let lit = if after {
             k + 2
         } else if before {
@@ -952,12 +1057,19 @@ impl<'a> Walker<'a> {
         };
         if let Some(n) = number(self.text(lit)).filter(|n| n.fract() == 0.0) {
             let line = self.line_of(k);
-            self.out.pages.push(PageUse { page: format!("{}", n as i64), line });
+            self.out.pages.push(PageUse {
+                page: format!("{}", n as i64),
+                line,
+            });
         }
     }
 
     fn require_at(&mut self, k: usize) {
-        let s = if self.text(k + 1) == "(" { k + 2 } else { k + 1 };
+        let s = if self.text(k + 1) == "(" {
+            k + 2
+        } else {
+            k + 1
+        };
         let Some(name) = self.literal(s).filter(|n| !n.is_empty()) else {
             return;
         };
@@ -976,7 +1088,12 @@ impl<'a> Walker<'a> {
             end_line: n_lines,
             parent: 0,
         });
-        self.out.blocks.push(Block { kind: BlockKind::Main, line: 1, parent: 0, function: 0 });
+        self.out.blocks.push(Block {
+            kind: BlockKind::Main,
+            line: 1,
+            parent: 0,
+            function: 0,
+        });
         self.stack.push(Frame {
             kind: BlockKind::Main,
             block: 0,
@@ -1071,7 +1188,11 @@ impl<'a> Walker<'a> {
                 (_, "return") => {
                     let function_level = self.function_level_return();
                     let function = self.function();
-                    self.out.returns.push(Return { line, function, function_level });
+                    self.out.returns.push(Return {
+                        line,
+                        function,
+                        function_level,
+                    });
                 }
                 (_, "require") => self.require_at(k),
                 (Some(TokenKind::Name), t) if !is_keyword(t) => {
@@ -1138,7 +1259,11 @@ fn wrappers(ix: &SourceIndex, calls: &HashSet<(String, usize)>) -> Vec<Wrapper> 
                 continue;
             }
             let called = calls.contains(&(c.local.clone(), body));
-            out.push(Wrapper { capture: ci, def: di, calls: called });
+            out.push(Wrapper {
+                capture: ci,
+                def: di,
+                calls: called,
+            });
         }
     }
     out
@@ -1194,11 +1319,18 @@ pub fn index_watching(text: &str, ranges: &[(usize, usize)]) -> (SourceIndex, Ve
                 None => Binding::Global,
                 Some((f, decl)) => Binding::Local {
                     function: ix.function_path(f),
-                    decl: lines.get(decl.wrapping_sub(1)).map(|l| l.trim().to_string()).unwrap_or_default(),
+                    decl: lines
+                        .get(decl.wrapping_sub(1))
+                        .map(|l| l.trim().to_string())
+                        .unwrap_or_default(),
                     line: decl,
                 },
             };
-            NameUse { name, line, binding }
+            NameUse {
+                name,
+                line,
+                binding,
+            }
         })
         .collect();
     (ix, uses)
@@ -1227,7 +1359,10 @@ pub fn block_delta(text: &str) -> i64 {
         if t.kind != TokenKind::Name {
             continue;
         }
-        let field = i > 0 && toks.get(i - 1).is_some_and(|p| matches!(p.text(text), "." | ":"));
+        let field = i > 0
+            && toks
+                .get(i - 1)
+                .is_some_and(|p| matches!(p.text(text), "." | ":"));
         if field {
             continue;
         }
@@ -1252,12 +1387,17 @@ pub fn conditions(text: &str) -> Vec<Vec<&str>> {
     let words: Vec<(TokenKind, &str)> = toks.iter().map(|t| (t.kind, t.text(text))).collect();
     let mut out = Vec::new();
     for (i, (kind, w)) in words.iter().enumerate() {
-        let field = i > 0 && words.get(i - 1).is_some_and(|(_, p)| matches!(*p, "." | ":"));
+        let field = i > 0
+            && words
+                .get(i - 1)
+                .is_some_and(|(_, p)| matches!(*p, "." | ":"));
         if *kind != TokenKind::Name || field || !matches!(*w, "if" | "elseif" | "while") {
             continue;
         }
         let stop = if *w == "while" { "do" } else { "then" };
-        let Some(end) = (i + 1..words.len().min(i + 64)).find(|&j| words.get(j).is_some_and(|(_, t)| *t == stop)) else {
+        let Some(end) = (i + 1..words.len().min(i + 64))
+            .find(|&j| words.get(j).is_some_and(|(_, t)| *t == stop))
+        else {
             continue;
         };
         let mut cond: &[(TokenKind, &str)] = words.get(i + 1..end).unwrap_or(&[]);
@@ -1345,7 +1485,9 @@ mod tests {
     use super::*;
 
     fn names(defs: &[Def]) -> Vec<(&str, DefKind, usize)> {
-        defs.iter().map(|d| (d.name.as_str(), d.kind, d.line)).collect()
+        defs.iter()
+            .map(|d| (d.name.as_str(), d.kind, d.line))
+            .collect()
     }
 
     #[test]
@@ -1397,8 +1539,11 @@ local _k = love.keypressed
 function love.keypressed(k) _k(k) end
 ";
         let ix = index(src);
-        let caps: Vec<(&str, &str, usize)> =
-            ix.captures.iter().map(|c| (c.local.as_str(), c.name.as_str(), c.line)).collect();
+        let caps: Vec<(&str, &str, usize)> = ix
+            .captures
+            .iter()
+            .map(|c| (c.local.as_str(), c.name.as_str(), c.line))
+            .collect();
         assert_eq!(
             caps,
             vec![
@@ -1425,7 +1570,10 @@ return M
             .iter()
             .map(|r| (r.line, r.function_level, ix.function_name(r.function)))
             .collect();
-        assert_eq!(r, vec![(2, false, "a"), (3, true, "a"), (6, true, "<main>")]);
+        assert_eq!(
+            r,
+            vec![(2, false, "a"), (3, true, "a"), (6, true, "<main>")]
+        );
     }
 
     #[test]
@@ -1451,8 +1599,11 @@ if not (1 == 0) then g() end
 if not not false then h() end
 ";
         let ix = index(src);
-        let g: Vec<(usize, &str, bool)> =
-            ix.guards.iter().map(|g| (g.line, g.condition.as_str(), g.value)).collect();
+        let g: Vec<(usize, &str, bool)> = ix
+            .guards
+            .iter()
+            .map(|g| (g.line, g.condition.as_str(), g.value))
+            .collect();
         // `not 1 == 0` is `(not 1) == 0`: not a literal comparison, so not a guard.
         assert_eq!(
             g,
@@ -1482,9 +1633,19 @@ function love.load()
 end
 ";
         let ix = index(src);
-        let r: Vec<(&str, usize, usize)> =
-            ix.requires.iter().map(|r| (r.name.as_str(), r.line, r.function)).collect();
-        assert_eq!(r, vec![("includes/directives", 1, 0), ("includes/ser", 2, 0), ("late", 4, 1)]);
+        let r: Vec<(&str, usize, usize)> = ix
+            .requires
+            .iter()
+            .map(|r| (r.name.as_str(), r.line, r.function))
+            .collect();
+        assert_eq!(
+            r,
+            vec![
+                ("includes/directives", 1, 0),
+                ("includes/ser", 2, 0),
+                ("late", 4, 1)
+            ]
+        );
     }
 
     /// LuaJIT lexing: long brackets of level 2, `0x` and `LL` numbers, `goto` and labels
@@ -1525,8 +1686,11 @@ merged = merged or {}
 x = { a = { b = 1 } }
 ";
         let ix = index(src);
-        let w: Vec<(&str, usize, bool)> =
-            ix.field_writes.iter().map(|f| (f.name.as_str(), f.line, f.local)).collect();
+        let w: Vec<(&str, usize, bool)> = ix
+            .field_writes
+            .iter()
+            .map(|f| (f.name.as_str(), f.line, f.local))
+            .collect();
         assert_eq!(
             w,
             vec![
@@ -1544,7 +1708,10 @@ x = { a = { b = 1 } }
             .filter(|d| d.kind == DefKind::Table)
             .map(|d| (d.name.as_str(), d.empty))
             .collect();
-        assert_eq!(tables, vec![("modSettings", false), ("other", true), ("x", false)]);
+        assert_eq!(
+            tables,
+            vec![("modSettings", false), ("other", true), ("x", false)]
+        );
     }
 
     #[test]
@@ -1564,7 +1731,14 @@ io.open(path .. \"/x.txt\", \"w\")
         let f: Vec<(&str, usize, bool, &str)> = ix
             .files
             .iter()
-            .map(|u| (u.path.as_str(), u.line, u.write, ix.function_name(u.function)))
+            .map(|u| {
+                (
+                    u.path.as_str(),
+                    u.line,
+                    u.write,
+                    ix.function_name(u.function),
+                )
+            })
             .collect();
         assert_eq!(
             f,
@@ -1593,8 +1767,11 @@ function love.keypressed(key)
 end
 ";
         let ix = index(src);
-        let k: Vec<(&str, Vec<&str>, usize)> =
-            ix.keys.iter().map(|k| (k.key.as_str(), k.modifiers.clone(), k.line)).collect();
+        let k: Vec<(&str, Vec<&str>, usize)> = ix
+            .keys
+            .iter()
+            .map(|k| (k.key.as_str(), k.modifiers.clone(), k.line))
+            .collect();
         assert_eq!(
             k,
             vec![
@@ -1626,11 +1803,21 @@ end
         let w: Vec<(&str, &str, bool)> = ix
             .wrappers
             .iter()
-            .map(|w| (ix.captures[w.capture].local.as_str(), ix.defs[w.def].name.as_str(), w.calls))
+            .map(|w| {
+                (
+                    ix.captures[w.capture].local.as_str(),
+                    ix.defs[w.def].name.as_str(),
+                    w.calls,
+                )
+            })
             .collect();
         assert_eq!(
             w,
-            vec![("_orig", "loadModSettings", true), ("_s", "saveModSettings", false), ("prev", "Button.click", true)]
+            vec![
+                ("_orig", "loadModSettings", true),
+                ("_s", "saveModSettings", false),
+                ("prev", "Button.click", true)
+            ]
         );
     }
 
@@ -1651,8 +1838,11 @@ function update(dude)
 end
 ";
         let ix = index(src);
-        let w: Vec<(&str, bool, bool, bool)> =
-            ix.field_writes.iter().map(|f| (f.name.as_str(), f.local, f.method, f.own_table)).collect();
+        let w: Vec<(&str, bool, bool, bool)> = ix
+            .field_writes
+            .iter()
+            .map(|f| (f.name.as_str(), f.local, f.method, f.own_table))
+            .collect();
         assert_eq!(
             w,
             vec![
@@ -1662,9 +1852,22 @@ end
                 ("M.cache", true, false, true),
             ]
         );
-        let calls: Vec<(&str, usize)> = ix.calls.iter().map(|c| (c.name.as_str(), c.line)).collect();
-        assert_eq!(calls, vec![("calc", 6), ("dude:say", 7), ("Button.new", 8), ("Button.new", 9)]);
-        let b: Vec<(&str, usize)> = ix.buttons.iter().map(|b| (b.label.as_str(), b.line)).collect();
+        let calls: Vec<(&str, usize)> =
+            ix.calls.iter().map(|c| (c.name.as_str(), c.line)).collect();
+        assert_eq!(
+            calls,
+            vec![
+                ("calc", 6),
+                ("dude:say", 7),
+                ("Button.new", 8),
+                ("Button.new", 9)
+            ]
+        );
+        let b: Vec<(&str, usize)> = ix
+            .buttons
+            .iter()
+            .map(|b| (b.label.as_str(), b.line))
+            .collect();
         assert_eq!(b, vec![("menu_mods", 8)]);
         let p: Vec<(&str, usize)> = ix.pages.iter().map(|p| (p.page.as_str(), p.line)).collect();
         assert_eq!(p, vec![("85", 10), ("86", 10), ("7", 11)]);
@@ -1687,7 +1890,8 @@ end
         let (ix, uses) = index_watching(src, &[(5, 5), (7, 8)]);
         assert_eq!(ix.function_path(ix.lines[4].function), "infantryUpdate");
         let free = free_names(&uses, 5, 5);
-        let got: Vec<(&str, &Binding)> = free.iter().map(|u| (u.name.as_str(), &u.binding)).collect();
+        let got: Vec<(&str, &Binding)> =
+            free.iter().map(|u| (u.name.as_str(), &u.binding)).collect();
         let local = |function: &str, decl: &str, line: usize| Binding::Local {
             function: function.to_string(),
             decl: decl.to_string(),
@@ -1700,11 +1904,17 @@ end
                 ("count", &local("<main>", "local count = 0", 1)),
                 ("i", &local("infantryUpdate", "local i = 1", 3)),
                 ("j", &local("infantryUpdate", "for j = 1, 3 do", 4)),
-                ("dt", &local("infantryUpdate", "function infantryUpdate(dt)", 2)),
+                (
+                    "dt",
+                    &local("infantryUpdate", "function infantryUpdate(dt)", 2)
+                ),
             ]
         );
         // A table key and a label are not names; `t` is declared on the watched line.
-        let names: Vec<&str> = free_names(&uses, 7, 8).iter().map(|u| u.name.as_str()).collect();
+        let names: Vec<&str> = free_names(&uses, 7, 8)
+            .iter()
+            .map(|u| u.name.as_str())
+            .collect();
         assert_eq!(names, vec!["i"]);
         assert!(local("f", "local x", 1).same(&local("f", "local x", 9)));
         assert!(!local("f", "local x", 1).same(&Binding::Global));
@@ -1714,10 +1924,15 @@ end
     fn block_deltas_and_conditions() {
         assert_eq!(block_delta("if(#smartBatch > 1) then\n  a()\nelse"), 1);
         assert_eq!(block_delta("  end\nend"), -2);
-        assert_eq!(block_delta("for i = 1, 2 do x() end while y do end repeat until z"), 0);
+        assert_eq!(
+            block_delta("for i = 1, 2 do x() end while y do end repeat until z"),
+            0
+        );
         assert_eq!(block_delta("t.end_ = 1 -- end\nlocal s = \"if\""), 0);
         assert_eq!(block_delta("f = function() end"), 0);
-        let c = conditions("if(unit.faction ~= target.faction) then\nelseif x then\nwhile (a) and (b) do end");
+        let c = conditions(
+            "if(unit.faction ~= target.faction) then\nelseif x then\nwhile (a) and (b) do end",
+        );
         assert_eq!(
             c,
             vec![
@@ -1731,10 +1946,29 @@ end
     #[test]
     fn never_panics_on_broken_text() {
         for src in [
-            "end end until", "function", "local", "if (", "x = ", "require", "local x =", "if then",
-            "a.b, = 1", "if key == then", "if \"x\" == key", "pcall(", "io.open(", "love.filesystem.write(",
-            "local c = love.keyboard.isDown(", "local o = f\nf = function() o(", "Button.new(1,2,3,4,",
-            "Button.new(", "menuPage ==", "== menuPage", "if (", "while x", "::",
+            "end end until",
+            "function",
+            "local",
+            "if (",
+            "x = ",
+            "require",
+            "local x =",
+            "if then",
+            "a.b, = 1",
+            "if key == then",
+            "if \"x\" == key",
+            "pcall(",
+            "io.open(",
+            "love.filesystem.write(",
+            "local c = love.keyboard.isDown(",
+            "local o = f\nf = function() o(",
+            "Button.new(1,2,3,4,",
+            "Button.new(",
+            "menuPage ==",
+            "== menuPage",
+            "if (",
+            "while x",
+            "::",
         ] {
             let ix = index(src);
             assert_eq!(ix.lines.len(), src.lines().count());

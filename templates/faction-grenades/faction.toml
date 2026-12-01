@@ -1,11 +1,11 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: faction grenades.
-# The faction's soldiers throw the Example Grenade wherever they would throw a frag, and the
-# light infantry's second skill throws it too (in a Campaign battle). It goes off with a bigger frag blast.
-# They fire the Example Rifle Grenade wherever they would fire the game's rifle grenade.
-# mod.json lists "ordnance" in qm_features (QuarterMaster 2.2.0 or newer).
-# Change first: the explosion's numbers; then the grenade's image in grenades/.
-# Wiki: Part 3, Ordnance: https://gamiseus.github.io/wiki/faction-mods/#ordnance-ordnance-and-explosions
+# The Example Grenade goes off with a bigger frag blast: the light infantry's second skill throws
+# it (in a Campaign battle), and the faction's soldiers throw it for frags. They fire the Example
+# Rifle Grenade for rifle grenades. The game's contact frag gets new images and text.
+# The images in grenades/ are placeholders.
+# Change first: the explosion's numbers, then the images.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#ordnance-ordnance-and-explosions
 
 schema = 1
 id = "example_army"
@@ -24,13 +24,29 @@ sprite = "grenades/example_grenade.png"
 explosion = "big_frag"
 range = 1000                            # the farthest a soldier throws it
 cooldown = 120                          # seconds before the skill is ready again
-# spin = 0                              # no turning: it flies pointing the way it was thrown
-# impact = true                         # goes off where it lands, without bouncing
 skill = { class = "light", slot = 2 }   # the light infantry's second skill throws it
-replaces_frag = true                    # and the faction's soldiers throw it for frags
+replaces = "frag"                       # and the faction's soldiers throw it for frags
 
 [[ordnance]]
 id = "example_rifle_grenade"
 kind = "rifle"                          # fired from a rifle, as the game's rifle grenade
 sprite = "grenades/example_rifle_grenade.png"
-replaces_rifle_grenade = true           # the faction's soldiers fire it for rifle grenades
+replaces = "rifle_grenade"              # the faction's soldiers fire it for rifle grenades
+
+[[ordnance]]
+id = "example_satchel"
+sprite = "grenades/example_grenade.png"
+explosion = "big_frag"
+range = 300                             # a short, heavy throw
+scatter = [0.2, 0.05]                   # lands within a fifth of the throw; a veteran's, a twentieth
+wall_pass = 70                          # 70% go in through a door or window
+wall_pass_range = [100, 300]            # all of that up to 100 away, none from 300
+wall_immune = 0.2                       # and it clears a wall right in front of the thrower
+replaces = "at_grenade"                 # the faction's soldiers throw it for AT grenades
+
+[[ordnance]]
+reskin = "contact_frag"                 # the game's contact frag
+sprite = "grenades/example_contact_frag.png"             # in the air
+pack_sprite = "grenades/example_contact_frag_pack.png"   # on a soldier who carries it
+loot_sprite = "grenades/example_contact_frag_loot.png"   # on the ground as loot
+description = "An anti-tank grenade on a stick. Goes off as soon as it lands. Right click to deploy once equipped."

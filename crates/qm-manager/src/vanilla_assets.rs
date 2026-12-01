@@ -22,7 +22,9 @@ pub const LISTING_FILE: &str = "vanilla_assets.json";
 const LISTING_VERSION: u32 = 1;
 
 /// The extensions the asset autoloader handles (`classify_asset_relative_path`).
-const ASSET_EXTS: [&str; 9] = ["wav", "mp3", "ogg", "png", "jpg", "jpeg", "bmp", "ttf", "otf"];
+const ASSET_EXTS: [&str; 9] = [
+    "wav", "mp3", "ogg", "png", "jpg", "jpeg", "bmp", "ttf", "otf",
+];
 
 /// One asset file of the game.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,14 +288,31 @@ mod tests {
 
     #[test]
     fn cat_stems_and_numbered_sets() {
-        assert_eq!(cat_stem_of("sounds/vo/axis/axisHurt1.wav"), "sounds/vo/axis/axishurt1");
+        assert_eq!(
+            cat_stem_of("sounds/vo/axis/axisHurt1.wav"),
+            "sounds/vo/axis/axishurt1"
+        );
         assert_eq!(cat_stem_of("\\Sprites\\Top_M1.PNG"), "sprites/top_m1");
         assert_eq!(cat_stem_of("fonts.v2/impact"), "fonts.v2/impact");
-        assert_eq!(numbered("sounds/garand12"), Some(("sounds/garand#".into(), 12)));
-        assert_eq!(numbered("sounds/vo/axis/axishurt1"), Some(("sounds/vo/axis/axishurt#".into(), 1)));
+        assert_eq!(
+            numbered("sounds/garand12"),
+            Some(("sounds/garand#".into(), 12))
+        );
+        assert_eq!(
+            numbered("sounds/vo/axis/axishurt1"),
+            Some(("sounds/vo/axis/axishurt#".into(), 1))
+        );
         assert_eq!(numbered("sounds/tension"), None);
-        assert_eq!(numbered("sounds/1917"), None, "digits only is a name, not a set");
-        assert_eq!(numbered("sprites2/idle"), None, "digits in a folder name do not count");
+        assert_eq!(
+            numbered("sounds/1917"),
+            None,
+            "digits only is a name, not a set"
+        );
+        assert_eq!(
+            numbered("sprites2/idle"),
+            None,
+            "digits in a folder name do not count"
+        );
     }
 
     #[test]
@@ -335,10 +354,15 @@ mod tests {
         assert_eq!(listing.get("sounds/garand1").unwrap().size, 8);
         assert_eq!(listing.set_count("sounds/garand#"), 2);
         assert_eq!(listing.set_count("sounds/mp40#"), 0);
-        let stems: Vec<_> = listing.with_stem("garand1").map(|a| a.path.as_str()).collect();
+        let stems: Vec<_> = listing
+            .with_stem("garand1")
+            .map(|a| a.path.as_str())
+            .collect();
         assert_eq!(stems, ["sounds/garand1.wav"]);
         assert_eq!(listing.with_stem("nope").count(), 0);
-        assert!(VanillaAssetListing::from_archive(std::io::Cursor::new(b"plain".to_vec())).is_none());
+        assert!(
+            VanillaAssetListing::from_archive(std::io::Cursor::new(b"plain".to_vec())).is_none()
+        );
     }
 
     #[test]
@@ -347,7 +371,10 @@ mod tests {
         let exe = dir.path().join("mnb.exe");
         // A fused executable: some bytes, then the zip.
         let mut bytes = b"MZ-stub-".to_vec();
-        bytes.extend(zip_with(&[("sounds/a1.wav", b"1"), ("sounds/a2.wav", b"22")]));
+        bytes.extend(zip_with(&[
+            ("sounds/a1.wav", b"1"),
+            ("sounds/a2.wav", b"22"),
+        ]));
         fs::write(&exe, &bytes).unwrap();
         let cache = dir.path().join("mnb-00000000");
         fs::create_dir_all(&cache).unwrap();
@@ -366,10 +393,19 @@ mod tests {
 
         // A file of another version, or a broken one, is not used.
         fs::write(&file, r#"{"version": 0, "assets": []}"#).unwrap();
-        assert!(VanillaAssetListing::load_or_build(&info).is_none(), "no exe to rebuild from");
+        assert!(
+            VanillaAssetListing::load_or_build(&info).is_none(),
+            "no exe to rebuild from"
+        );
         fs::write(&exe, &bytes).unwrap();
         fs::write(&file, "{").unwrap();
-        assert_eq!(VanillaAssetListing::load_or_build(&info).unwrap().assets().len(), 2);
+        assert_eq!(
+            VanillaAssetListing::load_or_build(&info)
+                .unwrap()
+                .assets()
+                .len(),
+            2
+        );
     }
 
     #[test]

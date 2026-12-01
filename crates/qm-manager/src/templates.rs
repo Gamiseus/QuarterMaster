@@ -115,13 +115,24 @@ impl TemplateNames {
         let id: String = id
             .trim()
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c.to_ascii_lowercase() } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
             .collect();
         if id.is_empty() || !id.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
-            return Err("A mod id starts with a letter and has only letters, digits, _ and -.".to_string());
+            return Err(
+                "A mod id starts with a letter and has only letters, digits, _ and -.".to_string(),
+            );
         }
         let name = name.trim().to_string();
-        let folder: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')).collect();
+        let folder: String = name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .collect();
         if folder.is_empty() {
             return Err("The mod's name needs at least one letter or digit.".to_string());
         }
@@ -135,11 +146,25 @@ impl TemplateNames {
                 upper = true;
             }
         }
-        if !global.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        if !global
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+        {
             global.insert_str(0, "Mod");
         }
-        let author = if author.trim().is_empty() { "Your Name" } else { author.trim() };
-        Ok(TemplateNames { id, name, folder, global, author: author.to_string() })
+        let author = if author.trim().is_empty() {
+            "Your Name"
+        } else {
+            author.trim()
+        };
+        Ok(TemplateNames {
+            id,
+            name,
+            folder,
+            global,
+            author: author.to_string(),
+        })
     }
 
     /// The template's own names: rendering with them changes nothing.
@@ -195,7 +220,10 @@ impl TemplateNames {
 }
 
 fn embedded(id: &str) -> Option<&'static [(&'static str, &'static [u8])]> {
-    EMBEDDED.iter().find(|(t, _)| *t == id).map(|(_, files)| *files)
+    EMBEDDED
+        .iter()
+        .find(|(t, _)| *t == id)
+        .map(|(_, files)| *files)
 }
 
 fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
@@ -203,8 +231,19 @@ fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
     let m: Meta = toml::from_str(std::str::from_utf8(meta.1).ok()?).ok()?;
     Some(TemplateInfo {
         id: id.to_string(),
-        wiki_url: wiki_url(m.part, &if m.anchor.is_empty() { wiki_anchor(&m.section) } else { m.anchor.clone() }),
-        anchor: if m.anchor.is_empty() { wiki_anchor(&m.section) } else { m.anchor },
+        wiki_url: wiki_url(
+            m.part,
+            &if m.anchor.is_empty() {
+                wiki_anchor(&m.section)
+            } else {
+                m.anchor.clone()
+            },
+        ),
+        anchor: if m.anchor.is_empty() {
+            wiki_anchor(&m.section)
+        } else {
+            m.anchor
+        },
         name: m.name,
         part: m.part,
         order: m.order,
@@ -214,13 +253,20 @@ fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
         try_next: m.try_next,
         aliases: m.aliases,
         examples: m.examples,
-        files: files.iter().map(|(p, _)| p.to_string()).filter(|p| p != META_FILE).collect(),
+        files: files
+            .iter()
+            .map(|(p, _)| p.to_string())
+            .filter(|p| p != META_FILE)
+            .collect(),
     })
 }
 
 /// Every template, by wiki part and then its order in the part.
 pub fn templates() -> Vec<TemplateInfo> {
-    let mut all: Vec<TemplateInfo> = EMBEDDED.iter().filter_map(|(id, files)| info_of(id, files)).collect();
+    let mut all: Vec<TemplateInfo> = EMBEDDED
+        .iter()
+        .filter_map(|(id, files)| info_of(id, files))
+        .collect();
     all.sort_by(|a, b| (a.part, a.order, &a.id).cmp(&(b.part, b.order, &b.id)));
     all
 }
@@ -278,8 +324,19 @@ pub fn create(parent: &Path, id: &str, names: &TemplateNames) -> Result<PathBuf,
     Ok(dir)
 }
 
-/// The README a new mod starts with: what it is, and where its template's ability is explained.
+/// The README a new mod starts with: what it is, where its template's ability is explained,
+/// and what to try next.
 fn readme(info: &TemplateInfo, names: &TemplateNames) -> String {
+    let next: String = info
+        .try_next
+        .iter()
+        .map(|n| format!("- {}\n", names.apply(n)))
+        .collect();
+    let next = if next.is_empty() {
+        String::new()
+    } else {
+        format!("\n## Next\n\n{next}")
+    };
     format!(
         "# {name}
 
@@ -287,7 +344,7 @@ fn readme(info: &TemplateInfo, names: &TemplateNames) -> String {
 
 Started from the template \"{template}\": {summary}
 The modding wiki explains it: {wiki}
-
+{next}
 ## Working on it
 
 - Check it against the game: `qm lint .`, or the Mod Engine's Check mod.
@@ -301,8 +358,6 @@ The modding wiki explains it: {wiki}
     )
 }
 
-/// The anchor a wiki heading gets on the site (GitHub's rule: lower case, spaces to `-`,
-/// punctuation dropped).
 /// The address of a section of the published wiki, by part and heading id.
 pub fn wiki_url(part: u32, anchor: &str) -> String {
     match WIKI_PAGES.get((part as usize).wrapping_sub(1)) {
@@ -311,6 +366,8 @@ pub fn wiki_url(part: u32, anchor: &str) -> String {
     }
 }
 
+/// The anchor a wiki heading gets on the site (GitHub's rule: lower case, spaces to `-`,
+/// punctuation dropped).
 pub fn wiki_anchor(heading: &str) -> String {
     heading
         .to_lowercase()
@@ -337,15 +394,27 @@ mod tests {
             n.apply("id = \"example_mod:ping\" -- ExampleMod.onPing, exampleStartOperation, an example, Example Mod by Your Name"),
             "id = \"field_radio:ping\" -- FieldRadio.onPing, fieldRadioStartOperation, an example, Field Radio by Ada"
         );
-        assert_eq!(n.apply("example_army / Example Army"), "field_radio / Field Radio");
-        assert_eq!(TemplateNames::example().apply("exampleX example_mod ExampleMod"), "exampleX example_mod ExampleMod");
+        assert_eq!(
+            n.apply("example_army / Example Army"),
+            "field_radio / Field Radio"
+        );
+        assert_eq!(
+            TemplateNames::example().apply("exampleX example_mod ExampleMod"),
+            "exampleX example_mod ExampleMod"
+        );
         assert!(TemplateNames::new("9lives", "Nine", "").is_err());
-        assert_eq!(TemplateNames::new("x", "9 Lives", "").unwrap().global, "Mod9Lives");
+        assert_eq!(
+            TemplateNames::new("x", "9 Lives", "").unwrap().global,
+            "Mod9Lives"
+        );
     }
 
     #[test]
     fn anchors_follow_the_site() {
         assert_eq!(wiki_anchor("Names: `[names]`"), "names-names");
-        assert_eq!(wiki_anchor("Mod Operations: cards and pages"), "mod-operations-cards-and-pages");
+        assert_eq!(
+            wiki_anchor("Mod Operations: cards and pages"),
+            "mod-operations-cards-and-pages"
+        );
     }
 }

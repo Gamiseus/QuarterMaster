@@ -1,5 +1,4 @@
--- Example Mod: answers the keybind in config.toml.
--- Wiki: Part 6, Keybinds.
+-- Example Mod: answers the keybind in config.toml. Loaded by qm.toml.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 

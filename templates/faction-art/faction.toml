@@ -1,0 +1,66 @@
+#:schema https://gamiseus.github.io/schemas/faction.schema.json
+# Example Mod: a faction's art and sound.
+# The rifleman (base) and the sergeant get frames of their own, the lines in voices/ replace the
+# game's Allied voices, [sprites] and [sounds] replace other game images and sounds, the
+# Sherman becomes the Example Tank, tougher and slower to reload, and jeeps are swapped for
+# Weasels or nothing; a late variant of the tank comes twice as often as the plain one. All of
+# it applies only while the faction is active.
+# Every image and sound here is a placeholder.
+# Change first: draw the frames and the tank, and record the voices.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#unit-art-unitsunit
+
+schema = 1
+id = "example_army"
+name = "Example Army"
+replaces = "allied"
+
+[units.base]
+folder = "units/base"
+
+[units.sarge]
+folder = "units/sarge"
+copy_from = "base"                                # frames the sergeant lacks use your base frames
+frames = { idle = "units/shared/idle_cap.png" }   # point single frames anywhere
+
+[voices]
+folder = "voices"                   # replaces lines in sounds/vo/allied (or vo/axis)
+map = { hurt = "alliedHurt" }       # lets you ship hurt1.wav instead of alliedHurt1.wav
+dirs = { frenchies = "voices_fr" }  # the french unit's own folder
+fill_missing = true                 # the default
+
+[sprites]
+parachuteAllied = "misc/parachute.png"
+rank_1 = { file = "misc/rank_1.png", size = [18, 22] }   # the game's is 32 by 20
+allied_fire = { offset = [2, -1] }                       # the soldier firing, 2 pixels right and 1 up
+
+[sounds]
+airStrike1 = "misc/plane.wav"
+
+[[vehicles]]
+reskin = "sherman"
+name = "Example Tank"                # shown in the vehicle tooltip
+body = "vehicles/tank/body.png"
+turret = "vehicles/tank/turret.png"
+husk = "vehicles/tank/husk.png"      # the wreck
+debris = "vehicles/tank/debris"      # debris1.png, debris2.png ..., spread over the game's pieces
+call_signs = ["Old Faithful", "Lucky Seven"]
+stats = { health = 220, reload_time = 8, smoke = [1, 3] }   # [min, max] is rolled as it spawns
+scale = { speed = 1.2 }                 # 20% faster than the game's
+deflect = 30                            # 30% of direct anti-tank hits glance off
+deflect_behind = 0                      # but none from behind
+
+weight = 1                              # the vehicle as itself, among its variants
+
+[[vehicle_variants]]
+of = "sherman"                          # behaves as a Sherman
+id = "late_tank"
+weight = 2                              # twice as often as the plain one (weight 1 below)
+name = "Example Tank (late)"
+body = "vehicles/tank_late/body.png"
+turret = "vehicles/tank_late/turret.png"
+husk = "vehicles/tank_late/husk.png"
+stats = { health = 260, reload_time = 7 }
+
+[[vehicles]]
+reskin = "jeep"
+swap = { weasel = 2, none = 1 }         # wherever the game sends a jeep: a Weasel, or nothing

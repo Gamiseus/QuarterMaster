@@ -54,9 +54,8 @@ pub(crate) fn module_uses<'a>(table: &'a PatchTable, order: &OrderResult) -> Vec
     indices.extend((0..table.patches.len()).filter(|i| !listed.contains(i)));
     // A load_now module is written when its `before` chunk loads, after main.lua preloads
     // the others, so it comes after them (in `order` among themselves).
-    let load_now = |i: &usize| {
-        matches!(table.patches.get(*i), Some((Patch::Module(m), _, _)) if m.load_now)
-    };
+    let load_now =
+        |i: &usize| matches!(table.patches.get(*i), Some((Patch::Module(m), _, _)) if m.load_now);
     let (later, mut indices): (Vec<usize>, Vec<usize>) = indices.into_iter().partition(load_now);
     indices.extend(later);
     indices
@@ -326,7 +325,9 @@ pub(crate) fn module_target_warnings(
             let Some((m, module_mod)) = hit else {
                 continue;
             };
-            let patch_id = p.id().map_or_else(|| format!("{mod_id}:{t}"), str::to_string);
+            let patch_id = p
+                .id()
+                .map_or_else(|| format!("{mod_id}:{t}"), str::to_string);
             if !seen.insert((patch_id.clone(), t.clone())) {
                 continue;
             }

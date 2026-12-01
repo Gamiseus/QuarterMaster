@@ -42,8 +42,9 @@ export function assembleStatus(
 
 export type BadgeTone = "ok" | "warn" | "danger" | "info" | "neutral" | "accent";
 
-/** "the Allies" or "the Germans": the side a faction mod takes over. */
+/** "the Allies", "the Germans", or both: the sides a faction mod takes over. */
 export function factionSide(faction: FactionHeader): string {
+  if (faction.other) return "the Allies and the Germans";
   return faction.replaces === "allied" ? "the Allies" : "the Germans";
 }
 

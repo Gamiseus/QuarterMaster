@@ -163,7 +163,13 @@ fn cycle_reported_and_broken_deterministically() {
     // With a -> b dropped: b -> c -> a remain.
     assert_eq!(names(&patches, &r), ["free", "b", "c", "a"]);
     assert_eq!(r.messages.len(), 1);
-    assert!(r.messages[0].1.starts_with("Patch order cycle: m1:a -> m2:b -> m3:c."), "{:?}", r.messages);
+    assert!(
+        r.messages[0]
+            .1
+            .starts_with("Patch order cycle: m1:a -> m2:b -> m3:c."),
+        "{:?}",
+        r.messages
+    );
     for _ in 0..5 {
         assert_eq!(order_patches(&make(), &rules), r);
     }
@@ -228,7 +234,11 @@ fn shared_order_under_each_stack_mode() {
             ..ModMeta::default()
         })
         .collect();
-    let run = |t: &PatchTable| t.apply_patches_offline("main.lua", "-- anchor\n").unwrap().0;
+    let run = |t: &PatchTable| {
+        t.apply_patches_offline("main.lua", "-- anchor\n")
+            .unwrap()
+            .0
+    };
     // Legacy, and Dependencies with unrelated mods: today's text.
     for mode in [StackMode::Legacy, StackMode::Dependencies] {
         table.stack_mode = mode;
@@ -294,9 +304,18 @@ fn order_fuzz_never_panics_and_places_every_patch() {
         let r = order_patches(&patches, &rules);
         let mut seen = r.order.clone();
         seen.sort_unstable();
-        assert_eq!(seen, (0..n).collect::<Vec<_>>(), "round {round}: {:?}", r.order);
+        assert_eq!(
+            seen,
+            (0..n).collect::<Vec<_>>(),
+            "round {round}: {:?}",
+            r.order
+        );
         assert!(!r.degraded, "round {round}");
-        assert_eq!(order_patches(&patches, &rules), r, "round {round}: deterministic");
+        assert_eq!(
+            order_patches(&patches, &rules),
+            r,
+            "round {round}: deterministic"
+        );
     }
 }
 
@@ -328,7 +347,10 @@ fn compat_rules_sit_between_author_and_profile() {
         entry(pat("ai", "targeting", &[], &[]), 50),
     ];
     // A compat rule beats the author rule and is reported with its mod.
-    let compat = [(rule("hud:overlay", &["ai:targeting"], &[]), "fixpack".to_string())];
+    let compat = [(
+        rule("hud:overlay", &["ai:targeting"], &[]),
+        "fixpack".to_string(),
+    )];
     let r = order_patches_with(&patches, &[], &compat, &[]);
     assert_eq!(names(&patches, &r), ["overlay", "targeting"]);
     assert_eq!(
@@ -349,7 +371,12 @@ fn required_edges_beat_profile_rules() {
         entry(pat("gcore", "sixteen", &[], &[]), 50),
     ];
     // Patch 0 is anchored on patch 1 (rung 0): 1 runs first, the profile rule is ignored.
-    let r = order_patches_with(&patches, &[rule("to:six", &["gcore:sixteen"], &[])], &[], &[(1, 0, 0)]);
+    let r = order_patches_with(
+        &patches,
+        &[rule("to:six", &["gcore:sixteen"], &[])],
+        &[],
+        &[(1, 0, 0)],
+    );
     assert_eq!(names(&patches, &r), ["sixteen", "six"]);
     assert_eq!(
         r.overridden_rules,
@@ -435,7 +462,12 @@ fn preds_of(
 ) -> Vec<(String, Strength)> {
     copy_preds(patches, &r.edges)[c]
         .iter()
-        .map(|p| (patches[p.patch].0.id().unwrap_or_default().to_string(), p.via))
+        .map(|p| {
+            (
+                patches[p.patch].0.id().unwrap_or_default().to_string(),
+                p.via,
+            )
+        })
         .collect()
 }
 
@@ -471,12 +503,26 @@ fn copy_preds_come_from_edges_that_name_the_copy() {
     let r = order_patches(&patches, &[rule("y:*", &["x:c"], &[])]);
     assert_eq!(
         preds_of(&patches, &r, 2),
-        [("p1".to_string(), Strength::Profile), ("p2".to_string(), Strength::Profile)]
+        [
+            ("p1".to_string(), Strength::Profile),
+            ("p2".to_string(), Strength::Profile)
+        ]
     );
     let r = order_patches(&patches, &[rule("x:c", &[], &["y:p2"])]);
-    assert_eq!(preds_of(&patches, &r, 2), [("p2".to_string(), Strength::Profile)]);
-    let r = order_patches_with(&patches, &[], &[(rule("y:p1", &["c"], &[]), "fixpack".into())], &[]);
-    assert_eq!(preds_of(&patches, &r, 2), [("p1".to_string(), Strength::Compat)]);
+    assert_eq!(
+        preds_of(&patches, &r, 2),
+        [("p2".to_string(), Strength::Profile)]
+    );
+    let r = order_patches_with(
+        &patches,
+        &[],
+        &[(rule("y:p1", &["c"], &[]), "fixpack".into())],
+        &[],
+    );
+    assert_eq!(
+        preds_of(&patches, &r, 2),
+        [("p1".to_string(), Strength::Compat)]
+    );
 
     // Author lists: on the copy, any name; on the pattern, the copy by name.
     let mut authored = patches.clone();
@@ -484,12 +530,18 @@ fn copy_preds_come_from_edges_that_name_the_copy() {
     let r = order_patches(&authored, &[]);
     assert_eq!(
         preds_of(&authored, &r, 2),
-        [("p1".to_string(), Strength::Author), ("p2".to_string(), Strength::Author)]
+        [
+            ("p1".to_string(), Strength::Author),
+            ("p2".to_string(), Strength::Author)
+        ]
     );
     let mut authored = patches.clone();
     authored[0] = entry(pat("y", "p1", &["x:c"], &[]), 50);
     let r = order_patches(&authored, &[]);
-    assert_eq!(preds_of(&authored, &r, 2), [("p1".to_string(), Strength::Author)]);
+    assert_eq!(
+        preds_of(&authored, &r, 2),
+        [("p1".to_string(), Strength::Author)]
+    );
     authored[0] = entry(pat("y", "p1", &["x:*"], &[]), 50);
     let r = order_patches(&authored, &[]);
     assert!(preds_of(&authored, &r, 2).is_empty());
@@ -498,7 +550,10 @@ fn copy_preds_come_from_edges_that_name_the_copy() {
     let r = order_patches_with(&patches, &[rule("y:p1", &["x:c"], &[])], &[], &[(1, 0, 0)]);
     assert_eq!(
         preds_of(&patches, &r, 2),
-        [("p1".to_string(), Strength::Profile), ("p2".to_string(), Strength::Profile)]
+        [
+            ("p1".to_string(), Strength::Profile),
+            ("p2".to_string(), Strength::Profile)
+        ]
     );
     // Only copies have preds; a pattern after another pattern has none.
     let r = order_patches(&patches, &[rule("y:p1", &["x:p3"], &[])]);
@@ -514,7 +569,10 @@ fn a_dropped_edge_gives_no_copy_pred() {
         entry(copy("x", "c", &[]), 10),
     ];
     let r = order_patches(&patches, &[]);
-    assert_eq!(preds_of(&patches, &r, 1), [("p1".to_string(), Strength::Author)]);
+    assert_eq!(
+        preds_of(&patches, &r, 1),
+        [("p1".to_string(), Strength::Author)]
+    );
     // A profile rule the other way beats the author rule.
     let r = order_patches(&patches, &[rule("x:c", &["y:p1"], &[])]);
     assert_eq!(r.overridden_rules, ["y:p1 before x:c"]);
@@ -529,7 +587,10 @@ fn a_dropped_edge_gives_no_copy_pred() {
     let r = order_patches_with(&patches, &[], &[(cyc[0].clone(), "fixpack".into())], &[]);
     assert_eq!(r.cycles.len(), 1);
     let kept: Vec<(usize, usize)> = r.edges.iter().map(|e| (e.from, e.to)).collect();
-    assert!(!kept.contains(&(0, 1)), "the weakest edge, p1 before c, was dropped: {kept:?}");
+    assert!(
+        !kept.contains(&(0, 1)),
+        "the weakest edge, p1 before c, was dropped: {kept:?}"
+    );
     assert!(preds_of(&patches, &r, 1).is_empty());
 }
 
@@ -545,20 +606,31 @@ fn pattern_pass_runs_an_ordered_copy_as_early_as_its_edges_allow() {
         entry(pat("w", "late", &[], &[]), 90),
     ];
     let ids = |pass: &[usize]| -> Vec<&str> {
-        pass.iter().map(|&i| patches[i].0.id().unwrap_or_default()).collect()
+        pass.iter()
+            .map(|&i| patches[i].0.id().unwrap_or_default())
+            .collect()
     };
     let r = order_patches(&patches, &[rule("y:p1", &["x:c"], &[])]);
     assert_eq!(names(&patches, &r), ["third", "p0", "p1", "c", "late"]);
-    assert_eq!(ids(&pattern_pass(&patches, &r, &[])), ["third", "p0", "p1", "late"]);
+    assert_eq!(
+        ids(&pattern_pass(&patches, &r, &[])),
+        ["third", "p0", "p1", "late"]
+    );
     // p1 runs first; third and p0 have no edge to the copy, so they see its text.
-    assert_eq!(ids(&pattern_pass(&patches, &r, &[1])), ["p1", "c", "third", "p0", "late"]);
+    assert_eq!(
+        ids(&pattern_pass(&patches, &r, &[1])),
+        ["p1", "c", "third", "p0", "late"]
+    );
 
     // Whatever must run before p1 runs before the copy too, in order.
     let r = order_patches(
         &patches,
         &[rule("y:p1", &["x:c"], &[]), rule("z:p0", &["y:p1"], &[])],
     );
-    assert_eq!(ids(&pattern_pass(&patches, &r, &[1])), ["p0", "p1", "c", "third", "late"]);
+    assert_eq!(
+        ids(&pattern_pass(&patches, &r, &[1])),
+        ["p0", "p1", "c", "third", "late"]
+    );
 
     // A first copy between two patterns takes no turn but passes the edge on: p2 still
     // waits for p1.
@@ -578,7 +650,12 @@ fn pattern_pass_runs_an_ordered_copy_as_early_as_its_edges_allow() {
     );
     assert_eq!(names(&patches, &r), ["p1", "first", "p2", "c", "p3"]);
     let ids = |pass: &[usize]| -> Vec<&str> {
-        pass.iter().map(|&i| patches[i].0.id().unwrap_or_default()).collect()
+        pass.iter()
+            .map(|&i| patches[i].0.id().unwrap_or_default())
+            .collect()
     };
-    assert_eq!(ids(&pattern_pass(&patches, &r, &[3])), ["p1", "c", "p2", "p3"]);
+    assert_eq!(
+        ids(&pattern_pass(&patches, &r, &[3])),
+        ["p1", "c", "p2", "p3"]
+    );
 }

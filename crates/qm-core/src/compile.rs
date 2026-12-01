@@ -55,7 +55,9 @@ unsafe impl Sync for LuaCompiler {}
 
 impl std::fmt::Debug for LuaCompiler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LuaCompiler").field("dll", &self.dll).finish()
+        f.debug_struct("LuaCompiler")
+            .field("dll", &self.dll)
+            .finish()
     }
 }
 
@@ -69,12 +71,17 @@ impl LuaCompiler {
     /// Loads the game's `lua51.dll`. Its own dependencies are looked up in System32 only, so
     /// nothing else from the game folder (such as QuarterMaster's `winmm.dll`) is loaded.
     pub fn load(dll: &Path) -> Result<Self, String> {
-        let lib = load_library(dll).map_err(|e| format!("could not load {}: {e}", dll.display()))?;
+        let lib =
+            load_library(dll).map_err(|e| format!("could not load {}: {e}", dll.display()))?;
         unsafe {
             let sym = |name: &[u8]| -> Result<*const c_void, String> {
-                lib.get::<*const c_void>(name)
-                    .map(|s| *s)
-                    .map_err(|e| format!("{} has no {}: {e}", dll.display(), String::from_utf8_lossy(name)))
+                lib.get::<*const c_void>(name).map(|s| *s).map_err(|e| {
+                    format!(
+                        "{} has no {}: {e}",
+                        dll.display(),
+                        String::from_utf8_lossy(name)
+                    )
+                })
             };
             let new_state: NewState = std::mem::transmute(sym(b"luaL_newstate\0")?);
             let close: Close = std::mem::transmute(sym(b"lua_close\0")?);
@@ -113,7 +120,12 @@ impl LuaCompiler {
                     opened_at: None,
                 });
             }
-            let rc = (self.load_buffer)(state, text.as_ptr().cast(), text.len(), chunk.as_ptr().cast());
+            let rc = (self.load_buffer)(
+                state,
+                text.as_ptr().cast(),
+                text.len(),
+                chunk.as_ptr().cast(),
+            );
             let result = if rc == 0 {
                 Ok(())
             } else {
@@ -144,7 +156,12 @@ impl LuaCompiler {
                 return Err("the Lua runtime could not start (out of memory)".into());
             }
             (self.open_libs)(state);
-            let mut rc = (self.load_buffer)(state, text.as_ptr().cast(), text.len(), chunk.as_ptr().cast());
+            let mut rc = (self.load_buffer)(
+                state,
+                text.as_ptr().cast(),
+                text.len(),
+                chunk.as_ptr().cast(),
+            );
             if rc == 0 {
                 rc = (self.pcall)(state, 0, LUA_MULTRET, 0);
             }
@@ -192,9 +209,14 @@ const LUA_IDSIZE: usize = 60;
 /// Splits `name:12: msg` into line 12 and `msg`, and finds "at line N" in the message.
 /// LuaJIT cuts a long chunk name to `LUA_IDSIZE - 1` bytes in its messages.
 fn parse_error(name: &str, raw: &str) -> CompileError {
-    let shown = name.as_bytes().get(..LUA_IDSIZE - 1).unwrap_or(name.as_bytes());
+    let shown = name
+        .as_bytes()
+        .get(..LUA_IDSIZE - 1)
+        .unwrap_or(name.as_bytes());
     let shown = String::from_utf8_lossy(shown);
-    let rest = raw.strip_prefix(shown.as_ref()).and_then(|r| r.strip_prefix(':'));
+    let rest = raw
+        .strip_prefix(shown.as_ref())
+        .and_then(|r| r.strip_prefix(':'));
     let (line, message) = match rest.and_then(|r| r.split_once(':')) {
         Some((n, msg)) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
             (n.parse().ok(), msg.trim().to_string())
@@ -202,10 +224,17 @@ fn parse_error(name: &str, raw: &str) -> CompileError {
         _ => (None, raw.trim().to_string()),
     };
     let opened_at = message.find("at line ").and_then(|i| {
-        let digits: String = message[i + 8..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = message[i + 8..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         digits.parse().ok()
     });
-    CompileError { line, message, opened_at }
+    CompileError {
+        line,
+        message,
+        opened_at,
+    }
 }
 
 /// A compile error in a patched file, mapped back to the file and its patches.
@@ -265,7 +294,12 @@ pub fn check_module(compiler: &LuaCompiler, module: &ModulePatch) -> Result<(), 
 
 /// Replays the journal one patch at a time and returns the first patch after which the file
 /// no longer compiles.
-fn breaking_record(compiler: &LuaCompiler, target: &str, original: &str, edits: &[JournalEdit]) -> Option<usize> {
+fn breaking_record(
+    compiler: &LuaCompiler,
+    target: &str,
+    original: &str,
+    edits: &[JournalEdit],
+) -> Option<usize> {
     let mut text = original.to_string();
     let mut i = 0;
     while i < edits.len() {
@@ -293,15 +327,22 @@ mod tests {
 
     fn compiler() -> Option<LuaCompiler> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        [root.join("../../../game"), root.join("../../game"), PathBuf::from("D:/WindowsGames/SteamLibrary/steamapps/common/MudandBlood")]
-            .iter()
-            .find_map(|d| LuaCompiler::find(d))
-            .and_then(|p| LuaCompiler::load(&p).ok())
+        [
+            root.join("../../../game"),
+            root.join("../../game"),
+            PathBuf::from("D:/WindowsGames/SteamLibrary/steamapps/common/MudandBlood"),
+        ]
+        .iter()
+        .find_map(|d| LuaCompiler::find(d))
+        .and_then(|p| LuaCompiler::load(&p).ok())
     }
 
     #[test]
     fn parses_luajit_messages() {
-        let e = parse_error("main.lua", "main.lua:12: 'end' expected (to close 'function' at line 3) near '<eof>'");
+        let e = parse_error(
+            "main.lua",
+            "main.lua:12: 'end' expected (to close 'function' at line 3) near '<eof>'",
+        );
         assert_eq!(e.line, Some(12));
         assert_eq!(e.opened_at, Some(3));
         assert!(e.message.starts_with("'end' expected"));
@@ -336,7 +377,11 @@ mod tests {
         };
         let ok = module("lib/ok", "ok.lua", "local M = {}\nreturn M\n");
         assert_eq!(check_module(&c, &ok), Ok(()));
-        let bad = module("lib/bad", "bad.lua", "local M = {}\nfunction M.f(\nreturn M\n");
+        let bad = module(
+            "lib/bad",
+            "bad.lua",
+            "local M = {}\nfunction M.f(\nreturn M\n",
+        );
         let e = check_module(&c, &bad).unwrap_err();
         assert_eq!(e.line, Some(3), "{e:?}");
         // A long name is cut in LuaJIT's message; the line is still found.
@@ -353,7 +398,9 @@ mod tests {
             return;
         };
         assert!(c.compile("ok.lua", "local x = 1\nreturn x\n").is_ok());
-        let e = c.compile("bad.lua", "local x = 1\nif x then\n").unwrap_err();
+        let e = c
+            .compile("bad.lua", "local x = 1\nif x then\n")
+            .unwrap_err();
         assert_eq!(e.line, Some(3));
         assert_eq!(e.opened_at, Some(2));
     }
@@ -380,16 +427,31 @@ mod tests {
             block: crate::patch::linemap::NO_BLOCK,
         };
         // Record 0 adds a harmless line; record 1 opens an `if` that is never closed.
-        let t = trace(&prepared.text, vec![edit(0, 12, 0, "  local y = 2\n"), edit(1, 26, 0, "  if y then\n")]);
+        let t = trace(
+            &prepared.text,
+            vec![
+                edit(0, 12, 0, "  local y = 2\n"),
+                edit(1, 26, 0, "  if y then\n"),
+            ],
+        );
         let view = FileView::new(&t, &prepared);
         let to_file = |n: usize| view.line(n);
-        let err = check_file(&c, "main.lua", &prepared.text, &t, &to_file).unwrap().expect("does not compile");
+        let err = check_file(&c, "main.lua", &prepared.text, &t, &to_file)
+            .unwrap()
+            .expect("does not compile");
         assert_eq!(err.breaking_record, Some(1));
-        assert_eq!(err.opened_at, Some(1), "file numbering, not the prepared text's");
+        assert_eq!(
+            err.opened_at,
+            Some(1),
+            "file numbering, not the prepared text's"
+        );
         let ok = trace(&prepared.text, vec![edit(0, 12, 0, "  local y = 2\n")]);
         let view = FileView::new(&ok, &prepared);
         let to_file = |n: usize| view.line(n);
-        assert_eq!(check_file(&c, "main.lua", &prepared.text, &ok, &to_file).unwrap(), None);
+        assert_eq!(
+            check_file(&c, "main.lua", &prepared.text, &ok, &to_file).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -441,7 +503,12 @@ local game_handler, game_quit, game_load = love.errorhandler, love.quit, love.lo
 "#;
 
     /// Runs the footer against the stubs; `Ok` when every check passed.
-    fn run_footer(c: &LuaCompiler, setup: &str, load_body: &str, checks: &str) -> Result<Option<String>, String> {
+    fn run_footer(
+        c: &LuaCompiler,
+        setup: &str,
+        load_body: &str,
+        checks: &str,
+    ) -> Result<Option<String>, String> {
         let text = format!(
             "{}{setup}\n{}\n{checks}\nreturn \"ok\"\n",
             FOOTER_PRELUDE.replace("LOAD_BODY", load_body),
@@ -546,7 +613,8 @@ assert(#player.textCue == 6, #player.textCue)
         assert_eq!(run_footer(&c, &setup, "", checks), Ok(Some("ok".into())));
 
         // Developer commands alone: no dump keys.
-        let setup = format!("{DEV_SETUP}qm_stub.dev = true\nheld.lctrl, held.lshift = true, true\n");
+        let setup =
+            format!("{DEV_SETUP}qm_stub.dev = true\nheld.lctrl, held.lshift = true, true\n");
         let checks = "love.keypressed(\"d\")\nassert(#dumped == 0 and game_keys[1] == \"d\")\n";
         assert_eq!(run_footer(&c, &setup, "", checks), Ok(Some("ok".into())));
 
@@ -640,8 +708,14 @@ return table.concat(out, "\n--NEXT--\n")
             )
         };
         let stamped = format!("STAMPED = true\n{}", game(&cfg.save_info_lua(&|_| true)));
-        let text = c.run_chunk("save_stamp", &stamped).unwrap().unwrap_or_default();
-        let saves: Vec<&str> = text.split("\n--NEXT--\n").filter(|s| !s.is_empty()).collect();
+        let text = c
+            .run_chunk("save_stamp", &stamped)
+            .unwrap()
+            .unwrap_or_default();
+        let saves: Vec<&str> = text
+            .split("\n--NEXT--\n")
+            .filter(|s| !s.is_empty())
+            .collect();
         assert_eq!(saves.len(), sers.len());
         for save in saves {
             let s = qm_schema::SaveSummary::from_ser_str("saveMNB3.lua", save).unwrap();
@@ -655,7 +729,10 @@ return table.concat(out, "\n--NEXT--\n")
         }
         let plain = LaunchConfig::default().save_info_lua(&|_| true);
         assert_eq!(plain, "");
-        assert_eq!(c.run_chunk("save_stamp_none", &game(&plain)), Ok(Some(String::new())));
+        assert_eq!(
+            c.run_chunk("save_stamp_none", &game(&plain)),
+            Ok(Some(String::new()))
+        );
     }
 
     /// Phase E D88: QuarterMaster's wrappers are put back at the end of love.load. A mod that
@@ -827,22 +904,33 @@ return "traced"
         };
         let content = |pairs: &[(&str, &str)]| {
             SaveContent {
-                weapons: pairs.iter().map(|(t, b)| (t.to_string(), b.to_string())).collect(),
+                weapons: pairs
+                    .iter()
+                    .map(|(t, b)| (t.to_string(), b.to_string()))
+                    .collect(),
             }
             .into()
         };
         let cfg = LaunchConfig {
             save_content: [
-                ("gone_mod".to_string(), content(&[("example_rifle", "g43"), ("odd_gun", "not_a_weapon")])),
+                (
+                    "gone_mod".to_string(),
+                    content(&[("example_rifle", "g43"), ("odd_gun", "not_a_weapon")]),
+                ),
                 ("here_mod".to_string(), content(&[("loaded_rifle", "k98")])),
             ]
             .into(),
             ..LaunchConfig::default()
         };
         let info = cfg.save_info_lua(&|id| id == "here_mod");
-        assert!(info.contains("weapons={") && info.contains("loaded_weapons={"), "{info}");
+        assert!(
+            info.contains("weapons={") && info.contains("loaded_weapons={"),
+            "{info}"
+        );
         // With every mod loaded nothing is passed as gone.
-        assert!(cfg.save_info_lua(&|_| true).starts_with("return {loaded_weapons={"));
+        assert!(cfg
+            .save_info_lua(&|_| true)
+            .starts_with("return {loaded_weapons={"));
         let chunk = format!(
             r#"
 package.loaded.qm = {{ save_info = [=====[{info}]=====] }}
@@ -909,7 +997,10 @@ return "ok"
 "#,
             prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD
         );
-        assert_eq!(c.run_chunk("faction_save_weapons", &chunk), Ok(Some("ok".into())));
+        assert_eq!(
+            c.run_chunk("faction_save_weapons", &chunk),
+            Ok(Some("ok".into()))
+        );
     }
 
     /// Steam that does not start: the player gets a message box and the game closes,
@@ -946,7 +1037,10 @@ assert(#shown == 1 and shown[1]:find("^error: Steam is not running"), tostring(s
 assert(exited == 1, "the game closes after the message")
 return "ok"
 "#;
-        let chunk = format!("{stubs}\n{}\n{game}", crate::patch::loader::STEAM_SAFETY_PAYLOAD);
+        let chunk = format!(
+            "{stubs}\n{}\n{game}",
+            crate::patch::loader::STEAM_SAFETY_PAYLOAD
+        );
         assert_eq!(c.run_chunk("prelude_steam", &chunk), Ok(Some("ok".into())));
     }
 
@@ -985,8 +1079,14 @@ assert(#reached == 0, "reached Steam: " .. table.concat(reached, ", "))
 assert(answers[1] == false and answers[2] == false, "callbacks say no")
 return "ok"
 "#;
-        let chunk = format!("{stubs}\n{}\n{game}", crate::patch::loader::STEAM_SAFETY_PAYLOAD);
-        assert_eq!(c.run_chunk("prelude_steam_writes", &chunk), Ok(Some("ok".into())));
+        let chunk = format!(
+            "{stubs}\n{}\n{game}",
+            crate::patch::loader::STEAM_SAFETY_PAYLOAD
+        );
+        assert_eq!(
+            c.run_chunk("prelude_steam_writes", &chunk),
+            Ok(Some("ok".into()))
+        );
     }
 
     /// QuarterMaster's startup code against a stub `love`: two mods replace one game sound,
@@ -1006,7 +1106,11 @@ return "ok"
         }
         std::fs::write(dir.path().join("moda/assets/sounds/extraShot.wav"), b"RIFF").unwrap();
         std::fs::create_dir_all(dir.path().join("modb/assets/sprites")).unwrap();
-        std::fs::write(dir.path().join("modb/assets/sprites/allied_idle.png"), b"PNG").unwrap();
+        std::fs::write(
+            dir.path().join("modb/assets/sprites/allied_idle.png"),
+            b"PNG",
+        )
+        .unwrap();
         let root = dir.path().to_string_lossy().replace('\\', "/");
 
         let stubs = r#"
@@ -1039,7 +1143,10 @@ assert(__qm_asset_winner_text() == text, "the two-argument form reports no winne
 return "ok"
 "#
         );
-        let chunk = format!("{stubs}\n{}\n{game}", crate::patch::loader::STEAM_SAFETY_PAYLOAD);
+        let chunk = format!(
+            "{stubs}\n{}\n{game}",
+            crate::patch::loader::STEAM_SAFETY_PAYLOAD
+        );
         assert_eq!(c.run_chunk("prelude_assets", &chunk), Ok(Some("ok".into())));
     }
 
@@ -1055,7 +1162,7 @@ return "ok"
         let dir = tempfile::tempdir().unwrap();
         let sprites = dir.path().join("moda/assets/sprites");
         std::fs::create_dir_all(&sprites).unwrap();
-        for f in ["top_m1.png", "side_m1.png"] {
+        for f in ["top_m1.png", "side_m1.png", "top_thin.png"] {
             std::fs::write(sprites.join(f), b"PNG").unwrap();
         }
         let root = dir.path().to_string_lossy().replace('\\', "/");
@@ -1067,7 +1174,10 @@ return "ok"
             like: like.map(str::to_string),
             ..Default::default()
         };
-        rules.insert("top_big".to_string(), rule(Some([150.0, 100.0]), None, None));
+        rules.insert(
+            "top_big".to_string(),
+            rule(Some([150.0, 100.0]), None, None),
+        );
         rules.insert("top_half".to_string(), rule(None, Some(0.5), None));
         rules.insert("top_copy".to_string(), rule(None, None, Some("top_big")));
         rules.insert("no_such_image".to_string(), rule(None, Some(2.0), None));
@@ -1087,23 +1197,38 @@ return "ok"
         );
         rules.insert(
             "bad_flip".to_string(),
-            crate::patch::SpriteRule { flip: Some("z".to_string()), ..Default::default() },
+            crate::patch::SpriteRule {
+                flip: Some("z".to_string()),
+                ..Default::default()
+            },
         );
         rules.insert("empty".to_string(), crate::patch::SpriteRule::default());
         let (table, warnings) = crate::patch::loader::sprite_rules_lua(&rules);
         assert_eq!(warnings.len(), 6, "{warnings:?}");
-        assert!(table.contains("side_m1 = { offset = { 4, -2 }, rotate = 90, flip = \"x\" }"), "{table}");
+        assert!(
+            table.contains("side_m1 = { offset = { 4, -2 }, rotate = 90, flip = \"x\" }"),
+            "{table}"
+        );
         let mut drawn = std::collections::BTreeMap::new();
         drawn.insert(
             "a".to_string(),
-            crate::patch::SpriteRule { draw_size: Some([10.0, 5.0]), ..Default::default() },
+            crate::patch::SpriteRule {
+                draw_size: Some([10.0, 5.0]),
+                ..Default::default()
+            },
         );
         drawn.insert(
             "b".to_string(),
-            crate::patch::SpriteRule { draw_size: Some([0.0, 5.0]), ..Default::default() },
+            crate::patch::SpriteRule {
+                draw_size: Some([0.0, 5.0]),
+                ..Default::default()
+            },
         );
         let (one, w) = crate::patch::loader::sprite_rules_lua(&drawn);
-        assert!(one.contains("a = { draw_size = { 10, 5 } }") && !one.contains("b ="), "{one}");
+        assert!(
+            one.contains("a = { draw_size = { 10, 5 } }") && !one.contains("b ="),
+            "{one}"
+        );
         assert_eq!(w.len(), 1, "{w:?}");
         let (patch, _) = crate::patch::loader::build_sprite_rules_patch("moda", &rules, 0);
         let patch = patch.expect("five rules are usable");
@@ -1121,8 +1246,9 @@ getmetatable(proto).__index = {
   typeOf = function(self, t) return t == "Image" end,
 }
 local game_sizes = { ["sprites/top_m1.png"] = { 100, 40 }, ["sprites/side_m1.png"] = { 60, 30 },
-  ["sprites/top_big.png"] = { 300, 300 }, ["sprites/top_half.png"] = { 400, 200 }, ["sprites/top_copy.png"] = { 10, 10 } }
-local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 } }
+  ["sprites/top_big.png"] = { 300, 300 }, ["sprites/top_half.png"] = { 400, 200 }, ["sprites/top_copy.png"] = { 10, 10 },
+  ["sprites/top_thin.png"] = { 6, 21 } }
+local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 }, ["top_thin.png"] = { 8, 27 } }
 love = { audio = {}, graphics = {}, filesystem = {} }
 love.audio.newSource = function(a) return { from = a } end
 love.filesystem.newFileData = function(bytes, name) return { name = name } end
@@ -1153,6 +1279,7 @@ side_m1 = love.graphics.newImage("sprites/side_m1.png")
 top_big = love.graphics.newImage("sprites/top_big.png")
 top_half = love.graphics.newImage("sprites/top_half.png")
 top_copy = love.graphics.newImage("sprites/top_copy.png")
+top_thin = love.graphics.newImage("sprites/top_thin.png")
 local plain = top_big
 local row = function(rel, cat, stem) return '"' .. rel .. '"\t"' .. cat .. '"\t"' .. stem .. '"\t"png"\t""\n' end
 
@@ -1165,7 +1292,8 @@ assert(kx == 1 and ky == 1)
 -- A 400x160 file replaces the 100x40 image: it reports and draws at 100x40.
 local old = top_m1
 __qm_auto_asset_manifest("{root}/moda",
-  row("assets/sprites/top_m1.png", "sprites", "top_m1") .. row("assets/sprites/side_m1.png", "sprites", "side_m1"), "moda")
+  row("assets/sprites/top_m1.png", "sprites", "top_m1") .. row("assets/sprites/side_m1.png", "sprites", "side_m1")
+  .. row("assets/sprites/top_thin.png", "sprites", "top_thin"), "moda")
 assert(top_m1 ~= old, "the image was replaced")
 assert(top_m1:getWidth() == 100 and top_m1:getHeight() == 40, "it reports the original's size")
 local w, h = top_m1:getDimensions()
@@ -1210,6 +1338,9 @@ __qm_sprite_rules("moda", {table})
 __qm_apply_sprite_rules()
 -- side_m1's rule places it but gives no draw size: the other shape is still reported.
 assert(warned() and warned():find("draw_size", 1, true), "a replacement of another shape is reported")
+-- A scaled copy whose sides rounded apart (8x27 for 6x21) is within a pixel of the shape: no report.
+for _, line in ipairs(printed) do assert(not line:find("top_thin", 1, true), "a rounding is not another shape") end
+assert(top_thin:getWidth() == 6 and top_thin:getHeight() == 21)
 assert(top_big:getWidth() == 150 and top_big:getHeight() == 100, "size")
 assert(top_half:getWidth() == 200 and top_half:getHeight() == 100, "scale")
 assert(top_copy:getWidth() == 150 and top_copy:getHeight() == 100, "like takes the other's final size")
@@ -1264,8 +1395,14 @@ assert(QM.Sprites.setSize(top_big, 0, 5) == false and QM.Sprites.setSize({{}}, 5
 return "ok"
 "#
         );
-        let chunk = format!("{stubs}\n{}\n{game}", crate::patch::loader::STEAM_SAFETY_PAYLOAD);
-        assert_eq!(c.run_chunk("prelude_sprites", &chunk), Ok(Some("ok".into())));
+        let chunk = format!(
+            "{stubs}\n{}\n{game}",
+            crate::patch::loader::STEAM_SAFETY_PAYLOAD
+        );
+        assert_eq!(
+            c.run_chunk("prelude_sprites", &chunk),
+            Ok(Some("ok".into()))
+        );
     }
 
     #[test]
@@ -1274,7 +1411,10 @@ return "ok"
             eprintln!("lua51.dll not found; skipped");
             return;
         };
-        assert_eq!(c.run_chunk("t", "return 'a' .. string.rep('b', 2)"), Ok(Some("abb".into())));
+        assert_eq!(
+            c.run_chunk("t", "return 'a' .. string.rep('b', 2)"),
+            Ok(Some("abb".into()))
+        );
         assert_eq!(c.run_chunk("t", "local x = 1"), Ok(None));
         let err = c.run_chunk("t", "error('no luck')").unwrap_err();
         assert!(err.contains("no luck"), "{err}");
@@ -1304,7 +1444,10 @@ assert(handled[1]:find("mod: boom", 1, true) == 1, handled[1])
 assert(handled[1]:find("[QuarterMaster Crash Attribution]\npatch X", 1, true), handled[1])
 assert(calls.crash == 1, "the crash was recorded")
 "#;
-        assert_eq!(run_footer(&c, "", mod_handler, checks), Ok(Some("ok".into())));
+        assert_eq!(
+            run_footer(&c, "", mod_handler, checks),
+            Ok(Some("ok".into()))
+        );
 
         // A love.load that leaves the handler alone keeps the game's handler in the chain.
         let checks = r#"
@@ -1575,7 +1718,10 @@ fs.write("saveModSettings.lua", "return {a=1}")
 assert(slurp("saveModSettings.lua.prev") == nil)
 return "ok"
 "#;
-        let chunk = format!("{stubs}\n{}\n{checks}", include_str!("patch/save_guard.lua"));
+        let chunk = format!(
+            "{stubs}\n{}\n{checks}",
+            include_str!("patch/save_guard.lua")
+        );
         assert_eq!(c.run_chunk("save_guard", &chunk), Ok(Some("ok".into())));
 
         // The guard is part of the code every modded game starts with, and the menu code

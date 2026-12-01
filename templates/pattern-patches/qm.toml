@@ -1,0 +1,65 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: pattern patches.
+# The first three show the positions: after a line, in its place (at), and after two lines in a
+# row; match_indent indents the payload like the line it matched. The last three are in the short
+# form ([[pattern]], [[regex]]), sorted into groups for the launcher's Patches tab; mod.json lists
+# "short_patches" for the short form.
+# Change first: the payloads.
+# Wiki: https://gamiseus.github.io/wiki/changing-game-code/#the-three-positions
+
+[manifest]
+version = "1.0.0"
+
+[[patches]]
+[patches.pattern]
+id = "example_mod:after_load"
+target = "main.lua"
+pattern = 'print("loading Save")'
+position = "after"
+payload = 'print("[Example Mod] a save was found")'
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "example_mod:replace_log"
+target = "main.lua"
+pattern = 'print("loading Save")'
+position = "at"
+payload = 'print("loading Save (Example Mod is active)")'
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "example_mod:new_profile_note"
+target = "main.lua"
+pattern = '''
+player = {}
+newProfile(player)
+'''
+position = "after"
+payload = 'print("[Example Mod] started a new profile")'
+match_indent = true
+
+[[pattern]]
+id = "example_mod:music_note"
+group = "Logging"
+target = "main.lua"
+pattern = 'tensionLoop:setLooping(true)'
+position = "after"
+payload = 'print("[Example Mod] the music is ready")'
+
+[[pattern]]
+id = "example_mod:quit_note"
+group = "Logging"
+target = "main.lua"
+pattern = 'function love.quit()'
+position = "after"
+payload = 'print("[Example Mod] the game is closing")'
+
+[[regex]]
+id = "example_mod:faster_reload"
+group = "Balance"
+target = "includes/urb_engine.lua"
+pattern = 'reloadTime = \d+'
+position = "at"
+payload = "reloadTime = 3"

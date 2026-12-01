@@ -1,0 +1,24 @@
+name = "Working with other mods"
+part = 7
+order = 1
+section = "Part 7: Working with other mods"
+summary = "Patches that share lines with other mods: on top of or below their code, needing another patch, anchored on another mod's code, and keeping lines others need."
+open = "qm.toml"
+aliases = ["requires-order", "anchors", "feature-gates"]
+try_next = ["Name the mods you build on in mod.json: requires and load_after.", "Run qm lint: it says which features your files use."]
+[[examples]]
+section = "Where your block goes at a shared line"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A patch that needs another patch"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Anchors: placing your code on another mod's code"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Keeping lines other mods need: `apply_as`"
+block = 1
+file = "qm.toml"

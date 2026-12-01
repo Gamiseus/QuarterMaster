@@ -1,0 +1,22 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "New weapons that behave like others: an AT rifle that reloads and is fired lying down, a quiet SMG, a rocket launcher, a weapon in place of the Boys rifle loot, a rifle that fires the odd grenade, and a bayonet.",
+  "category": "Content",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance",
+    "weapon_kinds",
+    "weapon_traits",
+    "weapon_prone",
+    "weapon_melee",
+    "vehicle_damage",
+    "buffs"
+  ]
+}

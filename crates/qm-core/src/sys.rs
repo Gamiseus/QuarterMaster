@@ -59,7 +59,9 @@ static LUA_MISSING_LOGGED: AtomicBool = AtomicBool::new(false);
 /// `LUA` is set before any wrapper runs (`QuarterMaster::init`); this is a safety net.
 fn lua_missing(method: &str) {
     if !LUA_MISSING_LOGGED.swap(true, Ordering::Relaxed) {
-        error!("QuarterMaster: Lua call {method} before the Lua library was bound; it did nothing.");
+        error!(
+            "QuarterMaster: Lua call {method} before the Lua library was bound; it did nothing."
+        );
     }
 }
 

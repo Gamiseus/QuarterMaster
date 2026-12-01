@@ -1,0 +1,101 @@
+#:schema https://gamiseus.github.io/schemas/faction.schema.json
+# Example Mod: faction weapon behaviour.
+# New weapons with behaviour the game ties to a weapon's class or tag: an AT rifle that reloads
+# like a rifle, is fired lying down, pierces cover and has its own damage against each vehicle,
+# a quiet SMG, a launcher whose every shot is a rocket, a weapon in place of the Boys rifle loot,
+# a rifle that now and then fires a grenade from rounds of its own, and a rifle with a bayonet.
+# The images in weapons/ are placeholders.
+# Change first: the names and the images, then the keys.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#weapon-behaviour-weapon_kinds
+
+schema = 1
+id = "example_army"
+name = "Example Army"
+replaces = "allied"
+
+[weapon_kinds.at_rifle]
+like = "boysRifle"                 # start from the Boys rifle: charges, heavy hits
+ammo = "magazine"                  # but fire from its own magazine, and reload
+prone = true                       # lie down to fire it
+vehicle_damage = { armor_1 = [20, 50], armor_2 = [1, 10], puma = [8, 18] }
+buff = { penetration = 35 }        # held while in his hands: shots ignore 35% of cover
+
+[[weapons]]
+tag = "example_at_rifle"
+based_on = "boysRifle"
+name = "Example AT Rifle"
+top_sprite = "weapons/example_rifle_top.png"
+side_sprite = "weapons/example_rifle_side.png"
+stats = { ammo = 5, maxAmmo = 5 }
+kind = "at_rifle"
+
+[[weapons]]
+tag = "example_quiet_smg"
+based_on = "stenMKVI"
+name = "Example Quiet SMG"
+top_sprite = "weapons/example_smg_top.png"
+side_sprite = "weapons/example_smg_side.png"
+suppressed = true                  # firing does not always break stealth or camo
+reveal_chance = 3                  # percent per enemy who sees the shooter
+
+[[ordnance]]
+id = "example_rocket"
+sprite = "weapons/example_rocket.png"
+explosion = "faust"
+impact = true                      # goes off where it lands
+
+[[weapons]]
+tag = "example_launcher"
+based_on = "m1"
+name = "Example Launcher"
+top_sprite = "weapons/example_launcher_top.png"
+side_sprite = "weapons/example_launcher_side.png"
+stats = { ammo = 1, maxAmmo = 1, range = 300 }
+fires = "example_rocket"           # each shot is the rocket
+casing = "none"
+
+[weapon_kinds.pickup_rifle]
+like = "boysRifle"                 # all of the Boys rifle's behaviour
+
+[[weapons]]
+tag = "example_pickup_rifle"
+based_on = "boysRifle"
+name = "Example Pick-up AT Rifle"
+top_sprite = "weapons/example_rifle_top.png"
+side_sprite = "weapons/example_rifle_side.png"
+kind = "pickup_rifle"
+replaces_pickup = "boysRifle"      # what our soldiers get from the Boys rifle loot
+
+[[ordnance]]
+id = "example_launcher_grenade"
+kind = "rifle"                     # flies flat, as a rifle grenade
+sprite = "weapons/example_launcher_grenade.png"
+explosion = "rifle_grenade"
+range = 400
+
+[[weapons]]
+tag = "example_grenade_rifle"
+based_on = "m1"
+name = "Example Grenade Rifle"
+top_sprite = "weapons/example_rifle_top.png"
+side_sprite = "weapons/example_rifle_side.png"
+fires = "example_launcher_grenade"
+fires_chance = 20                  # one shot in five
+fires_ammo = 3                     # three grenades a battle, apart from the magazine
+
+[weapon_kinds.bayonet]
+like = "m1"
+melee_damage = [10, 50]            # added to his hand-to-hand damage
+melee_skill = 10                   # and to his attack roll
+
+[[weapons]]
+tag = "example_bayonet_rifle"
+based_on = "m1"
+name = "Example Bayonet Rifle"
+top_sprite = "weapons/example_rifle_top.png"
+side_sprite = "weapons/example_rifle_side.png"
+kind = "bayonet"
+
+# The new weapons drop as Allied loot, so they turn up in a battle.
+[pools.allied]
+add = ["example_at_rifle", "example_quiet_smg", "example_launcher", "example_grenade_rifle", "example_bayonet_rifle"]

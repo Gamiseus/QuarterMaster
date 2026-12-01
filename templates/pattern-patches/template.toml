@@ -1,0 +1,24 @@
+name = "Pattern patches and groups"
+part = 4
+order = 2
+section = "The three positions"
+summary = "Pattern patches in the three positions, a pattern of two lines, and patches in the short form sorted into groups for the Patches tab."
+open = "qm.toml"
+aliases = ["pattern-positions", "patch-groups"]
+try_next = ["Load a save and start a new profile; the log shows the first three.", "Open the mod's Patches tab in the launcher to see the groups."]
+[[examples]]
+section = "The three positions"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "The three positions"
+block = 2
+file = "qm.toml"
+[[examples]]
+section = "The three positions"
+block = 3
+file = "qm.toml"
+[[examples]]
+section = "Sorting patches into groups: `group`"
+block = 1
+file = "qm.toml"

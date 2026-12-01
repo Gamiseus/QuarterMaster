@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A card on the game's Mod Operations screen that opens a page with a button.",
+  "description": "Cards on the game's Mod Operations screen: one opens a page with a button, the other a screen the mod draws itself.",
   "category": "Gameplay",
   "game_version": ">=0.5.3"
 }

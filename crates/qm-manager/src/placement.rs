@@ -51,9 +51,10 @@ impl EdgeCheck {
 /// The condition of an `if`/`elseif`/`while` line, without its keywords and parentheses.
 fn condition_of(line: &str) -> Option<String> {
     let t = line.trim();
-    let rest = ["elseif", "if", "while"]
-        .iter()
-        .find_map(|k| t.strip_prefix(k).filter(|r| r.starts_with([' ', '\t', '('])))?;
+    let rest = ["elseif", "if", "while"].iter().find_map(|k| {
+        t.strip_prefix(k)
+            .filter(|r| r.starts_with([' ', '\t', '(']))
+    })?;
     let rest = rest
         .trim()
         .strip_suffix("then")
@@ -80,7 +81,10 @@ pub fn edge_checks(lines: &[&str], b_name: &str) -> (EdgeCheck, EdgeCheck) {
     let probe = scan(&format!("{text}\nx"));
     let after = probe.lines.last().copied().unwrap_or_default();
     let end = if after.depth > 0 {
-        let opener = lines.get(after.opener.wrapping_sub(1)).copied().unwrap_or_default();
+        let opener = lines
+            .get(after.opener.wrapping_sub(1))
+            .copied()
+            .unwrap_or_default();
         match condition_of(opener) {
             Some(cond) => EdgeCheck::no(format!("would run only when {cond}")),
             None => EdgeCheck::no(format!("would land inside a block {b_name} leaves open")),
@@ -136,7 +140,9 @@ pub(crate) fn check_placement(
     // file would otherwise be applied and scanned thirty times.
     let mut alone_by_mod: HashMap<String, Option<SoloRun>> = HashMap::new();
     for (idx, rec) in records.iter().enumerate() {
-        if rec.status != PatchOutcomeStatus::Applied || !matches!(rec.patch_type.as_str(), "pattern" | "regex") {
+        if rec.status != PatchOutcomeStatus::Applied
+            || !matches!(rec.patch_type.as_str(), "pattern" | "regex")
+        {
             continue;
         }
         let runs = trace.inserted_runs_of_record(idx);
@@ -144,27 +150,37 @@ pub(crate) fn check_placement(
             continue;
         }
         // Only lines near other mods' output can have moved.
-        let others = trace
-            .edits
-            .iter()
-            .any(|e| e.record != idx && records.get(e.record).is_some_and(|r| r.mod_id != rec.mod_id));
+        let others = trace.edits.iter().any(|e| {
+            e.record != idx
+                && records
+                    .get(e.record)
+                    .is_some_and(|r| r.mod_id != rec.mod_id)
+        });
         if !others {
             continue;
         }
-        let Some(patch) = table
-            .patches
-            .iter()
-            .map(|(p, _, _)| p)
-            .find(|p| p.id() == Some(rec.patch_id.as_str()) && p.mod_id() == Some(rec.mod_id.as_str()))
-        else {
+        let Some(patch) = table.patches.iter().map(|(p, _, _)| p).find(|p| {
+            p.id() == Some(rec.patch_id.as_str()) && p.mod_id() == Some(rec.mod_id.as_str())
+        }) else {
             continue;
         };
         // The author tested the patch with the rest of its mod: apply the mod alone.
         let solo = alone_by_mod.entry(rec.mod_id.clone()).or_insert_with(|| {
-            let (_, _, records, trace) = mod_alone(table, &rec.mod_id, target).apply_patches_traced(target, vanilla).ok()?;
-            Some(SoloRun { records, trace, scan: None })
+            let (_, _, records, trace) = mod_alone(table, &rec.mod_id, target)
+                .apply_patches_traced(target, vanilla)
+                .ok()?;
+            Some(SoloRun {
+                records,
+                trace,
+                scan: None,
+            })
         });
-        let Some(SoloRun { records: solo_records, trace: solo_trace, scan: solo_scan }) = solo.as_mut() else {
+        let Some(SoloRun {
+            records: solo_records,
+            trace: solo_trace,
+            scan: solo_scan,
+        }) = solo.as_mut()
+        else {
             continue;
         };
         let Some(solo_idx) = solo_records.iter().position(|r| r.patch_id == rec.patch_id) else {
@@ -185,7 +201,9 @@ pub(crate) fn check_placement(
             Patch::Regex(r) => r.position,
             _ => continue,
         };
-        if let Some(c) = compare(target, rec, trace, full, alone, &runs, &solo_runs, position, records, to_file) {
+        if let Some(c) = compare(
+            target, rec, trace, full, alone, &runs, &solo_runs, position, records, to_file,
+        ) {
             out.push(c);
         }
     }
@@ -216,7 +234,13 @@ fn compare(
                 .filter(|r| r.mod_id != rec.mod_id)
         };
         let (kind, what) = if f.starts_in_long && !a.starts_in_long {
-            ("placement_in_comment", format!("now starts inside a comment or long string at line {}, so it never runs", to_file(start)))
+            (
+                "placement_in_comment",
+                format!(
+                    "now starts inside a comment or long string at line {}, so it never runs",
+                    to_file(start)
+                ),
+            )
         } else if full.function_name(start) != alone.function_name(solo_start) {
             (
                 "placement_changed",
@@ -228,21 +252,32 @@ fn compare(
                 ),
             )
         } else if f.depth != a.depth {
-            let how = if f.depth > a.depth { "deeper inside a block" } else { "outside a block it was written for" };
+            let how = if f.depth > a.depth {
+                "deeper inside a block"
+            } else {
+                "outside a block it was written for"
+            };
             (
                 "placement_changed",
-                format!("now lands {how} at line {} (block depth {} instead of {})", to_file(start), f.depth, a.depth),
+                format!(
+                    "now lands {how} at line {} (block depth {} instead of {})",
+                    to_file(start),
+                    f.depth,
+                    a.depth
+                ),
             )
         } else {
             // The line the anchor matched: just before the added code for `after`, just after
             // it for `before`. In the full run, other mods' code stacked at the same line sits
             // in between and is skipped (stacks are not conflicts, D28).
             let other_mods_line = |l: usize| {
-                matches!(trace.lines.get(l.wrapping_sub(1)), Some(LineOrigin::Inserted { .. }))
-                    && trace
-                        .edit_at(l)
-                        .and_then(|e| records.get(e.record))
-                        .is_some_and(|r| r.mod_id != rec.mod_id)
+                matches!(
+                    trace.lines.get(l.wrapping_sub(1)),
+                    Some(LineOrigin::Inserted { .. })
+                ) && trace
+                    .edit_at(l)
+                    .and_then(|e| records.get(e.record))
+                    .is_some_and(|r| r.mod_id != rec.mod_id)
             };
             let (anchor, solo_anchor) = match position {
                 InsertPosition::After => {
@@ -261,11 +296,17 @@ fn compare(
                 }
                 InsertPosition::At => (None, None),
             };
-            let is_code = |s: &Scan, l: Option<usize>| l.and_then(|l| s.lines.get(l.wrapping_sub(1))).map(|i| i.code && !i.starts_in_long);
+            let is_code = |s: &Scan, l: Option<usize>| {
+                l.and_then(|l| s.lines.get(l.wrapping_sub(1)))
+                    .map(|i| i.code && !i.starts_in_long)
+            };
             match (is_code(full, anchor), is_code(alone, solo_anchor)) {
                 (Some(false), Some(true)) => (
                     "anchor_in_comment",
-                    format!("matched its anchor inside a comment at line {}", anchor.map_or(0, to_file)),
+                    format!(
+                        "matched its anchor inside a comment at line {}",
+                        anchor.map_or(0, to_file)
+                    ),
                 ),
                 _ => continue,
             }
@@ -302,14 +343,25 @@ fn anchor_key(p: &Patch) -> Option<String> {
     if let Some(o) = v.as_object_mut() {
         for inner in o.values_mut() {
             if let Some(i) = inner.as_object_mut() {
-                for k in ["disabled", "priority", "before", "after", "requires", "description", "name"] {
+                for k in [
+                    "disabled",
+                    "priority",
+                    "before",
+                    "after",
+                    "requires",
+                    "description",
+                    "name",
+                ] {
                     i.remove(k);
                 }
             }
         }
     }
     let e = p.extra();
-    Some(format!("{v}|{:?}|{:?}|{}|{:?}", e.rungs, e.sites, e.replace_author_anchors, e.exact_lines))
+    Some(format!(
+        "{v}|{:?}|{:?}|{}|{:?}",
+        e.rungs, e.sites, e.replace_author_anchors, e.exact_lines
+    ))
 }
 
 /// 1-based runs of lines `patch_id` (of `mod_id`) added in `trace`.
@@ -384,7 +436,10 @@ pub fn moved_code(
         t.patches
             .iter()
             .map(|(p, _, _)| p)
-            .find(|p| p.id() == Some(id) && m.is_none_or(|m| p.mod_id().is_some_and(|x| x.eq_ignore_ascii_case(m))))
+            .find(|p| {
+                p.id() == Some(id)
+                    && m.is_none_or(|m| p.mod_id().is_some_and(|x| x.eq_ignore_ascii_case(m)))
+            })
             .cloned()
     };
     // (patch id now, its mod, the patch it was).
@@ -399,7 +454,12 @@ pub fn moved_code(
         let before = match find(cur_table, id, Some(m)) {
             Some(c) if anchor_key(&c) == anchor_key(p) => continue,
             Some(c) => c,
-            None => match p.extra().replaces.as_deref().filter(|_| p.extra().adjusted_copy) {
+            None => match p
+                .extra()
+                .replaces
+                .as_deref()
+                .filter(|_| p.extra().adjusted_copy)
+            {
                 Some(base) => match find(cur_table, base, None) {
                     Some(b) => b,
                     None => continue,
@@ -422,10 +482,16 @@ pub fn moved_code(
             let Some(edit) = trace.edit_at(first) else {
                 continue;
             };
-            let a = Origin { mod_id: edit.mod_id.clone(), patch_id: edit.patch_id.clone(), patch_name: edit.patch_name.clone() };
+            let a = Origin {
+                mod_id: edit.mod_id.clone(),
+                patch_id: edit.patch_id.clone(),
+                patch_name: edit.patch_name.clone(),
+            };
             // Where the code was: the current run, else the mod alone on the game's file.
             let was = match cur.traces.get(target) {
-                Some(t) if !added_runs(t, b_id, b_mod).is_empty() => Some(Placed::new(&t.text, added_runs(t, b_id, b_mod))),
+                Some(t) if !added_runs(t, b_id, b_mod).is_empty() => {
+                    Some(Placed::new(&t.text, added_runs(t, b_id, b_mod)))
+                }
                 _ => vanilla.get(target).and_then(|src| {
                     let buf = crate::region::prepared_original(cur_table, target, src);
                     let solo = mod_alone(cur_table, b_mod, target);
@@ -441,7 +507,11 @@ pub fn moved_code(
             let place = |line: usize| format!("{target} line {line}");
             let mut found: Vec<Finding> = Vec::new();
             let was_in: BTreeSet<String> = was.runs.iter().map(|&(s, _)| was.function(s)).collect();
-            if let Some(&(s, _)) = now.runs.iter().find(|&&(s, _)| !was_in.contains(&now.function(s))) {
+            if let Some(&(s, _)) = now
+                .runs
+                .iter()
+                .find(|&&(s, _)| !was_in.contains(&now.function(s)))
+            {
                 let to = now.function(s);
                 let from = was_in.iter().next().cloned().unwrap_or_default();
                 found.push(Finding {
@@ -461,8 +531,10 @@ pub fn moved_code(
                 let Some(&(ws, we)) = was.runs.get(i).or(was.runs.first()) else {
                     continue;
                 };
-                let old: HashMap<&str, &NameUse> =
-                    free_names(&was.uses, ws, we).into_iter().map(|u| (u.name.as_str(), u)).collect();
+                let old: HashMap<&str, &NameUse> = free_names(&was.uses, ws, we)
+                    .into_iter()
+                    .map(|u| (u.name.as_str(), u))
+                    .collect();
                 for u in free_names(&now.uses, s, e) {
                     let Some(o) = old.get(u.name.as_str()) else {
                         continue;
@@ -485,7 +557,12 @@ pub fn moved_code(
                     });
                 }
             }
-            out.extend(found.into_iter().filter(|f| !crate::semantic::silenced(next_table, f)).map(Finding::into_conflict));
+            out.extend(
+                found
+                    .into_iter()
+                    .filter(|f| !crate::semantic::silenced(next_table, f))
+                    .map(Finding::into_conflict),
+            );
         }
     }
     out

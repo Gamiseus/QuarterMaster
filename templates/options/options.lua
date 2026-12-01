@@ -1,5 +1,4 @@
--- Example Mod: reads the options in config.toml.
--- Wiki: Part 6, Reading an option in Lua.
+-- Example Mod: reads the options in config.toml. Loaded by qm.toml.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 

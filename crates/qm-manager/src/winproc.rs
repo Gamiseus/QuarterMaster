@@ -88,7 +88,11 @@ mod tests {
         let cmd = system_command("reg");
         let program = std::path::PathBuf::from(cmd.get_program());
         assert!(program.is_absolute(), "{}", program.display());
-        assert!(program.ends_with(r"System32\reg.exe"), "{}", program.display());
+        assert!(
+            program.ends_with(r"System32\reg.exe"),
+            "{}",
+            program.display()
+        );
         let out = system_command("cmd")
             .args(["/C", "exit", "0"])
             .output()

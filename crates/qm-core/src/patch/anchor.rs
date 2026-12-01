@@ -239,9 +239,13 @@ pub(crate) fn mod_label(mods: &[ModMeta], id: &str) -> String {
     mods.iter()
         .find(|m| m.id.eq_ignore_ascii_case(id))
         .map(|m| {
-            m.name
-                .clone()
-                .unwrap_or_else(|| if m.folder.is_empty() { m.id.clone() } else { m.folder.clone() })
+            m.name.clone().unwrap_or_else(|| {
+                if m.folder.is_empty() {
+                    m.id.clone()
+                } else {
+                    m.folder.clone()
+                }
+            })
         })
         .unwrap_or_else(|| id.to_string())
 }
@@ -345,7 +349,11 @@ fn build_one(
         return None;
     }
     let sites = if extra.sites.is_empty() {
-        host.author_sites().iter().filter_map(Lenient::ok).cloned().collect()
+        host.author_sites()
+            .iter()
+            .filter_map(Lenient::ok)
+            .cloned()
+            .collect()
     } else {
         extra.sites.clone()
     };
@@ -380,7 +388,10 @@ fn build_one(
     for (r, (rung, source)) in rungs.iter().enumerate() {
         let mut why: Option<(&str, String)> = None;
         let mut b_ix = None;
-        let mut label = rung.within.clone().unwrap_or_else(|| "the file".to_string());
+        let mut label = rung
+            .within
+            .clone()
+            .unwrap_or_else(|| "the file".to_string());
         let mut absent = None;
         let mut targets = Vec::new();
         if let Some(error) = malformed.get(r).cloned().flatten() {
@@ -388,22 +399,47 @@ fn build_one(
                 "malformed",
                 format!("A rung of {a_name} could not be read and is skipped: {error}"),
             ));
-        } else if kind == (HostKind::Pattern { inserts_only: false }) && a_pos == InsertPosition::At {
-            why = Some(("at_patch", format!("{a_name} replaces lines, so it cannot anchor on other code")));
+        } else if kind
+            == (HostKind::Pattern {
+                inserts_only: false,
+            })
+            && a_pos == InsertPosition::At
+        {
+            why = Some((
+                "at_patch",
+                format!("{a_name} replaces lines, so it cannot anchor on other code"),
+            ));
         } else if pattern_at && rung.edge.is_some() {
             // An `at` in edits mode is placed by its own lines; a rung only says where to
             // find them (§4.7).
-            why = Some(("at_patch", format!("{a_name} keeps lines of its own, so it cannot go at the edge of other code")));
+            why = Some((
+                "at_patch",
+                format!(
+                    "{a_name} keeps lines of its own, so it cannot go at the edge of other code"
+                ),
+            ));
         } else if pattern_at && rung.position.is_some_and(|p| p != InsertPosition::At) {
-            why = Some(("at_patch", format!("{a_name} places its code by its own lines; a rung cannot change where")));
+            why = Some((
+                "at_patch",
+                format!("{a_name} places its code by its own lines; a rung cannot change where"),
+            ));
         } else if rung.edge.is_some() && rung.pattern.is_some() {
-            why = Some(("edge_with_pattern", "A rung cannot set both edge and pattern".to_string()));
+            why = Some((
+                "edge_with_pattern",
+                "A rung cannot set both edge and pattern".to_string(),
+            ));
         } else if rung.edge.is_some() && rung.within.is_none() {
-            why = Some(("edge_without_within", "An edge rung needs within".to_string()));
+            why = Some((
+                "edge_without_within",
+                "An edge rung needs within".to_string(),
+            ));
         } else if rung.within.is_none() && rung.pattern.is_none() {
             why = Some(("no_target", "A rung needs within or pattern".to_string()));
         } else if rung.position == Some(InsertPosition::At) {
-            why = Some(("position_at", "A rung can only place code before or after".to_string()));
+            why = Some((
+                "position_at",
+                "A rung can only place code before or after".to_string(),
+            ));
         } else if let HostKind::Regex { needs_capture } = kind {
             // An edge gives a place with no match to read or replace (D52).
             if rung.edge.is_some() && a_pos == InsertPosition::At {
@@ -419,14 +455,19 @@ fn build_one(
             } else if rung.edge.is_none() && rung.position.is_some_and(|p| p != a_pos) {
                 why = Some((
                     "regex_position",
-                    format!("{a_name} places its code by its own position; a rung cannot change it"),
+                    format!(
+                        "{a_name} places its code by its own position; a rung cannot change it"
+                    ),
                 ));
             }
         }
         if let (None, Some(within)) = (&why, rung.within.as_deref()) {
             let within = within.trim();
             if within.ends_with(":*") {
-                why = Some(("mod_wildcard", format!("within must name one patch, not {within}")));
+                why = Some((
+                    "mod_wildcard",
+                    format!("within must name one patch, not {within}"),
+                ));
             } else {
                 let mut hits: Vec<usize> = matching_patches(within, patches)
                     .into_iter()
@@ -557,7 +598,9 @@ fn drifted(
         .and_then(|m| mods.iter().find(|x| x.id.eq_ignore_ascii_case(m)))
         .map(|m| m.base.as_path())
         .unwrap_or(Path::new(""));
-    !patch.fingerprint(base, &fp.source, fp.ordinal).same_content(fp)
+    !patch
+        .fingerprint(base, &fp.source, fp.ordinal)
+        .same_content(fp)
 }
 
 /// The required order edges of the ladders, as (B, A, rung): B runs before A. A rung adds
@@ -710,7 +753,10 @@ pub(crate) trait SiteSource {
 
 impl SiteSource for PatternPatch {
     fn label(&self) -> String {
-        self.name.clone().or_else(|| self.id.clone()).unwrap_or_default()
+        self.name
+            .clone()
+            .or_else(|| self.id.clone())
+            .unwrap_or_default()
     }
 
     fn position(&self) -> InsertPosition {
@@ -718,7 +764,11 @@ impl SiteSource for PatternPatch {
     }
 
     fn vanilla(&self, original: &OriginalLines, lines: &LineMap) -> Vec<Window> {
-        let wm: Vec<WildMatch> = self.pattern.lines().map(|x| WildMatch::new(x.trim())).collect();
+        let wm: Vec<WildMatch> = self
+            .pattern
+            .lines()
+            .map(|x| WildMatch::new(x.trim()))
+            .collect();
         let removes = self.position == InsertPosition::At;
         find_windows(&original.get(), &wm, self.exact_lines(), |i, len| {
             !lines.original_blocks_match(i..i + len, removes)
@@ -765,7 +815,9 @@ struct Hit {
 }
 
 fn indent_of(line: &str) -> String {
-    line.chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect()
 }
 
 /// A rung's matcher: wildcards per trimmed line, or trimmed equality.
@@ -882,7 +934,12 @@ impl Resolver<'_, '_> {
                 covered: Vec::new(),
             });
         };
-        let label = self.ladder.b_label.get(r).cloned().unwrap_or_else(|| within.to_string());
+        let label = self
+            .ladder
+            .b_label
+            .get(r)
+            .cloned()
+            .unwrap_or_else(|| within.to_string());
         if let Some(why) = self.ladder.b_absent.get(r).and_then(Option::as_ref) {
             return Err(why.clone());
         }
@@ -896,7 +953,12 @@ impl Resolver<'_, '_> {
             .filter(|&&b| b != self.ctx.me)
             .map(|&b| b as usize)
             .collect();
-        let targets = self.ladder.b_targets.get(r).map(Vec::as_slice).unwrap_or(&[]);
+        let targets = self
+            .ladder
+            .b_targets
+            .get(r)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         if !targets.is_empty() && !targets.iter().any(|t| t.can_apply(self.target)) {
             return Err(format!(
                 "{label} changes another file; this rung never resolves in {}",
@@ -1127,7 +1189,9 @@ pub(crate) fn resolve(
         let text = ladder.rung(r).is_some_and(|x| x.within.is_none());
         if text && !single_site {
             let why = format!("pick which of {a_name}'s places to move");
-            warnings.push(format!("{a_name}: {why}; it uses its own lines in {target}"));
+            warnings.push(format!(
+                "{a_name}: {why}; it uses its own lines in {target}"
+            ));
             first_reason.get_or_insert(why);
             continue;
         }
@@ -1179,9 +1243,9 @@ pub(crate) fn resolve(
                             .and_then(|&o| vanilla.get(o))
                             .and_then(|w| lines.file_line(to_u32(w.line)));
                         reason.get_or_insert(match other {
-                            Some(l) => format!(
-                                "the rung puts it where its place at line {l} already goes"
-                            ),
+                            Some(l) => {
+                                format!("the rung puts it where its place at line {l} already goes")
+                            }
                             None => "the rung puts it where another of its places already goes"
                                 .to_string(),
                         });
@@ -1238,8 +1302,7 @@ pub(crate) fn resolve(
                     // own match goes (no second copy, D9).
                     let text = ladder.rung(r).is_some_and(|x| x.within.is_none());
                     for (i, o) in own.iter().enumerate() {
-                        let inside =
-                            text || o.lines.iter().all(|l| hit.b_lines.contains(l));
+                        let inside = text || o.lines.iter().all(|l| hit.b_lines.contains(l));
                         if inside {
                             if let Some(c) = claimed.get_mut(i) {
                                 *c = true;
@@ -1325,7 +1388,9 @@ mod tests {
             .contains("matches 2 lines"));
         assert_eq!(pick(vec![w(3), w(5)], Some(2), "B").map(|x| x.line), Ok(5));
         assert!(pick(vec![w(3)], Some(2), "B").is_err());
-        assert!(pick(Vec::<Window>::new(), None, "B").unwrap_err().contains("no longer"));
+        assert!(pick(Vec::<Window>::new(), None, "B")
+            .unwrap_err()
+            .contains("no longer"));
     }
 
     #[test]
@@ -1355,7 +1420,11 @@ mod tests {
             assert_eq!(runs.len(), 1);
             let implicit = map.blocks().first().is_some_and(|b| b.implicit);
             assert_eq!(implicit, rules && attach.is_none());
-            assert_eq!(covers(&map, &runs[0], &[0], false), attach.is_some(), "{rules} {attach:?}");
+            assert_eq!(
+                covers(&map, &runs[0], &[0], false),
+                attach.is_some(),
+                "{rules} {attach:?}"
+            );
         }
     }
 

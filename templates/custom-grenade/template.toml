@@ -1,11 +1,16 @@
-name = "A custom grenade"
+name = "Grenades"
 part = 5
-order = 5
+order = 3
 section = "Ordnance: `QM.Ordnance`"
-summary = "A new grenade with its own sprite and explosion, thrown by the light infantry's second skill."
+summary = "A grenade and a rifle grenade with their own sprites and explosions, on class skills, the rifle grenade also in place of the Axis's."
 open = "grenade.lua"
-try_next = ["Draw your grenade in assets/sprites/ (it is 40 by 40, as the frag).", "Make it a fourth skill instead: skill = { class = \"light\", slot = 4 }.", "Let the Axis throw it in place of their frags with replaces_frag = \"axis\".", "Make a rifle grenade instead: kind = \"rifle\" (template rifle-grenade)."]
+aliases = ["rifle-grenade"]
+try_next = ["Draw the grenades in assets/sprites/ (40 by 40 for the grenade, as the frag; 20 by 20, fins up, for the rifle grenade).", "Make the grenade a new skill: skill = { class = \"light\", slot = 4 }.", "Mortars, barrages, air strikes and drops work the same way (template fire-support)."]
 [[examples]]
 section = "Ordnance: `QM.Ordnance`"
+block = 1
+file = "grenade.lua"
+[[examples]]
+section = "Rifle grenades"
 block = 1
 file = "grenade.lua"

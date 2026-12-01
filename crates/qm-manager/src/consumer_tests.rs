@@ -488,7 +488,13 @@ fn a_match_on_quartermaster_s_code_is_no_place() {
             // `end` matches QuarterMaster's code many times, the file's once.
             (pattern("c", "c:1", "end", InsertPosition::After, "c()"), 20),
             (
-                once(pattern("b", "b:1", "  z()", InsertPosition::At, "  z()\n  b()")),
+                once(pattern(
+                    "b",
+                    "b:1",
+                    "  z()",
+                    InsertPosition::At,
+                    "  z()\n  b()",
+                )),
                 30,
             ),
         ],
@@ -497,12 +503,19 @@ fn a_match_on_quartermaster_s_code_is_no_place() {
     let recs = &r.files_touched[0].records;
     let rec = |id: &str| recs.iter().find(|x| x.patch_id == id).unwrap();
     assert_eq!(rec("a:1").status, PatchOutcomeStatus::ZeroMatches);
-    assert_eq!((rec("c:1").status, rec("c:1").matched_count), (PatchOutcomeStatus::Applied, 1));
+    assert_eq!(
+        (rec("c:1").status, rec("c:1").matched_count),
+        (PatchOutcomeStatus::Applied, 1)
+    );
     assert!(r.losses.is_empty(), "{:?}", r.losses);
     assert!(r.kept_anchors.is_empty(), "{:?}", r.kept_anchors);
     // a:1 is reported as a patch with no match, with no other patch as its cause.
     let of = |id: &'static str| r.conflicts.iter().filter(move |c| c.patch_a_id == id);
-    assert!(of("a:1").all(|c| c.consumer.is_none() && c.mod_b_id.is_none()), "{:?}", r.conflicts);
+    assert!(
+        of("a:1").all(|c| c.consumer.is_none() && c.mod_b_id.is_none()),
+        "{:?}",
+        r.conflicts
+    );
     assert_eq!(of("c:1").count(), 0, "{:?}", r.conflicts);
 }
 
@@ -546,10 +559,23 @@ fn an_at_already_running_as_edits_is_not_offered_edits_again() {
             .iter()
             .filter(|c| c.patch_a_id == "a:1")
             .flat_map(|c| c.suggestions.iter())
-            .any(|s| matches!(s, crate::conflict::ConflictResolutionSuggestion::ApplyAs { .. }))
+            .any(|s| {
+                matches!(
+                    s,
+                    crate::conflict::ConflictResolutionSuggestion::ApplyAs { .. }
+                )
+            })
     };
     let rewrite = || once(pattern("b", "b:1", "  y()", InsertPosition::At, "  y2()"));
-    let at = || once(pattern("a", "a:1", "  y()", InsertPosition::At, "  y() -- a"));
+    let at = || {
+        once(pattern(
+            "a",
+            "a:1",
+            "  y()",
+            InsertPosition::At,
+            "  y() -- a",
+        ))
+    };
     let r = simulate(vec![(rewrite(), 10), (at(), 20)], SRC);
     assert!(is_apply_as(&r), "{:?}", r.conflicts);
     let r = simulate(vec![(rewrite(), 10), (edits(at()), 20)], SRC);

@@ -11,6 +11,8 @@
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [
-    "events"
+    "events",
+    "vehicles",
+    "conditions"
   ]
 }

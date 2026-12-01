@@ -1,4 +1,4 @@
-import type { SpriteCatalog, SpriteItem, SpritePlace, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteUse, SpriteUses } from "../../bindings";
+import type { DebrisInfo, DebrisSaveRequest, DebrisSaved, SpriteCatalog, SpriteItem, SpritePlace, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteUse, SpriteUses } from "../../bindings";
 import { mods, settings } from "../fixtures";
 import { fail, type Handlers } from "../state";
 import { mockFileText, mockWorkspace, mockWriteFile } from "./engine";
@@ -234,4 +234,34 @@ export const handlers: Handlers = {
   },
   engine_sprite_uses: (args) => uses(String(args.folder), String(args.path)),
   engine_sprite_save: (args) => save(String(args.folder), args.req as SpriteSaveRequest),
+  engine_debris_info: (args) => debrisInfo(String(args.tag)),
+  engine_debris_save: (args) => debrisSave(String(args.folder), args.req as DebrisSaveRequest),
 };
+
+/** The game's debris in the mock: the Sherman's thirteen and the Panzer IV's first three. */
+const DEBRIS: Record<string, [number, number][]> = {
+  sherman: [[77, 64], [95, 21], [97, 21], [18, 40], [25, 63], [10, 64], [8, 102], [6, 21], [73, 21], [29, 21], [23, 65], [13, 64], [131, 70]],
+  panzer4: [[55, 25], [30, 18], [40, 22]],
+};
+
+function debrisInfo(tag: string): DebrisInfo {
+  const pieces = DEBRIS[tag];
+  const vehicles = Object.keys(DEBRIS);
+  if (!pieces) fail("not_found", `The game has no debris for '${tag}'. Vehicles with debris: ${vehicles.join(", ")}.`);
+  return { tag, pieces: pieces.map(([width, height]) => ({ width, height })), body: { width: 200, height: 400 }, vehicles };
+}
+
+function debrisSave(folder: string, req: DebrisSaveRequest): DebrisSaved {
+  const prefix = req.prefix.trim().replace(/\.png$/, "");
+  if (!prefix || prefix.endsWith("/")) fail("invalid_input", "Give the pieces a name: a folder and a file name, such as vehicles/t34/debris.");
+  const files = req.pieces.map((_, i) => {
+    const path = `${prefix}${i + 1}.png`;
+    // The mock keeps a 100x100 stand-in for each piece.
+    mockWriteFile(folder, path, "PNG 100x100");
+    return path;
+  });
+  return {
+    files,
+    message: `Wrote ${files.length} pieces (${prefix}1.png to ${prefix}${files.length}.png). A vehicle reskin or variant in faction.toml takes them with debris = "${prefix}".`,
+  };
+}

@@ -1,0 +1,16 @@
+name = "Replace and size images"
+part = 2
+order = 2
+section = "Image resolution and size"
+summary = "A game image replaced at four times its resolution, new images given a size, and a replacement lined up with the game's. No code."
+open = "qm.toml"
+aliases = ["sprite_replacer", "replace-image", "image-size", "line-up-image"]
+try_next = ["Draw your own top_m1.png at any resolution, in the game image's proportions.", "Open the mod in the Mod Engine's Sprites view, drag allied_fire into place and save."]
+[[examples]]
+section = "Image resolution and size"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Lining an image up"
+block = 1
+file = "qm.toml"

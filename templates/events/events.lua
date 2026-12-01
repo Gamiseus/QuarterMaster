@@ -1,7 +1,7 @@
--- Example Mod: answering the game's events. Loaded by qm.toml.
+-- Example Mod: answers the game's events. Loaded by qm.toml.
 -- Each handler prints to the log (the Mod Engine's Test run panel shows it). The third value
--- of QM.Events.on names the handler in the log if it ever fails.
--- Wiki: Part 5, Game events.
+-- of QM.Events.on names the handler in the log if it ever fails. QM.Vehicles changes the
+-- vehicles the game sends; qm.toml's [vehicles] does the same without code.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 
@@ -19,6 +19,29 @@ end, "example_mod")
 
 QM.Events.on("game_loaded", function(file)
   print("[Example Mod] the game loaded " .. file)
+end, "example_mod")
+
+QM.Events.on("vehicle_spawned", function(vehicle)
+  print("[Example Mod] a " .. vehicle.tag .. " arrived with " .. vehicle.health .. " health")
+end, "example_mod")
+
+-- Vehicles: Tigers tougher and more often glanced off, Axis vehicles slower, half the bikes
+-- swapped for Kubelwagens and half dropped, and a Sherman of your own at each battle's start.
+QM.Vehicles.set("tiger", { stats = { health = { 400, 500 } }, deflect = 60 })
+QM.Vehicles.set("axis", { scale = { speed = 0.9 } })     -- every Axis vehicle
+QM.Vehicles.swap("bike", { kubel = 1, none = 1 })
+
+QM.Events.on("battle_start", function()
+  local tank = QM.Vehicles.spawn("sherman", 400, 300)    -- one now, the game's way
+  if tank then tank.callSign = "Cobra King" end
+end, "example_mod")
+
+-- A battle condition of the mod's own: fog, with everything the game's Heavy Clouds does.
+QM.Conditions.define("example_mod:fog", { title = "FOG OF WAR",
+  text = "Thick fog: nobody sees far.", like = { "heavy_clouds" }, weight = 2 })
+
+QM.Events.on("condition_start", function(id)
+  if id == "example_mod:fog" then print("[Example Mod] the fog rolls in") end
 end, "example_mod")
 
 return ExampleMod

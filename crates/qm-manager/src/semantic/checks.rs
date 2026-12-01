@@ -117,7 +117,10 @@ fn place(p: &Program, src: usize, line: usize) -> String {
 }
 
 fn file_of(p: &Program, src: usize) -> String {
-    p.sources.get(src).map(|s| s.key.clone()).unwrap_or_default()
+    p.sources
+        .get(src)
+        .map(|s| s.key.clone())
+        .unwrap_or_default()
 }
 
 /// Definitions patches wrote, outside never-taken branches.
@@ -131,7 +134,12 @@ fn patch_defs(p: &Program) -> Vec<PatchDef<'_>> {
             if is_dead(p, src, def.line) {
                 continue;
             }
-            out.push(PatchDef { src, def, origin, run: p.run_at(src, def.line, def.function) });
+            out.push(PatchDef {
+                src,
+                def,
+                origin,
+                run: p.run_at(src, def.line, def.function),
+            });
         }
     }
     out
@@ -155,13 +163,20 @@ fn patch_wrappers(p: &Program) -> Vec<PatchWrapper<'_>> {
     for (src, s) in p.sources.iter().enumerate() {
         let mut per_def: BTreeMap<usize, PatchWrapper<'_>> = BTreeMap::new();
         for w in &s.index.wrappers {
-            let (Some(def), Some(capture)) = (s.index.defs.get(w.def), s.index.captures.get(w.capture)) else {
+            let (Some(def), Some(capture)) =
+                (s.index.defs.get(w.def), s.index.captures.get(w.capture))
+            else {
                 continue;
             };
-            let (Some(origin), Some(cap_origin)) = (p.origin(src, def.line), p.origin(src, capture.line)) else {
+            let (Some(origin), Some(cap_origin)) =
+                (p.origin(src, def.line), p.origin(src, capture.line))
+            else {
                 continue;
             };
-            if !same_mod(origin, cap_origin) || is_dead(p, src, def.line) || is_dead(p, src, capture.line) {
+            if !same_mod(origin, cap_origin)
+                || is_dead(p, src, def.line)
+                || is_dead(p, src, capture.line)
+            {
                 continue;
             }
             let pw = PatchWrapper {
@@ -174,7 +189,8 @@ fn patch_wrappers(p: &Program) -> Vec<PatchWrapper<'_>> {
                 calls: w.calls,
             };
             let better = |old: &PatchWrapper<'_>| {
-                (pw.calls && !old.calls) || (pw.calls == old.calls && capture.line > old.capture.line)
+                (pw.calls && !old.calls)
+                    || (pw.calls == old.calls && capture.line > old.capture.line)
             };
             match per_def.get(&w.def) {
                 Some(old) if !better(old) => {}
@@ -215,8 +231,12 @@ fn dropped(early: &PatchWrapper<'_>, late: &PatchWrapper<'_>) -> Option<Dropped>
 }
 
 /// The wrapper `d` installs, if it is one.
-fn wrapper_of<'w, 'a>(ws: &'w [PatchWrapper<'a>], d: &PatchDef<'_>) -> Option<&'w PatchWrapper<'a>> {
-    ws.iter().find(|w| w.src == d.src && std::ptr::eq(w.def, d.def))
+fn wrapper_of<'w, 'a>(
+    ws: &'w [PatchWrapper<'a>],
+    d: &PatchDef<'_>,
+) -> Option<&'w PatchWrapper<'a>> {
+    ws.iter()
+        .find(|w| w.src == d.src && std::ptr::eq(w.def, d.def))
 }
 
 /// `local _orig = f` in A runs before B's patch defines `f`: A keeps the old value (or nil).
@@ -236,17 +256,23 @@ fn capture_before_define(p: &Program) -> Vec<Finding> {
                 continue;
             }
             let run = p.run_at(src, c.line, c.function);
-            for d in defs.iter().filter(|d| d.def.name == c.name && !same_mod(d.origin, a)) {
+            for d in defs
+                .iter()
+                .filter(|d| d.def.name == c.name && !same_mod(d.origin, a))
+            {
                 if run.before(d.run) != Some(true) {
                     continue;
                 }
-                let own: Vec<&PatchDef<'_>> =
-                    defs.iter().filter(|o| o.def.name == c.name && same_mod(o.origin, a)).collect();
+                let own: Vec<&PatchDef<'_>> = defs
+                    .iter()
+                    .filter(|o| o.def.name == c.name && same_mod(o.origin, a))
+                    .collect();
                 if !own.is_empty() && !own.iter().any(|o| d.run.before(o.run) == Some(true)) {
                     continue;
                 }
                 let hook = wrapper_of(&ws, d).is_some_and(|wd| {
-                    ws.iter().any(|wa| same_mod(wa.origin, a) && dropped(wd, wa).is_some())
+                    ws.iter()
+                        .any(|wa| same_mod(wa.origin, a) && dropped(wd, wa).is_some())
                 });
                 if hook {
                     continue;
@@ -295,13 +321,17 @@ fn redefined_global(p: &Program) -> Vec<Finding> {
     }
     let mut out = Vec::new();
     for (name, list) in by_name {
-        let mods: BTreeSet<String> = list.iter().map(|d| d.origin.mod_id.to_lowercase()).collect();
+        let mods: BTreeSet<String> = list
+            .iter()
+            .map(|d| d.origin.mod_id.to_lowercase())
+            .collect();
         if mods.len() < 2 {
             continue;
         }
         // The definition every other one runs before, when there is one.
         let winner = list.iter().find(|w| {
-            list.iter().all(|d| std::ptr::eq(*d, **w) || d.run.before(w.run) == Some(true))
+            list.iter()
+                .all(|d| std::ptr::eq(*d, **w) || d.run.before(w.run) == Some(true))
         });
         match winner {
             Some(w) => {
@@ -423,7 +453,11 @@ fn dead_code(p: &Program) -> Vec<Finding> {
             let Some(b) = p.origin(src, gline) else {
                 continue;
             };
-            let lines = if n == 1 { "1 line".to_string() } else { format!("{n} lines") };
+            let lines = if n == 1 {
+                "1 line".to_string()
+            } else {
+                format!("{n} lines")
+            };
             out.push(Finding {
                 check: "dead_code",
                 name: p.scope_name(src, function),
@@ -466,7 +500,11 @@ fn early_return_shadow(p: &Program) -> Vec<Finding> {
                     continue;
                 }
                 let scope = s.index.function_name(r.function);
-                let what = if r.function == 0 { "the file's main chunk".to_string() } else { format!("`{scope}`") };
+                let what = if r.function == 0 {
+                    "the file's main chunk".to_string()
+                } else {
+                    format!("`{scope}`")
+                };
                 out.push(Finding {
                     check: "early_return_shadow",
                     name: p.scope_name(src, r.function),
@@ -496,7 +534,12 @@ fn table_literal_reset(p: &Program) -> Vec<Finding> {
         // Per other mod, its first field (or filled literal) that runs before this literal.
         let mut hit: BTreeMap<String, (usize, usize, &Origin, String, bool)> = BTreeMap::new();
         for (src, s) in p.sources.iter().enumerate() {
-            for f in s.index.field_writes.iter().filter(|f| !f.local && f.name.starts_with(&prefix)) {
+            for f in s
+                .index
+                .field_writes
+                .iter()
+                .filter(|f| !f.local && f.name.starts_with(&prefix))
+            {
                 let Some(a) = p.origin(src, f.line) else {
                     continue;
                 };
@@ -506,7 +549,13 @@ fn table_literal_reset(p: &Program) -> Vec<Finding> {
                 if p.run_at(src, f.line, f.function).before(lit.run) != Some(true) {
                     continue;
                 }
-                hit.entry(a.mod_id.to_lowercase()).or_insert((src, f.line, a, f.name.clone(), false));
+                hit.entry(a.mod_id.to_lowercase()).or_insert((
+                    src,
+                    f.line,
+                    a,
+                    f.name.clone(),
+                    false,
+                ));
             }
         }
         for d in defs.iter().filter(|d| {
@@ -516,8 +565,13 @@ fn table_literal_reset(p: &Program) -> Vec<Finding> {
                 && !same_mod(d.origin, lit.origin)
                 && d.run.before(lit.run) == Some(true)
         }) {
-            hit.entry(d.origin.mod_id.to_lowercase())
-                .or_insert((d.src, d.def.line, d.origin, d.def.name.clone(), true));
+            hit.entry(d.origin.mod_id.to_lowercase()).or_insert((
+                d.src,
+                d.def.line,
+                d.origin,
+                d.def.name.clone(),
+                true,
+            ));
         }
         let name = &lit.def.name;
         for (src, line, a, field, filled) in hit.into_values() {
@@ -567,14 +621,23 @@ fn shared_file_writer(p: &Program) -> Vec<Finding> {
                 continue;
             }
             let merges = s.index.files.iter().any(|r| {
-                !r.write && r.function == w.function && r.line <= w.line && r.path.eq_ignore_ascii_case(&w.path)
+                !r.write
+                    && r.function == w.function
+                    && r.line <= w.line
+                    && r.path.eq_ignore_ascii_case(&w.path)
             });
             by_path
                 .entry(w.path.to_lowercase())
                 .or_default()
                 .entry(origin.mod_id.to_lowercase())
                 .and_modify(|e| e.merges &= merges)
-                .or_insert(FileWriter { src, line: w.line, origin, path: &w.path, merges });
+                .or_insert(FileWriter {
+                    src,
+                    line: w.line,
+                    origin,
+                    path: &w.path,
+                    merges,
+                });
         }
     }
     let mut out = Vec::new();
@@ -638,13 +701,21 @@ fn key_label(modifiers: &[&str], key: &str) -> String {
         .iter()
         .map(|m| {
             let mut c = m.chars();
-            c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
         })
         .collect();
     let fkey = key.len() > 1
         && key.starts_with('f')
-        && key.get(1..).is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()));
-    parts.push(if key.chars().count() == 1 || fkey { key.to_uppercase() } else { key.to_string() });
+        && key
+            .get(1..)
+            .is_some_and(|r| r.bytes().all(|b| b.is_ascii_digit()));
+    parts.push(if key.chars().count() == 1 || fkey {
+        key.to_uppercase()
+    } else {
+        key.to_string()
+    });
     parts.join("+")
 }
 
@@ -678,7 +749,11 @@ fn key_collision(p: &Program) -> Vec<Finding> {
         let list: Vec<_> = checks.values().collect();
         for (i, (a_src, a_line, a, label)) in list.iter().copied().enumerate() {
             for (b_src, b_line, b, _) in list.iter().copied().skip(i + 1) {
-                let verb = if *event == "release" { "releases" } else { "presses" };
+                let verb = if *event == "release" {
+                    "releases"
+                } else {
+                    "presses"
+                };
                 out.push(Finding {
                     check: "key_collision",
                     name: name.clone(),
@@ -731,7 +806,10 @@ fn double_hook(p: &Program) -> Vec<Finding> {
                 b: Some(b.clone()),
                 description: format!(
                     "Patch '{}' (from '{}') wraps `{name}` at {}. {how} '{}''s wrapper never runs.",
-                    a.patch_name, a.mod_id, place(p, early.src, early.def.line), a.mod_id
+                    a.patch_name,
+                    a.mod_id,
+                    place(p, early.src, early.def.line),
+                    a.mod_id
                 ),
             });
         }
@@ -746,7 +824,9 @@ fn find_patch<'t>(table: &'t PatchTable, id: &str, mod_id: &str) -> Option<(usiz
         .patches
         .iter()
         .enumerate()
-        .find(|(_, (p, _, _))| p.id() == Some(id) && p.mod_id().is_some_and(|m| m.eq_ignore_ascii_case(mod_id)))
+        .find(|(_, (p, _, _))| {
+            p.id() == Some(id) && p.mod_id().is_some_and(|m| m.eq_ignore_ascii_case(mod_id))
+        })
         .map(|(i, (p, _, _))| (i, p))
 }
 
@@ -757,7 +837,10 @@ fn is_ident(b: u8) -> bool {
 /// `word` stands alone at byte `i` of `text` (no name character on either side).
 fn whole_word(text: &str, i: usize, word: &str) -> bool {
     let bytes = text.as_bytes();
-    let before = i.checked_sub(1).and_then(|j| bytes.get(j)).is_some_and(|&b| is_ident(b));
+    let before = i
+        .checked_sub(1)
+        .and_then(|j| bytes.get(j))
+        .is_some_and(|&b| is_ident(b));
     let after = bytes.get(i + word.len()).is_some_and(|&b| is_ident(b));
     !before && !after
 }
@@ -787,7 +870,10 @@ fn vanilla_functions(vanilla: &HashMap<String, String>) -> HashSet<String> {
             }
             // `a.b = function`.
             let head = text.get(..i).unwrap_or("").trim_end_matches([' ', '\t']);
-            if let Some(h) = head.strip_suffix('=').filter(|h| !h.ends_with(['=', '~', '<', '>'])) {
+            if let Some(h) = head
+                .strip_suffix('=')
+                .filter(|h| !h.ends_with(['=', '~', '<', '>']))
+            {
                 let h = h.trim_end_matches([' ', '\t']);
                 let start = h.bytes().rev().take_while(|&b| is_chain(b)).count();
                 if let Some(n) = h.get(h.len() - start..).filter(|n| !n.is_empty()) {
@@ -802,40 +888,62 @@ fn vanilla_functions(vanilla: &HashMap<String, String>) -> HashSet<String> {
 /// Whether the game's own code still calls `name` after the patches: a game line (not a
 /// patch's) of a patched file, or any call in a file no patch touched.
 fn game_still_calls(p: &Program, vanilla: &HashMap<String, String>, name: &str) -> bool {
-    vanilla.iter().filter(|(_, t)| t.contains(name)).any(|(key, text)| {
-        match p.sources.iter().enumerate().find(|(_, s)| !s.module && s.key == *key) {
-            Some((src, s)) => s.index.calls.iter().any(|c| c.name == name && p.origin(src, c.line).is_none()),
-            None => text.match_indices(name).any(|(i, _)| {
-                let before = text.get(..i).unwrap_or("");
-                let rest = text.get(i + name.len()..).unwrap_or("").trim_start_matches([' ', '\t']);
-                !before.as_bytes().last().is_some_and(|&b| is_chain(b))
-                    && !rest.as_bytes().first().is_some_and(|&b| is_ident(b))
-                    && rest.starts_with(['(', '"', '\'', '{'])
-                    && !before.trim_end_matches([' ', '\t']).ends_with("function")
-            }),
-        }
-    })
+    vanilla
+        .iter()
+        .filter(|(_, t)| t.contains(name))
+        .any(|(key, text)| {
+            match p
+                .sources
+                .iter()
+                .enumerate()
+                .find(|(_, s)| !s.module && s.key == *key)
+            {
+                Some((src, s)) => s
+                    .index
+                    .calls
+                    .iter()
+                    .any(|c| c.name == name && p.origin(src, c.line).is_none()),
+                None => text.match_indices(name).any(|(i, _)| {
+                    let before = text.get(..i).unwrap_or("");
+                    let rest = text
+                        .get(i + name.len()..)
+                        .unwrap_or("")
+                        .trim_start_matches([' ', '\t']);
+                    !before.as_bytes().last().is_some_and(|&b| is_chain(b))
+                        && !rest.as_bytes().first().is_some_and(|&b| is_ident(b))
+                        && rest.starts_with(['(', '"', '\'', '{'])
+                        && !before.trim_end_matches([' ', '\t']).ends_with("function")
+                }),
+            }
+        })
 }
 
 /// Whether a line of the game's own code still has the token run `cond`.
 fn game_still_tests(p: &Program, vanilla: &HashMap<String, String>, cond: &[String]) -> bool {
     let has = |line: &str| {
         let toks = index::token_texts(line);
-        toks.windows(cond.len()).any(|w| w.iter().zip(cond).all(|(a, b)| a == b))
+        toks.windows(cond.len())
+            .any(|w| w.iter().zip(cond).all(|(a, b)| a == b))
     };
     let Some(word) = cond.iter().max_by_key(|t| t.len()) else {
         return false;
     };
-    vanilla.iter().filter(|(_, t)| t.contains(word.as_str())).any(|(key, text)| {
-        match p.sources.iter().enumerate().find(|(_, s)| !s.module && s.key == *key) {
-            Some((src, s)) => s
-                .text
-                .lines()
+    vanilla
+        .iter()
+        .filter(|(_, t)| t.contains(word.as_str()))
+        .any(|(key, text)| {
+            match p
+                .sources
+                .iter()
                 .enumerate()
-                .any(|(i, l)| l.contains(word.as_str()) && p.origin(src, i + 1).is_none() && has(l)),
-            None => text.lines().any(|l| l.contains(word.as_str()) && has(l)),
-        }
-    })
+                .find(|(_, s)| !s.module && s.key == *key)
+            {
+                Some((src, s)) => s.text.lines().enumerate().any(|(i, l)| {
+                    l.contains(word.as_str()) && p.origin(src, i + 1).is_none() && has(l)
+                }),
+                None => text.lines().any(|l| l.contains(word.as_str()) && has(l)),
+            }
+        })
 }
 
 /// The game sets a field or name `field` somewhere (`.field =`, `{ field = `): not a new field.
@@ -845,7 +953,10 @@ fn vanilla_sets(vanilla: &HashMap<String, String>, field: &str) -> bool {
             if !whole_word(text, i, field) {
                 return false;
             }
-            let rest = text.get(i + field.len()..).unwrap_or("").trim_start_matches([' ', '\t']);
+            let rest = text
+                .get(i + field.len()..)
+                .unwrap_or("")
+                .trim_start_matches([' ', '\t']);
             rest.starts_with('=') && !rest.starts_with("==")
         })
     })
@@ -891,7 +1002,9 @@ pub(super) fn save_field_owners(
 /// The game has the string literal `s`.
 fn vanilla_literal(vanilla: &HashMap<String, String>, s: &str) -> bool {
     let (a, b) = (format!("\"{s}\""), format!("'{s}'"));
-    vanilla.values().any(|t| t.contains(a.as_str()) || t.contains(b.as_str()))
+    vanilla
+        .values()
+        .any(|t| t.contains(a.as_str()) || t.contains(b.as_str()))
 }
 
 /// The menu pages the game uses (`menuPage == 4`, `menuPage = 11`, `4 == menuPage`).
@@ -903,7 +1016,10 @@ fn vanilla_pages(vanilla: &HashMap<String, String>) -> HashSet<String> {
             if !whole_word(text, i, "menuPage") {
                 continue;
             }
-            let rest = text.get(i + "menuPage".len()..).unwrap_or("").trim_start_matches([' ', '\t']);
+            let rest = text
+                .get(i + "menuPage".len()..)
+                .unwrap_or("")
+                .trim_start_matches([' ', '\t']);
             let rest = rest.strip_prefix("==").or_else(|| rest.strip_prefix('='));
             if let Some(r) = rest {
                 let n = digits(r.trim_start_matches([' ', '\t']));
@@ -911,10 +1027,20 @@ fn vanilla_pages(vanilla: &HashMap<String, String>) -> HashSet<String> {
                     out.insert(n);
                 }
             }
-            let head = text.get(..i).unwrap_or("").trim_end_matches([' ', '\t', '(']);
+            let head = text
+                .get(..i)
+                .unwrap_or("")
+                .trim_end_matches([' ', '\t', '(']);
             if let Some(h) = head.strip_suffix("==") {
                 let h = h.trim_end_matches([' ', '\t']);
-                let n: String = h.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+                let n: String = h
+                    .chars()
+                    .rev()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
                 if !n.is_empty() {
                     out.insert(n);
                 }
@@ -928,7 +1054,9 @@ fn vanilla_pages(vanilla: &HashMap<String, String>) -> HashSet<String> {
 fn patch_place(p: &Program, file: &str, patch_id: &str, mod_id: &str) -> String {
     for (src, s) in p.sources.iter().enumerate().filter(|(_, s)| s.key == file) {
         for line in 1..=s.origins.len() {
-            if p.origin(src, line).is_some_and(|o| o.patch_id == patch_id && o.mod_id.eq_ignore_ascii_case(mod_id)) {
+            if p.origin(src, line)
+                .is_some_and(|o| o.patch_id == patch_id && o.mod_id.eq_ignore_ascii_case(mod_id))
+            {
                 return place(p, src, line);
             }
         }
@@ -941,7 +1069,8 @@ fn show(tokens: &[&str]) -> String {
     let mut s = String::new();
     let mut prev = "";
     for t in tokens {
-        let tight = matches!(*t, "." | ":" | ")" | "]" | ",") || matches!(prev, "." | ":" | "(" | "[" | "#" | "")
+        let tight = matches!(*t, "." | ":" | ")" | "]" | ",")
+            || matches!(prev, "." | ":" | "(" | "[" | "#" | "")
             || (*t == "(" && prev.bytes().last().is_some_and(is_ident));
         if !tight {
             s.push(' ');
@@ -969,8 +1098,13 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
     let mut game_functions: Option<HashSet<String>> = None;
     let mut rewrites: Vec<Rewrite> = Vec::new();
     for file in cx.files {
-        for rec in file.records.iter().filter(|r| r.status == PatchOutcomeStatus::Applied && r.patch_type == "pattern") {
-            let Some((_, Patch::Pattern(b))) = find_patch(cx.table, &rec.patch_id, &rec.mod_id) else {
+        for rec in file
+            .records
+            .iter()
+            .filter(|r| r.status == PatchOutcomeStatus::Applied && r.patch_type == "pattern")
+        {
+            let Some((_, Patch::Pattern(b))) = find_patch(cx.table, &rec.patch_id, &rec.mod_id)
+            else {
                 continue;
             };
             if b.position != InsertPosition::At {
@@ -981,7 +1115,11 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
                 patch_id: rec.patch_id.clone(),
                 patch_name: rec.patch_name.clone(),
             };
-            let kept_calls: HashSet<String> = index::index(&b.payload).calls.into_iter().map(|c| c.name).collect();
+            let kept_calls: HashSet<String> = index::index(&b.payload)
+                .calls
+                .into_iter()
+                .map(|c| c.name)
+                .collect();
             let mut calls: Vec<String> = index::index(&b.pattern)
                 .calls
                 .into_iter()
@@ -991,19 +1129,39 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
             calls.sort();
             calls.dedup();
             for name in calls {
-                let game = game_functions.get_or_insert_with(|| vanilla_functions(cx.vanilla)).contains(&name);
+                let game = game_functions
+                    .get_or_insert_with(|| vanilla_functions(cx.vanilla))
+                    .contains(&name);
                 if game {
-                    rewrites.push(Rewrite { b: b_origin.clone(), file: rec.target_file.clone(), call: Some(name), condition: Vec::new() });
+                    rewrites.push(Rewrite {
+                        b: b_origin.clone(),
+                        file: rec.target_file.clone(),
+                        call: Some(name),
+                        condition: Vec::new(),
+                    });
                 }
             }
             let kept = index::conditions(&b.payload);
             for c in index::conditions(&b.pattern) {
-                let named = c.iter().any(|t| t.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_'));
-                if c.len() < 3 || !named || c.iter().any(|t| matches!(*t, "*" | "?")) || kept.contains(&c) {
+                let named = c.iter().any(|t| {
+                    t.bytes()
+                        .next()
+                        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                });
+                if c.len() < 3
+                    || !named
+                    || c.iter().any(|t| matches!(*t, "*" | "?"))
+                    || kept.contains(&c)
+                {
                     continue;
                 }
                 let condition = c.iter().map(|t| t.to_string()).collect();
-                rewrites.push(Rewrite { b: b_origin.clone(), file: rec.target_file.clone(), call: None, condition });
+                rewrites.push(Rewrite {
+                    b: b_origin.clone(),
+                    file: rec.target_file.clone(),
+                    call: None,
+                    condition,
+                });
             }
         }
     }
@@ -1023,7 +1181,11 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
     let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     let any_condition = rewrites.iter().any(|r| r.call.is_none());
     for (src, s) in p.sources.iter().enumerate() {
-        let lines: Vec<&str> = if any_condition { s.text.lines().collect() } else { Vec::new() };
+        let lines: Vec<&str> = if any_condition {
+            s.text.lines().collect()
+        } else {
+            Vec::new()
+        };
         let mut hit = |line: usize, r: &Rewrite, what: String, out: &mut Vec<Finding>| {
             let Some(a) = p.origin(src, line) else {
                 return;
@@ -1065,7 +1227,10 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
             });
         };
         for c in &s.index.calls {
-            for r in rewrites.iter().filter(|r| r.call.as_deref() == Some(c.name.as_str())) {
+            for r in rewrites
+                .iter()
+                .filter(|r| r.call.as_deref() == Some(c.name.as_str()))
+            {
                 hit(c.line, r, c.name.clone(), &mut out);
             }
         }
@@ -1080,7 +1245,10 @@ fn bypassed_hook(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
             let toks = index::token_texts(text);
             for r in rewrites.iter().filter(|r| r.call.is_none()) {
                 let n = r.condition.len();
-                if toks.windows(n).any(|w| w.iter().zip(&r.condition).all(|(a, b)| a == b)) {
+                if toks
+                    .windows(n)
+                    .any(|w| w.iter().zip(&r.condition).all(|(a, b)| a == b))
+                {
                     let cond: Vec<&str> = r.condition.iter().map(String::as_str).collect();
                     hit(line, r, show(&cond), &mut out);
                 }
@@ -1164,8 +1332,22 @@ fn name_collision(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
             .index
             .buttons
             .iter()
-            .map(|b| (format!("{}Button", b.label), b.line, format!("a button labelled \"{}\"", b.label), Some(&b.label)))
-            .chain(s.index.pages.iter().map(|g| (format!("menuPage={}", g.page), g.line, format!("menu page {}", g.page), None)));
+            .map(|b| {
+                (
+                    format!("{}Button", b.label),
+                    b.line,
+                    format!("a button labelled \"{}\"", b.label),
+                    Some(&b.label),
+                )
+            })
+            .chain(s.index.pages.iter().map(|g| {
+                (
+                    format!("menuPage={}", g.page),
+                    g.line,
+                    format!("menu page {}", g.page),
+                    None,
+                )
+            }));
         for (name, line, what, label) in uses {
             let Some(origin) = p.origin(src, line) else {
                 continue;
@@ -1182,7 +1364,11 @@ fn name_collision(p: &Program, cx: &Ctx<'_>) -> Vec<Finding> {
             if game {
                 continue;
             }
-            by_name.entry(name).or_default().entry(origin.mod_id.to_lowercase()).or_insert((src, line, origin, what));
+            by_name
+                .entry(name)
+                .or_default()
+                .entry(origin.mod_id.to_lowercase())
+                .or_insert((src, line, origin, what));
         }
     }
     let mut out = Vec::new();
@@ -1224,11 +1410,19 @@ struct Part<'a> {
 }
 
 fn blocks(n: i64) -> String {
-    if n == 1 { "1 block".to_string() } else { format!("{n} blocks") }
+    if n == 1 {
+        "1 block".to_string()
+    } else {
+        format!("{n} blocks")
+    }
 }
 
 fn origin_of(rec: &qm_core::handshake::PatchExecutionRecord) -> Origin {
-    Origin { mod_id: rec.mod_id.clone(), patch_id: rec.patch_id.clone(), patch_name: rec.patch_name.clone() }
+    Origin {
+        mod_id: rec.mod_id.clone(),
+        patch_id: rec.patch_id.clone(),
+        patch_name: rec.patch_name.clone(),
+    }
 }
 
 /// The blocks one mod's patches open and close in a file, counted exactly (`function`, `if`,
@@ -1240,24 +1434,49 @@ fn block_balance(cx: &Ctx<'_>) -> Vec<Finding> {
     for file in cx.files.iter().filter(|f| f.target_file.ends_with(".lua")) {
         let trace = cx.traces.get(&file.target_file);
         let mut per_mod: BTreeMap<String, Vec<Part<'_>>> = BTreeMap::new();
-        for (ri, rec) in file.records.iter().enumerate().filter(|(_, r)| r.patch_type == "pattern") {
-            let Some((at, Patch::Pattern(pp))) = find_patch(cx.table, &rec.patch_id, &rec.mod_id) else {
+        for (ri, rec) in file
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.patch_type == "pattern")
+        {
+            let Some((at, Patch::Pattern(pp))) = find_patch(cx.table, &rec.patch_id, &rec.mod_id)
+            else {
                 continue;
             };
-            let window = if pp.position == InsertPosition::At { index::block_delta(&pp.pattern) } else { 0 };
+            let window = if pp.position == InsertPosition::At {
+                index::block_delta(&pp.pattern)
+            } else {
+                0
+            };
             let net = index::block_delta(&pp.payload) - window;
             if net == 0 {
                 continue;
             }
             let sites = if rec.status == PatchOutcomeStatus::Applied {
                 let n = trace
-                    .map(|t| t.edits.iter().filter(|e| e.record == ri).map(|e| e.site).collect::<BTreeSet<_>>().len())
+                    .map(|t| {
+                        t.edits
+                            .iter()
+                            .filter(|e| e.record == ri)
+                            .map(|e| e.site)
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                    })
                     .unwrap_or(0);
                 i64::try_from(n.max(1)).unwrap_or(1)
             } else {
                 0
             };
-            per_mod.entry(rec.mod_id.to_lowercase()).or_default().push(Part { at, rec, net, sites });
+            per_mod
+                .entry(rec.mod_id.to_lowercase())
+                .or_default()
+                .push(Part {
+                    at,
+                    rec,
+                    net,
+                    sites,
+                });
         }
         for parts in per_mod.values_mut() {
             parts.sort_by_key(|x| x.at);
@@ -1301,7 +1520,11 @@ fn block_balance(cx: &Ctx<'_>) -> Vec<Finding> {
                             PatchOutcomeStatus::Applied => "applied at fewer places",
                             _ => "did not apply",
                         };
-                        let (verb, partner) = if a.net > 0 { ("opens", "closes") } else { ("closes", "opens") };
+                        let (verb, partner) = if a.net > 0 {
+                            ("opens", "closes")
+                        } else {
+                            ("closes", "opens")
+                        };
                         (
                             Some(origin_of(b.rec)),
                             format!(

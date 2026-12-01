@@ -163,6 +163,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             engine_sprite_image,
             engine_sprite_uses,
             engine_sprite_save,
+            engine_debris_info,
+            engine_debris_save,
             engine_reveal,
             studio_game_files,
             studio_game_file,

@@ -1,0 +1,39 @@
+#:schema https://gamiseus.github.io/schemas/faction.schema.json
+# Example Mod: one faction for both sides.
+# The top level is the Allied side, and [axis] the German side: its own side name, soldier names,
+# Panzer IV name, and a rifle swapped in for its G43s. Weapons and ordnance are shared, so both
+# sides throw the Example Grenade for the game's contact grenade. The images are placeholders.
+# Change first: the names, then what the German side swaps in.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#both-sides-in-one-file
+
+schema = 1
+id = "example_war"
+name = "Example War"
+replaces = "allied"                     # the top level is the Allied side
+side_name = "Example"
+
+[[weapons]]                             # shared: weapons, ordnance, images, text ...
+tag = "example_axis_rifle"
+based_on = "g43"
+name = "Example Axis Rifle"
+top_sprite = "weapons/example_axis_rifle_top.png"
+side_sprite = "weapons/example_axis_rifle_side.png"
+
+[[ordnance]]
+id = "example_grenade"
+sprite = "grenades/example_grenade.png"
+explosion = "faust"
+impact = true
+speed = 450                             # slower than the game's contact grenade (600)
+replaces = "contact_frag"               # every side the file holds throws it
+
+[axis]                                  # the German side: its own keys only
+side_name = "Axis"
+spawn_swap = { g43 = "example_axis_rifle" }
+
+[axis.names]
+last = ["Brandt", "Vogel", "Keller"]
+
+[[axis.vehicles]]
+reskin = "panzer4"
+name = "Example Tank"

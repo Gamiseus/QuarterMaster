@@ -123,11 +123,7 @@ fn stacks_of(
         let base = if s.site.context.is_empty() {
             format!("{side} {:?} ({})", s.anchor_text, s.site_label)
         } else {
-            format!(
-                "{side} {}#{}",
-                s.site.context,
-                s.site.ordinal.unwrap_or(0)
-            )
+            format!("{side} {}#{}", s.site.context, s.site.ordinal.unwrap_or(0))
         };
         // The same text twice in one function: number the repeats in file order.
         let mut key = base.clone();
@@ -324,7 +320,12 @@ mod tests {
         assert!(!d.is_empty());
         assert!(!d.changes_output(), "no notice for a stack-only difference");
         assert!(d.stacks[0].contains("line 1 after"), "{:?}", d.stacks);
-        assert!(compare(&l5(StackMode::Dependencies), &vanilla(), &LaunchConfig::default()).changes_output());
+        assert!(compare(
+            &l5(StackMode::Dependencies),
+            &vanilla(),
+            &LaunchConfig::default()
+        )
+        .changes_output());
     }
 
     #[test]
@@ -357,7 +358,9 @@ mod tests {
             toml::from_str(&format!("[manifest]\nversion = \"1.0.0\"\n{text}")).unwrap();
         let p = file.patches.into_iter().next().unwrap();
         assert!(matches!(&p, Patch::Regex(_)));
-        regex.patches.push((p, 99, std::path::PathBuf::from("r/qm.toml")));
+        regex
+            .patches
+            .push((p, 99, std::path::PathBuf::from("r/qm.toml")));
         assert!(has_rung(&regex));
     }
 }

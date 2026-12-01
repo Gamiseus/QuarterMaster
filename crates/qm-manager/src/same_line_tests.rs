@@ -7,8 +7,7 @@ use qm_core::patch::plan::HunkSkip;
 use qm_core::patch::{InsertPosition, OnFailurePolicy, Patch, PatternPatch, Target};
 
 use crate::conflict::{
-    simulate_and_analyze_patches, ConflictResolutionSuggestion, DetectedConflict,
-    SimulationReport,
+    simulate_and_analyze_patches, ConflictResolutionSuggestion, DetectedConflict, SimulationReport,
 };
 use qm_core::patch::table::PatchTable;
 
@@ -70,9 +69,11 @@ fn simulate_src(patches: Vec<PatternPatch>, src: &str) -> SimulationReport {
     table.targets.insert(FILE.to_string());
     for (i, p) in patches.into_iter().enumerate() {
         let prio = 10 * (i32::try_from(i).unwrap_or(0) + 1);
-        table
-            .patches
-            .push((Patch::Pattern(p), prio, PathBuf::from(format!("M{i}/qm.toml"))));
+        table.patches.push((
+            Patch::Pattern(p),
+            prio,
+            PathBuf::from(format!("M{i}/qm.toml")),
+        ));
     }
     let vanilla = HashMap::from([(FILE.to_string(), src.to_string())]);
     simulate_and_analyze_patches(&table, &vanilla)
@@ -93,12 +94,22 @@ fn two_changes_to_one_line_offer_both_choices() {
     assert_eq!(found.len(), 1, "{:?}", r.conflicts);
     let c = found[0];
     assert_eq!(c.id, "same_line:includes/stats.lua:amod:1:bmod:1:3");
-    assert_eq!((c.patch_a_id.as_str(), c.patch_b_id.as_deref()), ("amod:1", Some("bmod:1")));
-    assert!(c.description.contains("both change line 3"), "{}", c.description);
+    assert_eq!(
+        (c.patch_a_id.as_str(), c.patch_b_id.as_deref()),
+        ("amod:1", Some("bmod:1"))
+    );
+    assert!(
+        c.description.contains("both change line 3"),
+        "{}",
+        c.description
+    );
     // The side-by-side view: the game's line and each patch's version of it.
     let d = c.same_line.as_ref().expect("the line detail");
     assert_eq!((d.line, d.vanilla.as_str()), (3, "u.armor = 2"));
-    assert_eq!((d.a_text.as_deref(), d.b_text.as_deref()), (Some("u.armor = 4"), Some("u.armor = 3")));
+    assert_eq!(
+        (d.a_text.as_deref(), d.b_text.as_deref()),
+        (Some("u.armor = 4"), Some("u.armor = 3"))
+    );
     let picks: Vec<(String, u32, String)> = c
         .suggestions
         .iter()
@@ -142,7 +153,9 @@ fn a_choice_clears_the_warning() {
         r.conflicts
     );
     assert_eq!((r.applied_patches, r.total_patches), (2, 2));
-    assert!(r.traces[FILE].text.contains("u.armor = 4\n  u.range = 5\n  u.stamina = 7"));
+    assert!(r.traces[FILE]
+        .text
+        .contains("u.armor = 4\n  u.range = 5\n  u.stamina = 7"));
 }
 
 /// The 3-line Halt-like case: the skipped middle line is relaxed only at the patch's own place,
@@ -152,7 +165,12 @@ fn a_relaxed_middle_line_gains_no_place() {
     let src = "function f()\n  x = 1\n  y = 2\n  z = 3\nend\nfunction g()\n  x = 1\n  w = 9\n  z = 3\nend\n";
     let a = at("amod", "amod:1", "y = 2", "y = 8");
     let c = at("cmod", "cmod:1", "w = 9", "w = 10");
-    let mut halt = at("bmod", "bmod:1", "x = 1\ny = 2\nz = 3", "x = 1\ny = 5\nz = 3\nq = 0");
+    let mut halt = at(
+        "bmod",
+        "bmod:1",
+        "x = 1\ny = 2\nz = 3",
+        "x = 1\ny = 5\nz = 3\nq = 0",
+    );
     halt.qm.skip_hunks.push(HunkSkip {
         ordinal: 0,
         vanilla: "y = 2".into(),
@@ -174,12 +192,7 @@ fn a_relaxed_middle_line_gains_no_place() {
 /// Patches that only add lines, or patches of one mod, are not a `same_line_edit`.
 #[test]
 fn inserts_and_one_mod_are_not_reported() {
-    let insert = at(
-        "bmod",
-        "bmod:1",
-        "u.armor = 2",
-        "u.armor = 2\nu.extra = 1",
-    );
+    let insert = at("bmod", "bmod:1", "u.armor = 2", "u.armor = 2\nu.extra = 1");
     assert!(same_line(&simulate(vec![a_patch(), insert])).is_empty());
     let mut b = b_patch();
     b.mod_id = Some("amod".into());

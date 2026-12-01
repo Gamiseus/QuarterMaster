@@ -376,7 +376,12 @@ fn patch_sources(toml_text: &str) -> Vec<String> {
             out.push(s.to_string());
         }
     };
-    let list = |key: &str| doc.get(key).and_then(|p| p.as_array()).into_iter().flatten();
+    let list = |key: &str| {
+        doc.get(key)
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+    };
     for patch in list("patches") {
         module(patch.get("module"), &mut out);
         copy(patch.get("copy"), &mut out);
@@ -420,9 +425,9 @@ fn lua_named_files(lua_text: &str) -> Vec<String> {
             let ext = text.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
             let plain = !text.is_empty()
                 && text.len() <= 200
-                && text
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '\\' | '.' | '_' | '-' | ' '));
+                && text.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, '/' | '\\' | '.' | '_' | '-' | ' ')
+                });
             if let Some(ext) = ext {
                 if plain && !ext.is_empty() && ext.len() <= 8 && !NOT_CODE.contains(&ext.as_str()) {
                     out.push(text.replace('\\', "/").trim_start_matches("./").to_string());
@@ -461,7 +466,18 @@ mod tests {
         let mut files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
         files.sort();
         files.dedup();
-        assert_eq!(files, ["main_mod.lua", "parts/more.dat", "short.bin", "side.txt", "tail.bin"], "{:?}", report.findings);
+        assert_eq!(
+            files,
+            [
+                "main_mod.lua",
+                "parts/more.dat",
+                "short.bin",
+                "side.txt",
+                "tail.bin"
+            ],
+            "{:?}",
+            report.findings
+        );
     }
 
     /// Lua under another extension is scanned when a patch file names it as a source.
@@ -483,7 +499,12 @@ mod tests {
         write("README.txt", "This mod never calls os.execute.\n");
         let report = SecurityScanReport::scan_directory(dir.path());
         let files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(files, ["data/notes.txt", "extra.dat"], "{:?}", report.findings);
+        assert_eq!(
+            files,
+            ["data/notes.txt", "extra.dat"],
+            "{:?}",
+            report.findings
+        );
         assert!(report.has_high_risk);
     }
 
@@ -510,8 +531,14 @@ local p = io.popen("dir Mods /b")
     #[test]
     fn a_module_asked_for_through_pcall_is_found() {
         for (code, capability) in [
-            ("local ok, ffi = pcall(require, \"ffi\")", SecurityCapability::NativeFfi),
-            ("local ok, s = pcall(require, 'socket')", SecurityCapability::NetworkAccess),
+            (
+                "local ok, ffi = pcall(require, \"ffi\")",
+                SecurityCapability::NativeFfi,
+            ),
+            (
+                "local ok, s = pcall(require, 'socket')",
+                SecurityCapability::NetworkAccess,
+            ),
             ("local ffi = require 'ffi'", SecurityCapability::NativeFfi),
         ] {
             let findings = SecurityScanReport::scan_source("a.lua", code);

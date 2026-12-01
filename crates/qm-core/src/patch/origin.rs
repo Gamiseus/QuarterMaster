@@ -60,7 +60,9 @@ impl LineOrigin {
     pub fn edit(&self) -> Option<usize> {
         match *self {
             LineOrigin::Vanilla(_) => None,
-            LineOrigin::Inserted { edit } | LineOrigin::Kept { edit, .. } | LineOrigin::Modified { edit, .. } => Some(edit),
+            LineOrigin::Inserted { edit }
+            | LineOrigin::Kept { edit, .. }
+            | LineOrigin::Modified { edit, .. } => Some(edit),
         }
     }
 
@@ -76,7 +78,10 @@ impl LineOrigin {
     /// Whether this line is new or changed code from some edit (not the game's line or a
     /// verbatim copy of one).
     pub fn is_patch_output(&self) -> bool {
-        matches!(self, LineOrigin::Inserted { .. } | LineOrigin::Modified { .. })
+        matches!(
+            self,
+            LineOrigin::Inserted { .. } | LineOrigin::Modified { .. }
+        )
     }
 }
 
@@ -151,8 +156,17 @@ impl FileTrace {
     /// variable interpolation, `edits` the apply's journal and `removed` what `LineMap::commit`
     /// removed for each of those edits, in the same order. Gives what `trace` gives when
     /// replaying the same journal.
-    pub fn from_linemap(text: String, map: &LineMap, edits: Vec<JournalEdit>, removed: Vec<Vec<Removed>>) -> FileTrace {
-        let index: HashMap<(usize, u32), usize> = edits.iter().enumerate().map(|(i, e)| ((e.record, e.site), i)).collect();
+    pub fn from_linemap(
+        text: String,
+        map: &LineMap,
+        edits: Vec<JournalEdit>,
+        removed: Vec<Vec<Removed>>,
+    ) -> FileTrace {
+        let index: HashMap<(usize, u32), usize> = edits
+            .iter()
+            .enumerate()
+            .map(|(i, e)| ((e.record, e.site), i))
+            .collect();
         let origin = |t: &LineTag| -> LineOrigin {
             let vanilla = (t.vanilla != NO_LINE).then(|| t.vanilla as usize + 1);
             let edit = index.get(&(t.record as usize, t.site)).copied();
@@ -166,19 +180,40 @@ impl FileTrace {
         let lines: Vec<LineOrigin> = map.tags().iter().map(origin).collect();
         let mut removed: Vec<Vec<RemovedLine>> = removed
             .iter()
-            .map(|gone| gone.iter().map(|r| RemovedLine { origin: origin(&r.tag), kept: r.kept }).collect())
+            .map(|gone| {
+                gone.iter()
+                    .map(|r| RemovedLine {
+                        origin: origin(&r.tag),
+                        kept: r.kept,
+                    })
+                    .collect()
+            })
             .collect();
         if removed.len() != edits.len() {
-            log::warn!("removed lines out of step with the journal ({} for {} edits)", removed.len(), edits.len());
+            log::warn!(
+                "removed lines out of step with the journal ({} for {} edits)",
+                removed.len(),
+                edits.len()
+            );
             removed.resize(edits.len(), Vec::new());
         }
         let mut lines = lines;
         let total = line_count(&text);
         if lines.len() != total {
-            log::warn!("line origins out of step ({} for {} lines); padding", lines.len(), total);
+            log::warn!(
+                "line origins out of step ({} for {} lines); padding",
+                lines.len(),
+                total
+            );
             lines.resize(total, LineOrigin::Vanilla(0));
         }
-        FileTrace { text, lines, edits, removed, raw_text: None }
+        FileTrace {
+            text,
+            lines,
+            edits,
+            removed,
+            raw_text: None,
+        }
     }
 }
 
@@ -186,7 +221,11 @@ impl FileTrace {
     /// The lines patterns match: `raw_text` when it has the same lines as `text`, else `text`.
     pub fn raw_lines(&self) -> Vec<&str> {
         let lines: Vec<&str> = self.text.lines().collect();
-        match self.raw_text.as_deref().map(|r| r.lines().collect::<Vec<&str>>()) {
+        match self
+            .raw_text
+            .as_deref()
+            .map(|r| r.lines().collect::<Vec<&str>>())
+        {
             Some(raw) if raw.len() == lines.len() => raw,
             _ => lines,
         }
@@ -239,13 +278,18 @@ pub fn trace_owners(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<
 
 /// `trace_owners`, plus every final line's maker (`LineTag.maker`): the edit that first made it
 /// non-vanilla, which a later edit that keeps the line does not change.
-pub fn trace_makers(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Vec<Owner>) {
+pub fn trace_makers(
+    original: &str,
+    edits: Vec<JournalEdit>,
+) -> (FileTrace, Vec<Owner>, Vec<Owner>) {
     replay(original, edits)
 }
 
 fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Vec<Owner>) {
     let mut text = original.to_string();
-    let mut lines: Vec<LineOrigin> = (1..=line_count(original)).map(LineOrigin::Vanilla).collect();
+    let mut lines: Vec<LineOrigin> = (1..=line_count(original))
+        .map(LineOrigin::Vanilla)
+        .collect();
     let mut owners: Vec<Owner> = vec![None; lines.len()];
     let mut makers: Vec<Owner> = vec![None; lines.len()];
     let mut removed_all = Vec::with_capacity(edits.len());
@@ -265,7 +309,11 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
 
         // A newline-led insert at the end of the text is whole lines too (D53).
         let terminated = text.is_empty() || text.ends_with('\n');
-        let end_new = if aligned { None } else { end_lines(start == text.len() && end == start, terminated, &e.inserted) };
+        let end_new = if aligned {
+            None
+        } else {
+            end_lines(start == text.len() && end == start, terminated, &e.inserted)
+        };
 
         let removed: Vec<RemovedLine>;
         let new_origins: Vec<LineOrigin>;
@@ -283,13 +331,17 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
         } else if aligned {
             let n_removed = removed_text.matches('\n').count();
             let old_lines: Vec<&str> = removed_text.lines().collect();
-            let old_origins: Vec<LineOrigin> =
-                lines.get(k.min(lines.len())..(k + n_removed).min(lines.len())).map(<[LineOrigin]>::to_vec).unwrap_or_default();
+            let old_origins: Vec<LineOrigin> = lines
+                .get(k.min(lines.len())..(k + n_removed).min(lines.len()))
+                .map(<[LineOrigin]>::to_vec)
+                .unwrap_or_default();
             let mut kept = vec![false; old_origins.len()];
             let new_lines: Vec<&str> = e.inserted.lines().collect();
             let mut kept_of: Vec<Option<usize>> = vec![None; new_lines.len()];
             for (j, i) in kept_pairs(&old_lines, &new_lines) {
-                if let (Some(slot), Some(flag)) = (kept_of.get_mut(j as usize), kept.get_mut(i as usize)) {
+                if let (Some(slot), Some(flag)) =
+                    (kept_of.get_mut(j as usize), kept.get_mut(i as usize))
+                {
                     *slot = Some(i as usize);
                     *flag = true;
                 }
@@ -297,14 +349,19 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
             new_origins = kept_of
                 .iter()
                 .map(|slot| match slot.and_then(|i| old_origins.get(i)) {
-                    Some(o) => LineOrigin::Kept { edit: ei, vanilla: o.vanilla() },
+                    Some(o) => LineOrigin::Kept {
+                        edit: ei,
+                        vanilla: o.vanilla(),
+                    },
                     None => LineOrigin::Inserted { edit: ei },
                 })
                 .collect();
             // Whole lines, kept ones included, are the edit's (§4.3 item 1).
             new_owners = vec![mine; kept_of.len()];
-            let old_makers: Vec<Owner> =
-                makers.get(k.min(makers.len())..(k + n_removed).min(makers.len())).map(<[Owner]>::to_vec).unwrap_or_default();
+            let old_makers: Vec<Owner> = makers
+                .get(k.min(makers.len())..(k + n_removed).min(makers.len()))
+                .map(<[Owner]>::to_vec)
+                .unwrap_or_default();
             new_makers = kept_of
                 .iter()
                 .map(|slot| match slot.and_then(|i| old_makers.get(i)) {
@@ -312,13 +369,21 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
                     None => mine,
                 })
                 .collect();
-            removed = old_origins.iter().zip(&kept).map(|(&origin, &kept)| RemovedLine { origin, kept }).collect();
+            removed = old_origins
+                .iter()
+                .zip(&kept)
+                .map(|(&origin, &kept)| RemovedLine { origin, kept })
+                .collect();
             from = k.min(lines.len());
             to = (k + n_removed).min(lines.len());
         } else {
             // Inside a line: every line the edit touches becomes Modified.
             let old_total = lines.len();
-            let m = if e.removed > 0 { line_of(&text, end.saturating_sub(1)) } else { k };
+            let m = if e.removed > 0 {
+                line_of(&text, end.saturating_sub(1))
+            } else {
+                k
+            };
             let first = k.min(old_total);
             let last_excl = (m + 1).min(old_total).max(first);
             let suffix = old_total - last_excl;
@@ -332,15 +397,22 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
                 .get(first..last_excl)
                 .unwrap_or_default()
                 .iter()
-                .map(|&origin| RemovedLine { origin, kept: false })
+                .map(|&origin| RemovedLine {
+                    origin,
+                    kept: false,
+                })
                 .collect();
-            new_origins = (0..middle).map(|_| LineOrigin::Modified { edit: ei, vanilla }).collect();
+            new_origins = (0..middle)
+                .map(|_| LineOrigin::Modified { edit: ei, vanilla })
+                .collect();
             let keep = |of: &[Owner]| -> Vec<Owner> {
                 (0..middle)
-                    .map(|i| match of.get(first + i).filter(|_| first + i < last_excl) {
-                        Some(&o) => o.or(mine),
-                        None => mine,
-                    })
+                    .map(
+                        |i| match of.get(first + i).filter(|_| first + i < last_excl) {
+                            Some(&o) => o.or(mine),
+                            None => mine,
+                        },
+                    )
                     .collect()
             };
             new_owners = keep(&owners);
@@ -361,12 +433,26 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
     // Belt and braces: the origin list always matches the text it describes.
     let total = line_count(&text);
     if lines.len() != total {
-        log::warn!("line origins out of step ({} for {} lines); padding", lines.len(), total);
+        log::warn!(
+            "line origins out of step ({} for {} lines); padding",
+            lines.len(),
+            total
+        );
         lines.resize(total, LineOrigin::Vanilla(0));
     }
     owners.resize(total, None);
     makers.resize(total, None);
-    (FileTrace { text, lines, edits, removed: removed_all, raw_text: None }, owners, makers)
+    (
+        FileTrace {
+            text,
+            lines,
+            edits,
+            removed: removed_all,
+            raw_text: None,
+        },
+        owners,
+        makers,
+    )
 }
 
 #[cfg(test)]
@@ -391,7 +477,10 @@ mod tests {
     fn insertions_replacements_and_kept_lines() {
         let src = "a\nb\nc\n";
         // p1 inserts after a; p2 replaces b with "B2\nb" (keeps b, adds B2).
-        let t = trace(src, vec![edit("p1", 2, 0, "x\n"), edit("p2", 4, 2, "B2\nb\n")]);
+        let t = trace(
+            src,
+            vec![edit("p1", 2, 0, "x\n"), edit("p2", 4, 2, "B2\nb\n")],
+        );
         assert_eq!(t.text, "a\nx\nB2\nb\nc\n");
         assert_eq!(
             t.lines,
@@ -399,11 +488,20 @@ mod tests {
                 LineOrigin::Vanilla(1),
                 LineOrigin::Inserted { edit: 0 },
                 LineOrigin::Inserted { edit: 1 },
-                LineOrigin::Kept { edit: 1, vanilla: Some(2) },
+                LineOrigin::Kept {
+                    edit: 1,
+                    vanilla: Some(2)
+                },
                 LineOrigin::Vanilla(3),
             ]
         );
-        assert_eq!(t.removed[1], vec![RemovedLine { origin: LineOrigin::Vanilla(2), kept: true }]);
+        assert_eq!(
+            t.removed[1],
+            vec![RemovedLine {
+                origin: LineOrigin::Vanilla(2),
+                kept: true
+            }]
+        );
         assert_eq!(t.runs_of("p2"), vec![(3, 4)]);
         assert_eq!(t.edit_at(2).unwrap().patch_id, "p1");
     }
@@ -411,9 +509,21 @@ mod tests {
     #[test]
     fn a_later_patch_replacing_another_patchs_line_removes_its_output() {
         let src = "t.console = false\n";
-        let t = trace(src, vec![edit("alpha", 0, 18, "t.console = true\n"), edit("beta", 0, 17, "t.console = 1\n")]);
+        let t = trace(
+            src,
+            vec![
+                edit("alpha", 0, 18, "t.console = true\n"),
+                edit("beta", 0, 17, "t.console = 1\n"),
+            ],
+        );
         assert_eq!(t.lines, vec![LineOrigin::Inserted { edit: 1 }]);
-        assert_eq!(t.removed[1], vec![RemovedLine { origin: LineOrigin::Inserted { edit: 0 }, kept: false }]);
+        assert_eq!(
+            t.removed[1],
+            vec![RemovedLine {
+                origin: LineOrigin::Inserted { edit: 0 },
+                kept: false
+            }]
+        );
     }
 
     #[test]
@@ -422,7 +532,16 @@ mod tests {
         // A regex replaces "1" with "10" on line 1.
         let t = trace(src, vec![edit("re", 10, 1, "10")]);
         assert_eq!(t.text, "local x = 10\nlocal y = 2\n");
-        assert_eq!(t.lines, vec![LineOrigin::Modified { edit: 0, vanilla: Some(1) }, LineOrigin::Vanilla(2)]);
+        assert_eq!(
+            t.lines,
+            vec![
+                LineOrigin::Modified {
+                    edit: 0,
+                    vanilla: Some(1)
+                },
+                LineOrigin::Vanilla(2)
+            ]
+        );
     }
 
     #[test]
@@ -431,24 +550,45 @@ mod tests {
         // not: the new lines are Inserted and the last line stays as it was.
         let t = trace("a\n", vec![edit("tail", 2, 0, "\nc")]);
         assert_eq!(t.text, "a\n\nc");
-        assert_eq!(t.lines, vec![LineOrigin::Vanilla(1), LineOrigin::Inserted { edit: 0 }, LineOrigin::Inserted { edit: 0 }]);
+        assert_eq!(
+            t.lines,
+            vec![
+                LineOrigin::Vanilla(1),
+                LineOrigin::Inserted { edit: 0 },
+                LineOrigin::Inserted { edit: 0 }
+            ]
+        );
         let t = trace("a\nb", vec![edit("tail", 3, 0, "\nc\nd")]);
         assert_eq!(t.text, "a\nb\nc\nd");
         assert_eq!(
             t.lines,
-            vec![LineOrigin::Vanilla(1), LineOrigin::Vanilla(2), LineOrigin::Inserted { edit: 0 }, LineOrigin::Inserted { edit: 0 }]
+            vec![
+                LineOrigin::Vanilla(1),
+                LineOrigin::Vanilla(2),
+                LineOrigin::Inserted { edit: 0 },
+                LineOrigin::Inserted { edit: 0 }
+            ]
         );
         assert!(t.removed[0].is_empty());
         // Not at the end: inside the line, as before.
         let t = trace("a\nb", vec![edit("mid", 1, 0, "\nc")]);
-        assert_eq!(t.lines[0], LineOrigin::Modified { edit: 0, vanilla: Some(1) });
+        assert_eq!(
+            t.lines[0],
+            LineOrigin::Modified {
+                edit: 0,
+                vanilla: Some(1)
+            }
+        );
     }
 
     #[test]
     fn origins_always_match_the_line_count() {
         let src = "a\nb";
         // Append without a trailing newline, then a prepend.
-        let t = trace(src, vec![edit("tail", 3, 0, "\nc"), edit("head", 0, 0, "z\n")]);
+        let t = trace(
+            src,
+            vec![edit("tail", 3, 0, "\nc"), edit("head", 0, 0, "z\n")],
+        );
         assert_eq!(t.text, "z\na\nb\nc");
         assert_eq!(t.lines.len(), 4);
         assert_eq!(t.lines[0], LineOrigin::Inserted { edit: 1 });

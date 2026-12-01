@@ -101,7 +101,9 @@ impl ModulePatch {
         let module_cstr = CString::new(self.name.clone())
             .map_err(|_| format!("Module {:?} has a NUL in its name", self.name))?;
         let Some(qm) = RUNTIME.get() else {
-            return Err("Internal QuarterMaster error: Failed to acquire the QM runtime".to_owned());
+            return Err(
+                "Internal QuarterMaster error: Failed to acquire the QM runtime".to_owned(),
+            );
         };
 
         // Push the global package.preload table onto the top of the stack, saving its index.
@@ -134,7 +136,7 @@ impl ModulePatch {
             sys::lua_settop(state, stack_top);
             if self.load_now {
                 return Err(
-                    "An error occured loading a load_now module:\n\nError: ".to_owned() + &err
+                    "An error occured loading a load_now module:\n\nError: ".to_owned() + &err,
                 );
             } else {
                 return Ok(false);
@@ -156,7 +158,7 @@ impl ModulePatch {
                 sys::lua_setfield(state, field_index, module_cstr.into_raw() as _);
                 sys::lua_settop(state, stack_top);
                 return Err(
-                    "An error occured evaluating a load_now module:\n\nError: ".to_owned() + &err
+                    "An error occured evaluating a load_now module:\n\nError: ".to_owned() + &err,
                 );
             }
             // Wrap this in the identity closure function
@@ -187,7 +189,13 @@ mod tests {
         // Output change (D44, Task 12): before Phase D a `before` key matched only the chunk
         // name with its `@` stripped, exactly, so only "main.lua" ran the module. Every other
         // form here, "@main.lua" and "=main.lua" among them, is a new match.
-        for before in ["main.lua", "@main.lua", "=main.lua", "./main.lua", ".\\main.lua"] {
+        for before in [
+            "main.lua",
+            "@main.lua",
+            "=main.lua",
+            "./main.lua",
+            ".\\main.lua",
+        ] {
             for chunk in ["main.lua", "@main.lua", "@./main.lua"] {
                 assert!(module(before).runs_before(chunk), "{before} {chunk}");
             }

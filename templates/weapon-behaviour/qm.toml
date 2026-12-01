@@ -1,0 +1,25 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: weapon behaviour.
+# weapons.lua sets weapon behaviour with QM.Weapons. mod.json lists "weapon_kinds", which also
+# makes QuarterMaster add the hooks in the game's code that read it.
+# Change first: which weapons get which keys.
+# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#weapon-behaviour-qmweapons
+
+[manifest]
+version = "1.0.0"
+
+[[patches]]
+[patches.module]
+id = "example_mod:weapons_module"
+source = "weapons.lua"
+name = "includes/example_mod_weapons"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:weapons_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_weapons"'

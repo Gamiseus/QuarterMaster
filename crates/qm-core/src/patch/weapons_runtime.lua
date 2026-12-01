@@ -1,0 +1,408 @@
+-- QuarterMaster: weapon behaviour (QM.Weapons)
+-- The game decides parts of a weapon's behaviour by its class ("atRifle", "smg", "lmg") or by
+-- one weapon's tag (the Boys rifle, the PzB 39, the Sten Mk VI, the shotgun, the IR StG 44).
+-- Short hooks in its code (weapons.rs; added when a mod lists "weapon_kinds" in qm_features, or
+-- a faction sets weapon behaviour) ask the __qm_wk_* functions below instead. Behaviour is kept
+-- per weapon tag and read at each check, so a weapon whose tag has none gets the game's answer,
+-- and a weapon table that changes guns, or comes from a save, is always read as its tag.
+--   QM.Weapons.kind(name, props)  a named set of behaviour; props.like starts from a game weapon
+--   QM.Weapons.set(tag, props)    the behaviour of a weapon tag; props.kind and props.like work too
+--   QM.Weapons.get(tag)           a copy of a tag's behaviour, or nil
+--   QM.Weapons.clear(tag)         back to the game's
+--   QM.Weapons.game(tag)          a game weapon's own behaviour, every key set
+--   QM.Weapons.rounds(weapon)     the ordnance rounds a weapon table has left (fires_ammo), or nil
+do
+  _G.QM = _G.QM or {}
+  if not _G.QM.Weapons then
+    local W = { kinds = {}, byTag = {}, warned = {} }
+    _G.QM.Weapons = W
+
+    local function warn(msg)
+      print("[QM][Weapons] " .. msg)
+    end
+
+    local function set_of(list)
+      local t = {}
+      for _, v in ipairs(list) do t[v] = true end
+      return t
+    end
+    W.AT = set_of({ "boysRifle", "pz39" })
+    W.SMG = set_of({ "tommy", "stenMKVI", "sten", "m3", "m38", "mp40", "mp41", "ppsh41" })
+    W.LMG = set_of({ "bren", "chauchat", "zb26", "m1919", "vicker", "mg42", "mg15", "mg34", "bar", "johnson" })
+
+    -- Every key, with what it takes: a list of words, "boolean", "number" or "string".
+    W.KEYS = {
+      ammo = set_of({ "magazine", "charges" }),
+      when_empty = set_of({ "reload", "switch_back" }),
+      casing = set_of({ "shell", "small_shell", "big_shell", "shotgun_shell", "none" }),
+      tracer = set_of({ "normal", "red", "armor_piercing", "incendiary", "heavy" }),
+      counts_as = set_of({ "smg", "lmg", "rifle" }),
+      pellets = "boolean", miss_morale = "boolean", breaks_trees = "boolean", heavy_hits = "boolean",
+      gibs = "boolean", armor_hit = "boolean", close_range = "boolean", suppressed = "boolean",
+      night_sight = "boolean",
+      reveal_chance = "number", vehicle_burst = "string", fires = "string", fires_chance = "number",
+      fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
+      melee_defense = "number", vehicle_damage = "dice table", buff = "buff",
+    }
+
+    -- A number, or { min, max }.
+    local function is_dice(v)
+      if type(v) == "number" then return true end
+      return type(v) == "table" and type(v[1]) == "number" and type(v[2]) == "number" and v[1] <= v[2]
+    end
+
+    -- A whole number between min and max, or the number.
+    local function roll(v)
+      if type(v) == "number" then return v end
+      local lo, hi = math.floor(v[1]), math.floor(v[2])
+      return lo + randNbr(hi - lo + 1) - 1
+    end
+    W.roll = roll
+
+    -- A game weapon's own behaviour, every key set but fires (what like copies).
+    function W.game(tag)
+      local at, smg, shotgun = W.AT[tag] == true, W.SMG[tag] == true, tag == "shotgun"
+      local casing = "shell"
+      if shotgun then casing = "shotgun_shell" elseif at then casing = "big_shell" elseif smg then casing = "small_shell" end
+      local burst = "none"
+      if tag == "boysRifle" then burst = "flakExplosion" elseif tag == "pz39" then burst = "pzExplosion" end
+      local role = "rifle"
+      if smg then role = "smg" elseif W.LMG[tag] then role = "lmg" end
+      return {
+        ammo = at and "charges" or "magazine", when_empty = at and "switch_back" or "reload",
+        casing = casing, pellets = shotgun, tracer = at and "heavy" or "normal",
+        miss_morale = at, breaks_trees = at, heavy_hits = tag == "boysRifle", vehicle_burst = burst,
+        gibs = at, armor_hit = at, close_range = shotgun, suppressed = tag == "stenMKVI",
+        reveal_chance = tag == "stenMKVI" and 5 or nil, counts_as = role, night_sight = tag == "irstg44",
+      }
+    end
+
+    -- The keys of props that are behaviour, checked; a wrong one is reported and left out.
+    local function clean(props, where)
+      local out = {}
+      for k, v in pairs(props) do
+        local want = W.KEYS[k]
+        if k == "kind" or k == "like" then
+          -- handled by the caller
+        elseif want == nil then
+          warn(where .. ": " .. tostring(k) .. " is not a weapon behaviour key; left out")
+        elseif type(want) == "table" then
+          if want[v] then out[k] = v else warn(where .. ": " .. k .. " = " .. tostring(v) .. " is not one of its values; left out") end
+        elseif want == "dice" then
+          if is_dice(v) then out[k] = v else warn(where .. ": " .. k .. " takes a number or { min, max }; left out") end
+        elseif want == "buff" then
+          -- A held buff: a QM.Buffs name, or a table defined as one.
+          if type(v) == "string" then
+            out[k] = v
+          elseif type(v) == "table" and _G.QM.Buffs then
+            local d = _G.QM.Buffs.define("held:" .. where, v)
+            if d then out[k] = d.id end
+          else
+            warn(where .. ": buff is a buff's name or a table of one; left out")
+          end
+        elseif want == "dice table" then
+          local t, bad = {}, false
+          if type(v) == "table" then
+            for key, d in pairs(v) do
+              if type(key) == "string" and is_dice(d) then t[key] = d else bad = true end
+            end
+          else
+            bad = true
+          end
+          if bad then warn(where .. ": " .. k .. " takes { armor_1 = { min, max }, <vehicle tag> = ... }; wrong entries left out") end
+          if next(t) ~= nil then out[k] = t end
+        elseif type(v) ~= want then
+          warn(where .. ": " .. k .. " takes a " .. want .. "; left out")
+        else
+          out[k] = v
+        end
+      end
+      -- ammo alone brings its own when_empty: a magazine reloads, charges switch back.
+      if out.ammo and out.when_empty == nil then
+        out.when_empty = out.ammo == "charges" and "switch_back" or "reload"
+      end
+      return out
+    end
+
+    local function copy(t)
+      local c = {}
+      for k, v in pairs(t or {}) do c[k] = v end
+      return c
+    end
+
+    local function build(props, where)
+      local b = {}
+      if props.kind ~= nil then
+        local k = W.kinds[props.kind]
+        if k then b = copy(k) else warn(where .. ": there is no kind " .. tostring(props.kind)) end
+      end
+      if props.like ~= nil then
+        if type(props.like) == "string" then
+          for k, v in pairs(W.game(props.like)) do b[k] = v end
+        else
+          warn(where .. ": like names a game weapon tag")
+        end
+      end
+      for k, v in pairs(clean(props, where)) do b[k] = v end
+      return b
+    end
+
+    function W.kind(name, props)
+      if type(name) ~= "string" then warn("kind: a kind needs a name") return nil end
+      W.kinds[name] = build(props or {}, "kind " .. name)
+      return copy(W.kinds[name])
+    end
+
+    function W.set(tag, props)
+      if type(tag) ~= "string" then warn("set: a weapon tag is a string") return nil end
+      local b = build(props or {}, "weapon " .. tag)
+      if next(b) == nil then W.byTag[tag] = nil else W.byTag[tag] = b end
+      return copy(b)
+    end
+
+    function W.get(tag)
+      local b = W.byTag[tag]
+      return b and copy(b) or nil
+    end
+
+    function W.clear(tag)
+      W.byTag[tag] = nil
+    end
+
+    function W.of(w)
+      return type(w) == "table" and W.byTag[w.tag] or nil
+    end
+    local of = W.of
+
+    -- Ammo: where shots come from (the soldier's atRifleShot for charges), and empty.
+    function _G.__qm_wk_charges(w)
+      local b = of(w)
+      local a = b and b.ammo
+      if a == nil then return w.class == "atRifle" end
+      return a == "charges"
+    end
+
+    function _G.__qm_wk_can_fire(d)
+      if __qm_wk_charges(d.weapon) then return d.atRifleShot > 0 end
+      return d.weapon.ammo > 0
+    end
+
+    function _G.__qm_wk_empty(d)
+      if __qm_wk_charges(d.weapon) then return d.atRifleShot <= 0 end
+      return d.weapon.ammo <= 0
+    end
+
+    -- Switch back to the gun he had before, or reload? A magazine weapon set to switch back
+    -- reloads when there is no gun to go back to.
+    function _G.__qm_wk_switch_back(d)
+      local w = d.weapon
+      local b = of(w)
+      local e = b and b.when_empty
+      if e == nil then return w.class == "atRifle" end
+      if e ~= "switch_back" then return false end
+      if not __qm_wk_charges(w) and (d.primarySwap == nil or d.primarySwap == "") then return false end
+      return true
+    end
+
+    -- The casing: true when it dropped it (and showed the shots left of charges) itself.
+    local CASINGS = { shell = "shell", small_shell = "smallShell", big_shell = "bigShell", shotgun_shell = "shotGunShell" }
+    function _G.__qm_wk_casing(d)
+      local b = of(d.weapon)
+      if not (b and b.casing) then return false end
+      local name = CASINGS[b.casing]
+      if name then
+        local part = {}
+        addParticle(part, name, d.x, d.y, d.rotation)
+        table.insert(player.particles, part)
+      end
+      if __qm_wk_charges(d.weapon) then floatyText(d, d.atRifleShot .. " shots left") end
+      return true
+    end
+
+    local function flag(w, key, game)
+      local b = of(w)
+      if b and b[key] ~= nil then return b[key] end
+      return game
+    end
+
+    function _G.__qm_wk_pellets(w) return flag(w, "pellets", w.tag == "shotgun") end
+    function _G.__qm_wk_close_range(w) return flag(w, "close_range", w.tag == "shotgun") end
+    function _G.__qm_wk_miss_morale(w) return flag(w, "miss_morale", w.class == "atRifle") end
+    function _G.__qm_wk_breaks_trees(w) return flag(w, "breaks_trees", w.class == "atRifle") end
+    function _G.__qm_wk_gibs(w) return flag(w, "gibs", w.class == "atRifle") end
+    function _G.__qm_wk_armor_hit(w) return flag(w, "armor_hit", w.class == "atRifle") end
+    function _G.__qm_wk_heavy_hits(w) return flag(w, "heavy_hits", w.tag == "boysRifle") end
+    function _G.__qm_wk_suppressed(w) return flag(w, "suppressed", w.tag == "stenMKVI") end
+    function _G.__qm_wk_night_sight(w) return flag(w, "night_sight", w.tag == "irstg44") end
+
+    local TRACERS = { normal = "tracer", red = "tracerRed", armor_piercing = "tracerAP", incendiary = "tracerInc", heavy = "tracerAA" }
+    function _G.__qm_wk_tracer(w)
+      local b = of(w)
+      if b and b.tracer then return TRACERS[b.tracer] or "tracer" end
+      return w.class == "atRifle" and "tracerAA" or "tracer"
+    end
+
+    function _G.__qm_wk_reveal_chance(w)
+      local b = of(w)
+      return (b and tonumber(b.reveal_chance)) or 5
+    end
+
+    -- The explosion a hit on a vehicle sets off, or nil.
+    function _G.__qm_wk_burst(w)
+      local b = of(w)
+      if b and b.vehicle_burst then
+        if b.vehicle_burst == "none" then return nil end
+        return b.vehicle_burst
+      end
+      if b and b.heavy_hits == true then return "flakExplosion" end
+      if w.tag == "boysRifle" then return "flakExplosion" end
+      if w.tag == "pz39" then return "pzExplosion" end
+      return nil
+    end
+
+    -- The class the game's SMG and LMG checks see.
+    function _G.__qm_wk_counts_as(w)
+      local b = of(w)
+      if b and b.counts_as then return b.counts_as end
+      return w.class
+    end
+
+    -- Prone: the game lays a soldier down to fire with a bipod set up, or with an AT rifle he
+    -- picked up; prone = true does it for the weapon, false keeps a picked-up one standing.
+    function _G.__qm_wk_prone(d)
+      if d.bipod == 1 then return true end
+      return flag(d.weapon, "prone", d.primarySwap ~= "")
+    end
+
+    -- The firing frame: the game keeps a soldier with a bipod set up on his prone frames.
+    function _G.__qm_wk_prone_fire(d)
+      if d.bipod ~= 0 then return true end
+      local b = of(d.weapon)
+      return b ~= nil and b.prone == true
+    end
+
+    -- Hand to hand: added to the attacker's damage roll, his skill roll, and the defender's.
+    local function melee(d, key)
+      local b = type(d) == "table" and of(d.weapon)
+      local v = b and b[key]
+      if v == nil then return 0 end
+      if key == "melee_damage" then return roll(v) end
+      return tonumber(v) or 0
+    end
+    function _G.__qm_wk_melee_damage(d) return melee(d, "melee_damage") end
+    function _G.__qm_wk_melee_skill(d) return melee(d, "melee_skill") end
+    function _G.__qm_wk_melee_defense(d) return melee(d, "melee_defense") end
+
+    -- A hit on a vehicle: the weapon's vehicle_damage for the vehicle's tag, then for its
+    -- armour level (armor_1 ...), or nil.
+    local function vehicle_dice(w, v)
+      local b = of(w)
+      local t = b and b.vehicle_damage
+      if type(t) ~= "table" or type(v) ~= "table" then return nil end
+      local d = t[v.qmVariant or ""] or t[v.tag or ""] or t["armor_" .. tostring(v.armor)]
+      return d
+    end
+    W.vehicle_dice = vehicle_dice
+
+    -- The damage an AT rifle's hit does (the game: 1 to 50 against armour 1, else 1 to 10).
+    function _G.__qm_wk_vehicle_damage(w, v)
+      local d = vehicle_dice(w, v)
+      if d ~= nil then return roll(d) end
+      if v.armor == 1 then return randNbr(50) end
+      return randNbr(10)
+    end
+
+    -- Another weapon's hit on a vehicle: only with vehicle_damage set (the AT rifles' own hit
+    -- rolls it above), with the metal chunks of the game's AT rifle hit.
+    function _G.__qm_wk_vehicle_hit(shooter, v)
+      if type(shooter) ~= "table" or shooter.armor ~= 0 or type(shooter.weapon) ~= "table" then return end
+      if __qm_wk_armor_hit(shooter.weapon) then return end
+      local d = vehicle_dice(shooter.weapon, v)
+      if d == nil then return end
+      local damage = roll(d)
+      if damage <= 0 then return end
+      v.health = v.health - damage
+      for _ = 1, math.floor(damage / 2) do
+        local part = {}
+        addParticle(part, "metalChunk", v.x, v.y, (shooter.rotation or 0) + math.rad(randNbr(180) - 90))
+        table.insert(player.topParticles, part)
+      end
+    end
+
+    -- Battles, counted: a weapon's own ordnance rounds (fires_ammo) are full again in each one.
+    -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires.
+    W.battle = 0
+    local function watch_battles()
+      if W.watching then return end
+      local reset = rawget(_G, "mapReset")
+      if type(reset) ~= "function" then return end
+      W.watching = true
+      _G.mapReset = function(...)
+        W.battle = W.battle + 1
+        return reset(...)
+      end
+    end
+
+    -- The rounds left for a weapon's ordnance, or nil when it has no count of its own. Kept on
+    -- the weapon table, full again in a new battle, after a load, or when it becomes another gun.
+    local function rounds(w, b)
+      local full = tonumber(b.fires_ammo)
+      if not full then return nil end
+      if w.qmRoundsTag ~= w.tag or w.qmRoundsBattle ~= W.battle or type(w.qmRounds) ~= "number" then
+        w.qmRoundsTag, w.qmRoundsBattle, w.qmRounds = w.tag, W.battle, full
+      end
+      return w.qmRounds
+    end
+    W.rounds = function(w)
+      local b = of(w)
+      return b and rounds(w, b) or nil
+    end
+
+    -- A weapon that fires ordnance: the shot leaves as the ordnance, towards the target and
+    -- spread by the shooter's skill, in place of the game's hit or miss. Only fires_chance
+    -- percent of shots do, and with fires_ammo only while its own rounds last (an ordnance shot
+    -- then costs a round, not a bullet from the magazine). False: fire as a gun.
+    function _G.__qm_wk_fires(d, target)
+      local b = of(d.weapon)
+      local id = b and b.fires
+      if not id or type(target) ~= "table" then return false end
+      local G = _G.QM.Ordnance
+      local g = G and G.byId and G.byId[id]
+      if not (g and G.launch) then
+        if not W.warned[id] then
+          warn("weapon " .. tostring(d.weapon.tag) .. ": there is no ordnance " .. id .. "; it fires bullets")
+          W.warned[id] = true
+        end
+        return false
+      end
+      local chance = tonumber(b.fires_chance)
+      if chance and randNbr(100) > chance then return false end
+      local left = rounds(d.weapon, b)
+      if left then
+        watch_battles()
+        if left <= 0 then return false end
+      end
+      local spread = math.max(5, 100 - (tonumber(d.skill) or 50))
+      local tx = target.x + randNbr(spread * 2) - spread
+      local ty = target.y + randNbr(spread * 2) - spread
+      local range = tonumber(g.range)
+      if range and range > 0 then
+        local dx, dy = tx - d.x, ty - d.y
+        local dist = math.sqrt(dx * dx + dy * dy)
+        if dist > range then tx, ty = d.x + dx * range / dist, d.y + dy * range / dist end
+      end
+      if g.kind == "rifle" and G.launchFlat then G.launchFlat(d, g, tx, ty) else G.launch(d, g, tx, ty) end
+      if left then
+        d.weapon.qmRounds = left - 1
+        -- The shot took a bullet from the magazine on its way here; the round paid for it.
+        if not __qm_wk_charges(d.weapon) and type(d.weapon.ammo) == "number" then
+          d.weapon.ammo = d.weapon.ammo + 1
+        end
+        if type(floatyText) == "function" then floatyText(d, (left - 1) .. " rounds left") end
+      end
+      local events = _G.QM.Events
+      if events and events.emit then events.emit("ordnance_fired", g.id, d) end
+      return true
+    end
+  end
+end

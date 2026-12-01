@@ -1,0 +1,103 @@
+#:schema https://gamiseus.github.io/schemas/faction.schema.json
+# Example Mod: faction fire support.
+# The riflemen's mortar (their third skill) fires heavy mortar rounds, and the faction's
+# barrages land as heavier shells. Its radio operators call in a bomber run as their fourth skill
+# (in a Campaign battle), its bombing and strafing runs use its explosions, and its supply crates
+# hold med packs, rations and ammunition. Three commander abilities join the offer (the heavy
+# barrage, a Sherman, a squad buff) and the game's 81mm mortars leave it. Three battle
+# conditions join the Campaign's draw (a bombardment, Panzerfausts, mud) and Replacements
+# leaves it. The images in icons/ are placeholders.
+# Change first: the explosions' numbers, then what the crates hold.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#mortars-artillery-and-air-support
+
+schema = 1
+id = "example_army"
+name = "Example Army"
+replaces = "allied"
+
+[[explosions]]
+id = "heavy_shell"
+based_on = "artillery"                  # the game's artillery shell, then these
+frag_radius = 150
+
+[[explosions]]
+id = "light_strafe"
+based_on = "strafe"                     # a strafing hit, then these
+frag_damage = 35
+
+[[ordnance]]
+id = "heavy_mortar"
+kind = "mortar"                         # mortar rounds, as the game's
+explosion = "heavy_mortar"              # the game's heavy mortar
+replaces = "mortar"                     # the riflemen's mortar fires it
+
+[[ordnance]]
+id = "heavy_barrage"
+kind = "artillery"                      # a barrage, as the game's
+explosion = "heavy_shell"
+replaces = "artillery"                  # the faction's barrages land as heavy shells
+
+[[ordnance]]
+id = "bombers"
+kind = "airstrike"                      # a plane's run, as the game's
+explosion = "bomb"                      # the game's bomb
+shots = 2                               # bombs when the radio operators call it
+skill = { class = "comms", slot = 4 }
+replaces = "bombing"                    # and the faction's own bombing runs drop it
+
+[[ordnance]]
+id = "fighters"
+kind = "airstrike"
+explosion = "light_strafe"
+replaces = "strafing"                   # every hit of the faction's strafing runs
+
+[[ordnance]]
+id = "supplies"
+kind = "drop"                           # a supply crate by parachute
+contents = ["loot_medPack", "loot_ration", "loot_ammo"]
+replaces = "supply_drop"                # the faction's supply crates hold these
+
+[abilities.heavy_barrage]
+name = "Heavy barrage"
+text = "Heavy shells on the spot you click: 5, and 2 more for each tier."
+icon = "icons/barrage.png"              # 46 by 46, as the game's
+ordnance = "heavy_barrage"              # an [[ordnance]] of kind artillery, airstrike or drop
+per_rarity = { shots = 2, cooldown = -60 }   # each tier above the first
+
+[abilities.armour]
+name = "Armour support"
+text = "A Sherman for 3 minutes, and 1 more for each tier."
+vehicle = "sherman"
+minutes = 3
+per_rarity = { minutes = 1 }
+
+[abilities.hold_the_line]
+name = "Hold the line"
+text = "The squad shrugs off fire for 30 seconds."
+buff = { pin_resist = 100, damage_resist = 10 }
+time = 30
+cooldown = 900
+
+[abilities.mortars]
+remove = true                           # the game's 81mm mortars are never offered
+
+[conditions.preliminary_bombardment]
+title = "PRELIMINARY BOMBARDMENT"
+text = "The corps artillery shells the enemy lines as you move up."
+icon = "icons/bombardment.png"          # 76 by 76, as the game's
+ordnance = [{ id = "heavy_barrage", count = 2, at = "enemy" }]
+
+[conditions.fistful_of_fausts]
+title = "FISTFUL OF FAUSTS"
+text = "A crate of Panzerfausts waits at the start line."
+loot = [{ item = "loot_panzerFaust", count = 4, at = "start" }]
+
+[conditions.mud_season]
+title = "MUD SEASON"
+text = "Rain and deep mud: everyone is slower, and no tanks come."
+like = "rainy_day"                      # everything the game's Rainy Day does too
+buffs = { both = { move_bonus = -15 } } # every soldier of both sides holds it
+vehicle_swap = { sherman = "none", panzer4 = "none" }
+
+[conditions.replacements]
+remove = true                           # the game's Replacements is never drawn

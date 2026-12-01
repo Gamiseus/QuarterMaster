@@ -1,10 +1,13 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
-# Example Mod: faction classes.
-# The rifleman class gets a new name, description, start weapon, three upgrade tiers, a bonus
-# and a badge (icons/rifle.png, a placeholder). The skills keep their effects; only their names
-# and text change.
-# Change first: name and description; then unlocks and bonus.
-# Wiki: Part 3, Classes: https://gamiseus.github.io/wiki/faction-mods/#classes-classesslot-allied-side
+# Example Mod: faction classes and skills.
+# The rifleman class gets a new name, description, start weapon, upgrade tiers, bonus and badge.
+# [[skills]] changes the class skills of a Campaign battle: the riflemen fire tungsten rounds and
+# charge as the light infantry do, gunners lose their incendiary rounds, snipers have head shots
+# from level 1, and medics can rally and inspire the soldiers around them at level 4. Every
+# rifleman holds a small skill bonus (a buff). A new perk joins the promotion draw, Avenger
+# leaves it and Slugger fears nothing. The icons in icons/ are placeholders.
+# Change first: the class's name and description, then which class and slot each skill is for.
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#classes-classesslot-allied-side
 
 schema = 1
 id = "example_army"
@@ -13,19 +16,69 @@ replaces = "allied"
 
 [classes.rifle]
 name = "Rifleman"
-description = "Medium to long range with the Example Rifle."
+description = "Medium to long range with the M1."
 start_weapon = "m1"                        # given on promotion to this class
-unlocks = ["m1", "example_smg", "bar"]     # weapon upgrade tiers 1 to 3
+unlocks = ["m1", "m3", "bar"]              # weapon upgrade tiers 1 to 3
 bonus = { speed = 0, skill = 5 }           # replaces the vanilla bonus for this class
-skills = ["Smoke, ...", "Frag, ...", "Charge, ..."]   # names and text only
 icon = "icons/rifle.png"                   # class badge
+buff = { skill_bonus = 5 }                 # held by every rifleman; a table is a buff of its own
 
-# The Example SMG unlocked above is a weapon of this faction, as in the template
-# faction-weapons (its art is in weapons/; swap it for yours).
-[[weapons]]
-tag = "example_smg"
-based_on = "m3"
-name = "Example SMG"
-top_sprite = "weapons/example_smg_top.png"
-side_sprite = "weapons/example_smg_side.png"
-sound = "weapons/example_smg"
+[[skills]]
+class = "rifle"
+slot = 1
+name = "Tungsten rounds"
+description = "armour-piercing rounds, ready sooner"
+icon = "icons/tungsten.png"
+cooldown = 120
+
+[[skills]]
+class = "rifle"
+slot = 3
+game = "light:3"                        # the light infantry's charge
+
+[[skills]]
+class = "gunner"
+slot = 3
+remove = true                           # no incendiary rounds
+
+[[skills]]
+class = "sniper"
+slot = 3
+unlock = 1                              # head shots from the start
+
+[[skills]]
+class = "medic"
+slot = 4                                # a new skill above the three
+game = "officer:1"                      # the officer's rally
+unlock = 4                              # at a skill level past 3
+
+[buffs.inspired]
+like = "rally"                          # the game's rally: 10 seconds, no pinning
+name = "Inspired"                       # shown when it runs out: "Inspired elapsed"
+time = 20
+damage_resist = 10
+stack = false                           # given again, it starts over
+
+[[skills]]
+class = "medic"
+slot = 5
+name = "Inspire"
+description = "allies near him take less damage"
+buff = "inspired"
+buff_radius = 150                       # every Allied soldier within 150 of him
+unlock = 4
+
+[perks.party_member]
+name = "Party Member"
+text = "Holds the line under fire."
+icon = "icons/party.png"                # 46 by 46, as the game's
+buff = { pin_resist = 30 }              # held while he has the perk
+weight = 2                              # twice as likely as a game perk
+classes = ["rifle", "gunner"]           # only riflemen and gunners draw it
+
+[perks.avenger]
+remove = true                           # the game's Avenger is never drawn
+
+[perks.slugger]
+text = "throws grenades 15% farther and faster, and fears nothing"
+buff = "valor"

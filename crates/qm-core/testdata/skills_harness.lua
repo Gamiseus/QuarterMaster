@@ -237,6 +237,64 @@ eq(sn.skill2Timer, 99, "and takes the slot's cooldown when fired")
 S.set({ class = "sniper", slot = 1, name = "Steady aim" })
 eq(sniper_skillText_1, "Steady aim", "a skill set later reaches the game's text at once")
 
+-- The blank skill button: QuarterMaster's own PNG, and a picture on it made into one image.
+__qm_skill_blank_png = "\137PNG"
+local ops = {}
+love.filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end }
+love.graphics.newImage = function(fd)
+  return { name = fd.name, getWidth = function() return 46 end, getHeight = function() return 47 end }
+end
+-- A canvas reads back as see-through but for the drawn part the harness gives each picture.
+local drawnParts = { big = { 10, 5, 34, 16 }, small = { 0, 0, 10, 8 } }
+local onCanvas
+love.graphics.newCanvas = function(w, h)
+  ops[#ops + 1] = "canvas " .. w .. "x" .. h
+  local c = { name = "canvas", getWidth = function() return w end, getHeight = function() return h end }
+  function c:newImageData()
+    local part = drawnParts[c.holds]
+    return { getPixel = function(_, x, y)
+      local on = part and x >= part[1] and x < part[1] + part[3] and y >= part[2] and y < part[2] + part[4]
+      return 1, 1, 1, on and 1 or 0
+    end }
+  end
+  return c
+end
+for _, f in ipairs({ "push", "pop", "clear", "origin", "setBlendMode" }) do
+  love.graphics[f] = function(a) ops[#ops + 1] = f .. (a ~= nil and (" " .. tostring(type(a) == "table" and a.name or a)) or "") end
+end
+love.graphics.setCanvas = function(c)
+  onCanvas = c
+  ops[#ops + 1] = "setCanvas" .. (c and " canvas" or "")
+end
+local plainDraw = love.graphics.draw
+love.graphics.draw = function(i, x, y, r, sx, sy, ox, oy)
+  if onCanvas and not onCanvas.holds then onCanvas.holds = i and i.name end
+  ops[#ops + 1] = "draw " .. tostring(i and i.name) .. " " .. tostring(sx) .. (ox and string.format(" at %g,%g", ox, oy) or "")
+  plainDraw(i, x, y)
+end
+S.buttonImg = nil
+eq(S.button() and S.button().name, "qm_skill_blank.png", "the blank skill button loads from QuarterMaster's PNG")
+eq(qm_skill_blank, S.button(), "as the global qm_skill_blank")
+local big = { name = "big", getWidth = function() return 68 end, getHeight = function() return 40 end }
+local onIt = S.onButton(big)
+eq(onIt and onIt.name, "canvas", "a picture on the button is one image")
+eq(S.onButton(big), onIt, "made once")
+local seen = table.concat(ops, ", ")
+eq(seen, "push all, origin, canvas 68x40, setCanvas canvas, clear 0, setBlendMode replace, draw big nil, setCanvas, "
+  .. "canvas 46x47, setCanvas canvas, clear 0, setBlendMode replace, draw qm_skill_blank.png nil, "
+  .. "setBlendMode alpha, draw big 0.94117647058824 at 27,13, pop",
+  "the picture's drawn part read back, the button as it is, then the drawn part fitted to 32 pixels and centred, all inside push and pop")
+ops = {}
+local small = { name = "small", getWidth = function() return 10 end, getHeight = function() return 8 end }
+S.onButton(small)
+check(table.concat(ops, ", "):find("draw small 3 at 5,4", 1, true), "a small picture grows, at most 3 times: " .. table.concat(ops, ", "))
+S.set({ class = "sniper", slot = 3, icon = "flare_icon", backdrop = true })
+eq(sniper_skill_3, S.onButton(flare_icon), "an icon with backdrop on a game slot: the game draws it on the button")
+eq(S.icon("sniper", 3), sniper_skill_3, "and QuarterMaster too")
+eq(S.icon("medic", 6), S.button(), "a new skill with no icon shows the blank button")
+S.set({ class = "sniper", slot = 2, game = 1, sprite_icon = true })
+eq(S.get("sniper", 2).backdrop, nil, "sprite_icon without ordnance does nothing")
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

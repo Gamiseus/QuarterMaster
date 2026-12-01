@@ -18,7 +18,6 @@ pub enum LaunchMethod {
     Vanilla,
 }
 
-
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LauncherSettings {
@@ -153,11 +152,17 @@ impl WindowSettings {
         };
         if let Some(v) = self.width {
             set("width", v.to_string());
-            set("minwidth", format!("math.min(t.window.minwidth or {v}, {v})"));
+            set(
+                "minwidth",
+                format!("math.min(t.window.minwidth or {v}, {v})"),
+            );
         }
         if let Some(v) = self.height {
             set("height", v.to_string());
-            set("minheight", format!("math.min(t.window.minheight or {v}, {v})"));
+            set(
+                "minheight",
+                format!("math.min(t.window.minheight or {v}, {v})"),
+            );
         }
         if let Some(v) = self.fullscreen {
             set("fullscreen", v.to_string());
@@ -297,7 +302,10 @@ impl QuarterMasterPaths {
             (r.to_path_buf(), true)
         } else if let Ok(custom_env_dir) = std::env::var("QM_DATA_DIR").map(PathBuf::from) {
             (custom_env_dir, true)
-        } else if std::env::var("QM_PORTABLE").map(|v| v == "1").unwrap_or(false) {
+        } else if std::env::var("QM_PORTABLE")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
             let exe_dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -403,13 +411,21 @@ impl QuarterMasterPaths {
         // The file always holds the library's active profile in `active_profile_id`.
         let mut on_disk = settings.clone();
         if self.workspace_mode {
-            std::mem::swap(&mut on_disk.active_profile_id, &mut on_disk.other_active_profile_id);
+            std::mem::swap(
+                &mut on_disk.active_profile_id,
+                &mut on_disk.other_active_profile_id,
+            );
         }
         let json = serde_json::to_string_pretty(&on_disk)
             .map_err(|e| format!("Failed to serialize settings.json: {e}"))?;
-        let fail = |e: std::io::Error| format!("Failed to write {}: {e}", self.settings_file.display());
+        let fail =
+            |e: std::io::Error| format!("Failed to write {}: {e}", self.settings_file.display());
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut tmp_name = self.settings_file.file_name().unwrap_or_default().to_os_string();
+        let mut tmp_name = self
+            .settings_file
+            .file_name()
+            .unwrap_or_default()
+            .to_os_string();
         tmp_name.push(format!(".{}-{seq}.tmp", std::process::id()));
         let tmp = self.settings_file.with_file_name(tmp_name);
         // Flush the temp file to disk before the rename, so a crash cannot leave an empty settings.json.
@@ -629,7 +645,12 @@ pub fn detect_steam_game_installation() -> Option<PathBuf> {
         }
 
         // Direct candidate names under steamapps/common/
-        for folder_name in ["MudandBlood", "Mud and Blood", "mudandblood", "mud and blood"] {
+        for folder_name in [
+            "MudandBlood",
+            "Mud and Blood",
+            "mudandblood",
+            "mud and blood",
+        ] {
             let exe = lib
                 .join("steamapps")
                 .join("common")
@@ -743,7 +764,10 @@ impl QuarterMasterPaths {
     /// into `vanilla-cache/<version>-<hash8>/`, and detects the exact game version (e.g. `0.5.3b`).
     pub fn ensure_vanilla_cache(&self, game_exe: &Path) -> Result<VanillaGameInfo, String> {
         if !game_exe.is_file() {
-            return Err(format!("Game executable not found at {}", game_exe.display()));
+            return Err(format!(
+                "Game executable not found at {}",
+                game_exe.display()
+            ));
         }
 
         let meta = fs::metadata(game_exe)
@@ -880,7 +904,12 @@ impl QuarterMasterPaths {
 
         // Fallback to workspace `decompile/` directory if present
         if let Ok(cwd) = std::env::current_dir() {
-            for candidate in [cwd.join("decompile"), cwd.parent().map(|p| p.join("decompile")).unwrap_or_default()] {
+            for candidate in [
+                cwd.join("decompile"),
+                cwd.parent()
+                    .map(|p| p.join("decompile"))
+                    .unwrap_or_default(),
+            ] {
                 if candidate.join("main.lua").is_file() {
                     let files = read_lua_tree(&candidate);
                     let ver = files
@@ -1030,18 +1059,32 @@ impl QuarterMasterPaths {
     }
 
     /// Decompiles and extracts all assets (Lua, sprites, sounds, fonts, shaders) from the game executable into the target directory.
-    pub fn extract_all_vanilla_assets(&self, game_exe: &Path, target_dir: &Path) -> Result<usize, String> {
+    pub fn extract_all_vanilla_assets(
+        &self,
+        game_exe: &Path,
+        target_dir: &Path,
+    ) -> Result<usize, String> {
         let file = fs::File::open(game_exe)
             .map_err(|e| format!("Failed to open {}: {e}", game_exe.display()))?;
-        let mut archive = ZipArchive::new(file)
-            .map_err(|e| format!("Failed to read zip archive from {}: {e}", game_exe.display()))?;
+        let mut archive = ZipArchive::new(file).map_err(|e| {
+            format!(
+                "Failed to read zip archive from {}: {e}",
+                game_exe.display()
+            )
+        })?;
         let _ = fs::create_dir_all(target_dir);
 
         let mut count = 0usize;
         for i in 0..archive.len() {
-            let Ok(mut entry) = archive.by_index(i) else { continue };
-            if entry.is_dir() { continue };
-            let Some(rel) = entry.enclosed_name() else { continue };
+            let Ok(mut entry) = archive.by_index(i) else {
+                continue;
+            };
+            if entry.is_dir() {
+                continue;
+            };
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
             let dest = target_dir.join(rel);
             if let Some(p) = dest.parent() {
                 let _ = fs::create_dir_all(p);
@@ -1073,7 +1116,10 @@ mod tests {
         let kept = fs::read_to_string(std::path::PathBuf::from(kept)).unwrap();
         assert!(kept.contains("mine"), "{kept}");
         // The new file reads; nothing more is kept on the next load.
-        assert_eq!(paths.load_settings().active_profile_id, default_profile_id());
+        assert_eq!(
+            paths.load_settings().active_profile_id,
+            default_profile_id()
+        );
     }
 
     #[test]
@@ -1081,7 +1127,10 @@ mod tests {
     fn test_steam_game_detection_prioritizes_real_steam_copy() {
         let detected = detect_steam_game_installation();
         println!("Detected Steam Game: {:?}", detected);
-        assert!(detected.is_some(), "Steam Mud and Blood installation should be detected on this machine");
+        assert!(
+            detected.is_some(),
+            "Steam Mud and Blood installation should be detected on this machine"
+        );
         if let Some(ref path) = detected {
             assert!(path.is_file(), "Detected game exe must exist");
             let path_str = path.to_string_lossy().to_lowercase();
@@ -1107,8 +1156,17 @@ mod tests {
             "ProgramFilesPath",
         );
         assert_eq!(pf.as_deref(), Some("%ProgramFiles%"));
-        assert_eq!(read_registry_string(r"HKCU\Software\QmNoSuchKey", "SteamPath"), None);
-        assert_eq!(read_registry_string(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion", "QmNoSuchValue"), None);
+        assert_eq!(
+            read_registry_string(r"HKCU\Software\QmNoSuchKey", "SteamPath"),
+            None
+        );
+        assert_eq!(
+            read_registry_string(
+                r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion",
+                "QmNoSuchValue"
+            ),
+            None
+        );
         assert_eq!(read_registry_string(r"HKCR\.txt", ""), None);
     }
 

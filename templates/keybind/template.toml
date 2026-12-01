@@ -1,10 +1,10 @@
 name = "A keybind"
 part = 6
-order = 3
+order = 2
 section = "Keybinds"
 summary = "A key of your choosing that runs your code; players can rebind it in the game."
 open = "config.toml"
-try_next = ["Check if the key is held each frame with QM.Input.isDown."]
+try_next = ["Check whether the key is held each frame with QM.Input.isDown."]
 [[examples]]
 section = "Keybinds"
 block = 1

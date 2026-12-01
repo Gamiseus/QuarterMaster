@@ -7,8 +7,8 @@
         clippy::indexing_slicing
     )
 )]
-use std::{collections::HashMap, sync::OnceLock};
 use regex_lite::{Captures, Regex};
+use std::{collections::HashMap, sync::OnceLock};
 
 /// The interpolation regex, or `None` when it fails to build (interpolation is then off).
 fn var_regex() -> Option<&'static Regex> {

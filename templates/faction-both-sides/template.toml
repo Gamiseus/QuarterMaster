@@ -1,0 +1,11 @@
+name = "Faction with both sides"
+part = 3
+order = 11
+section = "Both sides in one file"
+summary = "One faction for both sides: a German side with its own rifle, names and tank name, and a grenade both sides throw."
+open = "faction.toml"
+try_next = ["Give the German side its own unit art: [axis.units.base] (template faction-art).", "Let only one side throw the grenade: sides = \"axis\"; or give it more to stand in for: replaces = [\"contact_frag\", \"loot_frag\"]."]
+[[examples]]
+section = "Both sides in one file"
+block = 1
+file = "faction.toml"

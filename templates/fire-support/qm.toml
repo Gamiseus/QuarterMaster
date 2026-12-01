@@ -1,0 +1,26 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: fire support.
+# fire_support.lua registers two explosions and four kinds of ordnance with QM.Explosions and
+# QM.Ordnance. mod.json lists "ordnance", which also makes QuarterMaster add the hooks ordnance
+# needs, and "ordnance_replaces" for replaces.
+# Change first: the explosions' numbers, then the rounds, shells and bombs.
+# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#mortars-and-artillery
+
+[manifest]
+version = "1.0.0"
+
+[[patches]]
+[patches.module]
+id = "example_mod:fire_support_module"
+source = "fire_support.lua"
+name = "includes/example_mod_fire_support"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:fire_support_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_fire_support"'

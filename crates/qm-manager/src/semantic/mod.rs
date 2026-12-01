@@ -124,9 +124,21 @@ pub struct Program {
 }
 
 impl Program {
-    fn add(&mut self, key: String, module: bool, text: String, origins: Vec<Option<usize>>) -> usize {
+    fn add(
+        &mut self,
+        key: String,
+        module: bool,
+        text: String,
+        origins: Vec<Option<usize>>,
+    ) -> usize {
         let index = index::index(&text);
-        self.sources.push(Source { key: key.clone(), module, text, index, origins });
+        self.sources.push(Source {
+            key: key.clone(),
+            module,
+            text,
+            index,
+            origins,
+        });
         self.phase.push(None);
         self.seq.push(Vec::new());
         self.load_seq.push(HashMap::new());
@@ -164,7 +176,11 @@ impl Program {
         if let Some(&i) = self.modules.get(name) {
             return Some(i);
         }
-        let path = if name.contains('/') { name.to_string() } else { name.replace('.', "/") };
+        let path = if name.contains('/') {
+            name.to_string()
+        } else {
+            name.replace('.', "/")
+        };
         let path = canonical_path(&path);
         self.file(&format!("{path}.lua"), vanilla)
             .or_else(|| self.file(&format!("{path}/init.lua"), vanilla))
@@ -183,8 +199,12 @@ impl Program {
         };
         if !s.module {
             let key = s.key.clone();
-            let before: Vec<usize> =
-                self.load_now.iter().filter(|(f, _)| *f == key).map(|(_, m)| *m).collect();
+            let before: Vec<usize> = self
+                .load_now
+                .iter()
+                .filter(|(f, _)| *f == key)
+                .map(|(_, m)| *m)
+                .collect();
             for m in before {
                 self.walk(m, phase, vanilla);
             }
@@ -266,7 +286,11 @@ impl Program {
     pub fn run_at(&self, src: usize, line: usize, function: usize) -> RunAt {
         let phase = self.phase.get(src).copied().flatten();
         if function == 0 {
-            let seq = self.seq.get(src).and_then(|q| q.get(line.wrapping_sub(1))).copied();
+            let seq = self
+                .seq
+                .get(src)
+                .and_then(|q| q.get(line.wrapping_sub(1)))
+                .copied();
             return match (phase, seq) {
                 (Some(Phase::Main), Some(s)) => RunAt::Main(s),
                 (Some(Phase::Load), Some(s)) => RunAt::Load(s),
@@ -319,7 +343,10 @@ pub fn build(
         sources: Vec::new(),
         origins: Vec::new(),
         by_key: HashMap::new(),
-        vanilla_keys: vanilla.keys().map(|k| (k.to_lowercase(), k.clone())).collect(),
+        vanilla_keys: vanilla
+            .keys()
+            .map(|k| (k.to_lowercase(), k.clone()))
+            .collect(),
         modules: HashMap::new(),
         load_now: Vec::new(),
         phase: Vec::new(),
@@ -352,10 +379,19 @@ pub fn build(
     for (name, u) in winners {
         let o = p.origin_id(
             &mut interned,
-            Origin { mod_id: u.mod_id.clone(), patch_id: u.patch_id.clone(), patch_name: name.clone() },
+            Origin {
+                mod_id: u.mod_id.clone(),
+                patch_id: u.patch_id.clone(),
+                patch_name: name.clone(),
+            },
         );
         let lines = u.module.content.lines().count();
-        let i = p.add(name.clone(), true, u.module.content.clone(), vec![Some(o); lines]);
+        let i = p.add(
+            name.clone(),
+            true,
+            u.module.content.clone(),
+            vec![Some(o); lines],
+        );
         p.modules.insert(name, i);
         if u.module.load_now {
             if let Some(before) = &u.module.before {
@@ -395,8 +431,18 @@ pub fn silenced(table: &PatchTable, f: &Finding) -> bool {
     let any = format!("{}:*", f.check);
     std::iter::once(&f.a)
         .chain(f.b.as_ref())
-        .filter_map(|o| table.mods.iter().find(|m| m.id.eq_ignore_ascii_case(&o.mod_id)))
-        .any(|m| m.overrides.iter().map(|s| s.trim()).any(|s| s == exact || s == any))
+        .filter_map(|o| {
+            table
+                .mods
+                .iter()
+                .find(|m| m.id.eq_ignore_ascii_case(&o.mod_id))
+        })
+        .any(|m| {
+            m.overrides
+                .iter()
+                .map(|s| s.trim())
+                .any(|s| s == exact || s == any)
+        })
 }
 
 /// What one pass over the indexed program gives.
@@ -431,7 +477,12 @@ pub fn analyze(
     let save_fields = crate::save_fields::SaveFieldRegistry::from_owners(
         checks::save_field_owners(&program, vanilla),
     );
-    let cx = Ctx { table, files, vanilla, traces };
+    let cx = Ctx {
+        table,
+        files,
+        vanilla,
+        traces,
+    };
     let mut out: BTreeMap<String, DetectedConflict> = BTreeMap::new();
     for f in checks::run(&program, &cx) {
         if silenced(table, &f) {

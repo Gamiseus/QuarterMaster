@@ -99,7 +99,10 @@ pub fn get_community_catalog(
                     let full_name = repo["full_name"].as_str().unwrap_or("").to_string();
                     let owner = repo["owner"]["login"].as_str().unwrap_or("").to_string();
                     let name = repo["name"].as_str().unwrap_or(&full_name).to_string();
-                    let desc = repo["description"].as_str().unwrap_or("No description provided.").to_string();
+                    let desc = repo["description"]
+                        .as_str()
+                        .unwrap_or("No description provided.")
+                        .to_string();
                     let stars = repo["stargazers_count"].as_u64().unwrap_or(0);
                     let forks = repo["forks_count"].as_u64().unwrap_or(0);
                     let updated_at = repo["updated_at"].as_str().unwrap_or("").to_string();
@@ -107,7 +110,11 @@ pub fn get_community_catalog(
                     let license = repo["license"]["spdx_id"].as_str().map(|s| s.to_string());
                     let topics: Vec<String> = repo["topics"]
                         .as_array()
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
                         .unwrap_or_default();
 
                     // Check for releases / asset zip
@@ -120,7 +127,9 @@ pub fn get_community_catalog(
                         &mut releases_limited,
                     );
 
-                    let item_id = format!("{}_{}", owner, name).to_ascii_lowercase().replace('-', "_");
+                    let item_id = format!("{}_{}", owner, name)
+                        .to_ascii_lowercase()
+                        .replace('-', "_");
                     let update_key = format!("GitHub:{full_name}");
 
                     items.push(CommunityModItem {
@@ -221,7 +230,10 @@ pub fn get_community_catalog(
     // Save default query results to cache
     if is_default_search && !items.is_empty() {
         let _ = fs::create_dir_all(&paths.cache_dir);
-        let _ = fs::write(&cache_file, serde_json::to_string_pretty(&response).unwrap_or_default());
+        let _ = fs::write(
+            &cache_file,
+            serde_json::to_string_pretty(&response).unwrap_or_default(),
+        );
     }
 
     response
@@ -235,8 +247,14 @@ fn annotate_installed_status(paths: &QuarterMasterPaths, val: &mut Value) {
     };
 
     for item in arr.iter_mut() {
-        let update_key = item.get("update_key").and_then(|k| k.as_str()).unwrap_or("");
-        let repo_full_name = item.get("repo_full_name").and_then(|r| r.as_str()).unwrap_or("");
+        let update_key = item
+            .get("update_key")
+            .and_then(|k| k.as_str())
+            .unwrap_or("");
+        let repo_full_name = item
+            .get("repo_full_name")
+            .and_then(|r| r.as_str())
+            .unwrap_or("");
         let item_name = item.get("name").and_then(|n| n.as_str()).unwrap_or("");
 
         let mut is_installed = false;
@@ -248,7 +266,9 @@ fn annotate_installed_status(paths: &QuarterMasterPaths, val: &mut Value) {
 
             let matches_update_key = m_update_keys.iter().any(|k| {
                 k.eq_ignore_ascii_case(update_key)
-                    || (!repo_full_name.is_empty() && k.to_ascii_lowercase().contains(&repo_full_name.to_ascii_lowercase()))
+                    || (!repo_full_name.is_empty()
+                        && k.to_ascii_lowercase()
+                            .contains(&repo_full_name.to_ascii_lowercase()))
             });
 
             let matches_name = m_name.eq_ignore_ascii_case(item_name);
@@ -691,13 +711,19 @@ pub fn fetch_capped(
             }
         }
     }
-    Err(format!("Download request failed: more than {MAX_REDIRECTS} redirects"))
+    Err(format!(
+        "Download request failed: more than {MAX_REDIRECTS} redirects"
+    ))
 }
 
 /// GET `url` once without following redirects (`allow` checks it first). Returns the status
 /// and the `Location` header; the body is not read. For github.com's `releases/latest`
 /// redirect, which names the latest tag without the REST API.
-pub fn fetch_head_location(url: &str, user_agent: &str, allow: UrlCheck<'_>) -> Result<(u16, Option<String>), String> {
+pub fn fetch_head_location(
+    url: &str,
+    user_agent: &str,
+    allow: UrlCheck<'_>,
+) -> Result<(u16, Option<String>), String> {
     allow(url)?;
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
@@ -706,7 +732,9 @@ pub fn fetch_head_location(url: &str, user_agent: &str, allow: UrlCheck<'_>) -> 
         .build();
     match agent.get(url).set("User-Agent", user_agent).call() {
         Ok(resp) => Ok((resp.status(), resp.header("Location").map(str::to_string))),
-        Err(ureq::Error::Status(status, resp)) => Ok((status, resp.header("Location").map(str::to_string))),
+        Err(ureq::Error::Status(status, resp)) => {
+            Ok((status, resp.header("Location").map(str::to_string)))
+        }
         Err(ureq::Error::Transport(t)) => Err(format!("Request failed: {t}")),
     }
 }
@@ -723,7 +751,9 @@ pub struct FetchResponse {
 }
 
 fn rate_limit_spent(resp: &ureq::Response) -> bool {
-    resp.header("X-RateLimit-Remaining").is_some_and(|v| v.trim() == "0") || resp.header("Retry-After").is_some()
+    resp.header("X-RateLimit-Remaining")
+        .is_some_and(|v| v.trim() == "0")
+        || resp.header("Retry-After").is_some()
 }
 
 /// GET `start` with `headers`, following redirects by hand like `fetch_capped` (`allow` sees
@@ -801,8 +831,10 @@ fn read_response(
 
 /// Audits a downloaded zip archive for path safety, schemas, and dangerous Lua functions
 fn audit_remote_archive_safety(zip_path: &Path) -> Result<Value, String> {
-    let file = fs::File::open(zip_path).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+    let file =
+        fs::File::open(zip_path).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("Invalid zip archive: {e}"))?;
 
     let mut has_qm_toml = false;
     let mut has_mod_json = false;
@@ -810,19 +842,31 @@ fn audit_remote_archive_safety(zip_path: &Path) -> Result<Value, String> {
     let mut detected_capabilities = Vec::new();
 
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("Zip entry read error: {e}"))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Zip entry read error: {e}"))?;
         let name = entry.name().to_string();
         let normalized = name.replace('\\', "/");
 
         // 1. Zip-slip & reserved names check
         // A `..` folder climbs out of the mod; two dots inside a name (`a..b.txt`) do not.
-        if normalized.split('/').any(|seg| seg == "..") || normalized.starts_with('/') || normalized.contains(':') {
-            return Err(format!("Rejected archive containing malicious path traversal: '{name}'"));
+        if normalized.split('/').any(|seg| seg == "..")
+            || normalized.starts_with('/')
+            || normalized.contains(':')
+        {
+            return Err(format!(
+                "Rejected archive containing malicious path traversal: '{name}'"
+            ));
         }
         for segment in normalized.split('/') {
             let seg_upper = segment.to_ascii_uppercase();
-            if matches!(seg_upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "LPT1") {
-                return Err(format!("Rejected archive containing reserved Windows filename: '{name}'"));
+            if matches!(
+                seg_upper.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "LPT1"
+            ) {
+                return Err(format!(
+                    "Rejected archive containing reserved Windows filename: '{name}'"
+                ));
             }
         }
 
@@ -850,7 +894,9 @@ fn audit_remote_archive_safety(zip_path: &Path) -> Result<Value, String> {
     }
 
     if !has_qm_toml && !has_mod_json {
-        return Err("Archive does not contain required 'qm.toml' or 'mod.json' mod manifest".to_string());
+        return Err(
+            "Archive does not contain required 'qm.toml' or 'mod.json' mod manifest".to_string(),
+        );
     }
 
     let is_clean = detected_capabilities.is_empty();
@@ -884,7 +930,9 @@ mod tests {
             license: Some("MIT".to_string()),
             source_type: "GitHub".to_string(),
             latest_release_tag: Some("v1.0.0".to_string()),
-            download_url: Some("https://github.com/test/mod/releases/download/v1.0.0/test_mod.zip".to_string()),
+            download_url: Some(
+                "https://github.com/test/mod/releases/download/v1.0.0/test_mod.zip".to_string(),
+            ),
             download_asset_name: Some("test_mod.zip".to_string()),
             installed: false,
             installed_version: None,
@@ -912,7 +960,10 @@ mod tests {
     #[test]
     fn a_download_is_kept_under_a_plain_name() {
         let base = "https://github.com/a/b/releases/download/v1";
-        assert_eq!(download_file_name(&format!("{base}/Example-Mod_1.2.zip?x=1")), "Example-Mod_1.2.zip");
+        assert_eq!(
+            download_file_name(&format!("{base}/Example-Mod_1.2.zip?x=1")),
+            "Example-Mod_1.2.zip"
+        );
         for bad in [
             "/real.zip#/..\\..\\..\\evil.zip",
             "/..\\..\\evil.zip",
@@ -926,12 +977,16 @@ mod tests {
             let name = download_file_name(&format!("{base}{bad}"));
             let safe = name.ends_with(".zip")
                 && !name.contains("..")
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
             assert!(safe, "{bad}: {name}");
         }
-        let paths = QuarterMasterPaths::resolve(Some(std::env::temp_dir().join("qm-dl-test").as_path()));
+        let paths =
+            QuarterMasterPaths::resolve(Some(std::env::temp_dir().join("qm-dl-test").as_path()));
         let deny = |_: &str| -> Result<(), String> { Err("no".into()) };
-        let err = download_to_temp(&paths, "http://127.0.0.1.example.com/x.zip", 10, &deny).unwrap_err();
+        let err =
+            download_to_temp(&paths, "http://127.0.0.1.example.com/x.zip", 10, &deny).unwrap_err();
         assert!(err.contains("HTTPS"), "{err}");
     }
 
@@ -953,13 +1008,22 @@ mod tests {
     #[test]
     fn next_hop_checks_every_redirect_target() {
         let a = &https_github_only;
-        assert_eq!(next_hop("https://github.com/a", 200, None, a).unwrap(), None);
+        assert_eq!(
+            next_hop("https://github.com/a", 200, None, a).unwrap(),
+            None
+        );
         assert_eq!(
             next_hop("https://github.com/o/r/x", 302, Some("/o/r/y"), a).unwrap(),
             Some("https://github.com/o/r/y".to_string())
         );
         assert!(next_hop("https://github.com/a", 302, Some("http://github.com/a"), a).is_err());
-        assert!(next_hop("https://github.com/a", 301, Some("https://evil.example/a"), a).is_err());
+        assert!(next_hop(
+            "https://github.com/a",
+            301,
+            Some("https://evil.example/a"),
+            a
+        )
+        .is_err());
         assert!(next_hop("https://github.com/a", 302, None, a).is_err());
     }
 
@@ -1082,7 +1146,8 @@ mod tests {
         {
             let file = fs::File::create(&zip_path).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            let options: zip::write::FileOptions<()> = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let options: zip::write::FileOptions<()> = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
             zip.start_file("../evil.exe", options).unwrap();
             use std::io::Write;
             zip.write_all(b"malicious").unwrap();
@@ -1101,7 +1166,8 @@ mod tests {
         {
             let file = fs::File::create(&zip_path).unwrap();
             let mut zip = zip::ZipWriter::new(file);
-            let options: zip::write::FileOptions<()> = zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            let options: zip::write::FileOptions<()> = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
             use std::io::Write;
             zip.start_file("Mod/qm.toml", options).unwrap();
             zip.write_all(b"[manifest]\nversion = \"1.0.0\"\n").unwrap();
@@ -1122,8 +1188,14 @@ mod tests {
             codeload_from_zipball("https://api.github.com/repos/o/r/zipball").as_deref(),
             Some("https://codeload.github.com/o/r/zip/HEAD")
         );
-        assert_eq!(codeload_from_zipball("https://github.com/o/r/archive/x.zip"), None);
-        assert_eq!(codeload_from_zipball("https://api.github.com/repos/o/../zipball/x"), None);
+        assert_eq!(
+            codeload_from_zipball("https://github.com/o/r/archive/x.zip"),
+            None
+        );
+        assert_eq!(
+            codeload_from_zipball("https://api.github.com/repos/o/../zipball/x"),
+            None
+        );
         assert_eq!(
             codeload_url("o", "r", &["refs", "tags", "v 1#x"]).as_deref(),
             Some("https://codeload.github.com/o/r/zip/refs/tags/v%201%23x")

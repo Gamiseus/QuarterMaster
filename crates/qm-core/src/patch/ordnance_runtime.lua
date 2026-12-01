@@ -25,7 +25,7 @@ do
   _G.QM = _G.QM or {}
   if not _G.QM.Ordnance then
     local X = { defs = {} }
-    local G = { byId = {}, byType = {}, byPrompt = {}, skills = {}, swaps = {}, rifleSwaps = {},
+    local G = { byId = {}, byType = {}, byPrompt = {}, skills = {}, swaps = {}, throwSwaps = {}, rifleSwaps = {},
       mortarSwaps = {}, artySwaps = {}, bombSwaps = {}, strafeSwaps = {}, dropSwaps = {}, queue = {}, landing = {},
       nextNumber = 9000 }
     _G.QM.Explosions = X
@@ -35,15 +35,43 @@ do
       print("[QM][Ordnance] " .. msg)
     end
     local KINDS
-    -- Each swap: the kind it is for, and its list (side -> grenade).
-    local SWAP_KEYS = {
-      replaces_frag = { "thrown", "swaps" },
-      replaces_rifle_grenade = { "rifle", "rifleSwaps" },
-      replaces_mortar = { "mortar", "mortarSwaps" },
-      replaces_artillery = { "artillery", "artySwaps" },
-      replaces_bombing = { "airstrike", "bombSwaps" },
-      replaces_strafing = { "airstrike", "strafeSwaps" },
-      replaces_drop = { "drop", "dropSwaps" },
+    -- The game's ordnance a registered one can stand in for, by name: the kinds that fit, and
+    -- the list (side -> ordnance) it goes in. Every grenade the game throws goes through one of
+    -- its throw functions (the AI's and the player's from loot): those are named here, and one
+    -- wrapper serves them all. A test checks the names against the game's code.
+    G.THROWS = {
+      loot_frag = "throwLootFrag", contact_frag = "throwContactGrenade", at_grenade = "throwAtGrenade",
+      molotov = "throwMolotov", blendkorper = "throwBlendkorper", smoke = "throwSmoke",
+      red_smoke = "throwRedSmoke", pink_smoke = "throwPinkSmoke", grey_smoke = "throwGreySmoke",
+      purple_smoke = "throwPurpleSmoke", yellow_smoke = "throwYellowSmoke", blue_smoke = "throwBlueSmoke",
+      flare = "throwFlare", kitchen_sink = "throwKitchenSink",
+    }
+    local REPLACES = {
+      frag = { kinds = { thrown = true }, list = "swaps" },
+      rifle_grenade = { kinds = { rifle = true }, list = "rifleSwaps" },
+      mortar = { kinds = { mortar = true }, list = "mortarSwaps" },
+      artillery = { kinds = { artillery = true }, list = "artySwaps" },
+      bombing = { kinds = { airstrike = true }, list = "bombSwaps" },
+      strafing = { kinds = { airstrike = true }, list = "strafeSwaps" },
+      supply_drop = { kinds = { drop = true }, list = "dropSwaps" },
+    }
+    for name in pairs(G.THROWS) do
+      REPLACES[name] = { kinds = { thrown = true, rifle = true }, list = "throwSwaps", throw = true }
+    end
+    G.REPLACES = REPLACES
+    -- The register keys from before `replaces` (2.2.0), each one of the names.
+    local OLD_KEYS = {
+      replaces_frag = "frag", replaces_rifle_grenade = "rifle_grenade", replaces_mortar = "mortar",
+      replaces_artillery = "artillery", replaces_bombing = "bombing", replaces_strafing = "strafing",
+      replaces_drop = "supply_drop",
+    }
+
+    -- The game's own grenade effects an ordnance can go off as (`explosion`), each the game's
+    -- function for it: smoke, fire, the Blendkorper's.
+    X.effects = {
+      smoke = "smokeBlast", red_smoke = "redSmokeBlast", pink_smoke = "pinkSmokeBlast",
+      grey_smoke = "greySmokeBlast", purple_smoke = "purpleSmokeBlast", yellow_smoke = "yellowSmokeBlast",
+      blue_smoke = "blueSmokeBlast", molotov = "molotovBlast", blendkorper = "blendkorperBlast",
     }
 
     -- The game's own explosions (Mud and Blood 0.5.3b, createExplosion): a preset by name or
@@ -191,6 +219,8 @@ do
         spin = kind == "thrown" and tonumber(def.spin) and math.max(0, tonumber(def.spin)) or nil,
         -- A thrown grenade that goes off where it lands, as an impact fuse, instead of bouncing.
         impact = kind == "thrown" and def.impact == true or nil,
+        -- How fast a thrown or rifle grenade flies (the game's 500 unless set).
+        speed = (kind == "thrown" or kind == "rifle") and tonumber(def.speed) and math.max(1, tonumber(def.speed)) or nil,
         sound = def.sound or base.sound,
         sounds = tonumber(def.sounds) or (def.sound and 1 or base.sounds),
         -- What a throw uses up (frags unless set). The game's own code counts a rifle
@@ -209,7 +239,21 @@ do
         name = def.name,
         description = def.description,
         icon = def.icon,
+        -- A thrown or rifle grenade and walls: seconds it flies through them after the throw;
+        -- percent chance to go through one into a building (bouncing back in off the walls
+        -- once inside), full up to wall_pass_range[1] from the thrower, none from [2].
+        wall_immune = base.sprite and tonumber(def.wall_immune) or nil,
+        wall_pass = base.sprite and tonumber(def.wall_pass) or nil,
+        wall_pass_range = base.sprite and type(def.wall_pass_range) == "table"
+          and tonumber(def.wall_pass_range[1]) and tonumber(def.wall_pass_range[2]) and def.wall_pass_range or nil,
+        -- How far off a throw lands, as a share of its distance, or { with no experience,
+        -- with 100 }; unset, as the game: 1/8 for a skill's throw, none for the AI's.
+        scatter = base.sprite and (tonumber(def.scatter) or (type(def.scatter) == "table"
+          and tonumber(def.scatter[1]) and tonumber(def.scatter[2]) and def.scatter)) or nil,
       }
+      if not base.sprite and (def.wall_immune or def.wall_pass or def.wall_pass_range or def.scatter) then
+        warn("ordnance " .. def.id .. ": wall_immune, wall_pass and scatter are for thrown and rifle grenades; a " .. kind .. " has none")
+      end
       if def.on_blast and not base.sprite then
         warn("ordnance " .. def.id .. ": on_blast is for thrown and rifle grenades; a " .. kind .. " goes off with its explosion")
       end
@@ -229,15 +273,21 @@ do
       G.byType[g.type] = g
       G.byPrompt[g.prompt] = g
       if type(def.skill) == "table" then G.giveSkill(def.skill.class, def.skill.slot, g, def.skill) end
-      -- Each kind stands in for the game's own of that kind.
-      for key, spec in pairs(SWAP_KEYS) do
-        if def[key] then
-          if kind == spec[1] then
-            G.swapWith(key, def[key], g)
+      -- What of the game's it stands in for: replaces = a name, a list of names, or a table of
+      -- name = side; sides = "allied", "axis" or "both" (both unless set).
+      local r = def.replaces
+      if type(r) == "string" then r = { r } end
+      if type(r) == "table" then
+        for k, v in pairs(r) do
+          if type(k) == "number" then
+            G.replace(v, def.sides or "both", g)
           else
-            warn("ordnance " .. def.id .. " is " .. kind .. "; " .. key .. " is for kind = \"" .. spec[1] .. "\"")
+            G.replace(k, v, g)
           end
         end
+      end
+      for key, name in pairs(OLD_KEYS) do
+        if def[key] then G.replace(name, def[key] == true and "both" or def[key], g) end
       end
       if G.ready then G.install() end
       return g
@@ -256,40 +306,60 @@ do
       opts = type(opts) == "table" and opts or {}
       G.skills[class .. ":" .. tonumber(slot)] = g
       S.set({ class = class, slot = tonumber(slot), ordnance = g, unlock = opts.unlock, icon = opts.icon,
+        backdrop = opts.backdrop, sprite_icon = opts.sprite_icon,
         name = opts.name, description = opts.description, cooldown = g.cooldown })
     end
 
-    -- AI soldiers of a side ("allied", "axis" or "both") who would throw a frag throw this.
-    function G.swapFrag(side, g)
+    -- Soldiers of a side ("allied", "axis" or "both") use g wherever they would use the game's
+    -- ordnance called name (a key of QM.Ordnance.REPLACES: "frag", "contact_frag", "molotov",
+    -- "smoke", "rifle_grenade", "mortar", "bombing", "supply_drop", ...). False when it can't.
+    function G.replace(name, side, g)
       if type(g) == "string" then g = G.byId[g] end
-      if not g then return end
-      if side == "both" then
-        G.swaps.allied, G.swaps.axis = g, g
-      else
-        G.swaps[side] = g
+      local spec = REPLACES[name]
+      if not spec then
+        local names = {}
+        for k in pairs(REPLACES) do names[#names + 1] = k end
+        table.sort(names)
+        warn("replace: the game has no ordnance called " .. tostring(name) .. " (" .. table.concat(names, ", ") .. ")")
+        return false
       end
-    end
-
-    -- A side ("allied", "axis" or "both") uses this one wherever it would use the game's own:
-    -- key is the register key (replaces_rifle_grenade, replaces_mortar, ...).
-    function G.swapWith(key, side, g)
-      if type(g) == "string" then g = G.byId[g] end
-      local spec = SWAP_KEYS[key]
-      local list = spec and G[spec[2]]
-      if not g or not spec or g.kind ~= spec[1] or not list then return end
+      if type(g) ~= "table" then
+        warn("replace " .. name .. ": no such ordnance")
+        return false
+      end
+      if not spec.kinds[g.kind] then
+        local kinds = {}
+        for k in pairs(spec.kinds) do kinds[#kinds + 1] = k end
+        warn("ordnance " .. g.id .. " is " .. g.kind .. "; " .. name .. " takes kind " .. table.concat(kinds, " or "))
+        return false
+      end
+      if side ~= "allied" and side ~= "axis" and side ~= "both" then
+        warn("replace " .. name .. ": the side is \"allied\", \"axis\" or \"both\"")
+        return false
+      end
+      local list = G[spec.list]
+      if spec.throw then
+        list[name] = list[name] or {}
+        list = list[name]
+      end
       if side == "both" then
         list.allied, list.axis = g, g
       else
         list[side] = g
       end
       if G.ready then G.install() end
+      return true
     end
-    function G.swapRifle(side, g) G.swapWith("replaces_rifle_grenade", side, g) end
-    function G.swapMortar(side, g) G.swapWith("replaces_mortar", side, g) end
-    function G.swapArtillery(side, g) G.swapWith("replaces_artillery", side, g) end
-    function G.swapBombing(side, g) G.swapWith("replaces_bombing", side, g) end
-    function G.swapStrafing(side, g) G.swapWith("replaces_strafing", side, g) end
-    function G.swapDrop(side, g) G.swapWith("replaces_drop", side, g) end
+
+    -- The calls from before replace (2.2.0); each is replace with its name.
+    function G.swapWith(key, side, g) return G.replace(OLD_KEYS[key] or key, side, g) end
+    function G.swapFrag(side, g) return G.replace("frag", side, g) end
+    function G.swapRifle(side, g) return G.replace("rifle_grenade", side, g) end
+    function G.swapMortar(side, g) return G.replace("mortar", side, g) end
+    function G.swapArtillery(side, g) return G.replace("artillery", side, g) end
+    function G.swapBombing(side, g) return G.replace("bombing", side, g) end
+    function G.swapStrafing(side, g) return G.replace("strafing", side, g) end
+    function G.swapDrop(side, g) return G.replace("supply_drop", side, g) end
 
     local function sound(name, dude, scale)
       local s = _G[name]
@@ -426,6 +496,29 @@ do
           end
         end
       end
+      -- The game's throw functions (loot, and the AI): the game still counts the grenade, gives
+      -- the loot and plays the throw; a side's stand-in flies in place of what it threw.
+      G.throwInstalled = G.throwInstalled or {}
+      for name, per in pairs(G.throwSwaps) do
+        local fn = G.THROWS[name]
+        if fn and next(per) and not G.throwInstalled[fn] and type(rawget(_G, fn)) == "function" then
+          G.throwInstalled[fn] = true
+          local game = rawget(_G, fn)
+          _G[fn] = function(i, gear, x, y, ...)
+            local dude = player.deployedTroops[i]
+            local g = type(dude) == "table" and per[dude.faction] or nil
+            if not g then return game(i, gear, x, y, ...) end
+            local list = player.particles
+            local n = #list
+            local r = { game(i, gear, x, y, ...) }
+            while #list > n do table.remove(list) end
+            if g.kind == "rifle" then G.launchFlat(dude, g, x, y) else G.launch(dude, g, x, y) end
+            local events = _G.QM.Events
+            if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
+            return (table.unpack or unpack)(r)
+          end
+        end
+      end
       if not G.rifleInstalled and hasRifle() and type(rifling) == "function" then
         local game = rifling
         G.gameRifling = game
@@ -444,6 +537,8 @@ do
     -- The game's rifling fires a rifle grenade (when the soldier still aims); g, when given,
     -- is the one it becomes: its sprite, and its explosion where it lands.
     function G.fireWith(game, g, dude, x, y, ...)
+      local share = g and type(dude) == "table" and G.scatterOf(g, dude)
+      if share then x, y = G.scattered(dude, share, x, y) end
       local list = player.particles
       local n = #list
       local r = { game(dude, x, y, ...) }
@@ -458,6 +553,8 @@ do
           g.warned = true
         end
         part.qmOrdnance = g.id
+        if g.speed then part.velocity = g.speed end
+        G.walls(part, g, dude)
         local events = _G.QM.Events
         if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
       end
@@ -486,6 +583,8 @@ do
       if dude.death ~= 1 and dude.health > 10 and shot < g.range and capable then
         local fudge = math.max(1, 100 - (tonumber(dude.xp) or 0))
         local fx, fy = randNbr(fudge * 2) - fudge, randNbr(fudge * 2) - fudge
+        -- Its own scatter instead, when it has one (G.fireWith).
+        if G.scatterOf(g, dude) then fx, fy = 0, 0 end
         if G.fire(dude, g, x + player.screenx + fx, y + player.screeny + fy) then
           dude["skill" .. (G.armedSlot or 2) .. "Timer"] = g.cooldown
           dude.actionTimer = 3
@@ -766,6 +865,8 @@ do
     function G.click(x, y)
       local g = G.byPrompt[mousePrompt]
       if not g then return false end
+      -- A commander ability's call-in (QM.Abilities), armed without a soldier.
+      if type(G.onAbilityClick) == "function" and G.onAbilityClick(g, x, y) then return true end
       local idx = convertedId(mousePrompter)
       local dude = idx ~= -1 and player.deployedTroops[idx] or nil
       if dude and g.kind == "rifle" then
@@ -785,8 +886,13 @@ do
           if shot < range and dude.pinned ~= 1 then
             shot = shot / 8
             dude.state = "fragThrow1"
-            dude.fragx = x + player.screenx + (randNbr(shot * 2) - shot)
-            dude.fragy = y + player.screeny + (randNbr(shot * 2) - shot)
+            if G.scatterOf(g, dude) then
+              -- Its own scatter, at the throw (G.launch).
+              dude.fragx, dude.fragy = x + player.screenx, y + player.screeny
+            else
+              dude.fragx = x + player.screenx + (randNbr(shot * 2) - shot)
+              dude.fragy = y + player.screeny + (randNbr(shot * 2) - shot)
+            end
             dude.grenadeType = g.type
             dude.stateTimer, dude.actionTimer, dude.targetPointer = 0.1, 5, 0
             dude["skill" .. (G.armedSlot or 2) .. "Timer"] = g.cooldown
@@ -825,6 +931,80 @@ do
     function G.throw(i, g, x, y)
       local dude = player.deployedTroops[i]
       dude.rotation = math.atan2(dude.y - y, dude.x - x) + 1.5
+      G.launch(dude, g, x, y)
+      dude.state, dude.aim, dude.stateTimer, dude.actionTimer = "idle", 0, 0.5, 1
+      dude.targetPointer, dude.temporaryStop = 0, 1
+      if g.uses then dude[g.uses] = (tonumber(dude[g.uses]) or 0) - 1 end
+      own(g, dude)
+      local events = _G.QM.Events
+      if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
+    end
+
+    -- How far off a throw of g by this soldier lands, as a share of its distance; nil when g
+    -- has no scatter of its own.
+    function G.scatterOf(g, dude)
+      local s = g and g.scatter
+      if type(s) == "number" then return s end
+      if type(s) == "table" then
+        local xp = math.max(0, math.min(100, tonumber(dude and dude.xp) or 0))
+        return s[1] + (s[2] - s[1]) * xp / 100
+      end
+      return nil
+    end
+
+    -- x, y moved off by up to share of the distance on each axis, as the game's skill throw.
+    function G.scattered(dude, share, x, y)
+      local shot = distanceCheck(dude.x, dude.y, x, y) * share
+      if shot < 1 then return x, y end
+      local n = math.max(1, math.floor(shot * 2))
+      return x + (randNbr(n) - shot), y + (randNbr(n) - shot)
+    end
+
+    -- A grenade's walls: how long it flies through them, and where it was thrown from.
+    function G.walls(part, g, dude)
+      if g.wall_immune then part.wallImmune = math.max(tonumber(part.wallImmune) or 0, g.wall_immune) end
+      if g.wall_pass and type(dude) == "table" then part.qmFromX, part.qmFromY = dude.x, dude.y end
+    end
+
+    -- The game asks this each frame a flying grenade could meet a wall (inside: it is in a
+    -- building's walls): true bounces it off, as the game does. A grenade with wall_pass may
+    -- go in, and once in, bounces back in when it meets a wall on the way out.
+    _G.__qm_wall_hit = function(p, inside)
+      local g = type(p) == "table" and p.qmOrdnance and G.byId[p.qmOrdnance]
+      if not g or not g.wall_pass then return inside end
+      if p.qmInside then
+        if inside then return false end
+        p.qmInside = nil
+        return true
+      end
+      if not inside then return false end
+      local chance = g.wall_pass
+      local r = g.wall_pass_range
+      if r and p.qmFromX then
+        local d = distanceCheck(p.qmFromX, p.qmFromY, p.x, p.y)
+        if d >= r[2] then
+          chance = 0
+        elseif d > r[1] then
+          chance = chance * (r[2] - d) / (r[2] - r[1])
+        end
+      end
+      if chance > 0 and randNbr(100) <= chance then
+        p.qmInside = true
+        return false
+      end
+      return true
+    end
+
+    -- The grenade in the air, from the soldier towards x, y, no farther than its range.
+    function G.launch(dude, g, x, y)
+      local share = G.scatterOf(g, dude)
+      if share then x, y = G.scattered(dude, share, x, y) end
+      local range = tonumber(g.range)
+      if range and range > 0 then
+        local dx, dy = x - dude.x, y - dude.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d > range then x, y = dude.x + dx * range / d, dude.y + dy * range / d end
+      end
       local part = {}
       addParticle(part, "fragGrenade", dude.x, dude.y, dude.rotation)
       local img = _G[g.sprite]
@@ -844,7 +1024,9 @@ do
         if g.spin == 0 then part.innerRotation = part.rotationz end
       end
       if g.impact then part.qmImpact = true end
+      if g.speed then part.velocity = g.speed end
       part.qmOrdnance = g.id
+      part.qmBy = dude
       table.insert(player.particles, part)
       part.targetx, part.targety = x, y
       part.lob = distanceCheck(part.x, part.y, x, y)
@@ -852,23 +1034,54 @@ do
         or (type(coveredBuilding) == "function" and coveredBuilding(dude)) then
         part.wallImmune = 0.3
       end
-      dude.state, dude.aim, dude.stateTimer, dude.actionTimer = "idle", 0, 0.5, 1
-      dude.targetPointer, dude.temporaryStop = 0, 1
-      if g.uses then dude[g.uses] = (tonumber(dude[g.uses]) or 0) - 1 end
-      own(g, dude)
-      local events = _G.QM.Events
-      if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
+      G.walls(part, g, dude)
+      return part
     end
 
-    -- The grenade went off: its explosion, or the mod's own code.
+    -- A rifle grenade in the air, flat, as the game's (its rifleGrenade particle, which the
+    -- rifle-grenade hooks set off as the ordnance), from the soldier towards x, y.
+    function G.launchFlat(dude, g, x, y)
+      local share = G.scatterOf(g, dude)
+      if share then x, y = G.scattered(dude, share, x, y) end
+      local range = tonumber(g.range)
+      if range and range > 0 then
+        local dx, dy = x - dude.x, y - dude.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d > range then x, y = dude.x + dx * range / d, dude.y + dy * range / d end
+      end
+      local part = {}
+      addParticle(part, "rifleGrenade", dude.x, dude.y, dude.rotation)
+      table.insert(player.particles, part)
+      part.targetx, part.targety = x, y
+      part.lob = distanceCheck(dude.x, dude.y, x, y)
+      local img = g.sprite and _G[g.sprite]
+      if img and img.getWidth then
+        part.sprite = g.sprite
+        part.xoffset, part.yoffset = img:getWidth() / 2, img:getHeight() / 2
+      end
+      if (type(insideBunker) == "function" and insideBunker(dude))
+        or (type(coveredBuilding) == "function" and coveredBuilding(dude)) then
+        part.wallImmune = 0.4
+      end
+      if g.speed then part.velocity = g.speed end
+      part.qmOrdnance = g.id
+      part.qmBy = dude
+      G.walls(part, g, dude)
+      return part
+    end
+
+    -- The grenade went off: its explosion, or the mod's own code. The explosion knows who
+    -- fired it (the game's glancing blows ask whether he was behind the vehicle).
     function G.blast(particle, x, y)
       local g = particle and particle.qmOrdnance and G.byId[particle.qmOrdnance]
       if not g then return false end
       if type(g.on_blast) == "function" then
         local ok, err = pcall(g.on_blast, x, y, particle)
         if not ok then warn("ordnance " .. g.id .. ": on_blast failed: " .. tostring(err)) end
+      elseif X.effects[g.explosion] and type(rawget(_G, X.effects[g.explosion])) == "function" then
+        _G[X.effects[g.explosion]](x, y)
       else
-        createExplosion(g.explosion, x, y)
+        createExplosion(g.explosion, x, y, particle.qmBy)
       end
       if g.tension then player.tension = g.tension end
       local events = _G.QM.Events

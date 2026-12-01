@@ -1,0 +1,13 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Game sounds and music replaced by files of the same name, and sound pools made larger. No code.",
+  "category": "Audio",
+  "game_version": ">=0.5.3"
+}

@@ -1,8 +1,8 @@
-# Example Mod: a Mod Operations card and page.
-# The card shows on the game's Mod Operations screen; it opens the briefing page, whose Begin
-# button calls exampleStartOperation in operations.lua.
-# Change first: the card's title and the page's text.
-# Wiki: Part 6, Mod Operations: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#mod-operations-cards-and-pages
+# Example Mod: Mod Operations cards and screens.
+# Two cards on the game's Mod Operations screen: one opens a briefing page whose Begin button
+# calls exampleStartOperation, the other a screen that operations.lua draws itself.
+# Change first: the cards' titles and the page's text.
+# Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#mod-operations-cards-and-pages
 
 name = "Example Mod"
 
@@ -20,3 +20,10 @@ title = "Example Operation"
 content = "Hold the line for ten minutes. Reinforcements arrive at dawn."
 action_label = "Begin"
 action_on_click = "exampleStartOperation"
+
+[[modes]]
+id = "example_stats"
+title = "Example Statistics"
+subtitle = "A screen of its own"
+priority = 50
+on_click = "ExampleMod.openStats"   # in operations.lua

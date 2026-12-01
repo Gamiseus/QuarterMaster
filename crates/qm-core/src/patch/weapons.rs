@@ -1,0 +1,381 @@
+//! Weapon behaviour: the hooks that let `QM.Weapons` (`weapons_runtime.lua`) decide what the
+//! game decides by a weapon's class or tag. Each hook swaps one of the game's checks for a
+//! `__qm_wk_*` call that gives the game's own answer for a weapon with no behaviour set, so a
+//! hook changes nothing until a mod or faction sets the key it reads. All of them go in when a
+//! loaded mod lists `weapon_kinds` in `qm_features` (its Lua can set any key); for factions, only
+//! the hooks for the keys their weapons set.
+
+use std::collections::BTreeSet;
+
+use crate::patch::faction::{regex_patch_times, LoadedFaction};
+use crate::patch::plan::ModMeta;
+use crate::patch::Patch;
+
+/// The feature name a mod lists to get every hook.
+pub const FEATURE: &str = "weapon_kinds";
+
+/// One hook: the game's check (a regex), what replaces it, how many times it is in its file,
+/// and the behaviour keys that need it.
+pub struct Site {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub target: &'static str,
+    pub pattern: &'static str,
+    pub payload: &'static str,
+    pub times: usize,
+    pub keys: &'static [&'static str],
+}
+
+pub const SITES: &[Site] = &[
+    Site {
+        id: "qm_weapons_ammo_fire_player",
+        name: "QuarterMaster Weapons: can the soldier fire (ammo)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"\(\(player\.deployedTroops\[idz\]\.weapon\.ammo > 0 and player\.deployedTroops\[idz\]\.weapon\.class ~= "atRifle"\) or \(player\.deployedTroops\[idz\]\.weapon\.class == "atRifle" and player\.deployedTroops\[idz\]\.atRifleShot > 0\)\)"#,
+        payload: r#"(__qm_wk_can_fire(player.deployedTroops[idz]))"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_shot_player",
+        name: "QuarterMaster Weapons: what a shot costs (ammo)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"player\.deployedTroops\[idz\]\.weapon\.class == "atRifle"\) then(\s+)player\.deployedTroops\[idz\]\.atRifleShot = "#,
+        payload: r#"__qm_wk_charges(player.deployedTroops[idz].weapon)) then${1}player.deployedTroops[idz].atRifleShot = "#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_empty_player",
+        name: "QuarterMaster Weapons: when the weapon is empty (when_empty)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"player\.deployedTroops\[idz\]\.weapon\.class == "atRifle"\) then(\s+)if\(player\.deployedTroops\[idz\]\.atRifleShot <= 0\)"#,
+        payload: r#"__qm_wk_switch_back(player.deployedTroops[idz])) then${1}if(__qm_wk_empty(player.deployedTroops[idz]))"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_text_player",
+        name: "QuarterMaster Weapons: 'shots left' only for charges",
+        target: "includes/urb_engine.lua",
+        pattern: r#"floatyText\(player\.deployedTroops\[idz\], player\.deployedTroops\[idz\]\.atRifleShot\.\." shots left"\)"#,
+        payload: r#"if(__qm_wk_charges(player.deployedTroops[idz].weapon)) then floatyText(player.deployedTroops[idz], player.deployedTroops[idz].atRifleShot.." shots left") end"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_casing_player",
+        name: "QuarterMaster Weapons: the casing a shot drops",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.weapon\.tag ~= "shotgun"\) then"#,
+        payload: r#"if(__qm_wk_casing(player.deployedTroops[idz])) then elseif(player.deployedTroops[idz].weapon.tag ~= "shotgun") then"#,
+        times: 1,
+        keys: &["casing"],
+    },
+    Site {
+        id: "qm_weapons_counts_as_player",
+        name: "QuarterMaster Weapons: the SMG and LMG checks (counts_as)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.class == "(smg|lmg)""#,
+        payload: r#"__qm_wk_counts_as(${1}.weapon) == "${2}""#,
+        times: 7,
+        keys: &["counts_as"],
+    },
+    Site {
+        id: "qm_weapons_night_sight_not_player",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.tag ~= "irstg44""#,
+        payload: r#"not __qm_wk_night_sight(${1}.weapon)"#,
+        times: 2,
+        keys: &["night_sight"],
+    },
+    Site {
+        id: "qm_weapons_night_sight_player",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.tag == "irstg44""#,
+        payload: r#"__qm_wk_night_sight(${1}.weapon)"#,
+        times: 1,
+        keys: &["night_sight"],
+    },
+    Site {
+        id: "qm_weapons_ammo_fire_ai",
+        name: "QuarterMaster Weapons: can the soldier fire (ammo)",
+        target: "includes/ai.lua",
+        pattern: r#"\(\(player\.deployedTroops\[idz\]\.weapon\.ammo > 0 and player\.deployedTroops\[idz\]\.weapon\.class ~= "atRifle"\) or \(player\.deployedTroops\[idz\]\.weapon\.class == "atRifle" and player\.deployedTroops\[idz\]\.atRifleShot > 0\)\)"#,
+        payload: r#"(__qm_wk_can_fire(player.deployedTroops[idz]))"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_shot_ai",
+        name: "QuarterMaster Weapons: what a shot costs (ammo)",
+        target: "includes/ai.lua",
+        pattern: r#"player\.deployedTroops\[idz\]\.weapon\.class == "atRifle"\) then(\s+)player\.deployedTroops\[idz\]\.atRifleShot = "#,
+        payload: r#"__qm_wk_charges(player.deployedTroops[idz].weapon)) then${1}player.deployedTroops[idz].atRifleShot = "#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_empty_ai",
+        name: "QuarterMaster Weapons: when the weapon is empty (when_empty)",
+        target: "includes/ai.lua",
+        pattern: r#"player\.deployedTroops\[idz\]\.weapon\.class == "atRifle"\) then(\s+)if\(player\.deployedTroops\[idz\]\.atRifleShot <= 0\)"#,
+        payload: r#"__qm_wk_switch_back(player.deployedTroops[idz])) then${1}if(__qm_wk_empty(player.deployedTroops[idz]))"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_ammo_text_ai",
+        name: "QuarterMaster Weapons: 'shots left' only for charges",
+        target: "includes/ai.lua",
+        pattern: r#"floatyText\(player\.deployedTroops\[idz\], player\.deployedTroops\[idz\]\.atRifleShot\.\." shots left"\)"#,
+        payload: r#"if(__qm_wk_charges(player.deployedTroops[idz].weapon)) then floatyText(player.deployedTroops[idz], player.deployedTroops[idz].atRifleShot.." shots left") end"#,
+        times: 1,
+        keys: &["ammo", "when_empty"],
+    },
+    Site {
+        id: "qm_weapons_casing_ai",
+        name: "QuarterMaster Weapons: the casing a shot drops",
+        target: "includes/ai.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.weapon\.tag ~= "shotgun"\) then"#,
+        payload: r#"if(__qm_wk_casing(player.deployedTroops[idz])) then elseif(player.deployedTroops[idz].weapon.tag ~= "shotgun") then"#,
+        times: 1,
+        keys: &["casing"],
+    },
+    Site {
+        id: "qm_weapons_counts_as_ai",
+        name: "QuarterMaster Weapons: the SMG and LMG checks (counts_as)",
+        target: "includes/ai.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.class == "(smg|lmg)""#,
+        payload: r#"__qm_wk_counts_as(${1}.weapon) == "${2}""#,
+        times: 1,
+        keys: &["counts_as"],
+    },
+    Site {
+        id: "qm_weapons_night_sight_not_ai",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/ai.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.tag ~= "irstg44""#,
+        payload: r#"not __qm_wk_night_sight(${1}.weapon)"#,
+        times: 1,
+        keys: &["night_sight"],
+    },
+    Site {
+        id: "qm_weapons_night_sight_ai",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/ai.lua",
+        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.tag == "irstg44""#,
+        payload: r#"__qm_wk_night_sight(${1}.weapon)"#,
+        times: 2,
+        keys: &["night_sight"],
+    },
+    Site {
+        id: "qm_weapons_pellets",
+        name: "QuarterMaster Weapons: a shotgun's spread (pellets)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"shooter\.weapon\.tag ~= "shotgun""#,
+        payload: r#"not __qm_wk_pellets(shooter.weapon)"#,
+        times: 2,
+        keys: &["pellets"],
+    },
+    Site {
+        id: "qm_weapons_misses",
+        name: "QuarterMaster Weapons: a miss's tracer and its morale hit",
+        target: "includes/urb_engine.lua",
+        pattern: r#"elseif\(shooter\.weapon\.class == "atRifle"\) then(\s+)tracerType = "tracerAA"(\s+)moraleHit\(player\.deployedTroops\[tgt\], 1\)"#,
+        payload: r#"elseif(__qm_wk_tracer(shooter.weapon) ~= "tracer" or __qm_wk_miss_morale(shooter.weapon)) then${1}tracerType = __qm_wk_tracer(shooter.weapon)${2}if(__qm_wk_miss_morale(shooter.weapon)) then moraleHit(player.deployedTroops[tgt], 1) end"#,
+        times: 1,
+        keys: &["tracer", "miss_morale"],
+    },
+    Site {
+        id: "qm_weapons_breaks_trees",
+        name: "QuarterMaster Weapons: a miss breaks the tree it hits",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(shooter\.weapon\.class == "atRifle"\) then(\s+)destruction\(tracerx,tracery,25\)"#,
+        payload: r#"if(__qm_wk_breaks_trees(shooter.weapon)) then${1}destruction(tracerx,tracery,25)"#,
+        times: 1,
+        keys: &["breaks_trees"],
+    },
+    Site {
+        id: "qm_weapons_heavy_hits",
+        name: "QuarterMaster Weapons: a hit smashes light cover (heavy_hits)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(shooter\.weapon\.tag == "boysRifle"\) then(\s+)destruction\("#,
+        payload: r#"if(__qm_wk_heavy_hits(shooter.weapon)) then${1}destruction("#,
+        times: 1,
+        keys: &["heavy_hits"],
+    },
+    Site {
+        id: "qm_weapons_vehicle_burst",
+        name: "QuarterMaster Weapons: a hit on a vehicle bursts",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(shooter\.weapon\.tag == "boysRifle"\) then(\s+)createExplosion\("flakExplosion", ([^\n]*?)\)(\s+)elseif\(shooter\.weapon\.tag == "pz39"\) then\s+createExplosion\("pzExplosion", [^\n]*\)"#,
+        payload: r#"if(__qm_wk_burst(shooter.weapon)) then${1}createExplosion(__qm_wk_burst(shooter.weapon), ${2})"#,
+        times: 1,
+        keys: &["vehicle_burst", "heavy_hits"],
+    },
+    Site {
+        id: "qm_weapons_gibs",
+        name: "QuarterMaster Weapons: a kill can gib (gibs)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.weapon\.class == "atRifle"\) then(\s+)--10% per dif level to gib"#,
+        payload: r#"if(__qm_wk_gibs(player.deployedTroops[idz].weapon)) then${1}--10% per dif level to gib"#,
+        times: 1,
+        keys: &["gibs"],
+    },
+    Site {
+        id: "qm_weapons_armor_hit",
+        name: "QuarterMaster Weapons: the sound of a hit on armour",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(shooter\.weapon\.class == "atRifle"\) then(\s+)local clone_sfx4"#,
+        payload: r#"if(__qm_wk_armor_hit(shooter.weapon)) then${1}local clone_sfx4"#,
+        times: 1,
+        keys: &["armor_hit"],
+    },
+    Site {
+        id: "qm_weapons_close_range",
+        name: "QuarterMaster Weapons: a shotgun's close range (close_range)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.weapon\.tag == "shotgun"\) then(\s+if\((?:shotDistance < 200 \)|distanceCheck2\())"#,
+        payload: r#"if(__qm_wk_close_range(player.deployedTroops[idz].weapon)) then${1}"#,
+        times: 2,
+        keys: &["close_range"],
+    },
+    Site {
+        id: "qm_weapons_suppressed",
+        name: "QuarterMaster Weapons: firing keeps stealth (suppressed)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"player\.deployedTroops\[idz\]\.weapon\.tag ~= "stenMKVI" or stenStealth"#,
+        payload: r#"not __qm_wk_suppressed(player.deployedTroops[idz].weapon) or stenStealth"#,
+        times: 1,
+        keys: &["suppressed", "reveal_chance"],
+    },
+    Site {
+        id: "qm_weapons_reveal_chance",
+        name: "QuarterMaster Weapons: the chance a quiet shot gives the shooter away",
+        target: "includes/urb_engine.lua",
+        pattern: r#"randNbr\(100\) < \(witness\*5\)"#,
+        payload: r#"randNbr(100) < (witness*__qm_wk_reveal_chance(soldier.weapon))"#,
+        times: 1,
+        keys: &["suppressed", "reveal_chance"],
+    },
+    Site {
+        id: "qm_weapons_fires_player",
+        name: "QuarterMaster Weapons: a weapon that fires ordnance (at soldiers)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(dicez < baseBonus\) then"#,
+        payload: r#"if(__qm_wk_fires(player.deployedTroops[idz], player.deployedTroops[tgt])) then elseif(dicez < baseBonus) then"#,
+        times: 1,
+        keys: &["fires"],
+    },
+    Site {
+        id: "qm_weapons_fires_ai",
+        name: "QuarterMaster Weapons: a weapon that fires ordnance (at vehicles)",
+        target: "includes/ai.lua",
+        pattern: r#"if\(randNbr\(100\) < baseBonus\) then(\s+)vehicleHitBySmallArms\("#,
+        payload: r#"if(__qm_wk_fires(player.deployedTroops[idz], player.deployedVehicles[tgt])) then elseif(randNbr(100) < baseBonus) then${1}vehicleHitBySmallArms("#,
+        times: 1,
+        keys: &["fires"],
+    },
+    Site {
+        id: "qm_weapons_prone_aim",
+        name: "QuarterMaster Weapons: the soldier lies down to fire (prone)",
+        target: "includes/ai.lua",
+        pattern: r#"(player\.deployedTroops\[i\]|dude|soldier)\.bipod == 1 or (?:player\.deployedTroops\[i\]|dude|soldier)\.primarySwap ~= """#,
+        payload: r#"__qm_wk_prone(${1})"#,
+        times: 4,
+        keys: &["prone"],
+    },
+    Site {
+        id: "qm_weapons_prone_fire_player",
+        name: "QuarterMaster Weapons: the firing frame of a prone weapon (prone)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.bipod == 0\) then(\s+)player\.deployedTroops\[idz\]\.state = "fire""#,
+        payload: r#"if(not __qm_wk_prone_fire(player.deployedTroops[idz])) then${1}player.deployedTroops[idz].state = "fire""#,
+        times: 1,
+        keys: &["prone"],
+    },
+    Site {
+        id: "qm_weapons_prone_fire_ai",
+        name: "QuarterMaster Weapons: the firing frame of a prone weapon (prone)",
+        target: "includes/ai.lua",
+        pattern: r#"if\(player\.deployedTroops\[idz\]\.bipod == 0\) then(\s+)player\.deployedTroops\[idz\]\.state = "fire""#,
+        payload: r#"if(not __qm_wk_prone_fire(player.deployedTroops[idz])) then${1}player.deployedTroops[idz].state = "fire""#,
+        times: 1,
+        keys: &["prone"],
+    },
+    Site {
+        id: "qm_weapons_melee_damage",
+        name: "QuarterMaster Weapons: hand-to-hand damage (melee_damage)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"local damage = randNbr\(attacker\.hthDamage\)"#,
+        payload: r#"local damage = math.max(0, randNbr(attacker.hthDamage) + __qm_wk_melee_damage(attacker))"#,
+        times: 1,
+        keys: &["melee_damage"],
+    },
+    Site {
+        id: "qm_weapons_melee_skill",
+        name: "QuarterMaster Weapons: hand-to-hand rolls (melee_skill, melee_defense)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(\n[ \t]*)local obstruction = checkObstruction\(attacker\)"#,
+        payload: r#"${1}aSkill = aSkill + __qm_wk_melee_skill(attacker)${1}dSkill = dSkill + __qm_wk_melee_defense(defender)${1}local obstruction = checkObstruction(attacker)"#,
+        times: 1,
+        keys: &["melee_skill", "melee_defense"],
+    },
+    Site {
+        id: "qm_weapons_vehicle_damage",
+        name: "QuarterMaster Weapons: what an AT rifle's hit does to a vehicle (vehicle_damage)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"local dicer =  randNbr\(10\)\s+if\(target\.armor == 1\) then\s+dicer =  randNbr\(50\)\s+end"#,
+        payload: r#"local dicer = __qm_wk_vehicle_damage(shooter.weapon, target)"#,
+        times: 1,
+        keys: &["vehicle_damage"],
+    },
+    Site {
+        id: "qm_weapons_vehicle_hit",
+        name: "QuarterMaster Weapons: what another weapon's hit does to a vehicle (vehicle_damage)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(for o=1, \(dicer/2\), 1 do[\s\S]*?hitRot = shooter\.turretCurrentAngle\s+end)(\s+)bulletDirectHit\(shooter, target\)"#,
+        payload: r#"${1}${2}__qm_wk_vehicle_hit(shooter, target)${2}bulletDirectHit(shooter, target)"#,
+        times: 1,
+        keys: &["vehicle_damage"],
+    },
+];
+
+/// The behaviour keys a faction's weapons set.
+fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
+    let mut keys = BTreeSet::new();
+    for lf in active {
+        for w in &lf.faction.weapons {
+            let v = serde_json::to_value(&w.behaviour).unwrap_or_default();
+            if let Some(map) = v.as_object() {
+                for site in SITES {
+                    for k in site.keys {
+                        if map.contains_key(*k) {
+                            keys.insert(*k);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// The hooks: all of them when a loaded mod lists the feature, else those the factions' weapons
+/// need; nothing otherwise.
+pub fn build_weapon_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
+    let all = mods.iter().any(|m| m.features.contains(FEATURE));
+    let keys = faction_keys(active);
+    SITES
+        .iter()
+        .filter(|s| all || s.keys.iter().any(|k| keys.contains(k)))
+        .map(|s| regex_patch_times(s.id, s.name, s.target, s.pattern, s.payload, s.times))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "weapons_tests.rs"]
+mod tests;

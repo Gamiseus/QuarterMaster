@@ -38,6 +38,29 @@ pub const QM_FEATURES: &[&str] = &[
     "ranks",
     "faction_sprite_sizes",
     "sprite_transforms",
+    "grenade_reskins",
+    "skill_backdrops",
+    "faction_intro",
+    "promotion_skill",
+    "weapon_traits",
+    "weapon_kinds",
+    "faction_sides",
+    "ordnance_replaces",
+    "ordnance_effects",
+    "ordnance_speed",
+    "weapon_prone",
+    "weapon_melee",
+    "vehicle_damage",
+    "item_pools",
+    "strings",
+    "buffs",
+    "vehicles",
+    "ordnance_walls",
+    "ordnance_scatter",
+    "perks",
+    "abilities",
+    "conditions",
+    "vehicle_variants",
 ];
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the
@@ -84,7 +107,10 @@ pub fn gate_error_with(
         )),
         many => problems.push(format!(
             "needs the QuarterMaster features {}, which this version does not have",
-            many.iter().map(|f| format!("'{f}'")).collect::<Vec<_>>().join(", ")
+            many.iter()
+                .map(|f| format!("'{f}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
         )),
     }
     (!problems.is_empty()).then(|| problems.join("; and "))
@@ -137,24 +163,42 @@ mod tests {
     #[test]
     fn met_min_qm_loads() {
         let all = QM_FEATURES;
-        assert_eq!(gate_error_with(&manifest(Some("1.0.0"), &[]), "1.0.0", all), None);
-        assert_eq!(gate_error_with(&manifest(Some("0.9"), &[]), "1.0.0", all), None);
-        assert_eq!(gate_error_with(&manifest(Some(">=1.0 <2"), &[]), "1.4.2", all), None);
+        assert_eq!(
+            gate_error_with(&manifest(Some("1.0.0"), &[]), "1.0.0", all),
+            None
+        );
+        assert_eq!(
+            gate_error_with(&manifest(Some("0.9"), &[]), "1.0.0", all),
+            None
+        );
+        assert_eq!(
+            gate_error_with(&manifest(Some(">=1.0 <2"), &[]), "1.4.2", all),
+            None
+        );
         assert_eq!(gate_error(&manifest(Some(QM_VERSION), &[])), None);
     }
 
     #[test]
     fn min_qm_above_the_version_fails() {
         let e = gate_error_with(&manifest(Some("1.2.0"), &[]), "1.0.0", QM_FEATURES);
-        assert_eq!(e.as_deref(), Some("needs QuarterMaster 1.2.0 or newer (this is 1.0.0)"));
+        assert_eq!(
+            e.as_deref(),
+            Some("needs QuarterMaster 1.2.0 or newer (this is 1.0.0)")
+        );
         let e = gate_error_with(&manifest(Some(">=1.0 <2"), &[]), "2.0.0", QM_FEATURES);
-        assert_eq!(e.as_deref(), Some("needs QuarterMaster >=1.0 <2 (this is 2.0.0)"));
+        assert_eq!(
+            e.as_deref(),
+            Some("needs QuarterMaster >=1.0 <2 (this is 2.0.0)")
+        );
     }
 
     #[test]
     fn unparsable_min_qm_fails_with_a_clear_error() {
         let e = gate_error(&manifest(Some("soon"), &[])).unwrap();
-        assert!(e.starts_with("has a min_qm that is not a version ('soon': "), "{e}");
+        assert!(
+            e.starts_with("has a min_qm that is not a version ('soon': "),
+            "{e}"
+        );
         let e = gate_error(&manifest(Some("  "), &[])).unwrap();
         assert_eq!(e, "has a min_qm that is not a version ('': it is empty)");
     }
@@ -178,7 +222,11 @@ mod tests {
 
     #[test]
     fn an_older_feature_list_fails_a_mod_that_needs_a_newer_feature() {
-        let old: Vec<&str> = QM_FEATURES.iter().copied().filter(|f| *f != "apply_as").collect();
+        let old: Vec<&str> = QM_FEATURES
+            .iter()
+            .copied()
+            .filter(|f| *f != "apply_as")
+            .collect();
         let m = manifest(None, &["overrides", "apply_as"]);
         assert_eq!(gate_error_with(&m, QM_VERSION, QM_FEATURES), None);
         let e = gate_error_with(&m, QM_VERSION, &old).unwrap();

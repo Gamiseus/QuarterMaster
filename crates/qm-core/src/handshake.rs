@@ -128,7 +128,9 @@ impl LaunchConfig {
         let mut gone: BTreeMap<&str, &str> = BTreeMap::new();
         let mut here: BTreeSet<&str> = BTreeSet::new();
         for (id, content) in &self.save_content {
-            let Some(content) = content.ok() else { continue };
+            let Some(content) = content.ok() else {
+                continue;
+            };
             for (tag, base) in &content.weapons {
                 if loaded(id) {
                     here.insert(tag);
@@ -147,7 +149,10 @@ impl LaunchConfig {
             parts.push(format!("weapons={}", map(entries)));
         }
         if !here.is_empty() {
-            let entries = here.iter().map(|t| format!("[{}]=true", lua_quote(t))).collect();
+            let entries = here
+                .iter()
+                .map(|t| format!("[{}]=true", lua_quote(t)))
+                .collect();
             parts.push(format!("loaded_weapons={}", map(entries)));
         }
         if parts.is_empty() {
@@ -192,7 +197,11 @@ impl LaunchConfig {
             let quoted: Vec<String> = names.iter().map(|n| lua_quote(n)).collect();
             format!("{{{}}}", quoted.join(","))
         };
-        format!("return {{globals={},hooks={}}}", list(&d.globals), list(&d.hooks))
+        format!(
+            "return {{globals={},hooks={}}}",
+            list(&d.globals),
+            list(&d.hooks)
+        )
     }
 
     /// The diagnostics of a test run; None when absent, invalid or empty.
@@ -219,7 +228,9 @@ impl LaunchConfig {
             }
         }
         if let Some(e) = self.diagnostics.as_ref().and_then(Lenient::error) {
-            out.push(format!("launch-config.json diagnostics is invalid and ignored: {e}"));
+            out.push(format!(
+                "launch-config.json diagnostics is invalid and ignored: {e}"
+            ));
         }
         out
     }
@@ -227,7 +238,10 @@ impl LaunchConfig {
     /// Reads `<mod_dir>/qm/launch-config.json`. Ok(None) when there is no file; Err when it
     /// cannot be read or parsed (the DLL then loads no mods and keeps its safety edits, D65).
     pub fn load_from_mod_dir(mod_dir: &Path) -> Result<Option<Self>, String> {
-        read_json(&mod_dir.join("qm").join("launch-config.json"), "launch-config.json")
+        read_json(
+            &mod_dir.join("qm").join("launch-config.json"),
+            "launch-config.json",
+        )
     }
 
     pub fn save_to_mod_dir(&self, mod_dir: &Path) -> Result<(), String> {
@@ -494,7 +508,9 @@ fn skipped<'a, T: 'a>(
 ) {
     for (key, entry) in entries {
         if let Some(e) = entry.error() {
-            out.push(format!("load-order.json {field}{key} is invalid and was skipped: {e}"));
+            out.push(format!(
+                "load-order.json {field}{key} is invalid and was skipped: {e}"
+            ));
         }
     }
 }
@@ -563,13 +579,27 @@ impl LoadOrderPlan {
                 self.schema_version
             ));
         }
-        skipped("mod_priorities", by_key(self.mod_priorities.iter()), &mut out);
-        skipped("patch_priorities", by_key(self.patch_priorities.iter()), &mut out);
-        skipped("disabled_patches", by_index(&self.disabled_patches), &mut out);
+        skipped(
+            "mod_priorities",
+            by_key(self.mod_priorities.iter()),
+            &mut out,
+        );
+        skipped(
+            "patch_priorities",
+            by_key(self.patch_priorities.iter()),
+            &mut out,
+        );
+        skipped(
+            "disabled_patches",
+            by_index(&self.disabled_patches),
+            &mut out,
+        );
         skipped("glue_patches", by_index(&self.glue_patches), &mut out);
         skipped("patch_order", by_index(&self.patch_order), &mut out);
         if let Some(e) = self.stacking.as_ref().and_then(Lenient::error) {
-            out.push(format!("load-order.json stacking is invalid, using legacy: {e}"));
+            out.push(format!(
+                "load-order.json stacking is invalid, using legacy: {e}"
+            ));
         }
         skipped("refs", by_key(self.refs.iter()), &mut out);
         skipped("anchor_fixes", by_index(&self.anchor_fixes), &mut out);
@@ -583,7 +613,11 @@ impl LoadOrderPlan {
         skipped("skip_hunks", by_index(&self.skip_hunks), &mut out);
         skipped("stack_rules", by_index(&self.stack_rules), &mut out);
         skipped("asset_choices", by_key(self.asset_choices.iter()), &mut out);
-        skipped("asset_exclusions", by_key(self.asset_exclusions.iter()), &mut out);
+        skipped(
+            "asset_exclusions",
+            by_key(self.asset_exclusions.iter()),
+            &mut out,
+        );
         skipped("factions", by_key(self.factions.iter()), &mut out);
         out
     }
@@ -895,18 +929,29 @@ pub struct StackMove {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StackReason {
     /// Below the code of a mod this one depends on.
-    BelowDependency { of: String },
+    BelowDependency {
+        of: String,
+    },
     /// Above the code of a mod that depends on this one.
-    AboveDependent { of: String },
+    AboveDependent {
+        of: String,
+    },
     LoadOrder,
     /// A dependency sits below a dependent, so no slot fits both; the dependency wins.
-    Unsatisfiable { below: String, above: String },
+    Unsatisfiable {
+        below: String,
+        above: String,
+    },
     /// Kept in the legacy slot: the move would cross this patch's next match.
     GuardClamped,
     /// Placed by the user's stack rule (D55).
-    UserRule { fix_id: String },
+    UserRule {
+        fix_id: String,
+    },
     /// Placed by a compatibility mod's stack rule (D55).
-    CompatRule { mod_id: String },
+    CompatRule {
+        mod_id: String,
+    },
     /// Placed by an author's `stack` key (D57): this block's own, or the hint of mod `of`'s
     /// block next to it.
     AuthorHint {
@@ -1083,13 +1128,25 @@ pub struct FixBinding {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum BindingStatus {
     Bound,
-    Rebound { from: String, to: String },
-    Drifted { anchor: bool, payload: bool },
-    Ambiguous { candidates: Vec<String> },
+    Rebound {
+        from: String,
+        to: String,
+    },
+    Drifted {
+        anchor: bool,
+        payload: bool,
+    },
+    Ambiguous {
+        candidates: Vec<String>,
+    },
     Missing,
     /// The fix's mods are off, so it does nothing until they are on again.
-    Waiting { mods: Vec<String> },
-    Suspended { reason: String },
+    Waiting {
+        mods: Vec<String>,
+    },
+    Suspended {
+        reason: String,
+    },
 }
 
 /// A mod that could not be loaded. It is skipped, together with every enabled mod that
@@ -1111,7 +1168,10 @@ impl PatchReport {
     /// Reads `<mod_dir>/qm/patch-report.json`. Ok(None) when there is no file; Err when it
     /// cannot be read or parsed.
     pub fn load_from_mod_dir(mod_dir: &Path) -> Result<Option<Self>, String> {
-        read_json(&mod_dir.join("qm").join("patch-report.json"), "patch-report.json")
+        read_json(
+            &mod_dir.join("qm").join("patch-report.json"),
+            "patch-report.json",
+        )
     }
 
     /// Writes `<mod_dir>/qm/patch-report.json` through a temp file and a rename.
@@ -1185,7 +1245,10 @@ mod tests {
         let old = LoadOrderPlan::default();
         assert_eq!(old.schema_for_fields(), PLAN_SCHEMA_PHASE_D);
         let json = serde_json::to_string(&old).unwrap();
-        assert!(!json.contains("asset_choices") && !json.contains("factions"), "{json}");
+        assert!(
+            !json.contains("asset_choices") && !json.contains("factions"),
+            "{json}"
+        );
 
         let plan: LoadOrderPlan = serde_json::from_str(
             r#"{"schema_version": 4, "profile_id": "p", "generated_at": "t", "enabled_mods": [],
@@ -1194,11 +1257,21 @@ mod tests {
                 "factions": {"allied": "eastern_front", "axis": ["x"]}}"#,
         )
         .unwrap();
-        assert_eq!(plan.asset_choice("sounds/vo/axis/axishurt#"), Some("axissw"));
-        assert_eq!(plan.asset_choice("sounds/garand1"), None, "an invalid entry is ignored");
+        assert_eq!(
+            plan.asset_choice("sounds/vo/axis/axishurt#"),
+            Some("axissw")
+        );
+        assert_eq!(
+            plan.asset_choice("sounds/garand1"),
+            None,
+            "an invalid entry is ignored"
+        );
         assert_eq!(plan.faction_pick("allied"), Some("eastern_front"));
         assert_eq!(plan.faction_pick("axis"), None);
-        assert_eq!(plan.asset_exclusions_of("voices2"), ["assets/vo/axis/axisHurt1.wav"]);
+        assert_eq!(
+            plan.asset_exclusions_of("voices2"),
+            ["assets/vo/axis/axisHurt1.wav"]
+        );
         assert!(plan.asset_exclusions_of("bad").is_empty());
         assert!(plan.asset_exclusions_of("other").is_empty());
         assert_eq!(plan.schema_for_fields(), PLAN_SCHEMA_VERSION);
@@ -1237,11 +1310,31 @@ mod tests {
     #[test]
     fn a_launch_flag_takes_one_or_two_dashes_and_the_whole_word() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(launch_flag(&args(&["mnb.exe", "-debug"]), "debug", "QM_TEST_UNSET"));
-        assert!(launch_flag(&args(&["mnb.exe", "--debug"]), "debug", "QM_TEST_UNSET"));
-        assert!(!launch_flag(&args(&["mnb.exe", "-d", "-dev"]), "debug", "QM_TEST_UNSET"));
-        assert!(launch_flag(&args(&["mnb.exe", "-d", "-dev"]), "dev", "QM_TEST_UNSET"));
-        assert!(!launch_flag(&args(&["mnb.exe", "debug"]), "debug", "QM_TEST_UNSET"));
+        assert!(launch_flag(
+            &args(&["mnb.exe", "-debug"]),
+            "debug",
+            "QM_TEST_UNSET"
+        ));
+        assert!(launch_flag(
+            &args(&["mnb.exe", "--debug"]),
+            "debug",
+            "QM_TEST_UNSET"
+        ));
+        assert!(!launch_flag(
+            &args(&["mnb.exe", "-d", "-dev"]),
+            "debug",
+            "QM_TEST_UNSET"
+        ));
+        assert!(launch_flag(
+            &args(&["mnb.exe", "-d", "-dev"]),
+            "dev",
+            "QM_TEST_UNSET"
+        ));
+        assert!(!launch_flag(
+            &args(&["mnb.exe", "debug"]),
+            "debug",
+            "QM_TEST_UNSET"
+        ));
         let cfg: LaunchConfig = serde_json::from_str("{}").unwrap();
         assert!(!cfg.debug && !cfg.dev_commands);
         let cfg: LaunchConfig =
@@ -1256,7 +1349,10 @@ mod tests {
         assert!(cfg.save_content.is_empty() && cfg.warnings().is_empty());
         let json = serde_json::to_string(&cfg).unwrap();
         for key in ["save_stamp", "save_content", "diagnostics"] {
-            assert!(!json.contains(key), "{key} is written only when set: {json}");
+            assert!(
+                !json.contains(key),
+                "{key} is written only when set: {json}"
+            );
         }
 
         let cfg: LaunchConfig = serde_json::from_str(
@@ -1268,7 +1364,10 @@ mod tests {
         .unwrap();
         let stamp = cfg.save_stamp().unwrap();
         assert_eq!(stamp.fields["gcore"], ["option_x"]);
-        assert_eq!(cfg.save_content["m"].ok().unwrap().weapons["carcano"], "k98");
+        assert_eq!(
+            cfg.save_content["m"].ok().unwrap().weapons["carcano"],
+            "k98"
+        );
         assert_eq!(cfg.diagnostics().unwrap().globals, ["loadModSettings"]);
         let w = cfg.warnings();
         assert_eq!(w.len(), 1, "{w:?}");
@@ -1325,7 +1424,9 @@ mod tests {
     #[test]
     fn a_missing_launch_config_is_none() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(LaunchConfig::load_from_mod_dir(dir.path()).unwrap().is_none());
+        assert!(LaunchConfig::load_from_mod_dir(dir.path())
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1334,7 +1435,10 @@ mod tests {
         let path = qm_file(dir.path(), "launch-config.json");
         std::fs::write(&path, "{\"vanilla_mode\": tru").unwrap();
         let err = LaunchConfig::load_from_mod_dir(dir.path()).unwrap_err();
-        assert!(err.starts_with("launch-config.json is not valid: "), "{err}");
+        assert!(
+            err.starts_with("launch-config.json is not valid: "),
+            "{err}"
+        );
 
         // A field of the wrong type is an error too, not the defaults.
         std::fs::write(&path, "{\"vanilla_mode\": 1}").unwrap();
@@ -1347,7 +1451,10 @@ mod tests {
         // A folder where the file should be: it is there but cannot be read.
         std::fs::create_dir_all(qm_file(dir.path(), "launch-config.json")).unwrap();
         let err = LaunchConfig::load_from_mod_dir(dir.path()).unwrap_err();
-        assert!(err.starts_with("launch-config.json could not be read: "), "{err}");
+        assert!(
+            err.starts_with("launch-config.json could not be read: "),
+            "{err}"
+        );
     }
 
     #[test]
@@ -1359,20 +1466,29 @@ mod tests {
             ..LaunchConfig::default()
         };
         cfg.save_to_mod_dir(dir.path()).unwrap();
-        let read = LaunchConfig::load_from_mod_dir(dir.path()).unwrap().unwrap();
+        let read = LaunchConfig::load_from_mod_dir(dir.path())
+            .unwrap()
+            .unwrap();
         assert!(read.vanilla_mode);
         assert_eq!(read.save_identity_override.as_deref(), Some("mnb_x"));
 
         let path = qm_file(dir.path(), "launch-config.json");
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
-        assert!(LaunchConfig::load_from_mod_dir(dir.path()).unwrap().unwrap().vanilla_mode);
+        assert!(
+            LaunchConfig::load_from_mod_dir(dir.path())
+                .unwrap()
+                .unwrap()
+                .vanilla_mode
+        );
     }
 
     #[test]
     fn patch_report_load_tells_missing_from_broken() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(PatchReport::load_from_mod_dir(dir.path()).unwrap().is_none());
+        assert!(PatchReport::load_from_mod_dir(dir.path())
+            .unwrap()
+            .is_none());
         std::fs::write(qm_file(dir.path(), "patch-report.json"), "{").unwrap();
         let err = PatchReport::load_from_mod_dir(dir.path()).unwrap_err();
         assert!(err.starts_with("patch-report.json is not valid: "), "{err}");
@@ -1415,7 +1531,10 @@ mod tests {
         assert!(!report.clean_exit);
         // Neither field is written while unset, so old readers see the same file.
         let json = serde_json::to_string(&report).unwrap();
-        assert!(!json.contains("run_id") && !json.contains("clean_exit"), "{json}");
+        assert!(
+            !json.contains("run_id") && !json.contains("clean_exit"),
+            "{json}"
+        );
 
         let crash: CrashReport = serde_json::from_str(
             r#"{"id": "c", "timestamp": "t", "crash_kind": "lua_runtime", "error_message": "e",
@@ -1426,8 +1545,11 @@ mod tests {
         .unwrap();
         assert_eq!(crash.run_id, None);
 
-        let cfg: LaunchConfig = serde_json::from_str(r#"{"profile_id": "p", "run_id": "r1"}"#).unwrap();
+        let cfg: LaunchConfig =
+            serde_json::from_str(r#"{"profile_id": "p", "run_id": "r1"}"#).unwrap();
         assert_eq!(cfg.run_id.as_deref(), Some("r1"));
-        assert!(!serde_json::to_string(&LaunchConfig::default()).unwrap().contains("run_id"));
+        assert!(!serde_json::to_string(&LaunchConfig::default())
+            .unwrap()
+            .contains("run_id"));
     }
 }

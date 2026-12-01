@@ -78,7 +78,10 @@ impl QuarterMasterPaths {
     }
 
     /// The stamp fields of slot `slot_id`'s save (`stamped_fields`); empty without a save.
-    pub fn slot_stamped_fields(&self, slot_id: &str) -> Result<BTreeMap<String, Vec<String>>, String> {
+    pub fn slot_stamped_fields(
+        &self,
+        slot_id: &str,
+    ) -> Result<BTreeMap<String, Vec<String>>, String> {
         match self.slot_save_file(slot_id) {
             Some(file) => {
                 let raw = fs::read_to_string(&file)
@@ -122,23 +125,33 @@ impl QuarterMasterPaths {
         let keys: Vec<&str> = fields.iter().map(String::as_str).collect();
         let (text, removed) = SerDocument::remove_root_keys(&raw, &keys)?;
         if removed.len() != fields.len() {
-            return Err("Not every chosen value was found in the save; nothing was changed.".to_string());
+            return Err(
+                "Not every chosen value was found in the save; nothing was changed.".to_string(),
+            );
         }
         // The new text must be the old one without exactly those entries.
         SerDocument::parse(&text).map_err(|e| format!("The cleaned save does not parse: {e}"))?;
         let keys_of = |t: &str| -> Result<Vec<Option<String>>, String> {
-            Ok(SerDocument::root_entry_spans(t)?.into_iter().map(|e| e.key).collect())
+            Ok(SerDocument::root_entry_spans(t)?
+                .into_iter()
+                .map(|e| e.key)
+                .collect())
         };
         let expected: Vec<Option<String>> = keys_of(&raw)?
             .into_iter()
             .filter(|k| !k.as_deref().is_some_and(|k| keys.contains(&k)))
             .collect();
         if keys_of(&text)? != expected {
-            return Err("The cleaned save lost or kept the wrong values; nothing was changed.".to_string());
+            return Err(
+                "The cleaned save lost or kept the wrong values; nothing was changed.".to_string(),
+            );
         }
-        compiler
-            .compile("saveMNB3.lua", &text)
-            .map_err(|e| format!("The game's Lua does not load the cleaned save: {}", e.message))?;
+        compiler.compile("saveMNB3.lua", &text).map_err(|e| {
+            format!(
+                "The game's Lua does not load the cleaned save: {}",
+                e.message
+            )
+        })?;
 
         write_file_atomic(&file, text.as_bytes())?;
         Ok(SaveCleanup {
@@ -173,17 +186,28 @@ mod tests {
             .find(|s| s.name == "S")
             .unwrap()
             .id;
-        let mut p = paths.create_profile("P", None, Some(&slot_id), None).unwrap();
+        let mut p = paths
+            .create_profile("P", None, Some(&slot_id), None)
+            .unwrap();
         p.enabled_mods = vec!["Kept".into()];
         paths.save_profile(&p).unwrap();
-        let file = paths.saves_dir.join(&slot_id).join("active").join("saveMNB3.lua");
+        let file = paths
+            .saves_dir
+            .join(&slot_id)
+            .join("active")
+            .join("saveMNB3.lua");
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, SAVE).unwrap();
         (paths, file)
     }
 
     fn slot_id(paths: &QuarterMasterPaths) -> String {
-        paths.list_save_profiles().into_iter().find(|s| s.name == "S").unwrap().id
+        paths
+            .list_save_profiles()
+            .into_iter()
+            .find(|s| s.name == "S")
+            .unwrap()
+            .id
     }
 
     #[test]
@@ -214,13 +238,29 @@ mod tests {
         let id = slot_id(&paths);
         assert_eq!(paths.slot_enabled_mods(&id), ["Kept"]);
 
-        let done = paths.clean_save(&id, &["gone_b".to_string()], Some(&lua)).unwrap();
+        let done = paths
+            .clean_save(&id, &["gone_b".to_string()], Some(&lua))
+            .unwrap();
         assert_eq!(done.removed, ["gone_b"]);
         let now = fs::read_to_string(&file).unwrap();
-        assert_eq!(now, SAVE.replace("gone_b=_[5],", ""), "every other byte stays");
-        let backup = paths.saves_dir.join(&id).join("backups").join(&done.backup_id);
-        assert_eq!(fs::read_to_string(backup.join("saveMNB3.lua")).unwrap(), SAVE);
-        let left = leftovers_of(&paths.slot_stamped_fields(&id).unwrap(), &paths.slot_enabled_mods(&id));
+        assert_eq!(
+            now,
+            SAVE.replace("gone_b=_[5],", ""),
+            "every other byte stays"
+        );
+        let backup = paths
+            .saves_dir
+            .join(&id)
+            .join("backups")
+            .join(&done.backup_id);
+        assert_eq!(
+            fs::read_to_string(backup.join("saveMNB3.lua")).unwrap(),
+            SAVE
+        );
+        let left = leftovers_of(
+            &paths.slot_stamped_fields(&id).unwrap(),
+            &paths.slot_enabled_mods(&id),
+        );
         assert_eq!(left.cleanable, ["gone_a"]);
     }
 
@@ -237,13 +277,17 @@ mod tests {
         let lua = game_lua();
         // A field of an enabled mod, a field two mods wrote, a game field, and nothing.
         for f in ["kept_a", "shared", "rank", "vanished"] {
-            let err = paths.clean_save(&id, &[f.to_string()], lua.as_ref()).unwrap_err();
+            let err = paths
+                .clean_save(&id, &[f.to_string()], lua.as_ref())
+                .unwrap_err();
             assert!(err.contains("cannot be cleaned up"), "{err}");
         }
         assert!(paths.clean_save(&id, &[], lua.as_ref()).is_err());
         assert_eq!(backups(), 0, "a refused request makes no backup");
         // Without the game's Lua the result cannot be checked, so nothing is written.
-        let err = paths.clean_save(&id, &["gone_a".to_string()], None).unwrap_err();
+        let err = paths
+            .clean_save(&id, &["gone_a".to_string()], None)
+            .unwrap_err();
         assert!(err.contains("could not be checked"), "{err}");
         assert_eq!(fs::read_to_string(&file).unwrap(), SAVE);
     }

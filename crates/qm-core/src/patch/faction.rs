@@ -225,8 +225,10 @@ pub fn faction_data_lua_with(
                 .collect();
             excluded.extend(more.get(&source).into_iter().flatten());
             if !excluded.is_empty() {
-                let set: serde_json::Map<String, serde_json::Value> =
-                    excluded.iter().map(|k| ((*k).clone(), true.into())).collect();
+                let set: serde_json::Map<String, serde_json::Value> = excluded
+                    .iter()
+                    .map(|k| ((*k).clone(), true.into()))
+                    .collect();
                 obj.insert("excluded".into(), set.into());
             }
         }
@@ -337,10 +339,10 @@ pub fn build_faction_patches_with(
         ),
     ];
 
-    if active
-        .iter()
-        .any(|lf| lf.faction.vehicles.iter().any(|v| v.name.is_some()))
-    {
+    if active.iter().any(|lf| {
+        lf.faction.vehicles.iter().any(|v| v.name.is_some())
+            || lf.faction.vehicle_variants.iter().any(|v| v.name.is_some())
+    }) {
         patches.push(regex_patch(
             "qm_factions_vehicle_label",
             "Faction vehicle names",
@@ -353,13 +355,10 @@ pub fn build_faction_patches_with(
     // The Sarge's title ([ranks] sarge). The game names him "Sarge" when he comes, finds him
     // by that name, and says the word in a few lines; all of these read the runtime's
     // __qm_sarge_text and __qm_is_sarge, which also know a Sarge from a save made before.
-    if active.iter().any(|lf| lf.faction.ranks.as_ref().is_some_and(|r| r.sarge.is_some())) {
-        let times = |mut p: Patch, n: usize| {
-            if let Patch::Regex(r) = &mut p {
-                r.times = Some(n);
-            }
-            p
-        };
+    if active
+        .iter()
+        .any(|lf| lf.faction.ranks.as_ref().is_some_and(|r| r.sarge.is_some()))
+    {
         let named = r#"(__qm_sarge_text and __qm_sarge_text("Sarge") or "Sarge")"#;
         patches.push(regex_patch(
             "qm_factions_sarge_name",
@@ -375,7 +374,7 @@ pub fn build_faction_patches_with(
             r#"\.name = "Sarge""#,
             &format!(".name = {named}"),
         ));
-        patches.push(times(
+        patches.push(with_times(
             regex_patch(
                 "qm_factions_sarge_found",
                 "Faction Sarge: finding him",
@@ -386,7 +385,7 @@ pub fn build_faction_patches_with(
             2,
         ));
         let line = r#"(__qm_sarge_text and __qm_sarge_text("${1}") or "${1}")"#;
-        patches.push(times(
+        patches.push(with_times(
             regex_patch(
                 "qm_factions_sarge_lines",
                 "Faction Sarge: lines about him",
@@ -402,6 +401,60 @@ pub fn build_faction_patches_with(
             "includes/mnb2.lua",
             r#""(There's only one Sarge\.\.)""#,
             line,
+        ));
+    }
+
+    // [intro]: the landing's date and unit, and lines on the first screen.
+    let intros: Vec<_> = active
+        .iter()
+        .filter_map(|lf| lf.faction.intro.as_ref())
+        .collect();
+    if intros.iter().any(|i| i.date.is_some()) {
+        patches.push(regex_patch(
+            "qm_factions_intro_date",
+            "Faction intro: the date",
+            "includes/drawFiles.lua",
+            r#""June 6, 1944""#,
+            r#"(__qm_intro_date or "June 6, 1944")"#,
+        ));
+    }
+    if intros.iter().any(|i| i.unit.is_some()) {
+        patches.push(regex_patch(
+            "qm_factions_intro_unit",
+            "Faction intro: the unit",
+            "includes/drawFiles.lua",
+            r#""Company C, 116th Regiment, 29th div""#,
+            r#"(__qm_intro_unit or "Company C, 116th Regiment, 29th div")"#,
+        ));
+    }
+    if intros.iter().any(|i| !i.lines.is_empty()) {
+        patches.push(pattern_patch(
+            "qm_factions_intro_lines",
+            "Faction intro: lines on the first screen",
+            "includes/drawFiles.lua",
+            r#"love.graphics.print("URB and the MNB community presents", 500, 490)"#,
+            InsertPosition::After,
+            INTRO_LINES_PAYLOAD.to_string(),
+        ));
+    }
+
+    // [ranks] promotion_skill: the skill a promotion gives, read from __qm_promotion_skill.
+    // The rank line is part of the pattern, so class bonuses elsewhere are left alone.
+    if active.iter().any(|lf| {
+        lf.faction
+            .ranks
+            .as_ref()
+            .is_some_and(|r| !r.promotion_skill.is_empty())
+    }) {
+        patches.push(with_times(
+            regex_patch(
+                "qm_factions_promotion_skill",
+                "Faction promotions: skill gained",
+                "includes/urb_engine.lua",
+                r#"(\.rank == ([123])\) then\s+player\.deployedTroops\[convertedId\(specID\)\]\.skill = player\.deployedTroops\[convertedId\(specID\)\]\.skill \+ )(5|10|15)\b"#,
+                "${1}(__qm_promotion_skill and __qm_promotion_skill[${2}] or ${3})",
+            ),
+            3,
         ));
     }
 
@@ -453,6 +506,23 @@ pub fn build_faction_patches_with(
     patches
 }
 
+/// A regex patch that must match `n` times.
+fn with_times(mut p: Patch, n: usize) -> Patch {
+    if let Patch::Regex(r) = &mut p {
+        r.times = Some(n);
+    }
+    p
+}
+
+/// Goes after the first screen's "URB and the MNB community presents".
+const INTRO_LINES_PAYLOAD: &str = r#"  if __qm_intro_lines then
+    love.graphics.setColor(love.math.colorFromBytes(190, 190, 190, textFade))
+    for __qm_i, __qm_line in ipairs(__qm_intro_lines) do
+      love.graphics.print(__qm_line, 500, 490 + 35 * __qm_i)
+    end
+  end
+"#;
+
 /// Goes at the top of the game's `addParticle`.
 const MAGAZINE_PAYLOAD: &str = r#"  if __qm_mag_sprites and __qm_mag_sprites[typez] then
     local __qm_mag = _G[typez]
@@ -466,6 +536,18 @@ const MAGAZINE_PAYLOAD: &str = r#"  if __qm_mag_sprites and __qm_mag_sprites[typ
     return
   end
 "#;
+
+/// A regex patch QuarterMaster owns that must match `times` times.
+pub(crate) fn regex_patch_times(
+    id: &str,
+    name: &str,
+    target: &str,
+    pattern: &str,
+    payload: &str,
+    times: usize,
+) -> Patch {
+    with_times(regex_patch(id, name, target, pattern, payload), times)
+}
 
 fn regex_patch(id: &str, name: &str, target: &str, pattern: &str, payload: &str) -> Patch {
     Patch::Regex(RegexPatch {
@@ -495,19 +577,57 @@ fn regex_patch(id: &str, name: &str, target: &str, pattern: &str, payload: &str)
     })
 }
 
-/// Checks a mod's faction (if any) and returns it when it loads cleanly. Logs everything.
-pub fn load_mod_faction(mod_id: &str, priority: Priority, root: &Path) -> Option<LoadedFaction> {
+/// Checks a mod's faction (if any) and returns it when it loads cleanly: one entry per side
+/// it holds (the side it `replaces`, then its `[allied]` or `[axis]` half). Logs everything.
+pub fn load_mod_faction(mod_id: &str, priority: Priority, root: &Path) -> Vec<LoadedFaction> {
     if !faction::has_faction_file(root) {
-        return None;
+        return Vec::new();
     }
     let report = faction::load_faction(root);
     log_report(mod_id, &report);
-    report.faction.map(|faction| LoadedFaction {
-        mod_id: mod_id.to_string(),
-        priority,
-        root: root.to_path_buf(),
-        faction,
-    })
+    let FactionReport { faction, other, .. } = report;
+    faction
+        .into_iter()
+        .chain(other)
+        .map(|faction| LoadedFaction {
+            mod_id: mod_id.to_string(),
+            priority,
+            root: root.to_path_buf(),
+            faction,
+        })
+        .collect()
+}
+
+/// A mod with both halves active keeps what they share (weapons, ordnance, images, text, hooks
+/// ...) on one of them, the Allied one, so nothing is registered, patched or hooked twice. A
+/// mod with one half active keeps it all on that half.
+pub fn share_once(active: &mut [LoadedFaction]) {
+    let with_allied: std::collections::BTreeSet<String> = active
+        .iter()
+        .filter(|lf| lf.faction.replaces == Side::Allied)
+        .map(|lf| lf.mod_id.clone())
+        .collect();
+    for lf in active.iter_mut() {
+        if lf.faction.replaces != Side::Axis || !with_allied.contains(&lf.mod_id) {
+            continue;
+        }
+        let f = &mut lf.faction;
+        f.weapons.clear();
+        f.pools.clear();
+        f.text.clear();
+        f.strings.clear();
+        f.buffs.clear();
+        f.perks.clear();
+        f.abilities.clear();
+        f.conditions.clear();
+        f.sprites.clear();
+        f.sprite_sizes.clear();
+        f.sounds.clear();
+        f.explosions.clear();
+        f.ordnance.clear();
+        f.grenade_reskins.clear();
+        f.hooks = None;
+    }
 }
 
 /// One faction per side, and why each other one is left out. Logs nothing (previews, D73).
@@ -529,7 +649,10 @@ pub struct FactionPick {
 /// One faction per side. A side the plan picks a faction for (`factions`, D82) gets that
 /// faction whatever the priorities are; a pick that names no loaded faction of that side is
 /// noted and the highest priority wins, as it does without a pick. Logs nothing.
-pub fn pick_active_for(candidates: Vec<LoadedFaction>, plan: Option<&LoadOrderPlan>) -> FactionPick {
+pub fn pick_active_for(
+    candidates: Vec<LoadedFaction>,
+    plan: Option<&LoadOrderPlan>,
+) -> FactionPick {
     let mut out = FactionPick::default();
     let mut pool = candidates;
     for side in [Side::Allied, Side::Axis] {
@@ -537,7 +660,11 @@ pub fn pick_active_for(candidates: Vec<LoadedFaction>, plan: Option<&LoadOrderPl
             continue;
         };
         let is_pick = |lf: &LoadedFaction| lf.faction.replaces == side && lf.faction.id == want;
-        let Some(winner) = pool.iter().find(|lf| is_pick(lf)).map(|lf| lf.mod_id.clone()) else {
+        let Some(winner) = pool
+            .iter()
+            .find(|lf| is_pick(lf))
+            .map(|lf| lf.mod_id.clone())
+        else {
             if pool.iter().any(|lf| lf.faction.replaces == side) {
                 out.notes.push(format!(
                     "The faction picked for the {} ('{want}') is not enabled or did not load; the mod priority decides instead.",
@@ -564,6 +691,7 @@ pub fn pick_active_for(candidates: Vec<LoadedFaction>, plan: Option<&LoadOrderPl
         .collect();
     let (active, skipped) = faction::pick_active(&keyed);
     out.active = active.into_iter().map(|(_, lf)| lf).collect();
+    share_once(&mut out.active);
     out.skipped.extend(skipped);
     out
 }
@@ -574,7 +702,11 @@ pub fn choose_active(
     candidates: Vec<LoadedFaction>,
     plan: Option<&LoadOrderPlan>,
 ) -> (Vec<LoadedFaction>, Vec<String>) {
-    let FactionPick { active, skipped, notes } = pick_active_for(candidates, plan);
+    let FactionPick {
+        active,
+        skipped,
+        notes,
+    } = pick_active_for(candidates, plan);
     for msg in skipped.iter().chain(&notes) {
         warn!("[Faction] {msg}");
     }

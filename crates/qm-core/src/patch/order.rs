@@ -510,7 +510,12 @@ pub fn pattern_pass(
 ) -> Vec<usize> {
     let is_pattern = |i: usize| is_pattern_or_regex(patches, i);
     if ordered.is_empty() {
-        return order.order.iter().copied().filter(|&i| is_pattern(i)).collect();
+        return order
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| is_pattern(i))
+            .collect();
     }
     let n = patches.len();
     let mut pos = vec![usize::MAX; n];
@@ -532,11 +537,9 @@ pub fn pattern_pass(
         if e.from >= n || e.to >= n {
             continue;
         }
-        if let (Some(o), Some(i), Some(d)) = (
-            outs.get_mut(e.from),
-            ins.get_mut(e.to),
-            indeg.get_mut(e.to),
-        ) {
+        if let (Some(o), Some(i), Some(d)) =
+            (outs.get_mut(e.from), ins.get_mut(e.to), indeg.get_mut(e.to))
+        {
             o.push(e.to);
             i.push(e.from);
             *d += 1;
@@ -593,7 +596,14 @@ pub fn pattern_pass(
     };
     for &i in &order.order {
         if indeg.get(i) == Some(&0) {
-            ready(i, &wanted, &mut copies, &mut wanted_ready, &mut rest, &mut passive);
+            ready(
+                i,
+                &wanted,
+                &mut copies,
+                &mut wanted_ready,
+                &mut rest,
+                &mut passive,
+            );
         }
     }
     loop {
@@ -630,7 +640,14 @@ pub fn pattern_pass(
             if let Some(d) = indeg.get_mut(to) {
                 *d = d.saturating_sub(1);
                 if *d == 0 {
-                    ready(to, &wanted, &mut copies, &mut wanted_ready, &mut rest, &mut passive);
+                    ready(
+                        to,
+                        &wanted,
+                        &mut copies,
+                        &mut wanted_ready,
+                        &mut rest,
+                        &mut passive,
+                    );
                 }
             }
         }

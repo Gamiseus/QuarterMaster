@@ -1,0 +1,19 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Patches that share lines with other mods: on top of or below their code, needing another patch, anchored on another mod's code, and keeping lines others need.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "min_qm": "1.8.0",
+  "qm_features": [
+    "anchors",
+    "apply_as",
+    "stack_hint"
+  ]
+}

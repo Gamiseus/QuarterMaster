@@ -7,10 +7,11 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A new grenade with its own sprite and explosion, thrown by the light infantry's second skill.",
+  "description": "A grenade and a rifle grenade with their own sprites and explosions, on class skills, the rifle grenade also in place of the Axis's.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [
-    "ordnance"
+    "ordnance",
+    "ordnance_replaces"
   ]
 }

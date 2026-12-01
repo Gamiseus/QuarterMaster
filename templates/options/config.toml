@@ -1,9 +1,10 @@
 # Example Mod: options.
-# These rows appear in the game under Mod Operations > Mod Settings, and on the mod's Options
-# tab in the launcher. Their values are kept per profile and read in Lua as
-# QM.settings.example_mod.<id>. The button calls ExampleMod.resetStats in options.lua.
+# These rows appear in the game under Mod Operations > Mod Settings and on the mod's Options tab
+# in the launcher; their values are kept per profile. "Advanced" opens a page of the options whose
+# submenu names it, and "Extra Enemies" shows only while Difficulty is "Custom". options.lua reads
+# them, and the button calls its ExampleMod.resetStats.
 # Change first: label, description and default.
-# Wiki: Part 6, Options: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#options
+# Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#options
 
 name = "Example Mod"
 
@@ -29,3 +30,39 @@ label = "Reset Statistics"
 type = "button"
 button_text = "RESET"
 on_click = "ExampleMod.resetStats"
+
+[[options]]
+id = "advanced"
+label = "Advanced"
+type = "submenu"
+description = "Finer settings for experienced players."
+
+[[options]]
+id = "xp_for_medics"
+label = "Medics Earn XP"
+type = "checkbox"
+default = true
+submenu = "advanced"
+
+[[options]]
+id = "xp_cap"
+label = "XP Cap"
+type = "cycle"
+options = [100, 200, 500]
+default = 200
+submenu = "advanced"
+
+[[options]]
+id = "difficulty"
+label = "Difficulty"
+type = "cycle"
+options = ["Normal", "Hard", "Custom"]
+default = "Normal"
+
+[[options]]
+id = "custom_enemy_count"
+label = "Extra Enemies"
+type = "cycle"
+options = [1, 2, 3]
+default = 1
+show_if = { id = "difficulty", value = "Custom" }

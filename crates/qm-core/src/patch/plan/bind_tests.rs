@@ -1083,7 +1083,11 @@ fn apply_as_entries_bind_through_their_ref() {
     let a = applied(&raw, &plan);
     assert_eq!(
         mode(&a),
-        [("m:renamed".to_string(), ApplyAs::Edits, vec!["f1".to_string()])]
+        [(
+            "m:renamed".to_string(),
+            ApplyAs::Edits,
+            vec!["f1".to_string()]
+        )]
     );
     let b = &a.report.bindings[0];
     assert_eq!((b.key.as_str(), b.fix_id.as_str()), ("apply_as:m:at", "f1"));
@@ -1133,7 +1137,11 @@ fn skips_of(a: &Applied) -> (Vec<HunkSkip>, ApplyAs, Vec<String>) {
     let Some((Patch::Pattern(p), _, _)) = a.patches.first() else {
         panic!("no pattern patch");
     };
-    (p.qm.skip_hunks.clone(), p.asked_apply_as(), p.qm.fix_ids.clone())
+    (
+        p.qm.skip_hunks.clone(),
+        p.asked_apply_as(),
+        p.qm.fix_ids.clone(),
+    )
 }
 
 /// A profile skip binds through its ref, turns edits mode on and names its fix. A key whose

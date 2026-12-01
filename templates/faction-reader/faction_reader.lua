@@ -1,5 +1,4 @@
 -- Example Mod: reads the active faction. See qm.toml.
--- Wiki: Part 3, Reading the active faction from another mod.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 

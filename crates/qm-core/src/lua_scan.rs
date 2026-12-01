@@ -60,7 +60,9 @@ struct Frame {
     opener: usize,
 }
 
-const BLOCK_WORDS: [&str; 9] = ["end", "do", "then", "function", "if", "for", "while", "repeat", "until"];
+const BLOCK_WORDS: [&str; 9] = [
+    "end", "do", "then", "function", "if", "for", "while", "repeat", "until",
+];
 
 struct Scanner<'a> {
     text: &'a str,
@@ -90,7 +92,11 @@ impl Scanner<'_> {
     }
 
     fn function(&self) -> usize {
-        self.stack.iter().rev().find_map(|f| f.function).unwrap_or(0)
+        self.stack
+            .iter()
+            .rev()
+            .find_map(|f| f.function)
+            .unwrap_or(0)
     }
 
     fn newline(&mut self) {
@@ -106,7 +112,10 @@ impl Scanner<'_> {
     }
 
     fn push(&mut self, function: Option<usize>) {
-        self.stack.push(Frame { function, opener: self.line });
+        self.stack.push(Frame {
+            function,
+            opener: self.line,
+        });
     }
 
     /// Skips a long bracket with `level` `=` signs starting at `self.i`.
@@ -162,7 +171,10 @@ impl Scanner<'_> {
 
     /// The end of the name that starts at `i` (letters, digits, `_`).
     fn name_end(&self, mut i: usize) -> usize {
-        while self.at(i).is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        while self
+            .at(i)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
             i += 1;
         }
         i
@@ -229,7 +241,11 @@ impl Scanner<'_> {
                     self.assign_name = (!self.last_name.is_empty()).then(|| self.last_name.clone());
                     self.i += 1;
                 }
-                b'.' | b':' if self.at(self.i + 1).is_some_and(|n| n.is_ascii_alphabetic() || n == b'_') => {
+                b'.' | b':'
+                    if self
+                        .at(self.i + 1)
+                        .is_some_and(|n| n.is_ascii_alphabetic() || n == b'_') =>
+                {
                     // Keep dotted names together for `t.f = function`.
                     self.cur.code = true;
                     let start = self.i + 1;
@@ -317,7 +333,9 @@ fn function_name(b: &[u8], text: &str, mut i: usize) -> Option<String> {
     {
         i += 1;
     }
-    (i > start).then(|| text.get(start..i).map(str::to_string)).flatten()
+    (i > start)
+        .then(|| text.get(start..i).map(str::to_string))
+        .flatten()
 }
 
 /// What a token is (`tokens`).
@@ -352,7 +370,9 @@ impl Token {
 }
 
 const OPS3: [&[u8]; 1] = [b"..."];
-const OPS2: [&[u8]; 9] = [b"..", b"==", b"~=", b"<=", b">=", b"::", b"<<", b">>", b"//"];
+const OPS2: [&[u8]; 9] = [
+    b"..", b"==", b"~=", b"<=", b">=", b"::", b"<<", b">>", b"//",
+];
 
 /// Skips a long bracket of `level` at `i`; returns the index after it (or the text's end)
 /// and counts the newlines it passes.
@@ -462,14 +482,21 @@ pub fn tokens(text: &str) -> Vec<Token> {
                 TokenKind::Number
             }
             c if c.is_ascii_alphabetic() || c == b'_' => {
-                while b.get(i).is_some_and(|&x| x.is_ascii_alphanumeric() || x == b'_') {
+                while b
+                    .get(i)
+                    .is_some_and(|&x| x.is_ascii_alphanumeric() || x == b'_')
+                {
                     i += 1;
                 }
                 TokenKind::Name
             }
             _ => {
                 let rest = b.get(i..).unwrap_or_default();
-                if let Some(op) = OPS3.iter().chain(OPS2.iter()).find(|op| rest.starts_with(op)) {
+                if let Some(op) = OPS3
+                    .iter()
+                    .chain(OPS2.iter())
+                    .find(|op| rest.starts_with(op))
+                {
                     i += op.len();
                 } else {
                     i += 1;
@@ -481,7 +508,12 @@ pub fn tokens(text: &str) -> Vec<Token> {
                 TokenKind::Op
             }
         };
-        out.push(Token { kind, start, end: i, line: start_line });
+        out.push(Token {
+            kind,
+            start,
+            end: i,
+            line: start_line,
+        });
     }
     out
 }
@@ -498,7 +530,11 @@ fn number_end(b: &[u8], mut i: usize) -> usize {
             break;
         }
         i += 1;
-        let exponent = if hex { matches!(x, b'p' | b'P') } else { matches!(x, b'e' | b'E') };
+        let exponent = if hex {
+            matches!(x, b'p' | b'P')
+        } else {
+            matches!(x, b'e' | b'E')
+        };
         if exponent && matches!(b.get(i), Some(b'+' | b'-')) {
             i += 1;
         }
@@ -537,7 +573,10 @@ while true do break end
         assert_eq!(s.function_name(9), "f");
         assert_eq!(s.function_name(12), "<main>");
         assert_eq!(s.lines[4].opener, 4);
-        assert!(!s.lines[11].code, "the first line of a long comment is not code");
+        assert!(
+            !s.lines[11].code,
+            "the first line of a long comment is not code"
+        );
         assert!(s.lines[12].starts_in_long);
         assert!(s.lines[12].code, "`y = 2` after the comment is code");
         let only_comment = scan("-- just a comment\nx = 1\n");
@@ -556,7 +595,9 @@ while true do break end
 
     #[test]
     fn method_and_field_functions() {
-        let s = scan("function Unit:move(x)\n  return x\nend\nhooks.draw = function()\n  draw()\nend\n");
+        let s = scan(
+            "function Unit:move(x)\n  return x\nend\nhooks.draw = function()\n  draw()\nend\n",
+        );
         assert_eq!(s.function_name(2), "Unit:move");
         assert_eq!(s.function_name(5), "hooks.draw");
     }
@@ -587,10 +628,47 @@ while true do break end
     #[test]
     fn fuzz_never_panics() {
         let alphabet: Vec<&str> = vec![
-            "end", "do", "then", "function", "if", "for", "while", "repeat", "until", "local",
-            " ", "\t", "\n", "\r\n", "\"", "'", "\\", "[[", "]]", "[=[", "]=]", "[==", "--",
-            "--[[", "=", "==", "~=", ".", ":", "(", ")", "a", "_b1", "é", "\u{1F600}", "[", "]",
-            "x.end", "t:do", "0", "-",
+            "end",
+            "do",
+            "then",
+            "function",
+            "if",
+            "for",
+            "while",
+            "repeat",
+            "until",
+            "local",
+            " ",
+            "\t",
+            "\n",
+            "\r\n",
+            "\"",
+            "'",
+            "\\",
+            "[[",
+            "]]",
+            "[=[",
+            "]=]",
+            "[==",
+            "--",
+            "--[[",
+            "=",
+            "==",
+            "~=",
+            ".",
+            ":",
+            "(",
+            ")",
+            "a",
+            "_b1",
+            "é",
+            "\u{1F600}",
+            "[",
+            "]",
+            "x.end",
+            "t:do",
+            "0",
+            "-",
         ];
         let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut next = || {
@@ -620,7 +698,10 @@ while true do break end
     }
 
     fn texts(src: &str) -> Vec<(TokenKind, &str, usize)> {
-        tokens(src).into_iter().map(|t| (t.kind, t.text(src), t.line)).collect()
+        tokens(src)
+            .into_iter()
+            .map(|t| (t.kind, t.text(src), t.line))
+            .collect()
     }
 
     #[test]
@@ -642,11 +723,20 @@ while true do break end
         // Numbers: hex, hex floats, exponents and the LuaJIT suffixes stay one token.
         let nums = texts("0x1F 0xe+1 1e-3 0x1.8p3 10LL 0x10ULL 3i .5");
         let n: Vec<&str> = nums.iter().map(|t| t.1).collect();
-        assert_eq!(n, ["0x1F", "0xe", "+", "1", "1e-3", "0x1.8p3", "10LL", "0x10ULL", "3i", ".5"]);
+        assert_eq!(
+            n,
+            ["0x1F", "0xe", "+", "1", "1e-3", "0x1.8p3", "10LL", "0x10ULL", "3i", ".5"]
+        );
         assert!(nums.iter().filter(|t| t.1 != "+").all(|t| t.0 == Number));
         // goto and labels.
-        let g: Vec<&str> = texts("goto continue ::continue:: a ... b ~= c").iter().map(|t| t.1).collect();
-        assert_eq!(g, ["goto", "continue", "::", "continue", "::", "a", "...", "b", "~=", "c"]);
+        let g: Vec<&str> = texts("goto continue ::continue:: a ... b ~= c")
+            .iter()
+            .map(|t| t.1)
+            .collect();
+        assert_eq!(
+            g,
+            ["goto", "continue", "::", "continue", "::", "a", "...", "b", "~=", "c"]
+        );
         // `\z` skips the line break that follows; lines still count.
         let z = texts("s = 'a\\z\n   b' t");
         assert_eq!(z.last(), Some(&(Name, "t", 2)));

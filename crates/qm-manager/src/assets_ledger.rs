@@ -205,7 +205,10 @@ pub struct LedgerInput<'a> {
 
 /// The asset manifests of `table`'s mods in the order the game runs them: the order of
 /// their blocks in the patched `main.lua` when it is known, else the table's order.
-pub fn manifests_in_run_order(table: &PatchTable, main_lua: Option<&str>) -> Vec<AutoAssetManifest> {
+pub fn manifests_in_run_order(
+    table: &PatchTable,
+    main_lua: Option<&str>,
+) -> Vec<AutoAssetManifest> {
     let mut all: Vec<AutoAssetManifest> = table
         .patches
         .iter()
@@ -352,7 +355,16 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
             let size = (a.ext == "png")
                 .then(|| png_size_of_file(&Path::new(&m.dir).join(&a.rel_path)))
                 .flatten();
-            add(keys, by_name, kind, &m.mod_id, &a.rel_path, &a.stem, size, None);
+            add(
+                keys,
+                by_name,
+                kind,
+                &m.mod_id,
+                &a.rel_path,
+                &a.stem,
+                size,
+                None,
+            );
         }
     }
 
@@ -362,7 +374,16 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
         let mut image = |name: &str, file: &str| {
             let (keys, by_name) = slots_for(listing, "sprites", name, AssetKind::Image);
             let size = png_size_of_file(&lf.root.join(file));
-            add(keys, by_name, AssetKind::Image, &source, file, name, size, Some(name));
+            add(
+                keys,
+                by_name,
+                AssetKind::Image,
+                &source,
+                file,
+                name,
+                size,
+                Some(name),
+            );
         };
         for (tag, frames) in &lf.faction.frames {
             for (frame, file) in frames {
@@ -397,7 +418,11 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
                     })
                     .count()
             });
-            let frames = if game_frames == 0 { v.debris.len() } else { game_frames };
+            let frames = if game_frames == 0 {
+                v.debris.len()
+            } else {
+                game_frames
+            };
             for i in 1..=frames {
                 if let Some(file) = v.debris.get((i - 1) % v.debris.len()) {
                     image(&format!("{}_debris{i}", v.tag), file);
@@ -411,7 +436,16 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
                 .or_else(|| global.strip_suffix("Music"))
                 .unwrap_or(global);
             let (keys, by_name) = slots_for(listing, "sounds", base, AssetKind::Sound);
-            add(keys, by_name, AssetKind::Sound, &source, file, base, None, Some(global));
+            add(
+                keys,
+                by_name,
+                AssetKind::Sound,
+                &source,
+                file,
+                base,
+                None,
+                Some(global),
+            );
         }
         // Voices replace the files of a game voice folder: the exact names, and with
         // `fill_missing` every other numbered line from the faction's own lines in turn.
@@ -451,7 +485,10 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
                 } else if dir.fill_missing {
                     let digits = stem.bytes().rev().take_while(u8::is_ascii_digit).count();
                     let (name, num) = stem.split_at(stem.len() - digits);
-                    let pool = dir.pools.get(name).filter(|p| !p.is_empty() && !name.is_empty());
+                    let pool = dir
+                        .pools
+                        .get(name)
+                        .filter(|p| !p.is_empty() && !name.is_empty());
                     if let (Some(pool), Ok(n)) = (pool, num.parse::<usize>()) {
                         if let Some(file) = pool.get(n.saturating_sub(1) % pool.len()) {
                             voice(stem, file);
@@ -522,6 +559,20 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
                                 ),
                             ));
                         }
+                        if turned_quarter((w, h), (gw, gh)) {
+                            let wreck = if stem_of(&g.path).ends_with("_husk") {
+                                " A wreck lies the way the game's wreck image does, its front at the top or to the side as the game's is."
+                            } else {
+                                ""
+                            };
+                            notes.push(note(
+                                "turned_quarter",
+                                format!(
+                                    "{}'s image looks turned a quarter: {w}x{h} where the game's is {gw}x{gh}. The game draws it in its own shape, so the picture comes out squashed; turn it to match.{wreck}",
+                                    c.source
+                                ),
+                            ));
+                        }
                     }
                 }
             }
@@ -579,7 +630,8 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
         if g.kind == GroupKind::Folder {
             g.slots.retain(overlaps);
         }
-        g.slots.sort_by(|a, b| (a.number, &a.key).cmp(&(b.number, &b.key)));
+        g.slots
+            .sort_by(|a, b| (a.number, &a.key).cmp(&(b.number, &b.key)));
         finish_group(&mut g, listing, &source_order, input.compat);
         out.push(g);
     }
@@ -683,7 +735,12 @@ fn finish_group(
             .choice
             .clone()
             .or_else(|| group_choice.clone())
-            .or_else(|| s.chosen_by.as_ref().and_then(|_| compat.get(&s.key)).map(|(w, _)| w.clone()));
+            .or_else(|| {
+                s.chosen_by
+                    .as_ref()
+                    .and_then(|_| compat.get(&s.key))
+                    .map(|(w, _)| w.clone())
+            });
         s.winner = match choice.as_deref() {
             None => default,
             Some(VANILLA) => VANILLA.to_string(),
@@ -691,7 +748,10 @@ fn finish_group(
             Some(src) => {
                 s.notes.push(note(
                     "filled_from",
-                    format!("{src} has no file here, so {} is used.", display_source(&default)),
+                    format!(
+                        "{src} has no file here, so {} is used.",
+                        display_source(&default)
+                    ),
                 ));
                 default
             }
@@ -705,6 +765,18 @@ fn finish_group(
             }
         }
     }
+}
+
+/// An image the shape of the game's turned a quarter: one tall where the other is wide, the
+/// two shapes each other's flip (within a tenth), and neither nearly square.
+fn turned_quarter((w, h): (u32, u32), (gw, gh): (u32, u32)) -> bool {
+    if w == 0 || h == 0 || gw == 0 || gh == 0 {
+        return false;
+    }
+    let a = f64::from(w) / f64::from(h);
+    let ga = f64::from(gw) / f64::from(gh);
+    let square = |r: f64| (r - 1.0).abs() < 0.15;
+    !square(a) && !square(ga) && (a > 1.0) != (ga > 1.0) && (a * ga - 1.0).abs() < 0.1
 }
 
 fn display_source(source: &str) -> String {
@@ -762,7 +834,9 @@ pub fn exclusions_by_key(ledger: &AssetLedger) -> BTreeMap<String, BTreeMap<Stri
         .map(|(k, v)| {
             (
                 k,
-                v.into_iter().map(|(s, f)| (s, f.into_iter().collect())).collect(),
+                v.into_iter()
+                    .map(|(s, f)| (s, f.into_iter().collect()))
+                    .collect(),
             )
         })
         .collect()

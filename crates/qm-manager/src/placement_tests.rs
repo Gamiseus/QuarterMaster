@@ -197,7 +197,11 @@ fn table_of(patches: Vec<Patch>) -> PatchTable {
     let mut table = PatchTable::default();
     table.targets.insert("main.lua".to_string());
     for (i, p) in patches.into_iter().enumerate() {
-        table.patches.push((p, 10 + i as Priority, PathBuf::from(format!("M{i}/qm.toml"))));
+        table.patches.push((
+            p,
+            10 + i as Priority,
+            PathBuf::from(format!("M{i}/qm.toml")),
+        ));
     }
     table
 }
@@ -205,8 +209,20 @@ fn table_of(patches: Vec<Patch>) -> PatchTable {
 /// GCore rewrites the line Tactical Overhaul's patch anchors on, so it does not apply.
 fn moved_base() -> Vec<Patch> {
     vec![
-        pattern("gcore", "gcore:step", "step()", InsertPosition::At, "gcoreStep()"),
-        pattern("to", "to:move", "step()", InsertPosition::After, "move(dt * scale)"),
+        pattern(
+            "gcore",
+            "gcore:step",
+            "step()",
+            InsertPosition::At,
+            "gcoreStep()",
+        ),
+        pattern(
+            "to",
+            "to:move",
+            "step()",
+            InsertPosition::After,
+            "move(dt * scale)",
+        ),
     ]
 }
 
@@ -214,8 +230,14 @@ fn moved_base() -> Vec<Patch> {
 fn anchored(line: &str) -> Vec<Patch> {
     let mut v = moved_base();
     v[1].extra_mut().rungs = vec![(
-        Rung { pattern: Some(line.to_string()), exact: true, ..Rung::default() },
-        AnchorSource::Profile { fix_id: "fx_1".to_string() },
+        Rung {
+            pattern: Some(line.to_string()),
+            exact: true,
+            ..Rung::default()
+        },
+        AnchorSource::Profile {
+            fix_id: "fx_1".to_string(),
+        },
     )];
     v[1].extra_mut().replace_author_anchors = true;
     v
@@ -225,8 +247,16 @@ fn moved(next: Vec<Patch>) -> Vec<DetectedConflict> {
     let vanilla = HashMap::from([("main.lua".to_string(), MOVE_SRC.to_string())]);
     let (cur_t, next_t) = (table_of(moved_base()), table_of(next));
     let cur = simulate_and_analyze_patches(&cur_t, &vanilla);
-    let rec = cur.files_touched[0].records.iter().find(|r| r.patch_id == "to:move").unwrap();
-    assert_ne!(rec.status, PatchOutcomeStatus::Applied, "the patch has lost its line");
+    let rec = cur.files_touched[0]
+        .records
+        .iter()
+        .find(|r| r.patch_id == "to:move")
+        .unwrap();
+    assert_ne!(
+        rec.status,
+        PatchOutcomeStatus::Applied,
+        "the patch has lost its line"
+    );
     let next = simulate_and_analyze_patches(&next_t, &vanilla);
     moved_code(&cur_t, &cur, &next_t, &next, &vanilla)
 }
@@ -234,18 +264,34 @@ fn moved(next: Vec<Patch>) -> Vec<DetectedConflict> {
 #[test]
 fn an_anchor_fix_that_moves_code_to_another_function_is_flagged() {
     let found = moved(anchored("paint()"));
-    let kinds: Vec<(&str, &str)> = found.iter().map(|c| (c.kind.as_str(), c.id.as_str())).collect();
+    let kinds: Vec<(&str, &str)> = found
+        .iter()
+        .map(|c| (c.kind.as_str(), c.id.as_str()))
+        .collect();
     assert_eq!(
         kinds,
         vec![
-            ("moved_scope", "semantic:moved_scope:main.lua:to:move:-@love.draw"),
-            ("free_name_changed", "semantic:free_name_changed:main.lua:to:move:-@dt"),
-            ("free_name_changed", "semantic:free_name_changed:main.lua:to:move:-@scale"),
+            (
+                "moved_scope",
+                "semantic:moved_scope:main.lua:to:move:-@love.draw"
+            ),
+            (
+                "free_name_changed",
+                "semantic:free_name_changed:main.lua:to:move:-@dt"
+            ),
+            (
+                "free_name_changed",
+                "semantic:free_name_changed:main.lua:to:move:-@scale"
+            ),
         ]
     );
-    assert!(found.iter().all(|c| c.severity == "warning" && crate::semantic::is_semantic(c)));
+    assert!(found
+        .iter()
+        .all(|c| c.severity == "warning" && crate::semantic::is_semantic(c)));
     assert!(
-        found[0].description.contains("adds its code in `love.draw` at main.lua line 9; before, it was in `love.update`"),
+        found[0].description.contains(
+            "adds its code in `love.draw` at main.lua line 9; before, it was in `love.update`"
+        ),
         "{}",
         found[0].description
     );
@@ -275,13 +321,26 @@ fn an_adjusted_copy_is_compared_with_its_base() {
     if let Patch::Pattern(p) = &mut next[1] {
         p.disabled = true;
     }
-    let mut copy = pattern("to", "glue:to:move", "paint()", InsertPosition::After, "move(dt * scale)");
+    let mut copy = pattern(
+        "to",
+        "glue:to:move",
+        "paint()",
+        InsertPosition::After,
+        "move(dt * scale)",
+    );
     copy.extra_mut().adjusted_copy = true;
     copy.extra_mut().replaces = Some("to:move".to_string());
     next.push(copy);
     let found = moved(next);
-    assert_eq!(found.iter().filter(|c| c.kind == "moved_scope").count(), 1, "{found:?}");
-    assert!(found.iter().all(|c| c.patch_a_id == "glue:to:move"), "{found:?}");
+    assert_eq!(
+        found.iter().filter(|c| c.kind == "moved_scope").count(),
+        1,
+        "{found:?}"
+    );
+    assert!(
+        found.iter().all(|c| c.patch_a_id == "glue:to:move"),
+        "{found:?}"
+    );
 }
 
 /// mod.json `overrides` silence these findings too.
@@ -292,12 +351,18 @@ fn moved_code_findings_can_be_silenced() {
     let mut next_t = table_of(anchored("paint()"));
     next_t.mods = vec![qm_core::patch::plan::ModMeta {
         id: "to".to_string(),
-        overrides: vec!["moved_scope:*".to_string(), "free_name_changed:dt".to_string()],
+        overrides: vec![
+            "moved_scope:*".to_string(),
+            "free_name_changed:dt".to_string(),
+        ],
         ..Default::default()
     }];
     let cur = simulate_and_analyze_patches(&cur_t, &vanilla);
     let next = simulate_and_analyze_patches(&next_t, &vanilla);
     let found = moved_code(&cur_t, &cur, &next_t, &next, &vanilla);
     let names: Vec<&str> = found.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(names, vec!["semantic:free_name_changed:main.lua:to:move:-@scale"]);
+    assert_eq!(
+        names,
+        vec!["semantic:free_name_changed:main.lua:to:move:-@scale"]
+    );
 }

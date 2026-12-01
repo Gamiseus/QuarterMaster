@@ -31,11 +31,18 @@ fn main() {
          pub static EMBEDDED: &[(&str, TemplateFiles)] = &[\n",
     );
     let mut dirs: Vec<PathBuf> = fs::read_dir(&root)
-        .map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect())
+        .map(|r| {
+            r.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
         .unwrap_or_default();
     dirs.sort();
     for dir in dirs {
-        let id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let id = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut files = Vec::new();
         files_under(&dir, &mut files);
         code.push_str(&format!("    ({id:?}, &[\n"));

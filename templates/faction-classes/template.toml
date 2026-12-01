@@ -1,11 +1,24 @@
-name = "Faction classes"
+name = "Faction classes and skills"
 part = 3
-order = 5
+order = 6
 section = "Classes: `[classes.<slot>]` (Allied side)"
-summary = "An Allied class renamed, with its own weapon upgrades, bonus, skill names and badge."
+summary = "An Allied class renamed, with its own weapons, bonus and badge, and class skills changed, taken from another class, removed, moved and added."
 open = "faction.toml"
-try_next = ["Rename the other classes the same way: the wiki lists the slots."]
+aliases = ["faction-skills"]
+try_next = ["Rename the other classes the same way: the wiki lists the slots.", "Draw the icons in icons/ (46 by 46 for a skill, as the game's).", "Put the faction's ordnance on a skill: ordnance = \"<id>\" (template faction-grenades)."]
 [[examples]]
 section = "Classes: `[classes.<slot>]` (Allied side)"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Skills: `[[skills]]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Buffs: `[buffs]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Perks: `[perks]`"
 block = 1
 file = "faction.toml"

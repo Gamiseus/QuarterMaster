@@ -239,7 +239,10 @@ pub fn split_ok(hunks: &[Hunk], lines: &[usize]) -> bool {
             Hunk::Change { p, .. } | Hunk::Delete { p } => p,
             _ => return true,
         };
-        match (lines.get(p.start), p.end.checked_sub(1).and_then(|e| lines.get(e))) {
+        match (
+            lines.get(p.start),
+            p.end.checked_sub(1).and_then(|e| lines.get(e)),
+        ) {
             (Some(&a), Some(&b)) => b.checked_sub(a) == Some(p.len().saturating_sub(1)),
             _ => false,
         }

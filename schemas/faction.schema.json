@@ -30,16 +30,103 @@
       "additionalProperties": { "$ref": "#/definitions/tag" }
     },
 
-    "pools": {
+    "buffs": {
       "type": "object",
-      "description": "Edit the random weapon pools the game draws loot and reinforcement guns from.",
-      "propertyNames": { "$ref": "#/definitions/pool" },
+      "description": "Named soldier modifiers, given by weapons and kinds (held while in hand), skills (on use) and classes (held). Needs \"buffs\" in qm_features.",
+      "propertyNames": { "$ref": "#/definitions/tag" },
+      "additionalProperties": { "$ref": "#/definitions/buff" }
+    },
+    "conditions": {
+      "type": "object",
+      "description": "Battle conditions drawn for a Campaign battle: a game condition by its name changes it, any other key is a new condition. Needs \"conditions\" in qm_features.",
+      "propertyNames": { "$ref": "#/definitions/tag" },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "add": { "type": "array", "items": { "$ref": "#/definitions/tag" } },
-          "remove": { "type": "array", "items": { "$ref": "#/definitions/vanilla_weapon" } }
+          "title": { "type": "string", "description": "Its title in the briefing. Required for a new condition." },
+          "text": { "type": "string", "description": "What it does, in the briefing." },
+          "icon": { "$ref": "#/definitions/path", "description": "Its image in the briefing (the game's are 92 by 92)." },
+          "weight": { "type": "number", "minimum": 0, "description": "How often it is drawn next to a game condition (1). 0: never." },
+          "remove": { "type": "boolean", "description": "A game condition: never drawn." },
+          "like": { "description": "Game conditions whose effects it has too: names or numbers (1 to 74).", "oneOf": [{ "type": ["string", "integer"] }, { "type": "array", "items": { "type": ["string", "integer"] } }] },
+          "buffs": { "type": "object", "description": "allied, axis or both: a buff every soldier of that side holds while the condition holds.", "propertyNames": { "enum": ["allied", "axis", "both"] }, "additionalProperties": { "$ref": "#/definitions/buff_ref" } },
+          "vehicle_swap": { "type": "object", "description": "Vehicle tag -> what the game sends in its place while the condition holds.", "additionalProperties": { "$ref": "#/definitions/vehicle_swap" } },
+          "loot": { "type": "array", "description": "Loot on the ground as the battle starts.", "items": { "type": "object", "required": ["item"], "additionalProperties": false, "properties": { "item": { "type": "string", "description": "A loot name, such as loot_panzerFaust." }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"], "description": "Where: start (the default), front, enemy or anywhere." } } } },
+          "ordnance": { "type": "array", "description": "Ordnance called in as the battle starts.", "items": { "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": { "type": "string", "description": "An [[ordnance]] id of this faction, of kind artillery, airstrike or drop." }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"], "description": "Where: enemy (the default), front, start or anywhere." } } } }
+        }
+      }
+    },
+    "abilities": {
+      "type": "object",
+      "description": "Commander abilities the player is offered: a game ability by its name changes it, any other key is a new ability. Needs \"abilities\" in qm_features.",
+      "propertyNames": { "$ref": "#/definitions/tag" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "description": "Its name on the card. Required for a new ability." },
+          "text": { "type": "string", "description": "What it does, shown on the card." },
+          "icon": { "$ref": "#/definitions/path", "description": "Its icon, an image file." },
+          "weight": { "type": "number", "minimum": 0, "description": "How often it is offered next to a game ability (1). 0: never." },
+          "remove": { "type": "boolean", "description": "A game ability: never offered. One already picked stays." },
+          "cooldown": { "type": "number", "minimum": 0, "description": "Seconds before it can be used again (the game's: 1800)." },
+          "ordnance": { "type": "string", "description": "An [[ordnance]] id of this faction, of kind artillery, airstrike or drop: called in on the spot the player clicks." },
+          "vehicle": { "$ref": "#/definitions/vanilla_vehicle", "description": "A vehicle sent in from the start line." },
+          "minutes": { "type": "number", "minimum": 0, "description": "How long the vehicle stays (3)." },
+          "buff": { "$ref": "#/definitions/buff_ref", "description": "A buff every soldier of the squad gets." },
+          "time": { "type": "number", "minimum": 0, "description": "Seconds the buff lasts (the buff's own unless set)." },
+          "sound": { "type": "string", "description": "A game sound played when it is used (buffSound)." },
+          "announce": { "type": "string", "description": "Shown when it is used." },
+          "per_rarity": {
+            "type": "object",
+            "description": "Added for each rarity tier above the first: shots (an ordnance's), minutes, cooldown, time.",
+            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time"] },
+            "additionalProperties": { "type": "number" }
+          }
+        }
+      }
+    },
+    "perks": {
+      "type": "object",
+      "description": "Perks a promoted Allied soldier can draw: a game perk by its name changes it, any other key is a new perk. Needs \"perks\" in qm_features.",
+      "propertyNames": { "$ref": "#/definitions/tag" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "description": "Shown before its text. Required for a new perk." },
+          "text": { "type": "string", "description": "What it does, shown with its name on its icon." },
+          "icon": { "$ref": "#/definitions/path", "description": "Its icon, an image file (the game's are 40 by 40)." },
+          "buff": { "$ref": "#/definitions/buff_ref", "description": "A buff the soldier holds while he has the perk." },
+          "weight": { "type": "number", "minimum": 0, "description": "How often it comes up in the draw next to a game perk (1). 0: never." },
+          "classes": { "type": "array", "items": { "$ref": "#/definitions/spec" }, "description": "Only soldiers of these classes draw it." },
+          "remove": { "type": "boolean", "description": "A game perk: never drawn. A soldier who has it keeps it." }
+        }
+      }
+    },
+    "strings": {
+      "type": "object",
+      "description": "Text the game draws, replaced where it is drawn while the faction is active: sector names, announcements, anything on screen, including text written into the game's code. \"OMAHA BEACH\" = \"KURSK\" replaces it wherever it appears in a text; { to = \"...\", whole = true } only a text that is exactly the key. Needs \"strings\" in qm_features.",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          { "type": "object", "required": ["to"], "additionalProperties": false, "properties": { "to": { "type": "string" }, "whole": { "type": "boolean" } } }
+        ]
+      }
+    },
+    "pools": {
+      "type": "object",
+      "description": "Edit the random pools: the weapon pools the game draws loot and reinforcement guns from, and the item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). An item pool, or weights or only on any pool, needs \"item_pools\" in qm_features.",
+      "propertyNames": { "anyOf": [{ "$ref": "#/definitions/pool" }, { "$ref": "#/definitions/item_pool" }] },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "add": { "type": "array", "items": { "type": "string" }, "description": "Weapon tags (a weapon pool) or item names (an item pool) that join it. An entry listed twice comes up twice as often." },
+          "remove": { "type": "array", "items": { "anyOf": [{ "$ref": "#/definitions/vanilla_weapon" }, { "$ref": "#/definitions/game_item" }] }, "description": "The game's entries taken out." },
+          "weights": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "entry = n: the entry is in the pool n times, so it comes up n times as often as one listed once; 0 takes it out." },
+          "only": { "type": "array", "items": { "type": "string" }, "description": "The whole pool, in place of the game's; add and weights still apply." }
         }
       }
     },
@@ -125,6 +212,7 @@
     },
 
     "vehicles": { "type": "array", "items": { "$ref": "#/definitions/vehicle" } },
+    "vehicle_variants": { "type": "array", "description": "Other looks and numbers for your side's vehicles, drawn by weight as one spawns. Needs \"vehicle_variants\" in qm_features.", "items": { "$ref": "#/definitions/vehicle_variant" } },
 
     "explosions": {
       "type": "array",
@@ -146,13 +234,41 @@
     "ranks": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The rank names shown on the faction's soldiers. Needs \"ranks\" in qm_features.",
+      "description": "The rank names shown on the faction's soldiers, and the skill a promotion gives. Needs \"ranks\" in qm_features.",
       "properties": {
         "soldier": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 4, "description": "Ranks 0 to 3 (the game's Private, Private First Class, Corporal, Sergeant)." },
         "officer": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 4, "description": "An officer's ranks 0 to 3 (the game's Second Lieutenant, First Lieutenant, Captain, Major)." },
         "recruit": { "type": "string", "minLength": 1, "description": "A soldier with no rank yet (the game's Recruit). The first soldier rank unless set." },
         "cadet": { "type": "string", "minLength": 1, "description": "An officer with no rank yet (the game's Cadet). The first officer rank unless set." },
-        "sarge": { "type": "string", "minLength": 1, "description": "The Sarge's title: his name, and the word in the game's lines and texts about him. The Allies' only." }
+        "sarge": { "type": "string", "minLength": 1, "description": "The Sarge's title: his name, and the word in the game's lines and texts about him. The Allies' only." },
+        "promotion_skill": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "The combat skill a soldier gains at promotion to rank 1, 2 and 3 (the game's 5, 10, 15). A missing one keeps the game's; class bonuses are unchanged. The Allies' only. Needs \"promotion_skill\" in qm_features."
+        }
+      }
+    },
+
+    "allied": { "$ref": "#/definitions/side_half", "description": "The Allied side, when the file replaces the Germans: that side's own keys (units, spawn_swap, classes, names, voices, vehicles, skills, ranks, intro). Needs \"faction_sides\" in qm_features." },
+    "axis": { "$ref": "#/definitions/side_half", "description": "The German side, when the file replaces the Allies: that side's own keys (units, spawn_swap, names, voices, vehicles, ranks). Needs \"faction_sides\" in qm_features." },
+
+    "weapon_kinds": {
+      "type": "object",
+      "description": "Reusable sets of weapon behaviour: what the game decides by a weapon's class or tag. A weapon takes one with kind = \"<name>\". Needs \"weapon_kinds\" in qm_features.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+      "additionalProperties": { "$ref": "#/definitions/weapon_kind" }
+    },
+
+    "intro": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The words of the game's opening. Needs \"faction_intro\" in qm_features.",
+      "properties": {
+        "date": { "type": "string", "minLength": 1, "description": "The date over the landing (the game's \"June 6, 1944\"). The Allies' only." },
+        "unit": { "type": "string", "minLength": 1, "description": "The unit line under the date (the game's \"Company C, 116th Regiment, 29th div\"). The Allies' only." },
+        "lines": { "type": "array", "items": { "type": "string" }, "description": "Lines on the first screen, under \"URB and the MNB community presents\". Either side." }
       }
     },
 
@@ -192,11 +308,18 @@
         "unlock": { "type": "integer", "minimum": 1, "description": "The skill level it comes with (its slot, or 3 for a new skill, unless set)." },
         "game": { "type": ["integer", "string"], "description": "A game skill: 2 (the class's own skill 2) or \"light:3\" (any class's)." },
         "ordnance": { "type": "string", "description": "An [[ordnance]] id of this faction, thrown, fired or called in." },
-        "remove": { "type": "boolean", "description": "The class has no skill in this slot." }
+        "remove": { "type": "boolean", "description": "The class has no skill in this slot." },
+        "backdrop": { "type": "boolean", "description": "Its icon is drawn on the game's blank skill button, as the game's skill icons are." },
+        "sprite_icon": { "type": "boolean", "description": "With ordnance: its sprite, on the game's blank skill button, is the icon." },
+        "buff": { "$ref": "#/definitions/buff_ref", "description": "What the skill does: gives this buff to the soldier, or with buff_radius to the soldiers near him." },
+        "buff_radius": { "type": "number", "minimum": 0, "description": "With buff: every soldier within this distance gets it (buff_targets says whose)." },
+        "buff_targets": { "enum": ["allies", "enemies", "all"], "description": "With buff_radius: his side's soldiers (the default, him too), the other side's, or everyone's." }
       }
     },
 
     "pool": { "enum": ["allied", "allied_sniper", "grunt", "para", "resistance", "smg", "axis", "axis_crew"] },
+    "item_pool": { "enum": ["loot", "ammo_loot", "supply"] },
+    "game_item": { "enum": ["loot_actionableIntel", "loot_alarmKit", "loot_ammo", "loot_armorPiercing", "loot_atGrenade", "loot_bangalore", "loot_beer", "loot_binos", "loot_blendkorper", "loot_blueSpeedo", "loot_boysRifle", "loot_brassKnuckles", "loot_camo", "loot_contactFrag", "loot_dagger", "loot_detector", "loot_extinguisher", "loot_flag", "loot_fliegerfaust", "loot_frag", "loot_frangible", "loot_highPower", "loot_hollowPoint", "loot_improvedFaust", "loot_incendiary", "loot_journal", "loot_leuchtPistole", "loot_loveLetter", "loot_luftwaffle", "loot_machined", "loot_magnum", "loot_match", "loot_medKit", "loot_medPack", "loot_medal", "loot_molotov", "loot_net", "loot_notched", "loot_observationKit", "loot_panzerChocolate", "loot_panzerFaust", "loot_pz39", "loot_ration", "loot_shovel", "loot_shrek", "loot_shrekAmmo", "loot_silverWare", "loot_smoke", "loot_sock", "loot_supplyBox", "loot_teddyBear", "loot_toolBox", "loot_tracer", "loot_umbrella", "loot_whistle", "loot_xmasTree"] },
 
     "vanilla_weapon": {
       "enum": ["m1", "g98", "k98", "springfield", "boysRifle", "pz39", "g33", "mas36", "m1Carbine", "matchGarand", "m1941", "t20", "t22", "scopedK98", "1917", "scopedGarand", "scopedSpringfield", "scopedEnfield", "g43", "scopedG43", "svt40", "vg15", "m1CarbinePara", "m2Carbine", "m2CarbineA1", "bren", "chauchat", "zb26", "m1919", "vicker", "mg42", "mg15", "mg34", "tommy", "stenMKVI", "sten", "bar", "johnson", "m3", "m38", "mp40", "mp41", "ppsh41", "stg44", "irstg44", "fg42", "shotgun", "slamShotgun"]
@@ -204,6 +327,11 @@
 
     "vanilla_vehicle": {
       "enum": ["sherman", "stuart", "churchill", "m10", "m20", "m5", "greyHound", "jeep", "deuce", "weasel", "weaselBoxed", "halfTrack", "ambulance", "howitzer", "landMattress", "bofor", "m2hb", "clownCar", "panzer4", "panther", "tiger", "stug", "flakPanzer", "wespe", "puma", "sdkfz", "sdkfz2", "sdkfz2Boxed", "sdkfz222", "opel", "kubel", "benz", "bike", "horseCart", "goliath", "r35", "nebel", "flak30", "flak38", "germHowitzer", "pak36", "pak38", "pak88", "zb60", "armoredCannon", "brestCannon"]
+    },
+
+    "game_grenade": {
+      "enum": ["frag", "stick_frag", "contact_frag", "at_grenade", "molotov", "blendkorper", "smoke", "rifle_grenade"],
+      "description": "frag: the Allied frag; stick_frag: the German stick grenade; contact_frag: the contact frag; at_grenade: the anti-tank grenade; molotov; blendkorper: the gas grenade; smoke: the smoke grenade; rifle_grenade."
     },
 
     "frame": {
@@ -287,9 +415,165 @@
         "mag_sprite": { "type": "string", "description": "The magazine dropped on reload: one of the game's magazines (genericMag, ppshMag, ...), an image file, or a name from [sprites]." },
         "stats": { "$ref": "#/definitions/weapon_stats" },
         "loot_side": { "enum": ["allied", "axis", "none"], "default": "none", "description": "Shorthand for pools = [\"allied\"] or [\"axis\"]." },
-        "pools": { "type": "array", "items": { "$ref": "#/definitions/pool" }, "description": "Random weapon pools this new weapon joins." }
+        "pools": { "type": "array", "items": { "$ref": "#/definitions/pool" }, "description": "Random weapon pools this new weapon joins." },
+        "replaces_pickup": { "enum": ["boysRifle", "pz39"], "description": "A new weapon: the faction's soldiers get it when they pick up that game AT rifle as loot, in its place. Give it a kind like the AT rifle it replaces, so it keeps the game's AT rifle behaviour. Needs \"weapon_kinds\" in qm_features." },
+        "kind": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "A [weapon_kinds] name: the weapon behaves as that kind says. Its own behaviour keys win over the kind's. Needs \"weapon_kinds\" in qm_features." },
+        "ammo": { "$ref": "#/definitions/ammo_mode" },
+        "when_empty": { "$ref": "#/definitions/when_empty" },
+        "heavy_hits": { "$ref": "#/definitions/heavy_hits" },
+        "suppressed": { "$ref": "#/definitions/suppressed" },
+        "reveal_chance": { "$ref": "#/definitions/reveal_chance" },
+        "casing": { "$ref": "#/definitions/casing" },
+        "pellets": { "type": "boolean", "description": "A shotgun's spread: a miss leaves four tracers and no dirt splash. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features." },
+        "tracer": { "$ref": "#/definitions/tracer" },
+        "miss_morale": { "type": "boolean", "description": "A miss shakes the target's morale. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "breaks_trees": { "type": "boolean", "description": "A miss that hits a tree breaks it. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "vehicle_burst": { "type": "string", "description": "The explosion a hit on a vehicle sets off: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features." },
+        "gibs": { "type": "boolean", "description": "A kill can blow the target apart. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "armor_hit": { "type": "boolean", "description": "A hit on armour plays the AT rifle's hit sound and sparks. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "close_range": { "type": "boolean", "description": "A shotgun's range: much more accurate and twice the damage up close, weaker far off. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features." },
+        "counts_as": { "$ref": "#/definitions/counts_as" },
+        "night_sight": { "type": "boolean", "description": "The IR StG 44's sight: sees through smoke, spots at night and spots hidden enemies and vehicles. The game's: the IR StG 44. Needs \"weapon_kinds\" in qm_features." },
+        "fires": { "type": "string", "description": "An [[ordnance]] id: a shot leaves as that ordnance towards the target, spread by the shooter's skill, in place of a bullet. A thrown one is lobbed (impact = true makes it go off where it lands); a rifle one flies flat, as a rifle grenade. Needs \"weapon_kinds\" in qm_features." },
+        "fires_chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "With fires: the share of shots in percent that leave as the ordnance; the rest are bullets. All of them without it. Needs \"weapon_kinds\" in qm_features." },
+        "fires_ammo": { "type": "integer", "minimum": 1, "description": "With fires: the ordnance's own rounds, apart from the magazine, full again in each battle. An ordnance shot uses a round, not a bullet; out of rounds, the weapon fires bullets. Without it, the magazine is the ordnance. Needs \"weapon_kinds\" in qm_features." },
+        "prone": { "type": "boolean", "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle picked up as loot. false keeps a picked-up AT rifle standing. Needs \"weapon_prone\" in qm_features." },
+        "melee_damage": { "$ref": "#/definitions/dice", "description": "Added to the soldier's hand-to-hand damage roll: a number (it can be below 0) or [min, max]. A bayonet, a knife, a shovel. Needs \"weapon_melee\" in qm_features." },
+        "melee_skill": { "type": "number", "description": "Added to the soldier's hand-to-hand attack roll (out of 100), as the commando's +10. Needs \"weapon_melee\" in qm_features." },
+        "melee_defense": { "type": "number", "description": "Added to the soldier's roll to fend off a hand-to-hand attack (out of 100): a shield, a long weapon. Needs \"weapon_melee\" in qm_features." },
+        "vehicle_damage": {
+          "type": "object",
+          "description": "What a hit does to a vehicle: damage by armour level (armor_0, armor_1, armor_2) and by vehicle tag, a tag winning over its armour level. An AT rifle's hit rolls it in place of the game's (1 to 50 against armour 1, else 1 to 10); any other weapon with it damages vehicles too. Needs \"vehicle_damage\" in qm_features.",
+          "propertyNames": { "anyOf": [{ "pattern": "^armor_[0-9]$" }, { "$ref": "#/definitions/vanilla_vehicle" }] },
+          "additionalProperties": { "$ref": "#/definitions/dice" }
+        },
+        "buff": { "$ref": "#/definitions/buff_ref", "description": "A buff the soldier holds while the weapon is in his hands." }
       }
     },
+
+    "weapon_kind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "like": { "$ref": "#/definitions/vanilla_weapon", "description": "A game weapon whose behaviour the kind starts from: every property below as that weapon has it (the Boys rifle's charges and heavy hits, the Sten Mk VI's quiet shots). The kind's own keys go on top." },
+        "ammo": { "$ref": "#/definitions/ammo_mode" },
+        "when_empty": { "$ref": "#/definitions/when_empty" },
+        "heavy_hits": { "$ref": "#/definitions/heavy_hits" },
+        "suppressed": { "$ref": "#/definitions/suppressed" },
+        "reveal_chance": { "$ref": "#/definitions/reveal_chance" },
+        "casing": { "$ref": "#/definitions/casing" },
+        "pellets": { "type": "boolean", "description": "A shotgun's spread: a miss leaves four tracers and no dirt splash. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features." },
+        "tracer": { "$ref": "#/definitions/tracer" },
+        "miss_morale": { "type": "boolean", "description": "A miss shakes the target's morale. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "breaks_trees": { "type": "boolean", "description": "A miss that hits a tree breaks it. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "vehicle_burst": { "type": "string", "description": "The explosion a hit on a vehicle sets off: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features." },
+        "gibs": { "type": "boolean", "description": "A kill can blow the target apart. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "armor_hit": { "type": "boolean", "description": "A hit on armour plays the AT rifle's hit sound and sparks. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features." },
+        "close_range": { "type": "boolean", "description": "A shotgun's range: much more accurate and twice the damage up close, weaker far off. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features." },
+        "counts_as": { "$ref": "#/definitions/counts_as" },
+        "night_sight": { "type": "boolean", "description": "The IR StG 44's sight: sees through smoke, spots at night and spots hidden enemies and vehicles. The game's: the IR StG 44. Needs \"weapon_kinds\" in qm_features." },
+        "fires": { "type": "string", "description": "An [[ordnance]] id: a shot leaves as that ordnance towards the target, spread by the shooter's skill, in place of a bullet. A thrown one is lobbed (impact = true makes it go off where it lands); a rifle one flies flat, as a rifle grenade. Needs \"weapon_kinds\" in qm_features." },
+        "fires_chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "With fires: the share of shots in percent that leave as the ordnance; the rest are bullets. All of them without it. Needs \"weapon_kinds\" in qm_features." },
+        "fires_ammo": { "type": "integer", "minimum": 1, "description": "With fires: the ordnance's own rounds, apart from the magazine, full again in each battle. An ordnance shot uses a round, not a bullet; out of rounds, the weapon fires bullets. Without it, the magazine is the ordnance. Needs \"weapon_kinds\" in qm_features." },
+        "prone": { "type": "boolean", "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle picked up as loot. false keeps a picked-up AT rifle standing. Needs \"weapon_prone\" in qm_features." },
+        "melee_damage": { "$ref": "#/definitions/dice", "description": "Added to the soldier's hand-to-hand damage roll: a number (it can be below 0) or [min, max]. A bayonet, a knife, a shovel. Needs \"weapon_melee\" in qm_features." },
+        "melee_skill": { "type": "number", "description": "Added to the soldier's hand-to-hand attack roll (out of 100), as the commando's +10. Needs \"weapon_melee\" in qm_features." },
+        "melee_defense": { "type": "number", "description": "Added to the soldier's roll to fend off a hand-to-hand attack (out of 100): a shield, a long weapon. Needs \"weapon_melee\" in qm_features." },
+        "vehicle_damage": {
+          "type": "object",
+          "description": "What a hit does to a vehicle: damage by armour level (armor_0, armor_1, armor_2) and by vehicle tag, a tag winning over its armour level. An AT rifle's hit rolls it in place of the game's (1 to 50 against armour 1, else 1 to 10); any other weapon with it damages vehicles too. Needs \"vehicle_damage\" in qm_features.",
+          "propertyNames": { "anyOf": [{ "pattern": "^armor_[0-9]$" }, { "$ref": "#/definitions/vanilla_vehicle" }] },
+          "additionalProperties": { "$ref": "#/definitions/dice" }
+        },
+        "buff": { "$ref": "#/definitions/buff_ref", "description": "A buff the soldier holds while the weapon is in his hands." }
+      }
+    },
+    "ammo_mode": {
+      "enum": ["magazine", "charges"],
+      "description": "Where the weapon's shots come from. \"magazine\": its own ammo and maxAmmo, refilled by reloading. \"charges\": the shots a soldier gets with an AT rifle he picks up, as the game's AT rifles do; only for AT rifles. The game's: charges for AT rifles, magazine for the rest. Setting it alone also sets when_empty (reload with a magazine, switch_back with charges). Needs \"weapon_kinds\" in qm_features."
+    },
+    "when_empty": {
+      "enum": ["reload", "switch_back"],
+      "description": "What a soldier does when the weapon is empty. \"reload\", or \"switch_back\" to the gun he had before he picked up an AT rifle (a soldier with none reloads). Weapons on charges always switch back. Needs \"weapon_kinds\" in qm_features."
+    },
+    "side_word": { "enum": ["allied", "axis", "both"] },
+    "game_ordnance": {
+      "enum": ["frag", "loot_frag", "contact_frag", "at_grenade", "molotov", "blendkorper", "smoke", "red_smoke", "pink_smoke", "grey_smoke", "purple_smoke", "yellow_smoke", "blue_smoke", "flare", "kitchen_sink", "rifle_grenade", "mortar", "artillery", "bombing", "strafing", "supply_drop"],
+      "description": "One of the game's ordnance: every grenade it throws (frag, loot_frag, contact_frag, at_grenade, molotov, blendkorper, the smoke grenades, flare, kitchen_sink), the rifle grenade, mortar rounds, artillery barrages, bombing and strafing runs, and supply drops."
+    },
+    "side_half": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The other side of the game, in the same file: its own keys only. What both sides share (weapons, kinds, ordnance, explosions, images, sounds, text, pools, hooks) stays at the top level. Needs \"faction_sides\" in qm_features.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "description": "This side's name. The faction's name unless set." },
+        "side_name": { "$ref": "#/properties/side_name" },
+        "description": { "$ref": "#/properties/description" },
+        "units": { "$ref": "#/properties/units" },
+        "spawn_swap": { "$ref": "#/properties/spawn_swap" },
+        "classes": { "$ref": "#/properties/classes" },
+        "names": { "$ref": "#/properties/names" },
+        "voices": { "$ref": "#/properties/voices" },
+        "vehicles": { "$ref": "#/properties/vehicles" },
+        "vehicle_variants": { "$ref": "#/properties/vehicle_variants" },
+        "skills": { "$ref": "#/properties/skills" },
+        "ranks": { "$ref": "#/properties/ranks" },
+        "intro": { "$ref": "#/properties/intro" }
+      }
+    },
+    "casing": {
+      "enum": ["shell", "small_shell", "big_shell", "shotgun_shell", "none"],
+      "description": "The casing each shot drops. The game's: a small shell for SMGs, a big one for AT rifles, the shotgun's own, a shell for the rest. Needs \"weapon_kinds\" in qm_features."
+    },
+    "tracer": {
+      "enum": ["normal", "red", "armor_piercing", "incendiary", "heavy"],
+      "description": "The tracer a miss leaves (special ammo keeps its own). The game's: heavy for AT rifles, normal for the rest. Needs \"weapon_kinds\" in qm_features."
+    },
+    "counts_as": {
+      "enum": ["smg", "lmg", "rifle"],
+      "description": "The role the game's SMG and LMG checks see: an SMG's accuracy up close, an LMG's at long range and its assistant gunner, the AI's squad role. The game's: the weapon's class. Needs \"weapon_kinds\" in qm_features."
+    },
+    "heavy_hits": { "type": "boolean", "description": "The Boys rifle's hits: a shot smashes the light cover it strikes, and a hit on a vehicle bursts. Needs \"weapon_traits\" in qm_features." },
+    "suppressed": { "type": "boolean", "description": "The Sten Mk VI's rule: firing does not always break the stealth or camo buff. Each shot gives the shooter away at reveal_chance percent per enemy who sees him. Needs \"weapon_traits\" in qm_features." },
+    "buff": {
+      "type": "object",
+      "description": "A soldier modifier: a game buff to start from (like), how long it lasts (time), the name shown when it runs out (name), whether giving it again adds a second (stack), and any of the game's buff numbers. Needs \"buffs\" in qm_features.",
+      "additionalProperties": false,
+      "properties": {
+        "like": { "enum": ["charge", "AP rounds", "hold fast", "bipod", "overwatch", "incendiary", "care", "hawk eye", "head shot", "flamer", "observe", "highGround", "stealth", "camo", "rally", "tactical", "lone wolf", "valor", "courage", "bacon", "iron cross"], "description": "A game buff whose time and numbers it starts from." },
+        "name": { "type": "string", "description": "Shown when it runs out (\"<name> elapsed\"); the buff's own name unless set." },
+        "time": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "lasting" }], "description": "Seconds, or \"lasting\": until the battle ends. 30 unless set (or like's)." },
+        "stack": { "type": "boolean", "description": "false: given again while it is on, it starts over instead of adding a second." },
+        "pin_resist": { "type": "number", "description": "Percent chance to shrug off being pinned (100: never pinned)." },
+        "damage_resist": { "type": "number", "description": "Percent less damage taken." },
+        "penetration": { "type": "number", "description": "Percent of a target's cover his shots ignore." },
+        "soft_skin_bonus": { "type": "number", "description": "Adds a tenth of itself to the 25% chance a hit on a soft-skinned vehicle hits its crew." },
+        "burst_bonus": { "type": "number", "description": "Percent more rounds in an automatic weapon's burst." },
+        "detect_bonus": { "type": "number", "description": "Percent more detection range." },
+        "damage_bonus": { "type": "number", "description": "Percent more damage his shots do." },
+        "incineration": { "type": "number", "description": "Above 0: incendiary rounds." },
+        "bulk_bonus": { "type": "number", "description": "Percent less time handling his weapon (aiming, readying)." },
+        "heal_bonus": { "type": "number", "description": "Percent faster healing he gives." },
+        "hawk_eye": { "type": "number", "description": "1: the sniper's hawk eye." },
+        "head_shot": { "type": "number", "description": "1: the sniper's head shots." },
+        "flamer": { "type": "number", "description": "1: the flamethrower's mode." },
+        "observing": { "type": "number", "description": "1: observing, as the forward observer." },
+        "stealth": { "type": "number", "description": "100: unseen, as the stealth and camo buffs." },
+        "reaction_bonus": { "type": "number", "description": "Percent quicker reactions." },
+        "skill_bonus": { "type": "number", "description": "Percent more chance to hit." },
+        "move_bonus": { "type": "number", "description": "Percent faster movement." },
+        "extinguish_bonus": { "type": "number", "description": "Percent faster at putting out fire on himself." }
+      }
+    },
+    "buff_ref": {
+      "oneOf": [{ "type": "string" }, { "$ref": "#/definitions/buff" }],
+      "description": "A buff: one of this faction's [buffs], one of the game's (charge, rally, valor ...), one a mod's Lua defines, or a table defining one here. Needs \"buffs\" in qm_features."
+    },
+    "dice": {
+      "description": "A number, or [min, max]: a whole number between the two, rolled each time.",
+      "oneOf": [{ "type": "number" }, { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }]
+    },
+    "reveal_chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "With suppressed: the chance in percent, per enemy who sees the shooter, that a shot gives him away. The game's is 5. Needs \"weapon_traits\" in qm_features." },
 
     "class": {
       "type": "object",
@@ -313,7 +597,8 @@
           }
         },
         "skills": { "type": "array", "items": { "type": "string" }, "minItems": 3, "maxItems": 3 },
-        "icon": { "$ref": "#/definitions/path", "description": "Class badge image." }
+        "icon": { "$ref": "#/definitions/path", "description": "Class badge image." },
+        "buff": { "$ref": "#/definitions/buff_ref", "description": "A buff every soldier of the class holds." }
       }
     },
 
@@ -337,8 +622,56 @@
           "additionalProperties": { "$ref": "#/definitions/path" }
         },
         "call_signs": { "$ref": "#/definitions/name_list", "description": "Call signs this vehicle gets when it spawns (Allied vehicles)." },
-        "call_signs_file": { "$ref": "#/definitions/path" }
+        "call_signs_file": { "$ref": "#/definitions/path" },
+        "stats": {
+          "type": "object",
+          "description": "The vehicle's numbers as it spawns: a number, or [min, max] rolled each time. health sets max_health too unless that is set. Needs \"vehicles\" in qm_features.",
+          "propertyNames": { "$ref": "#/definitions/vehicle_stat" },
+          "additionalProperties": { "$ref": "#/definitions/dice" }
+        },
+        "scale": {
+          "type": "object",
+          "description": "Multipliers on the vehicle's numbers: speed = 1.2 is 20% faster. Needs \"vehicles\" in qm_features.",
+          "propertyNames": { "$ref": "#/definitions/vehicle_stat" },
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
+        "deflect": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percent of direct anti-tank hits from the front and sides that glance off (the game's Tiger and Churchill: 50). Needs \"vehicles\" in qm_features." },
+        "deflect_behind": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percent of direct anti-tank hits from behind that glance off (the game's: 0). Needs \"vehicles\" in qm_features." },
+        "swap": { "$ref": "#/definitions/vehicle_swap" },
+        "weight": { "type": "number", "minimum": 0, "description": "With [[vehicle_variants]]: how often it spawns as itself among them (0 unless set). Needs \"vehicle_variants\" in qm_features." }
       }
+    },
+    "vehicle_variant": {
+      "type": "object",
+      "required": ["of", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "of": { "$ref": "#/definitions/vanilla_vehicle", "description": "The vehicle of your side it is a variant of; it behaves as that vehicle." },
+        "id": { "$ref": "#/definitions/tag", "description": "The variant's own id, for vehicle_damage keys and Lua." },
+        "weight": { "type": "number", "minimum": 0, "description": "How often it spawns among the vehicle's variants (1)." },
+        "name": { "type": "string", "description": "Shown in the vehicle tooltip." },
+        "body": { "$ref": "#/definitions/path" },
+        "turret": { "$ref": "#/definitions/path" },
+        "driver": { "$ref": "#/definitions/path" },
+        "gunner": { "$ref": "#/definitions/path" },
+        "icon": { "$ref": "#/definitions/path" },
+        "husk": { "$ref": "#/definitions/path", "description": "Its wreck." },
+        "debris": { "$ref": "#/definitions/path", "description": "Name prefix: vehicles/t34/debris loads debris1.png, ..." },
+        "parts": { "type": "object", "description": "Other sprites, by the part of the game name after the tag (SecondTurret1, Module1 ...).", "additionalProperties": { "$ref": "#/definitions/path" } },
+        "call_signs": { "$ref": "#/definitions/name_list" },
+        "call_signs_file": { "$ref": "#/definitions/path" },
+        "stats": { "type": "object", "propertyNames": { "$ref": "#/definitions/vehicle_stat" }, "additionalProperties": { "$ref": "#/definitions/dice" } },
+        "scale": { "type": "object", "propertyNames": { "$ref": "#/definitions/vehicle_stat" }, "additionalProperties": { "type": "number", "minimum": 0 } },
+        "deflect": { "type": "number", "minimum": 0, "maximum": 100 },
+        "deflect_behind": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "vehicle_stat": {
+      "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher"]
+    },
+    "vehicle_swap": {
+      "description": "What the game sends in place of this vehicle, wherever it sends one: another vehicle's tag, \"none\", or { tag = weight, ... } (\"none\" can be one of them). Needs \"vehicles\" in qm_features.",
+      "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }]
     },
     "explosion_preset": {
       "enum": ["frag", "contact", "at_grenade", "rifle_grenade", "mortar", "faust", "artillery", "heavy_mortar", "bomb", "strafe",
@@ -370,19 +703,22 @@
     },
     "ordnance": {
       "type": "object",
-      "required": ["id"],
+      "oneOf": [{ "required": ["id"] }, { "required": ["reskin"] }],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/definitions/local_id", "description": "Its name in this faction." },
+        "id": { "$ref": "#/definitions/local_id", "description": "Its name in this faction. Leave it out for a reskin." },
+        "reskin": { "$ref": "#/definitions/game_grenade", "description": "One of the game's grenades, drawn and described with this entry's sprite, pack_sprite, loot_sprite and description instead of adding a new one. It changes the grenade wherever the game uses it." },
+        "pack_sprite": { "$ref": "#/definitions/path", "description": "A reskin: the image on a soldier who carries it." },
+        "loot_sprite": { "$ref": "#/definitions/path", "description": "A reskin: the image of its loot on the ground. The anti-tank grenade, molotov and Blendkorper fly as their loot image, so for them sprite and loot_sprite are one image." },
         "kind": { "enum": ["thrown", "rifle", "mortar", "artillery", "airstrike", "drop"], "description": "thrown: a hand grenade, as the frag (the default); rifle: fired from a rifle that takes rifle grenades, as the game's rifle grenade; mortar: a soldier's mortar rounds; artillery: a barrage called on a spot; airstrike: a plane's bombs or strafing on a spot; drop: a supply crate by parachute." },
         "name": { "type": "string", "description": "Shown on a fourth skill's button." },
-        "description": { "type": "string", "description": "Shown on a fourth skill's button, after the name." },
-        "sprite": { "$ref": "#/definitions/path", "description": "The image it flies as. Required for a thrown or rifle grenade; a mortar round or a shell shows only its blast." },
+        "description": { "type": "string", "description": "Shown on a fourth skill's button, after the name. A reskin: the text over its loot." },
+        "sprite": { "$ref": "#/definitions/path", "description": "The image it flies as. Required for a thrown or rifle grenade; a mortar round or a shell shows only its blast. A reskin: the image the game's grenade flies as." },
         "shots": { "type": "integer", "minimum": 1, "description": "A mortar's rounds each time (6), a barrage's shells (5), an air strike's hits (1) or the items in a drop's crate (3)." },
         "plane": { "$ref": "#/definitions/path", "description": "An air strike or a drop: the plane that flies over (the game's unless set)." },
         "contents": { "type": "array", "items": { "type": "string" }, "description": "A drop: the game's loot names its crate holds, such as loot_medPack or loot_ration (the game's own mix unless set)." },
         "spread": { "type": "number", "minimum": 0, "description": "How far each round or shell lands from the last (150 for a mortar, 250 for artillery)." },
-        "explosion": { "type": "string", "description": "An explosion of this faction by id, or one of the game's (frag when left out; rifle_grenade for a rifle grenade)." },
+        "explosion": { "type": "string", "description": "An explosion of this faction by id, one of the game's (frag when left out; rifle_grenade for a rifle grenade), or one of the game's grenade effects (smoke, red_smoke, pink_smoke, grey_smoke, purple_smoke, yellow_smoke, blue_smoke, molotov, blendkorper; needs \"ordnance_effects\" in qm_features)." },
         "range": { "type": "number", "minimum": 0, "description": "The farthest a soldier throws or fires it (1000, as the game's)." },
         "cooldown": { "type": "number", "minimum": 0, "description": "Seconds before the class skill is ready again (120; 180 for a rifle grenade)." },
         "tension": { "type": "number", "minimum": 0, "description": "The battle's tension after the blast (40; a rifle grenade leaves it unless set)." },
@@ -395,18 +731,34 @@
             "class": { "$ref": "#/definitions/spec" },
             "slot": { "type": "integer", "minimum": 1, "description": "1 to 3: one of the class's own skills; 4 and up: new skills above them." },
             "unlock": { "type": "integer", "minimum": 1, "description": "The skill level it comes with (its slot, or 3 for a new skill, unless set)." },
-            "icon": { "$ref": "#/definitions/path", "description": "The skill's icon (a game skill's own, or the sprite for a new one, unless set)." }
+            "icon": { "$ref": "#/definitions/path", "description": "The skill's icon (a game skill's own, a replaced one too, or the sprite on the blank skill button for a new one, unless set)." },
+            "backdrop": { "type": "boolean", "description": "The icon is drawn on the game's blank skill button, as the game's skill icons are." },
+            "sprite_icon": { "type": "boolean", "description": "The grenade's sprite, on the game's blank skill button, is the icon." }
           }
         },
         "spin": { "type": "number", "minimum": 0, "description": "A thrown grenade: how fast it turns in the air (the frag's is 0.1 to 1 at random). 0 flies pointing the way it was thrown." },
-        "impact": { "type": "boolean", "description": "A thrown grenade: it goes off where it lands, as an impact fuse, instead of bouncing." },
-        "replaces_frag": { "type": "boolean", "description": "Soldiers of this faction's side throw it wherever they would throw a frag." },
-        "replaces_rifle_grenade": { "type": "boolean", "description": "A rifle grenade: soldiers of this faction's side fire it wherever they would fire the game's." },
-        "replaces_mortar": { "type": "boolean", "description": "A mortar: the faction's mortar men fire it (on the Allied side, the rifle class's third skill too)." },
-        "replaces_artillery": { "type": "boolean", "description": "Artillery: the faction's side's barrages land with its explosion." },
-        "replaces_bombing": { "type": "boolean", "description": "An air strike: the faction's side's bombing runs drop its explosion." },
-        "replaces_strafing": { "type": "boolean", "description": "An air strike: every hit of the faction's side's strafing runs is its explosion." },
-        "replaces_drop": { "type": "boolean", "description": "A drop: the Allies' supply crates hold its contents." }
+        "speed": { "type": "number", "exclusiveMinimum": 0, "description": "A thrown or rifle grenade: how fast it flies. The game's grenades fly at 500, its contact grenade at 600. Needs \"ordnance_speed\" in qm_features." },
+        "wall_immune": { "type": "number", "minimum": 0, "description": "A thrown or rifle grenade: seconds after the throw it flies through walls (the game's from inside a building: 0.3). Needs \"ordnance_walls\" in qm_features." },
+        "wall_pass": { "type": "number", "minimum": 0, "maximum": 100, "description": "A thrown or rifle grenade: percent chance to go through a wall into a building instead of bouncing off; once in, it bounces back in off the walls. Needs \"ordnance_walls\" in qm_features." },
+        "wall_pass_range": { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "[near, far] from the thrower: the full wall_pass up to near, falling to none at far. Needs \"ordnance_walls\" in qm_features." },
+        "scatter": { "oneOf": [{ "type": "number", "minimum": 0, "maximum": 2 }, { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 2 }, "minItems": 2, "maxItems": 2 }], "description": "A thrown or rifle grenade: how far off every throw of it lands, as a share of the throw's distance on each axis (the game's skill throw: 0.125; its AI throws: 0), or [with no experience, with 100 experience]. Needs \"ordnance_scatter\" in qm_features." },
+        "impact": { "type": "boolean", "description": "A thrown grenade: it goes off where it lands or where it hits a wall, as an impact fuse, instead of bouncing." },
+        "replaces": {
+          "description": "What of the game's it stands in for: one name, a list of names, or a table of name = side (\"allied\", \"axis\" or \"both\"). Thrown names take a thrown or rifle grenade (a rifle one flies flat); rifle_grenade a rifle one; mortar, artillery, bombing, strafing and supply_drop their own kinds. A side another mod's faction holds keeps its own. Needs \"ordnance_replaces\" in qm_features.",
+          "oneOf": [
+            { "$ref": "#/definitions/game_ordnance" },
+            { "type": "array", "items": { "$ref": "#/definitions/game_ordnance" }, "minItems": 1 },
+            { "type": "object", "propertyNames": { "$ref": "#/definitions/game_ordnance" }, "additionalProperties": { "$ref": "#/definitions/side_word" } }
+          ]
+        },
+        "sides": { "$ref": "#/definitions/side_word", "description": "Whose, for a replaces name or list: \"allied\", \"axis\" or \"both\". The sides the faction holds unless set. Needs \"ordnance_replaces\" in qm_features." },
+        "replaces_frag": { "type": "boolean", "description": "The older spelling of replaces = \"frag\" (true: the sides the faction holds)." },
+        "replaces_rifle_grenade": { "type": "boolean", "description": "The older spelling of replaces = \"rifle_grenade\" (true: the sides the faction holds)." },
+        "replaces_mortar": { "type": "boolean", "description": "The older spelling of replaces = \"mortar\" (true: the sides the faction holds)." },
+        "replaces_artillery": { "type": "boolean", "description": "The older spelling of replaces = \"artillery\" (true: the sides the faction holds)." },
+        "replaces_bombing": { "type": "boolean", "description": "The older spelling of replaces = \"bombing\" (true: the sides the faction holds)." },
+        "replaces_strafing": { "type": "boolean", "description": "The older spelling of replaces = \"strafing\" (true: the sides the faction holds)." },
+        "replaces_drop": { "type": "boolean", "description": "The older spelling of replaces = \"supply_drop\" (true: the sides the faction holds)." }
       }
     }
   }

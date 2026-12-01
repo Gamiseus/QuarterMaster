@@ -93,8 +93,12 @@ pub fn gate_diagnostics(
             if *skip {
                 continue;
             }
-            let mut requires: Vec<String> =
-                m.relationships.requires.keys().map(|k| k.to_lowercase()).collect();
+            let mut requires: Vec<String> = m
+                .relationships
+                .requires
+                .keys()
+                .map(|k| k.to_lowercase())
+                .collect();
             requires.sort();
             let Some(root) = requires
                 .iter()
@@ -153,7 +157,8 @@ pub fn default_community_masterlist() -> Vec<CommunityRule> {
             mod_id: "gparticles".to_string(),
             load_after: vec!["gcore".to_string(), "gmenu".to_string()],
             recommended_priority: Some(20),
-            note: "Particle & visual effects library; loads before gameplay event mods.".to_string(),
+            note: "Particle & visual effects library; loads before gameplay event mods."
+                .to_string(),
         },
         CommunityRule {
             mod_id: "g_special_events".to_string(),
@@ -165,7 +170,8 @@ pub fn default_community_masterlist() -> Vec<CommunityRule> {
             mod_id: "gconsole".to_string(),
             load_after: vec!["gcore".to_string(), "gmenu".to_string()],
             recommended_priority: Some(90),
-            note: "Developer console hooks; loads late so it can inspect all loaded modules.".to_string(),
+            note: "Developer console hooks; loads late so it can inspect all loaded modules."
+                .to_string(),
         },
         CommunityRule {
             mod_id: "gdumper".to_string(),
@@ -218,7 +224,9 @@ pub fn resolve_load_order(
         by_id.insert(m.id.clone(), m);
         providers.insert(m.id.clone(), m.id.clone());
         for virt in &m.relationships.provides {
-            providers.entry(virt.clone()).or_insert_with(|| m.id.clone());
+            providers
+                .entry(virt.clone())
+                .or_insert_with(|| m.id.clone());
         }
     }
 
@@ -365,7 +373,10 @@ pub fn resolve_load_order(
                 add_edge(
                     &m.id,
                     provider_id,
-                    format!("Loads after '{}' (requested by '{}' load_before)", m.id, m.name),
+                    format!(
+                        "Loads after '{}' (requested by '{}' load_before)",
+                        m.id, m.name
+                    ),
                 );
             }
         }
@@ -550,11 +561,26 @@ mod tests {
     }
 
     const GATED: &[(&str, &str)] = &[
-        ("Gated", r#"{"id":"gated","name":"Gated","version":"1.0.0","relationships":{"provides":["gated-api"]}GATES}"#),
-        ("NeedsGated", r#"{"id":"needs_gated","name":"Needs","version":"1.0.0","relationships":{"requires":{"Gated":"*"}}}"#),
-        ("NeedsApi", r#"{"id":"needs_api","name":"Api","version":"1.0.0","relationships":{"requires":{"gated-api":"*"}}}"#),
-        ("NeedsNeeds", r#"{"id":"needs_needs","name":"Deep","version":"1.0.0","relationships":{"requires":{"needs_gated":"*"}}}"#),
-        ("Other", r#"{"id":"other","name":"Other","version":"1.0.0"}"#),
+        (
+            "Gated",
+            r#"{"id":"gated","name":"Gated","version":"1.0.0","relationships":{"provides":["gated-api"]}GATES}"#,
+        ),
+        (
+            "NeedsGated",
+            r#"{"id":"needs_gated","name":"Needs","version":"1.0.0","relationships":{"requires":{"Gated":"*"}}}"#,
+        ),
+        (
+            "NeedsApi",
+            r#"{"id":"needs_api","name":"Api","version":"1.0.0","relationships":{"requires":{"gated-api":"*"}}}"#,
+        ),
+        (
+            "NeedsNeeds",
+            r#"{"id":"needs_needs","name":"Deep","version":"1.0.0","relationships":{"requires":{"needs_gated":"*"}}}"#,
+        ),
+        (
+            "Other",
+            r#"{"id":"other","name":"Other","version":"1.0.0"}"#,
+        ),
     ];
 
     fn gated_manifests(gates: &str) -> Vec<(&'static str, String)> {
@@ -625,9 +651,16 @@ mod tests {
 
             // The messages agree too.
             if let Some(e) = raw.load_errors.first() {
-                let d = res.diagnostics.iter().find(|d| d.kind == "qm_gate").unwrap();
+                let d = res
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.kind == "qm_gate")
+                    .unwrap();
                 assert_eq!(d.severity, DiagnosticSeverity::Error);
-                assert_eq!(d.message, format!("'Gated' {}. The game skips it.", e.message));
+                assert_eq!(
+                    d.message,
+                    format!("'Gated' {}. The game skips it.", e.message)
+                );
             }
         }
     }
@@ -651,7 +684,11 @@ mod tests {
                 g("needs_needs", "qm_gate_requirer", Some("gated")),
             ]
         );
-        let d = res.diagnostics.iter().find(|d| d.kind == "qm_gate").unwrap();
+        let d = res
+            .diagnostics
+            .iter()
+            .find(|d| d.kind == "qm_gate")
+            .unwrap();
         assert_eq!(
             d.message,
             "'Gated' needs the QuarterMaster feature 'teleport', which this version does not have. The game skips it."
@@ -664,7 +701,11 @@ mod tests {
             r#"{"id":"c","name":"C","version":"1.0.0","qm_features":["overrides","apply_as"]}"#,
         )
         .unwrap();
-        let now = gate_diagnostics(std::slice::from_ref(&m), qm_core::QM_VERSION, qm_core::QM_FEATURES);
+        let now = gate_diagnostics(
+            std::slice::from_ref(&m),
+            qm_core::QM_VERSION,
+            qm_core::QM_FEATURES,
+        );
         assert!(now.is_empty(), "{now:?}");
         let old: Vec<&str> = qm_core::QM_FEATURES
             .iter()
@@ -673,7 +714,11 @@ mod tests {
             .collect();
         let then = gate_diagnostics(&[m], qm_core::QM_VERSION, &old);
         assert_eq!(then.len(), 1);
-        assert!(then[0].message.contains("'apply_as'"), "{}", then[0].message);
+        assert!(
+            then[0].message.contains("'apply_as'"),
+            "{}",
+            then[0].message
+        );
     }
 
     #[test]
@@ -690,7 +735,11 @@ mod tests {
             r#"{"id":"user","name":"U","version":"1.0.0","relationships":{"requires":{"api":"*"}}}"#,
         )
         .unwrap();
-        let d = gate_diagnostics(&[gated, alt, user], qm_core::QM_VERSION, qm_core::QM_FEATURES);
+        let d = gate_diagnostics(
+            &[gated, alt, user],
+            qm_core::QM_VERSION,
+            qm_core::QM_FEATURES,
+        );
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].mod_id, "gated");
     }

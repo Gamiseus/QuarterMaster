@@ -1,8 +1,8 @@
 name = "Faction code hooks"
 part = 3
-order = 13
+order = 9
 section = "Code: `[hooks]`"
-summary = "A faction's Lua for what the file can't express: run once, and on every soldier and weapon made."
+summary = "A faction's Lua for what the file can't express: run once, and on every soldier, weapon and vehicle made."
 open = "hooks.lua"
 try_next = ["Change a soldier's stats by unit in on_soldier_created."]
 [[examples]]

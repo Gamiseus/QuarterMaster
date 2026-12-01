@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use qm_core::handshake::{
-    write_file_atomic, CrashReport, Diagnostics, FixBinding, GlobalChange, HookCalls,
-    LaunchConfig, LoadError, LoadOrderPlan, SaveStamp,
+    write_file_atomic, CrashReport, Diagnostics, FixBinding, GlobalChange, HookCalls, LaunchConfig,
+    LoadError, LoadOrderPlan, SaveStamp,
 };
 use qm_core::lenient::Lenient;
 use qm_core::patch::table::PatchTable;

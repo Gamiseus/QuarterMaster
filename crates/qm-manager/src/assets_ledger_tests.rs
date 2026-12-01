@@ -6,7 +6,9 @@ use qm_core::patch::loader::{
     build_auto_asset_patch, classify_asset_relative_path, AutoAssetManifest,
 };
 use qm_core::patch::table::PatchTable;
-use qm_schema::faction::{ResolvedFaction, ResolvedVehicle, ResolvedVoiceDir, ResolvedWeapon, Side};
+use qm_schema::faction::{
+    ResolvedFaction, ResolvedVehicle, ResolvedVoiceDir, ResolvedWeapon, Side,
+};
 
 use super::*;
 use crate::vanilla_assets::{VanillaAsset, VanillaAssetListing};
@@ -55,14 +57,22 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             names: None,
             voices: Vec::new(),
             text: BTreeMap::new(),
+            strings: BTreeMap::new(),
+            buffs: BTreeMap::new(),
+            perks: BTreeMap::new(),
+            abilities: BTreeMap::new(),
+            conditions: BTreeMap::new(),
+            vehicle_variants: Vec::new(),
             sprites: BTreeMap::new(),
             sprite_sizes: BTreeMap::new(),
             sounds: BTreeMap::new(),
             vehicles: Vec::new(),
             explosions: Vec::new(),
             ordnance: Vec::new(),
+            grenade_reskins: Vec::new(),
             skills: Vec::new(),
             ranks: None,
+            intro: None,
             hooks: None,
         },
     }
@@ -108,11 +118,24 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 fn groups_are_numbered_sets_and_folders_where_sources_meet() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("assets/sprites")).unwrap();
-    std::fs::write(dir.path().join("assets/sprites/allied_idle.png"), png(64, 48)).unwrap();
+    std::fs::write(
+        dir.path().join("assets/sprites/allied_idle.png"),
+        png(64, 48),
+    )
+    .unwrap();
 
-    let mut paths: Vec<String> = (1..=30).map(|n| format!("sounds/vo/axis/axisHurt{n}.wav")).collect();
+    let mut paths: Vec<String> = (1..=30)
+        .map(|n| format!("sounds/vo/axis/axisHurt{n}.wav"))
+        .collect();
     paths.extend((1..=4).map(|n| format!("sounds/garand{n}.wav")));
-    paths.extend(["sprites/allied_idle.png", "sprites/allied_aim.png", "fonts/impact.ttf"].map(String::from));
+    paths.extend(
+        [
+            "sprites/allied_idle.png",
+            "sprites/allied_aim.png",
+            "fonts/impact.ttf",
+        ]
+        .map(String::from),
+    );
     let listing = game(&paths.iter().map(String::as_str).collect::<Vec<_>>());
 
     let mut rels: Vec<String> = (1..=30)
@@ -120,8 +143,19 @@ fn groups_are_numbered_sets_and_folders_where_sources_meet() {
         .map(|n| format!("assets/sounds/vo/axis/axisHurt{n}.wav"))
         .collect();
     rels.extend((1..=5).map(|n| format!("assets/sounds/garand{n}.wav")));
-    rels.extend(["assets/sprites/allied_idle.png", "assets/sounds/brandNew.wav", "assets/fonts/impact.ttf"].map(String::from));
-    let m = manifest("axissw", dir.path(), &rels.iter().map(String::as_str).collect::<Vec<_>>());
+    rels.extend(
+        [
+            "assets/sprites/allied_idle.png",
+            "assets/sounds/brandNew.wav",
+            "assets/fonts/impact.ttf",
+        ]
+        .map(String::from),
+    );
+    let m = manifest(
+        "axissw",
+        dir.path(),
+        &rels.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
 
     let l = ledger(&[m], &[], Some(&listing), &[]);
     assert!(l.has_game_files);
@@ -140,18 +174,37 @@ fn groups_are_numbered_sets_and_folders_where_sources_meet() {
     let hurt = l.group("sounds/vo/axis/axishurt#").unwrap();
     assert_eq!(hurt.label, "sounds/vo/axis/axisHurt#");
     assert_eq!((hurt.game_count, hurt.slots.len()), (30, 29));
-    assert_eq!(hurt.claimants, [GroupClaimant { source: "axissw".into(), files: 29 }]);
+    assert_eq!(
+        hurt.claimants,
+        [GroupClaimant {
+            source: "axissw".into(),
+            files: 29
+        }]
+    );
     assert_eq!(codes(&hurt.notes), ["only_some_of_set"]);
-    assert_eq!(hurt.notes[0].text, "axissw has 29 of the game's 30; it has no file for the other 1.");
-    assert!(hurt.slots.iter().all(|s| s.winner == "axissw" && s.notes.is_empty()));
+    assert_eq!(
+        hurt.notes[0].text,
+        "axissw has 29 of the game's 30; it has no file for the other 1."
+    );
+    assert!(hurt
+        .slots
+        .iter()
+        .all(|s| s.winner == "axissw" && s.notes.is_empty()));
     assert_eq!(hurt.slots[0].number, Some(1));
-    assert_eq!(hurt.slots[10].number, Some(12), "sorted by number; 11 is not claimed");
+    assert_eq!(
+        hurt.slots[10].number,
+        Some(12),
+        "sorted by number; 11 is not claimed"
+    );
     assert_eq!(hurt.slots[0].name, "axisHurt1");
 
     // Five where the game has four: the fifth is an addition and nothing is renumbered.
     let garand = l.group("sounds/garand#").unwrap();
     assert_eq!((garand.game_count, garand.slots.len()), (4, 5));
-    assert!(garand.notes.is_empty(), "all four of the game's are replaced");
+    assert!(
+        garand.notes.is_empty(),
+        "all four of the game's are replaced"
+    );
     let fifth = l.slot("sounds/garand5").unwrap();
     assert!(fifth.game.is_none());
     assert_eq!(codes(&fifth.notes), ["added_number"]);
@@ -160,11 +213,17 @@ fn groups_are_numbered_sets_and_folders_where_sources_meet() {
     let sprites = l.group("sprites").unwrap();
     assert_eq!(sprites.slots.len(), 1);
     let idle = &sprites.slots[0];
-    assert_eq!((idle.key.as_str(), idle.kind), ("sprites/allied_idle", AssetKind::Image));
+    assert_eq!(
+        (idle.key.as_str(), idle.kind),
+        ("sprites/allied_idle", AssetKind::Image)
+    );
     assert_eq!(idle.claims[0].width, Some(64));
     assert_eq!(codes(&idle.notes), ["asset_size_differs"]);
     assert!(idle.notes[0].text.contains("64x48") && idle.notes[0].text.contains("32x48"));
-    assert_eq!(codes(&l.slot("fonts/impact").unwrap().notes), ["font_all_sizes"]);
+    assert_eq!(
+        codes(&l.slot("fonts/impact").unwrap().notes),
+        ["font_all_sizes"]
+    );
 
     // A brand-new file is no overlap.
     assert!(l.slot("sounds/brandnew").is_none());
@@ -174,9 +233,21 @@ fn groups_are_numbered_sets_and_folders_where_sources_meet() {
 #[test]
 fn the_last_source_wins_until_a_choice_names_another() {
     let d = Path::new("D:/Mods");
-    let listing = game(&["sounds/garand1.wav", "sounds/garand2.wav", "sounds/garand3.wav"]);
-    let a = manifest("a", d, &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"]);
-    let b = manifest("b", d, &["assets/sounds/garand1.wav", "assets/sounds/garand3.wav"]);
+    let listing = game(&[
+        "sounds/garand1.wav",
+        "sounds/garand2.wav",
+        "sounds/garand3.wav",
+    ]);
+    let a = manifest(
+        "a",
+        d,
+        &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"],
+    );
+    let b = manifest(
+        "b",
+        d,
+        &["assets/sounds/garand1.wav", "assets/sounds/garand3.wav"],
+    );
     let ms = [a, b];
 
     let l = ledger(&ms, &[], Some(&listing), &[]);
@@ -184,22 +255,39 @@ fn the_last_source_wins_until_a_choice_names_another() {
     assert_eq!(
         g.claimants,
         [
-            GroupClaimant { source: "a".into(), files: 2 },
-            GroupClaimant { source: "b".into(), files: 2 }
+            GroupClaimant {
+                source: "a".into(),
+                files: 2
+            },
+            GroupClaimant {
+                source: "b".into(),
+                files: 2
+            }
         ]
     );
     let winners = |l: &AssetLedger| -> Vec<String> {
-        l.group("sounds/garand#").unwrap().slots.iter().map(|s| s.winner.clone()).collect()
+        l.group("sounds/garand#")
+            .unwrap()
+            .slots
+            .iter()
+            .map(|s| s.winner.clone())
+            .collect()
     };
     assert_eq!(winners(&l), ["b", "a", "b"]);
 
     // A group choice: `a` wins where it has a file; where it has none, today's winner stays.
     let l = ledger(&ms, &[], Some(&listing), &[("sounds/garand#", "a")]);
     assert_eq!(winners(&l), ["a", "a", "b"]);
-    assert_eq!(codes(&l.slot("sounds/garand3").unwrap().notes), ["filled_from"]);
+    assert_eq!(
+        codes(&l.slot("sounds/garand3").unwrap().notes),
+        ["filled_from"]
+    );
     assert_eq!(
         exclusions(&l),
-        BTreeMap::from([("b".to_string(), vec!["assets/sounds/garand1.wav".to_string()])])
+        BTreeMap::from([(
+            "b".to_string(),
+            vec!["assets/sounds/garand1.wav".to_string()]
+        )])
     );
 
     // A slot choice beats the group's; `vanilla` leaves every file of the slot out.
@@ -207,15 +295,25 @@ fn the_last_source_wins_until_a_choice_names_another() {
         &ms,
         &[],
         Some(&listing),
-        &[("sounds/garand#", "a"), ("sounds/garand1", "b"), ("sounds/garand2", "vanilla")],
+        &[
+            ("sounds/garand#", "a"),
+            ("sounds/garand1", "b"),
+            ("sounds/garand2", "vanilla"),
+        ],
     );
     assert_eq!(winners(&l), ["b", "vanilla", "b"]);
-    assert_eq!(l.slot("sounds/garand1").unwrap().choice.as_deref(), Some("b"));
+    assert_eq!(
+        l.slot("sounds/garand1").unwrap().choice.as_deref(),
+        Some("b")
+    );
     assert_eq!(
         exclusions(&l),
         BTreeMap::from([(
             "a".to_string(),
-            vec!["assets/sounds/garand1.wav".to_string(), "assets/sounds/garand2.wav".to_string()]
+            vec![
+                "assets/sounds/garand1.wav".to_string(),
+                "assets/sounds/garand2.wav".to_string()
+            ]
         )])
     );
 
@@ -247,12 +345,16 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
     let m = manifest(
         "axissw",
         d,
-        &["assets/sprites/allied_idle.png", "assets/sounds/vo/allied/contact1.wav"],
+        &[
+            "assets/sprites/allied_idle.png",
+            "assets/sounds/vo/allied/contact1.wav",
+        ],
     );
     let mut f = faction("eastern_front", Path::new("D:/Mods/EasternFront"));
-    f.faction
-        .frames
-        .insert("allied".into(), BTreeMap::from([("idle".to_string(), "units/base/idle.png".to_string())]));
+    f.faction.frames.insert(
+        "allied".into(),
+        BTreeMap::from([("idle".to_string(), "units/base/idle.png".to_string())]),
+    );
     f.faction.weapons.push(ResolvedWeapon {
         tag: "m1".into(),
         mode: "reskin".into(),
@@ -264,8 +366,13 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
         mag_name: None,
         mag_file: None,
         stats: Default::default(),
+        kind: None,
+        behaviour: Default::default(),
+        replaces_pickup: None,
     });
-    f.faction.sounds.insert("springfieldSound".into(), "weapons/mosin.wav".into());
+    f.faction
+        .sounds
+        .insert("springfieldSound".into(), "weapons/mosin.wav".into());
     f.faction.voices.push(ResolvedVoiceDir {
         vanilla_dir: "sounds/vo/allied".into(),
         fill_missing: true,
@@ -273,7 +380,10 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
             ("contact1".to_string(), "voices/contact1.wav".to_string()),
             ("notInTheGame".to_string(), "voices/x.wav".to_string()),
         ]),
-        pools: BTreeMap::from([("contact".to_string(), vec!["voices/a.wav".to_string(), "voices/b.wav".to_string()])]),
+        pools: BTreeMap::from([(
+            "contact".to_string(),
+            vec!["voices/a.wav".to_string(), "voices/b.wav".to_string()],
+        )]),
     });
     f.faction.vehicles.push(ResolvedVehicle {
         tag: "sherman".into(),
@@ -282,13 +392,21 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
         debris: vec!["t34/d1.png".to_string(), "t34/d2.png".to_string()],
         call_signs: Vec::new(),
         spawner: None,
+        tweak: Default::default(),
+        weight: None,
     });
     let fs = [f];
 
     let l = ledger(std::slice::from_ref(&m), &fs, Some(&listing), &[]);
     let src = "faction:eastern_front";
     let idle = l.slot("sprites/allied_idle").unwrap();
-    assert_eq!(idle.claims.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), ["axissw", src]);
+    assert_eq!(
+        idle.claims
+            .iter()
+            .map(|c| c.source.as_str())
+            .collect::<Vec<_>>(),
+        ["axissw", src]
+    );
     assert_eq!(idle.winner, src, "a faction loads after the mods");
     assert_eq!(l.slot("sprites/top_m1").unwrap().winner, src);
     assert_eq!(l.slot("sounds/springfield").unwrap().winner, src);
@@ -297,65 +415,131 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
     let voice = |n: u32| l.slot(&format!("sounds/vo/allied/contact{n}")).unwrap();
     assert_eq!(voice(1).claims.len(), 2);
     assert_eq!(voice(1).claims[1].file, "voices/contact1.wav");
-    assert_eq!(voice(1).claims[1].target.as_deref(), Some("sounds/vo/allied/contact1"));
+    assert_eq!(
+        voice(1).claims[1].target.as_deref(),
+        Some("sounds/vo/allied/contact1")
+    );
     assert_eq!(voice(2).claims[0].file, "voices/b.wav");
     assert_eq!(voice(3).claims[0].file, "voices/a.wav");
-    assert!(l.slot("sounds/vo/allied/hurt1").is_none(), "no pool for that name");
-    assert!(l.slot("sounds/vo/allied/deep/contact9").is_none(), "another folder");
-    assert!(l.slot("sounds/vo/allied/notinthegame").is_none(), "only the game's files are replaced");
+    assert!(
+        l.slot("sounds/vo/allied/hurt1").is_none(),
+        "no pool for that name"
+    );
+    assert!(
+        l.slot("sounds/vo/allied/deep/contact9").is_none(),
+        "another folder"
+    );
+    assert!(
+        l.slot("sounds/vo/allied/notinthegame").is_none(),
+        "only the game's files are replaced"
+    );
     // Two debris images over the game's three frames.
     let debris: Vec<_> = (1..=3)
-        .map(|i| l.slot(&format!("sprites/sherman_debris{i}")).unwrap().claims[0].file.clone())
+        .map(|i| {
+            l.slot(&format!("sprites/sherman_debris{i}"))
+                .unwrap()
+                .claims[0]
+                .file
+                .clone()
+        })
         .collect();
     assert_eq!(debris, ["t34/d1.png", "t34/d2.png", "t34/d1.png"]);
     assert_eq!(idle.claims[1].target.as_deref(), Some("allied_idle"));
-    assert_eq!(idle.claims[0].target, None, "a mod's file is named by its path");
     assert_eq!(
-        l.slot("sounds/springfield").unwrap().claims[0].target.as_deref(),
+        idle.claims[0].target, None,
+        "a mod's file is named by its path"
+    );
+    assert_eq!(
+        l.slot("sounds/springfield").unwrap().claims[0]
+            .target
+            .as_deref(),
         Some("springfieldSound"),
         "a sound is left out by its global"
     );
     let voices = l.group("sounds/vo/allied/contact#").unwrap();
-    assert_eq!(voices.claimants.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), ["axissw", src]);
+    assert_eq!(
+        voices
+            .claimants
+            .iter()
+            .map(|c| c.source.as_str())
+            .collect::<Vec<_>>(),
+        ["axissw", src]
+    );
 
     // The mod chosen over the faction: the faction leaves the global alone.
     let l = ledger(
         std::slice::from_ref(&m),
         &fs,
         Some(&listing),
-        &[("sprites/allied_idle", "axissw"), ("sounds/vo/allied/contact1", "vanilla")],
+        &[
+            ("sprites/allied_idle", "axissw"),
+            ("sounds/vo/allied/contact1", "vanilla"),
+        ],
     );
     assert_eq!(l.slot("sprites/allied_idle").unwrap().winner, "axissw");
     assert_eq!(
         exclusions(&l),
         BTreeMap::from([
-            ("axissw".to_string(), vec!["assets/sounds/vo/allied/contact1.wav".to_string()]),
+            (
+                "axissw".to_string(),
+                vec!["assets/sounds/vo/allied/contact1.wav".to_string()]
+            ),
             (
                 src.to_string(),
-                vec!["allied_idle".to_string(), "sounds/vo/allied/contact1".to_string()]
+                vec![
+                    "allied_idle".to_string(),
+                    "sounds/vo/allied/contact1".to_string()
+                ]
             ),
         ])
     );
     // The faction chosen over the mod: the mod's file is left out by its path.
-    let l = ledger(std::slice::from_ref(&m), &fs, Some(&listing), &[("sprites/allied_idle", src)]);
+    let l = ledger(
+        std::slice::from_ref(&m),
+        &fs,
+        Some(&listing),
+        &[("sprites/allied_idle", src)],
+    );
     assert_eq!(
         exclusions(&l),
-        BTreeMap::from([("axissw".to_string(), vec!["assets/sprites/allied_idle.png".to_string()])])
+        BTreeMap::from([(
+            "axissw".to_string(),
+            vec!["assets/sprites/allied_idle.png".to_string()]
+        )])
     );
 }
 
 #[test]
 fn without_the_games_file_list_only_files_two_sources_ship_are_listed() {
     let d = Path::new("D:/Mods");
-    let a = manifest("a", d, &["assets/sounds/garand1.wav", "assets/sounds/only_a.wav"]);
-    let b = manifest("b", d, &["assets/sounds/garand1.wav", "assets/text/weaponText_m1.txt"]);
+    let a = manifest(
+        "a",
+        d,
+        &["assets/sounds/garand1.wav", "assets/sounds/only_a.wav"],
+    );
+    let b = manifest(
+        "b",
+        d,
+        &["assets/sounds/garand1.wav", "assets/text/weaponText_m1.txt"],
+    );
     let c = manifest("c", d, &["assets/text/weaponText_m1.txt"]);
     let l = ledger(&[a, b, c], &[], None, &[]);
     assert!(!l.has_game_files);
-    let slots: Vec<_> = l.groups.iter().flat_map(|g| &g.slots).map(|s| (s.key.as_str(), s.winner.as_str())).collect();
-    assert_eq!(slots, [("sounds/garand1", "b"), ("text/weapontext_m1", "c")]);
+    let slots: Vec<_> = l
+        .groups
+        .iter()
+        .flat_map(|g| &g.slots)
+        .map(|s| (s.key.as_str(), s.winner.as_str()))
+        .collect();
+    assert_eq!(
+        slots,
+        [("sounds/garand1", "b"), ("text/weapontext_m1", "c")]
+    );
     assert_eq!(l.slot("text/weapontext_m1").unwrap().kind, AssetKind::Text);
-    assert!(l.groups.iter().all(|g| g.kind == GroupKind::Folder && g.game_count == 0));
+    assert!(l
+        .groups
+        .iter()
+        .all(|g| g.kind == GroupKind::Folder && g.game_count == 0));
 }
 
 #[test]
@@ -370,8 +554,17 @@ fn a_file_name_the_game_has_in_several_folders_fills_them_all() {
     assert_eq!(sprites.claims.len(), 2);
     assert_eq!(codes(&sprites.notes), ["matches_several"]);
     let ui = l.slot("ui/icon").unwrap();
-    assert_eq!(ui.claims.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), ["loose"]);
-    assert!(l.slot("sounds/icon").is_none(), "an image never fills a sound");
+    assert_eq!(
+        ui.claims
+            .iter()
+            .map(|c| c.source.as_str())
+            .collect::<Vec<_>>(),
+        ["loose"]
+    );
+    assert!(
+        l.slot("sounds/icon").is_none(),
+        "an image never fills a sound"
+    );
 }
 
 #[test]
@@ -416,14 +609,22 @@ fn manifests_follow_the_order_of_their_blocks_in_main_lua() {
         if let qm_core::patch::Patch::Pattern(p) = &patch {
             payloads.push(p.payload.clone());
         }
-        table.patches.push((patch, 50, PathBuf::from(format!("{id}/qm.toml"))));
+        table
+            .patches
+            .push((patch, 50, PathBuf::from(format!("{id}/qm.toml"))));
     }
     // Without the patched text: the table's order.
     let ids = |ms: Vec<AutoAssetManifest>| ms.into_iter().map(|m| m.mod_id).collect::<Vec<_>>();
-    assert_eq!(ids(manifests_in_run_order(&table, None)), ["first", "second", "third"]);
+    assert_eq!(
+        ids(manifests_in_run_order(&table, None)),
+        ["first", "second", "third"]
+    );
     // With it: the order of the blocks; a block that did not land loads nothing.
     let text = format!("{}\n{}\nsetOptionVolume()\n", payloads[2], payloads[0]);
-    assert_eq!(ids(manifests_in_run_order(&table, Some(&text))), ["third", "first"]);
+    assert_eq!(
+        ids(manifests_in_run_order(&table, Some(&text))),
+        ["third", "first"]
+    );
 }
 
 /// A compatibility mod's choice decides a slot where the profile chose nothing for it or
@@ -433,13 +634,26 @@ fn a_compat_choice_counts_until_the_profile_chooses() {
     let d = Path::new("D:/Mods");
     let listing = game(&["sounds/garand1.wav", "sounds/garand2.wav"]);
     let ms = [
-        manifest("a", d, &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"]),
-        manifest("b", d, &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"]),
+        manifest(
+            "a",
+            d,
+            &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"],
+        ),
+        manifest(
+            "b",
+            d,
+            &["assets/sounds/garand1.wav", "assets/sounds/garand2.wav"],
+        ),
     ];
-    let compat = BTreeMap::from([("sounds/garand1".to_string(), ("a".to_string(), "compat_a_b".to_string()))]);
+    let compat = BTreeMap::from([(
+        "sounds/garand1".to_string(),
+        ("a".to_string(), "compat_a_b".to_string()),
+    )]);
     let run = |choices: &[(&str, &str)]| {
-        let choices: BTreeMap<String, String> =
-            choices.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let choices: BTreeMap<String, String> = choices
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         build(&LedgerInput {
             manifests: &ms,
             factions: &[],
@@ -451,15 +665,26 @@ fn a_compat_choice_counts_until_the_profile_chooses() {
     };
     let l = run(&[]);
     let s = l.slot("sounds/garand1").unwrap();
-    assert_eq!((s.winner.as_str(), s.chosen_by.as_deref()), ("a", Some("compat_a_b")));
-    assert_eq!(l.slot("sounds/garand2").unwrap().winner, "b", "the last loaded source");
+    assert_eq!(
+        (s.winner.as_str(), s.chosen_by.as_deref()),
+        ("a", Some("compat_a_b"))
+    );
+    assert_eq!(
+        l.slot("sounds/garand2").unwrap().winner,
+        "b",
+        "the last loaded source"
+    );
     // Nothing of a compat choice goes into the profile's plan.
     assert!(exclusions(&l).is_empty());
 
     for key in ["sounds/garand1", "sounds/garand#"] {
         let l = run(&[(key, "b")]);
         let s = l.slot("sounds/garand1").unwrap();
-        assert_eq!((s.winner.as_str(), s.chosen_by.as_deref()), ("b", None), "{key}");
+        assert_eq!(
+            (s.winner.as_str(), s.chosen_by.as_deref()),
+            ("b", None),
+            "{key}"
+        );
     }
 
     let l = run(&[("sounds/garand#", "a"), ("sounds/garand2", "b")]);
@@ -468,5 +693,18 @@ fn a_compat_choice_counts_until_the_profile_chooses() {
     assert_eq!(by_slot[0].slot, "sounds/garand1");
     assert_eq!(by_slot[0].group, "sounds/garand#");
     assert_eq!(by_slot[0].leaves_out["b"], ["assets/sounds/garand1.wav"]);
-    assert_eq!(slot_exclusions(&l, "sounds/garand2")[0].leaves_out["a"], ["assets/sounds/garand2.wav"]);
+    assert_eq!(
+        slot_exclusions(&l, "sounds/garand2")[0].leaves_out["a"],
+        ["assets/sounds/garand2.wav"]
+    );
+}
+
+#[test]
+fn an_image_turned_a_quarter_is_noted() {
+    assert!(super::turned_quarter((398, 300), (300, 410)));
+    assert!(super::turned_quarter((200, 100), (100, 200)));
+    assert!(!super::turned_quarter((100, 200), (100, 200)), "the same shape");
+    assert!(!super::turned_quarter((210, 200), (200, 210)), "nearly square");
+    assert!(!super::turned_quarter((400, 100), (100, 120)), "another shape, not a turn");
+    assert!(!super::turned_quarter((64, 48), (32, 48)), "twice as wide is not a turn");
 }

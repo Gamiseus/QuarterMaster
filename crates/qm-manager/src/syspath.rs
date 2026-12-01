@@ -72,7 +72,9 @@ pub fn set_machine_path(dir: &std::path::Path, add: bool) -> Result<bool, String
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("The machine PATH could not be opened ({status:?})."));
+        return Err(format!(
+            "The machine PATH could not be opened ({status:?})."
+        ));
     }
     let result = (|| {
         let mut kind = REG_VALUE_TYPE::default();
@@ -126,10 +128,11 @@ pub fn set_machine_path(dir: &std::path::Path, add: bool) -> Result<bool, String
         };
         let data: Vec<u8> = wide(&next).iter().flat_map(|u| u.to_le_bytes()).collect();
         // SAFETY: `name` is NUL-terminated; `data` is the NUL-terminated UTF-16 value.
-        let status =
-            unsafe { RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, kind, Some(&data)) };
+        let status = unsafe { RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, kind, Some(&data)) };
         if status != ERROR_SUCCESS {
-            return Err(format!("The machine PATH could not be written ({status:?})."));
+            return Err(format!(
+                "The machine PATH could not be written ({status:?})."
+            ));
         }
         Ok(true)
     })();
@@ -169,7 +172,10 @@ mod tests {
     fn an_entry_is_added_once_and_the_rest_is_kept_as_written() {
         let path = r"%SystemRoot%\system32;C:\Tools\;";
         let added = with_entry(path, QM).unwrap();
-        assert_eq!(added, r"%SystemRoot%\system32;C:\Tools\;C:\Program Files\QuarterMaster");
+        assert_eq!(
+            added,
+            r"%SystemRoot%\system32;C:\Tools\;C:\Program Files\QuarterMaster"
+        );
         assert_eq!(with_entry(&added, QM), None);
         assert_eq!(with_entry(&added, r"c:\program files\quartermaster\"), None);
         assert_eq!(with_entry("", QM).unwrap(), QM);
@@ -178,7 +184,10 @@ mod tests {
     #[test]
     fn an_entry_is_removed_wherever_it_is_and_nothing_else_changes() {
         let path = r"%SystemRoot%\system32;c:\program files\QuarterMaster\;C:\Tools";
-        assert_eq!(without_entry(path, QM).unwrap(), r"%SystemRoot%\system32;C:\Tools");
+        assert_eq!(
+            without_entry(path, QM).unwrap(),
+            r"%SystemRoot%\system32;C:\Tools"
+        );
         assert_eq!(without_entry(r"C:\Tools", QM), None);
         // A folder that only starts the same is another entry.
         assert_eq!(without_entry(r"C:\Program Files\QuarterMaster2", QM), None);

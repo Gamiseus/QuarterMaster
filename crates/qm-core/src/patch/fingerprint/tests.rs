@@ -162,10 +162,14 @@ fn regex_rungs_are_in_the_anchor_hash_only_when_present() {
     ]));
     let plain = fp(&regex(serde_json::json!({})));
     assert_eq!(plain.anchor, old);
-    let with = fp(&regex(serde_json::json!({"anchors": [{"within": "gcore:b"}]})));
+    let with = fp(&regex(
+        serde_json::json!({"anchors": [{"within": "gcore:b"}]}),
+    ));
     assert_ne!(with.anchor, old);
     assert_eq!(with.payload, plain.payload);
-    let other = fp(&regex(serde_json::json!({"anchors": [{"within": "gcore:c"}]})));
+    let other = fp(&regex(
+        serde_json::json!({"anchors": [{"within": "gcore:c"}]}),
+    ));
     assert_ne!(with.anchor, other.anchor);
     let sites = fp(&regex(serde_json::json!({"sites": [{"context": "abc"}]})));
     assert_ne!(sites.anchor, old);

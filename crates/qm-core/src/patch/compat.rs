@@ -242,7 +242,11 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
     let mut live: Vec<(usize, String, &AssetChoiceEntry)> = Vec::new();
     for (mod_ix, entry) in &raw.asset_choices {
         let mod_ix = *mod_ix as usize;
-        let from = raw.mods.get(mod_ix).map(|m| m.id.clone()).unwrap_or_default();
+        let from = raw
+            .mods
+            .get(mod_ix)
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
         let c = mod_label(&raw.mods, &from);
         let e = match entry {
             Lenient::Ok(e) => e,
@@ -262,7 +266,8 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
         let winner = e.winner.trim();
         let fail = |status: &str, detail: String| report(&from, &key, ASSET_CHOICE, status, detail);
         if key.is_empty() || winner.is_empty() {
-            let detail = format!("{c}: an asset choice needs a `key` and a `winner`; it is skipped");
+            let detail =
+                format!("{c}: an asset choice needs a `key` and a `winner`; it is skipped");
             out.reports.push(fail("invalid", detail));
             continue;
         }
@@ -297,8 +302,9 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
         }
         if let Some(m) = missing {
             let ml = mod_label(&raw.mods, &m);
-            let detail =
-                format!("Waiting for {ml}: {c}'s asset choice for {key} does nothing while {ml} is off");
+            let detail = format!(
+                "Waiting for {ml}: {c}'s asset choice for {key} does nothing while {ml} is off"
+            );
             out.reports.push(fail("waiting", detail));
             continue;
         }
@@ -320,7 +326,8 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
             if let Some((n, _, _)) = live.get(old) {
                 if let Some(r) = out.reports.get_mut(*n) {
                     r.status = "superseded".to_string();
-                    r.detail = format!("{c} also has an asset choice for {key}, and it loads later");
+                    r.detail =
+                        format!("{c} also has an asset choice for {key}, and it loads later");
                 }
             }
         }
@@ -337,7 +344,9 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
             continue;
         }
         for (source, files) in &e.leaves_out {
-            sets.entry(source.clone()).or_default().extend(files.iter().cloned());
+            sets.entry(source.clone())
+                .or_default()
+                .extend(files.iter().cloned());
         }
         out.applied.push(CompatAssetChoice {
             from: from.clone(),
@@ -505,7 +514,12 @@ pub(crate) fn compat_layer(raw: &RawLoad, touch: &ProfileTouch) -> CompatLayer {
         // An adjusted copy belongs to the profile, whichever mod it runs as (D58).
         let named_copy = std::iter::once(target)
             .chain(o.before.iter().chain(&o.after).map(String::as_str))
-            .chain(o.stack_below.iter().chain(&o.stack_above).map(String::as_str))
+            .chain(
+                o.stack_below
+                    .iter()
+                    .chain(&o.stack_above)
+                    .map(String::as_str),
+            )
             .find(|n| names_copy(touch, n));
         if let Some(n) = named_copy {
             let detail = if n == target {

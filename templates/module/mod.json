@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Your own Lua file, loaded with the game and called every frame.",
+  "description": "Your own Lua file, loaded with the game, called every frame and wrapping a game function, and a file of functions added to a game file.",
   "category": "Gameplay",
   "game_version": ">=0.5.3"
 }

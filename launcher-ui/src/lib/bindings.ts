@@ -1282,6 +1282,28 @@ async engineSpriteSave(folder: string, req: SpriteSaveRequest) : Promise<Result<
 }
 },
 /**
+ * The game's debris pieces for a vehicle (their sizes), for the debris maker.
+ */
+async engineDebrisInfo(tag: string) : Promise<Result<DebrisInfo, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_debris_info", { tag }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes debris pieces cut in the launcher into a workspace mod.
+ */
+async engineDebrisSave(folder: string, req: DebrisSaveRequest) : Promise<Result<DebrisSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_debris_save", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Opens a workspace mod's folder in Explorer; the folder is checked by the backend.
  */
 async engineReveal(folder: string) : Promise<Result<null, QmError>> {
@@ -1954,6 +1976,42 @@ suspected_fix_ids?: string[];
  */
 suspected_adjusted_copy?: boolean }
 export type CrashSnippetLine = { line_number: number; text: string; is_crash_line: boolean; attributed_mod_id: string | null; attributed_patch_id: string | null }
+export type DebrisInfo = { 
+/**
+ * The vehicle's tag.
+ */
+tag: string; 
+/**
+ * The game's debris pieces for it, in order.
+ */
+pieces: DebrisSize[]; 
+/**
+ * The vehicle's body image, the size its pieces were cut to fit.
+ */
+body: DebrisSize | null; 
+/**
+ * Every vehicle with debris pieces of its own.
+ */
+vehicles: string[] }
+export type DebrisSaveRequest = { 
+/**
+ * The file name before the number, inside the mod: `vehicles/t34/debris`.
+ */
+prefix: string; 
+/**
+ * Each piece, a PNG as base64 (a `data:image/png;base64,` URL is fine too).
+ */
+pieces: string[] }
+export type DebrisSaved = { 
+/**
+ * The files written, inside the mod.
+ */
+files: string[]; 
+/**
+ * What to write in faction.toml to use them, in plain words.
+ */
+message: string }
+export type DebrisSize = { width: number; height: number }
 export type DetectedConflict = { id: string; severity: string; kind: string; target_file: string; mod_a_id: string; mod_b_id: string | null; patch_a_id: string; patch_b_id: string | null; description: string; suggestions: ConflictResolutionSuggestion[]; 
 /**
  * The patch that took patch A's place, and how (§9.1). Set on broken anchors and lost
@@ -2243,7 +2301,11 @@ after: FactionPick | null }
 /**
  * Who a faction mod is, without checking its files: enough for a mod list.
  */
-export type FactionHeader = { id: string; name: string; replaces: Side }
+export type FactionHeader = { id: string; name: string; replaces: Side; 
+/**
+ * The other side, when the file holds it too (an `[allied]` or `[axis]` half).
+ */
+other: Side | null }
 /**
  * The faction a mod gives a side.
  */

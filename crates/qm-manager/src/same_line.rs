@@ -32,8 +32,16 @@ fn at_patch<'t>(table: &'t PatchTable, rec: &PatchExecutionRecord) -> Option<&'t
 
 /// What one record changes: per 0-based prepared line, the edit that changes or removes it
 /// (`None` when the patch cannot run as separate edits, so it has no edit to skip).
-fn changed_lines(p: &PatternPatch, lines: &[&str], buf: &PreparedBuffer) -> Vec<(usize, Option<u32>)> {
-    let wm: Vec<WildMatch> = p.pattern.lines().map(|l| WildMatch::new(l.trim())).collect();
+fn changed_lines(
+    p: &PatternPatch,
+    lines: &[&str],
+    buf: &PreparedBuffer,
+) -> Vec<(usize, Option<u32>)> {
+    let wm: Vec<WildMatch> = p
+        .pattern
+        .lines()
+        .map(|l| WildMatch::new(l.trim()))
+        .collect();
     let windows = find_windows(lines, &wm, None, |i, len| match_filter(buf, i, len, true));
     let hunks = p.normalized().ok();
     // The engine skips these edits only in edits mode.
@@ -113,7 +121,15 @@ pub(crate) fn same_line_edits(
                 if a == b || ra.mod_id == rb.mod_id || !taken || !seen.insert(pair) {
                     continue;
                 }
-                out.push(conflict(table, target, buf, &lines, line, (ra, oa), (rb, ob)));
+                out.push(conflict(
+                    table,
+                    target,
+                    buf,
+                    &lines,
+                    line,
+                    (ra, oa),
+                    (rb, ob),
+                ));
             }
         }
     }

@@ -34,7 +34,11 @@ pub fn guarded<R>(f: impl FnOnce() -> R) -> Result<R, String> {
     LAST_PANIC.with(Cell::take);
     let result = panic::catch_unwind(AssertUnwindSafe(f));
     GUARDED.with(|g| g.set(prev));
-    result.map_err(|payload| LAST_PANIC.with(Cell::take).unwrap_or_else(|| payload_message(&*payload)))
+    result.map_err(|payload| {
+        LAST_PANIC
+            .with(Cell::take)
+            .unwrap_or_else(|| payload_message(&*payload))
+    })
 }
 
 /// Runs `f` with the flag cleared, for the body of every Lua callback (`extern "C"`). A panic

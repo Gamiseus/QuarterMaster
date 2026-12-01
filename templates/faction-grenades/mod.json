@@ -7,10 +7,14 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Faction grenades: one with its own explosion, thrown by a class skill and in place of the frag, and a rifle grenade in place of the game's.",
+  "description": "A grenade with its own explosion, thrown by a class skill and in place of the frag, a rifle grenade in place of the game's, and the contact frag reskinned.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [
-    "ordnance"
+    "ordnance",
+    "ordnance_replaces",
+    "grenade_reskins",
+    "ordnance_walls",
+    "ordnance_scatter"
   ]
 }

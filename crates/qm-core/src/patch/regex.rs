@@ -164,7 +164,9 @@ impl SiteSource for RegexSites<'_> {
             let mut input = Input::new(rope.into_cursor());
             input.set_span(start..end);
             for groups in self.re.captures_iter(input) {
-                let Some(m) = groups.get_group(0) else { continue };
+                let Some(m) = groups.get_group(0) else {
+                    continue;
+                };
                 if m.start >= end {
                     continue;
                 }
@@ -640,9 +642,7 @@ impl RegexPatch {
                     let mut payload = self.edge_payload();
                     let site = u32::try_from(edits.len()).unwrap_or(u32::MAX);
                     let anchor = match pos {
-                        InsertPosition::After => {
-                            (place.0 + place.1.saturating_sub(1), Side::After)
-                        }
+                        InsertPosition::After => (place.0 + place.1.saturating_sub(1), Side::After),
                         _ => (place.0, Side::Before),
                     };
                     if at > 0 && rope.byte(at - 1) != b'\n' {
@@ -935,7 +935,10 @@ mod tests {
         p.line_prepend = "$1".to_string();
         let (text, rec) = run(p, "local x = 1\n");
         assert_eq!(text, "local x\n-- added\n = 1\n");
-        assert!(rec.warnings.iter().any(|w| w.contains("$1 in line_prepend")));
+        assert!(rec
+            .warnings
+            .iter()
+            .any(|w| w.contains("$1 in line_prepend")));
     }
 
     #[test]
@@ -947,7 +950,11 @@ mod tests {
             assert_eq!(text, src, "root {root}: nothing is changed");
             assert_eq!(rec.status, PatchOutcomeStatus::ZeroMatches);
             assert_eq!(rec.warnings.len(), 1);
-            assert!(rec.warnings[0].contains("could not be found"), "{:?}", rec.warnings);
+            assert!(
+                rec.warnings[0].contains("could not be found"),
+                "{:?}",
+                rec.warnings
+            );
         }
     }
 
@@ -987,7 +994,10 @@ mod tests {
             };
         let (_, traced) = simulate_buffer(&table, &prep, &launch, target, "").unwrap();
         assert_eq!(traced.records.len(), 1);
-        assert_eq!(traced.text, dll_text, "{pattern}: the DLL and the simulation agree");
+        assert_eq!(
+            traced.text, dll_text,
+            "{pattern}: the DLL and the simulation agree"
+        );
         assert_eq!(traced.records[0].status, dll_status);
         (dll_text, dll_status)
     }

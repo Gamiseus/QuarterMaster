@@ -1,0 +1,20 @@
+name = "Faction fire support"
+part = 3
+order = 8
+section = "Mortars, artillery and air support"
+summary = "Heavier mortar rounds and barrages, a bomber run as a radio operator's skill, lighter strafing hits, supply crates of the faction's own, commander abilities (a barrage, a tank, a squad buff) and battle conditions."
+open = "faction.toml"
+aliases = ["faction-artillery", "faction-air-support"]
+try_next = ["Give the bomber run its own plane: plane = \"planes/my_bomber.png\", as big as the game's (538 by 720).", "Drop a gun too: add \"side_<gun>\" to contents, with a gun's tag.", "Give the medics a drop of their own: kind = \"drop\" with skill = { class = \"medic\", slot = 4 }."]
+[[examples]]
+section = "Mortars, artillery and air support"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Commander abilities: `[abilities]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Battle conditions: `[conditions]`"
+block = 1
+file = "faction.toml"

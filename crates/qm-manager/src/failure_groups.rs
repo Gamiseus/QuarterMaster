@@ -75,7 +75,10 @@ fn failed(r: &PatchExecutionRecord) -> bool {
 
 /// The patch's code is in the file.
 fn applied(r: &PatchExecutionRecord) -> bool {
-    matches!(r.status, PatchOutcomeStatus::Applied | PatchOutcomeStatus::CountMismatch)
+    matches!(
+        r.status,
+        PatchOutcomeStatus::Applied | PatchOutcomeStatus::CountMismatch
+    )
 }
 
 fn reason_of(r: &PatchExecutionRecord) -> FailureReason {

@@ -495,7 +495,11 @@ fn kept_lines_keep_their_uid_and_no_block() {
             kept: true
         }]
     );
-    assert_eq!((kept.owner, kept.owner_site), (0, 0), "the `at` owns the line it kept");
+    assert_eq!(
+        (kept.owner, kept.owner_site),
+        (0, 0),
+        "the `at` owns the line it kept"
+    );
     // The Replace block has no anchor, so the kept line's after-chain is empty until an
     // insert hangs on it (today's rules; with the line rules on it is a chain item, D51:
     // `with_the_line_rules_a_kept_line_chains_its_replace_block`).
@@ -771,7 +775,10 @@ fn a_rewritten_anchor_keeps_its_chain() {
         }]
     );
     let new_uid = sim.map.get(0).unwrap().uid;
-    assert_eq!(sim.map.anchors_of(g).collect::<Vec<_>>(), vec![(new_uid, Side::After)]);
+    assert_eq!(
+        sim.map.anchors_of(g).collect::<Vec<_>>(),
+        vec![(new_uid, Side::After)]
+    );
     // The before mirror.
     let mut sim = Sim::new("h\nm\n", &[], &[]);
     let t = sim.insert_before(1, "t\n", 0).blocks[0];
@@ -817,8 +824,16 @@ fn with_the_line_rules_a_kept_line_chains_its_replace_block() {
         let mut sim = Sim::new("x\ntarget\ny\n", &[], &[]).with_line_rules(chains);
         let rho = sim.replace(1, 1, "pre\n  target\npost\n", 0).blocks[0];
         let b = *sim.map.block(rho).unwrap();
-        assert_eq!((b.anchor, b.parent, b.implicit), (Some((1, Side::After)), NO_BLOCK, true));
-        let chain: Vec<u32> = sim.map.chain(2, Side::After).iter().map(|c| c.block).collect();
+        assert_eq!(
+            (b.anchor, b.parent, b.implicit),
+            (Some((1, Side::After)), NO_BLOCK, true)
+        );
+        let chain: Vec<u32> = sim
+            .map
+            .chain(2, Side::After)
+            .iter()
+            .map(|c| c.block)
+            .collect();
         if chains {
             assert_eq!(chain, vec![rho]);
         } else {
@@ -856,7 +871,12 @@ fn with_the_line_rules_an_anchorless_insert_hangs_on_the_line_above() {
     assert_eq!((tb.parent, tb.implicit), (NO_BLOCK, true));
     let b_line = 4;
     assert_eq!(sim.text().lines().nth(b_line), Some("b"));
-    let chain: Vec<u32> = sim.map.chain(b_line, Side::After).iter().map(|c| c.block).collect();
+    let chain: Vec<u32> = sim
+        .map
+        .chain(b_line, Side::After)
+        .iter()
+        .map(|c| c.block)
+        .collect();
     assert_eq!(chain, vec![top]);
     sim.map.set_implicit_chains(false);
     assert!(sim.map.chain(b_line, Side::After).is_empty());
@@ -897,7 +917,10 @@ fn owners_survive_a_later_edit_inside_the_line() {
     );
     assert_eq!(sim.text(), "a\nX\ny\nb\n");
     let x = *sim.map.get(1).unwrap();
-    assert_eq!((x.kind, x.record, x.owner, x.owner_site), (LineKind::Modified, 1, 0, 0));
+    assert_eq!(
+        (x.kind, x.record, x.owner, x.owner_site),
+        (LineKind::Modified, 1, 0, 0)
+    );
     // A buffer line it changes is its own.
     sim.commit(
         vec![ByteChange {
@@ -997,7 +1020,10 @@ fn owner_runs_group_by_the_owner_site() {
     assert_eq!(sim.map.get(5).unwrap().site, 0, "the toucher's site");
     let by_owner = sim.map.site_runs(0, true);
     assert_eq!(by_owner.len(), 2);
-    assert_eq!((by_owner[1].site, by_owner[1].lines.clone()), (1, vec![5, 6]));
+    assert_eq!(
+        (by_owner[1].site, by_owner[1].lines.clone()),
+        (1, vec![5, 6])
+    );
     let today = sim.map.site_runs(0, false);
     assert_eq!((today[1].site, today[1].lines.clone()), (1, vec![6]));
     sim.check_owners();

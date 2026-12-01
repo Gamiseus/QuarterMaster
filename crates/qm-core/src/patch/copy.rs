@@ -179,8 +179,8 @@ impl CopyPatch {
                 ..
             } = &edit
             {
-                touches_builtin = (*first_line..first_line + removed_lines)
-                    .any(|l| ctx.lines.is_builtin_line(l));
+                touches_builtin =
+                    (*first_line..first_line + removed_lines).any(|l| ctx.lines.is_builtin_line(l));
             }
             edits.push(edit);
             rope.insert(at, &text);

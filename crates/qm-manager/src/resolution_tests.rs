@@ -36,7 +36,8 @@ impl World {
     fn add_mod(&self, id: &str, prio: i32, qm_toml: &str) {
         let dir = self._tmp.path().join("src_mods").join(id);
         std::fs::create_dir_all(&dir).unwrap();
-        let mod_json = serde_json::json!({ "id": id, "name": id, "version": "1.0.0", "load_priority": prio });
+        let mod_json =
+            serde_json::json!({ "id": id, "name": id, "version": "1.0.0", "load_priority": prio });
         std::fs::write(dir.join("mod.json"), mod_json.to_string()).unwrap();
         std::fs::write(dir.join("qm.toml"), qm_toml).unwrap();
         self.paths.import_mod_from_path(&dir, None, false).unwrap();
@@ -62,7 +63,10 @@ impl World {
 
     /// The first suggestion the staged profile's simulation offers that `want` takes, with
     /// the simulation.
-    fn suggestion(&self, want: impl Fn(&ConflictResolutionSuggestion) -> bool) -> ConflictResolutionSuggestion {
+    fn suggestion(
+        &self,
+        want: impl Fn(&ConflictResolutionSuggestion) -> bool,
+    ) -> ConflictResolutionSuggestion {
         let r = self.simulation();
         r.conflicts
             .iter()
@@ -84,7 +88,10 @@ impl World {
 /// A game with `conf.lua`, the mods `core` (priority 10) and `addon` (20, its patch inserts
 /// `addon_payload`), both enabled in the staged default profile.
 fn world(addon_payload: &str) -> World {
-    world_of("t.console = false\n", &[("core", 10, CONSOLE), ("addon", 20, &addon(addon_payload))])
+    world_of(
+        "t.console = false\n",
+        &[("core", 10, CONSOLE), ("addon", 20, &addon(addon_payload))],
+    )
 }
 
 /// A game whose `conf.lua` is `conf`, with `mods` (id, priority, qm.toml) enabled in the staged
@@ -102,7 +109,8 @@ fn world_of(conf: &str, mods: &[(&str, i32, &str)]) -> World {
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&exe).unwrap());
     let opts = zip::write::SimpleFileOptions::default();
     zip.start_file("main.lua", opts).unwrap();
-    zip.write_all(b"gameVersion = \"0.5.3b\"\nversion = \"0.5.3b\"\n").unwrap();
+    zip.write_all(b"gameVersion = \"0.5.3b\"\nversion = \"0.5.3b\"\n")
+        .unwrap();
     zip.start_file("conf.lua", opts).unwrap();
     zip.write_all(conf.as_bytes()).unwrap();
     zip.finish().unwrap();
@@ -116,7 +124,11 @@ fn world_of(conf: &str, mods: &[(&str, i32, &str)]) -> World {
     settings.first_run_completed = true;
     paths.save_settings(&settings).unwrap();
 
-    let w = World { _tmp: tmp, paths, game_dir };
+    let w = World {
+        _tmp: tmp,
+        paths,
+        game_dir,
+    };
     for (id, prio, toml) in mods {
         w.add_mod(id, *prio, toml);
     }
@@ -131,9 +143,12 @@ fn world_of(conf: &str, mods: &[(&str, i32, &str)]) -> World {
 /// machine (the compile check cannot run then).
 fn with_game_lua(w: &World) -> bool {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let found = [root.join("../../../game/lua51.dll"), root.join("../../game/lua51.dll")]
-        .into_iter()
-        .find(|p| p.is_file());
+    let found = [
+        root.join("../../../game/lua51.dll"),
+        root.join("../../game/lua51.dll"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file());
     match found {
         Some(p) => std::fs::copy(p, w.game_dir.join("lua51.dll")).is_ok(),
         None => false,
@@ -155,12 +170,23 @@ fn a_glue_that_breaks_a_file_is_refused_with_nothing_written() {
     assert!(check.breaks_file, "{check:?}");
     assert_eq!(check.impact.compile_errors_new, ["conf.lua"]);
     let why = check.refusal().expect("a refusal");
-    assert_eq!(why, "The fix was not applied: it would stop conf.lua from compiling.");
+    assert_eq!(
+        why,
+        "The fix was not applied: it would stop conf.lua from compiling."
+    );
 
     let before = w.files();
     assert_eq!(resolve_conflict(&w.paths, &sug, 0).unwrap_err(), why);
-    assert!(before == w.files(), "profile.json or the staged plan changed");
-    assert!(w.paths.get_profile("default").unwrap().glue_patches.is_empty());
+    assert!(
+        before == w.files(),
+        "profile.json or the staged plan changed"
+    );
+    assert!(w
+        .paths
+        .get_profile("default")
+        .unwrap()
+        .glue_patches
+        .is_empty());
 }
 
 /// A copy that resolves the conflict and breaks nothing is applied and staged.
@@ -173,16 +199,26 @@ fn a_clean_glue_is_checked_then_applied() {
     };
     let p = w.paths.get_profile("default").unwrap();
     let check = check_resolution(&w.paths, &p, &sug, 0).unwrap();
-    assert!(!check.breaks_file && check.new_conflicts.is_empty(), "{check:?}");
+    assert!(
+        !check.breaks_file && check.new_conflicts.is_empty(),
+        "{check:?}"
+    );
     assert_eq!(check.refusal(), None);
     assert_eq!(check.impact.files_changed, ["conf.lua"]);
     assert_eq!(check.impact.resolved.len(), 1, "{check:?}");
-    assert!(check.impact.resolved[0].starts_with("broken-anchor:conf.lua:"), "{check:?}");
+    assert!(
+        check.impact.resolved[0].starts_with("broken-anchor:conf.lua:"),
+        "{check:?}"
+    );
 
     let got = resolve_conflict(&w.paths, &sug, 0).unwrap();
     assert_eq!(got, check);
     let saved = w.paths.get_profile("default").unwrap();
-    assert!(saved.glue_patches.iter().any(|g| g.id == glue_patch.id), "{:?}", saved.glue_patches);
+    assert!(
+        saved.glue_patches.iter().any(|g| g.id == glue_patch.id),
+        "{:?}",
+        saved.glue_patches
+    );
     let plan = String::from_utf8(w.files().1).unwrap();
     assert!(plan.contains(&glue_patch.id), "{plan}");
 }
@@ -199,7 +235,10 @@ fn apply_as_needs_imported_fixes() {
     let mut p = crate::profiles::builtin_vanilla_profile(None);
     p.fixes_version = 0;
     let before = serde_json::to_string(&p).unwrap();
-    assert_eq!(apply_suggestion(&mut p, &sug, 0, None).unwrap_err(), NOT_IMPORTED);
+    assert_eq!(
+        apply_suggestion(&mut p, &sug, 0, None).unwrap_err(),
+        NOT_IMPORTED
+    );
     assert_eq!(serde_json::to_string(&p).unwrap(), before);
 }
 
@@ -241,7 +280,10 @@ t.b = 2
 /// and the staged plan runs the patch as separate edits.
 #[test]
 fn apply_as_is_checked_then_made_as_a_fix() {
-    let w = world_of(SPLIT_CONF, &[("core", 10, SPLITTER), ("addon", 20, SPLIT_AT)]);
+    let w = world_of(
+        SPLIT_CONF,
+        &[("core", 10, SPLITTER), ("addon", 20, SPLIT_AT)],
+    );
     let sug = w.suggestion(|s| matches!(s, ConflictResolutionSuggestion::ApplyAs { .. }));
     let ConflictResolutionSuggestion::ApplyAs { patch_id, .. } = &sug else {
         unreachable!()
@@ -253,7 +295,10 @@ fn apply_as_is_checked_then_made_as_a_fix() {
     assert_eq!(check.impact.files_changed, ["conf.lua"]);
     assert_eq!(check.impact.resolved.len(), 1, "{check:?}");
     // The check writes nothing.
-    assert!(crate::fixes::fixes(&w.paths.get_profile("default").unwrap()).all(|f| !matches!(f.change, crate::fixes::FixChange::ApplyAs { .. })));
+    assert!(
+        crate::fixes::fixes(&w.paths.get_profile("default").unwrap())
+            .all(|f| !matches!(f.change, crate::fixes::FixChange::ApplyAs { .. }))
+    );
 
     let got = resolve_conflict(&w.paths, &sug, 0).unwrap();
     assert_eq!(got, check);
@@ -266,7 +311,11 @@ fn apply_as_is_checked_then_made_as_a_fix() {
     assert!(plan.contains("\"apply_as\""), "{plan}");
     // The staged profile now applies both patches.
     let r = w.simulation();
-    assert!(r.conflicts.iter().all(|c| c.kind != "broken_anchor_order"), "{:?}", r.conflicts);
+    assert!(
+        r.conflicts.iter().all(|c| c.kind != "broken_anchor_order"),
+        "{:?}",
+        r.conflicts
+    );
 }
 
 /// D49: keeping one patch's change to a line skips the other patch's change there, as a
@@ -282,16 +331,30 @@ fn skip_hunk_is_made_as_a_fix() {
     let mut p = w.paths.get_profile("default").unwrap();
     // The edit is keyed on the mods: without them it cannot be made.
     assert!(apply_suggestion(&mut p.clone(), &sug, 0, None).is_err());
-    let manifests: Vec<ModManifest> = w.paths.list_installed_mods().into_iter().map(|m| m.manifest).collect();
+    let manifests: Vec<ModManifest> = w
+        .paths
+        .list_installed_mods()
+        .into_iter()
+        .map(|m| m.manifest)
+        .collect();
     let raw = raw_for(&p, &manifests, &w.staged()).unwrap();
     apply_suggestion(&mut p, &sug, 0, Some(&raw)).unwrap();
     let fix = crate::fixes::fixes(&p)
         .find_map(|f| match &f.change {
-            crate::fixes::FixChange::SkipHunk { patch, hunk } => Some((patch.id.clone(), hunk.keep.clone(), hunk.vanilla.clone())),
+            crate::fixes::FixChange::SkipHunk { patch, hunk } => {
+                Some((patch.id.clone(), hunk.keep.clone(), hunk.vanilla.clone()))
+            }
             _ => None,
         })
         .unwrap_or_else(|| panic!("no SkipHunk fix: {:?}", p.fixes));
-    assert_eq!(fix, ("addon:b".to_string(), Some("core:b".to_string()), "t.b = 2".to_string()));
+    assert_eq!(
+        fix,
+        (
+            "addon:b".to_string(),
+            Some("core:b".to_string()),
+            "t.b = 2".to_string()
+        )
+    );
 }
 
 fn at(mod_id: &str, id: &str, anchor: &str, payload: &str) -> Patch {
@@ -329,8 +392,16 @@ fn a_new_conflict_is_a_refusal() {
     let current = simulate_and_analyze_patches(&PatchTable::default(), &vanilla);
     let mut table = PatchTable::default();
     table.targets.insert("conf.lua".to_string());
-    table.patches.push((at("a", "a:1", "t.console = false", "t.console = true"), 10, PathBuf::from("A/qm.toml")));
-    table.patches.push((at("b", "b:1", "t.console = true", "t.console = 1"), 20, PathBuf::from("B/qm.toml")));
+    table.patches.push((
+        at("a", "a:1", "t.console = false", "t.console = true"),
+        10,
+        PathBuf::from("A/qm.toml"),
+    ));
+    table.patches.push((
+        at("b", "b:1", "t.console = true", "t.console = 1"),
+        20,
+        PathBuf::from("B/qm.toml"),
+    ));
     let next = simulate_and_analyze_patches(&table, &vanilla);
     let check = compare_resolution(&current, &next);
     assert!(!check.breaks_file);

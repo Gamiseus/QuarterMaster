@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Heavier mortar rounds and barrages, a bomber run as a radio operator's skill, lighter strafing hits, and supply crates of the faction's own.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance",
+    "ordnance_replaces",
+    "abilities",
+    "buffs",
+    "conditions",
+    "vehicles"
+  ]
+}

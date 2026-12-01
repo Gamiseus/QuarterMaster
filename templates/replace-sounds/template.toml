@@ -1,0 +1,8 @@
+name = "Replace sounds and music"
+part = 2
+order = 1
+section = "How a file finds what it replaces"
+summary = "Game sounds and music replaced by files of the same name, and sound pools made larger. No code."
+open = "qm.toml"
+aliases = ["assets", "sound_replacer", "asset_file_injection", "custom_battle_music", "replace-sound", "sound-pool", "replace-music"]
+try_next = ["Record your own garand1.wav over the placeholder.", "Get every game file with its name: Ctrl+Shift+Alt+D in debug mode writes them to Mods/qm/game-dump-full/."]

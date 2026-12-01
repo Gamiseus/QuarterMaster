@@ -58,7 +58,8 @@ do
     -- (seconds), unlock (the skill level it comes with), and what it does: use =
     -- function(soldier, index), ordnance (QM.Ordnance, an entry or its id), game (a class's own
     -- skill: 2 or "light:3") or remove = true. On slots 1 to 3 with none of them, the game's
-    -- own skill stays, with the changes given.
+    -- own skill stays, with the changes given. backdrop = true draws the icon on the game's
+    -- blank skill button; sprite_icon = true (with ordnance) makes its sprite the icon, on it.
     function S.set(def)
       if type(def) ~= "table" or type(def.class) ~= "string" or def.class == "" then
         warn("a skill needs a class")
@@ -79,6 +80,18 @@ do
         end
         def.ordnance = g
       end
+      if def.sprite_icon then
+        local what = "the " .. def.class .. " skill " .. n .. ": sprite_icon"
+        if type(def.ordnance) ~= "table" then
+          warn(what .. " is for a skill with ordnance")
+        elseif def.icon then
+          warn(what .. " and icon are one or the other; the icon holds")
+        elseif not def.ordnance.sprite then
+          warn(what .. ": " .. tostring(def.ordnance.id) .. " has no sprite")
+        else
+          def.icon, def.backdrop = def.ordnance.sprite, true
+        end
+      end
       if def.game ~= nil then
         local game = parseGame(def.class, def.game)
         if not game then
@@ -88,6 +101,28 @@ do
         def.game = game
         if game.class == "comms" and def.class ~= "comms" then
           warn("the " .. def.class .. " skill " .. n .. ": the radio operator's calls go through only for radio operators")
+        end
+      end
+      -- buff: the skill gives a buff (QM.Buffs) to the soldier, or with buff_radius to every
+      -- soldier near him (buff_targets: "allies", the default, "enemies" or "all").
+      if def.buff ~= nil then
+        if def.use ~= nil then
+          warn("the " .. def.class .. " skill " .. n .. ": use and buff are one or the other; use holds")
+        else
+          local B = _G.QM.Buffs
+          local name = def.buff
+          if type(name) == "table" and B then
+            local d = B.define("skill:" .. def.class .. ":" .. n, name)
+            name = d and d.id
+          end
+          local radius, who = tonumber(def.buff_radius) or 0, def.buff_targets
+          if type(name) == "string" and B then
+            def.use = function(soldier)
+              if radius > 0 then B.near(soldier, name, radius, who or "allies") else B.give(soldier, name) end
+            end
+          else
+            warn("the " .. def.class .. " skill " .. n .. ": buff names a buff (QM.Buffs) or is a table of one")
+          end
         end
       end
       local actions = 0
@@ -110,7 +145,7 @@ do
         if def.use then def.cooldown = 60 elseif def.ordnance then def.cooldown = def.ordnance.cooldown end
       end
       if n > 3 and def.use and not def.icon then
-        warn("the " .. def.class .. " skill " .. n .. " has no icon; it shows the game's plain circle")
+        warn("the " .. def.class .. " skill " .. n .. " has no icon; it shows a blank skill button")
       end
       -- QuarterMaster draws a slot's icon and button itself when it is new, removed, or comes
       -- with another level than the game's.
@@ -198,23 +233,143 @@ do
       return nil
     end
 
-    -- A slot's icon.
+    -- The game's blank skill button (46 by 47, from skill_blank.lua), also as the global
+    -- qm_skill_blank once loaded; nil where it cannot be made.
+    function S.button()
+      if S.buttonImg == nil then
+        S.buttonImg = false
+        local png = _G.__qm_skill_blank_png
+        local L = _G.love
+        if type(png) == "string" and L and L.filesystem and L.filesystem.newFileData and L.graphics
+          and L.graphics.newImage then
+          local ok, img = pcall(function()
+            return L.graphics.newImage(L.filesystem.newFileData(png, "qm_skill_blank.png"))
+          end)
+          if ok and img then
+            S.buttonImg = img
+            _G.qm_skill_blank = img
+          else
+            warn("the blank skill button did not load: " .. tostring(img))
+          end
+        end
+      end
+      return S.buttonImg or nil
+    end
+
+    -- How big a picture is drawn on the blank button: its drawn part (what is not see-through)
+    -- fits a 32-pixel square inside the button's circle, made up to 3 times bigger to get there.
+    S.FIT, S.GROW = 32, 3
+
+    -- The drawn part of an image: x, y, width, height (the whole image where it can't be read).
+    local function drawnPart(G, img)
+      local w, h = img:getWidth(), img:getHeight()
+      local ok, data = pcall(function()
+        local c = G.newCanvas(w, h)
+        G.setCanvas(c)
+        G.clear(0, 0, 0, 0)
+        G.setBlendMode("replace")
+        G.draw(img, 0, 0)
+        G.setCanvas()
+        return c:newImageData()
+      end)
+      if not (ok and data and data.getPixel) then return 0, 0, w, h end
+      local x0, y0, x1, y1 = w, h, -1, -1
+      for y = 0, h - 1 do
+        for x = 0, w - 1 do
+          local _, _, _, a = data:getPixel(x, y)
+          if a > 0.04 then
+            if x < x0 then x0 = x end
+            if x > x1 then x1 = x end
+            if y < y0 then y0 = y end
+            if y > y1 then y1 = y end
+          end
+        end
+      end
+      if x1 < 0 then return 0, 0, w, h end
+      return x0, y0, x1 - x0 + 1, y1 - y0 + 1
+    end
+
+    -- A picture on the blank button, as one image the size of the game's icons, made once per
+    -- picture; nil where it cannot be made (the picture is then drawn small on its own).
+    S.framed = setmetatable({}, { __mode = "k" })
+    function S.onButton(img)
+      if not img then return nil end
+      local made = S.framed[img]
+      if made ~= nil then return made or nil end
+      S.framed[img] = false
+      local bg = S.button()
+      local L = _G.love
+      local G = L and L.graphics
+      if not (bg and G and G.newCanvas and G.setCanvas and G.push and G.pop) then return nil end
+      local canvas
+      G.push("all")
+      local ok, err = pcall(function()
+        -- Made whenever it is first needed, perhaps while the game draws: none of its
+        -- drawing state (camera, colour, clipping, shader) comes along.
+        G.origin()
+        G.setColor(1, 1, 1, 1)
+        if G.setScissor then G.setScissor() end
+        if G.setShader then G.setShader() end
+        local px, py, pw, ph = drawnPart(G, img)
+        local bw, bh = bg:getWidth(), bg:getHeight()
+        canvas = G.newCanvas(bw, bh)
+        G.setCanvas(canvas)
+        G.clear(0, 0, 0, 0)
+        -- The button as it is (its soft edge kept as the game's icons have it), then the picture.
+        G.setBlendMode("replace")
+        G.draw(bg, 0, 0)
+        G.setBlendMode("alpha")
+        local scale = math.min(S.GROW, S.FIT / math.max(pw, ph))
+        G.draw(img, bw / 2, bh / 2, 0, scale, scale, px + pw / 2, py + ph / 2)
+      end)
+      G.pop()
+      if not ok then
+        warn("a skill icon on the blank button: " .. tostring(err))
+        return nil
+      end
+      S.framed[img] = canvas
+      return canvas
+    end
+
+    -- A picture on the button, or the picture alone, flagged to be drawn small.
+    local function framed(img)
+      local b = S.onButton(img)
+      if b then return b end
+      return img, true
+    end
+
+    -- The icon the game's slot shows now: a faction or a mod may have replaced the game's
+    -- (`[sprites] rifle_skill_1 = ...`), and that one is kept.
+    local function slotIcon(class, n)
+      return imageOf(_G[class .. "_skill_" .. n]) or orig(class).icons[n]
+    end
+
+    -- A slot's icon, and whether it is an ordnance's own sprite (drawn smaller, inside the
+    -- button's circle) rather than an icon.
     function S.icon(class, n)
       local def = S.get(class, n)
       local img = def and imageOf(def.icon)
-      if img then return img end
+      if img then
+        if def.backdrop then return framed(img) end
+        return img
+      end
       if def and def.game then return orig(def.game.class).icons[def.game.slot] end
       local g = def and def.ordnance
       if g then
-        img = imageOf(g.icon) or imageOf(g.sprite)
+        img = imageOf(g.icon)
         if img then return img end
+        -- One of the game's three slots keeps the icon it had: the grenade is not a button.
+        if n <= 3 then return slotIcon(class, n) end
         local fallback = ({ mortar = "rifle_skill_3", artillery = "comms_skill_3", airstrike = "comms_skill_2",
           drop = "comms_skill_1" })[g.kind]
         if fallback then return _G[fallback] end
+        -- A new skill: its sprite on the blank button.
+        img = imageOf(g.sprite)
+        if img then return framed(img) end
       end
-      if n <= 3 then return orig(class).icons[n] end
-      -- A new skill with no picture of its own: the game's plain circle, so its button shows.
-      return _G.whiteCircle
+      if n <= 3 then return slotIcon(class, n) end
+      -- A new skill with no picture of its own: the blank button (or the game's plain circle).
+      return S.button() or _G.whiteCircle
     end
 
     -- What a skill level brings, for the promotion: its skills' texts.
@@ -258,6 +413,8 @@ do
         if def and def.icon and not img then
           warn("the " .. class .. " skill " .. n .. ": there is no image " .. tostring(def.icon))
         end
+        -- The game draws these three itself: a picture on the button goes in as one image.
+        if img and def.backdrop then img = S.onButton(img) or img end
         -- A slot that does another class's skill shows that skill's icon unless it has its own.
         if not img and def and def.game then img = orig(def.game.class).icons[def.game.slot] end
         if img then _G[class .. "_skill_" .. n] = img end
@@ -428,9 +585,11 @@ do
       return S.blank
     end
 
-    local function drawIcon(img, x, y, dim)
+    -- An icon fits the game's 46-pixel button; an ordnance's sprite standing in for one fits
+    -- inside the button's circle.
+    local function drawIcon(img, x, y, dim, sprite)
       local w, h = img:getWidth(), img:getHeight()
-      local scale = math.min(1, 46 / math.max(w, h))
+      local scale = math.min(1, (sprite and 30 or 46) / math.max(w, h))
       love.graphics.setColor(love.math.colorFromBytes(255, 255, 255, dim and 20 or 255))
       love.graphics.draw(img, x, y, 0, scale, scale, w / 2, h / 2)
       love.graphics.setColor(love.math.colorFromBytes(255, 255, 255))
@@ -464,11 +623,11 @@ do
       local lvl = level(dude)
       for n, def in pairs(list) do
         if def.own and not def.remove and lvl >= def.unlock then
-          local img = S.icon(class, n)
+          local img, sprite = S.icon(class, n)
           if img then
             local dx, by = S.place(n)
             drawIcon(img, (peeps * 60) - 3 + 25 + player.screenx + dx, by + S.iconDrop(n) + player.screeny,
-              timer(dude, n) > 0)
+              timer(dude, n) > 0, sprite)
           end
         end
       end
@@ -489,8 +648,8 @@ do
       if lvl < 3 then _G[key] = held end
       if not r[1] then error(r[2], 0) end
       if lvl >= 3 and lvl < S.maxLevel(class) then
-        local img = S.levelIcon(class, lvl + 1)
-        if img then drawIcon(img, (peepsOf(idx) * 60) - 3 + 25 + player.screenx, 632 + player.screeny, false) end
+        local img, sprite = S.levelIcon(class, lvl + 1)
+        if img then drawIcon(img, (peepsOf(idx) * 60) - 3 + 25 + player.screenx, 632 + player.screeny, false, sprite) end
       end
       return (table.unpack or unpack)(r, 2)
     end

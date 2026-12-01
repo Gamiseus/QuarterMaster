@@ -2,9 +2,7 @@
 
 use qm_schema::ModConfigSchema;
 
-use crate::patch::{
-    InsertPosition, OnFailurePolicy, Patch, PatternPatch, Priority, Target,
-};
+use crate::patch::{InsertPosition, OnFailurePolicy, Patch, PatternPatch, Priority, Target};
 
 pub const MENU_RUNTIME: &str = include_str!("menu_runtime.lua");
 pub const INPUT_RUNTIME: &str = include_str!("input_runtime.lua");
@@ -224,7 +222,8 @@ pub fn build_menu_patches(configs: &[LoadedModConfig]) -> Vec<Patch> {
             "main.lua",
             "function love.textinput(t)",
             InsertPosition::Before,
-            "if QM and QM.Input and QM.Input.installHooks then QM.Input.installHooks() end\n\n".to_string(),
+            "if QM and QM.Input and QM.Input.installHooks then QM.Input.installHooks() end\n\n"
+                .to_string(),
         ),
     ]
 }

@@ -126,7 +126,12 @@ mod tests {
 
     fn owners(list: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
         list.iter()
-            .map(|(f, mods)| ((*f).to_string(), mods.iter().map(|m| (*m).to_string()).collect()))
+            .map(|(f, mods)| {
+                (
+                    (*f).to_string(),
+                    mods.iter().map(|m| (*m).to_string()).collect(),
+                )
+            })
             .collect()
     }
 
@@ -152,9 +157,18 @@ mod tests {
     #[test]
     fn leftovers_are_fields_whose_writers_are_all_absent() {
         let stamp: BTreeMap<String, Vec<String>> = BTreeMap::from([
-            ("gcore".to_string(), vec!["option_a".to_string(), "option_shared".to_string()]),
-            ("to".to_string(), vec!["option_shared".to_string(), "option_t".to_string()]),
-            ("gone".to_string(), vec!["option_gone".to_string(), "not_in_save".to_string()]),
+            (
+                "gcore".to_string(),
+                vec!["option_a".to_string(), "option_shared".to_string()],
+            ),
+            (
+                "to".to_string(),
+                vec!["option_shared".to_string(), "option_t".to_string()],
+            ),
+            (
+                "gone".to_string(),
+                vec!["option_gone".to_string(), "not_in_save".to_string()],
+            ),
         ]);
         let in_save = |f: &str| f != "not_in_save";
 
@@ -173,7 +187,10 @@ mod tests {
         // is never offered for clean up.
         let l = leftovers(&stamp, in_save, |_| false);
         assert_eq!(l.mods, ["gcore", "gone", "to"]);
-        assert_eq!(l.fields, ["option_a", "option_gone", "option_shared", "option_t"]);
+        assert_eq!(
+            l.fields,
+            ["option_a", "option_gone", "option_shared", "option_t"]
+        );
         assert_eq!(l.cleanable, ["option_a", "option_gone", "option_t"]);
         assert_eq!(l.owners["option_shared"], ["gcore", "to"]);
 

@@ -354,7 +354,10 @@ fn split_of_an_at_patch_moves_the_splitter() {
     assert_eq!(p.offers.len(), 2, "{:?}", p.offers);
     let e = &p.offers[0];
     assert!(e.apply_as && e.suggested && e.anchors.is_empty(), "{e:?}");
-    assert_eq!((e.patch_id.as_str(), e.label.as_str()), ("gcore:16", "Run gcore:16 as separate edits"));
+    assert_eq!(
+        (e.patch_id.as_str(), e.label.as_str()),
+        ("gcore:16", "Run gcore:16 as separate edits")
+    );
     // Its card says where GCore's line goes and that TO's line stays (§9.7).
     assert_eq!(
         e.note.as_deref(),
@@ -372,7 +375,9 @@ fn split_of_an_at_patch_moves_the_splitter() {
     let fixed = run(&edits, halt);
     let text = &fixed.traces["main.lua"].text;
     assert!(
-        text.contains("        p.ty = p.y\n        clear(p)\n        p.timer = 180\n        if(spamTimer"),
+        text.contains(
+            "        p.ty = p.y\n        clear(p)\n        p.timer = 180\n        if(spamTimer"
+        ),
         "{text}"
     );
     assert!(fixed.losses.is_empty(), "{:?}", fixed.losses);
@@ -455,7 +460,10 @@ fn a_sites_list_every_place() {
     assert_eq!(sites[1].key.ordinal, Some(2));
     assert_ne!(sites[0].key.context, sites[1].key.context);
     assert_eq!(sites[0].text, "mark()");
-    assert_eq!(sites.iter().map(|s| s.anchor_line).collect::<Vec<_>>(), [2, 4]);
+    assert_eq!(
+        sites.iter().map(|s| s.anchor_line).collect::<Vec<_>>(),
+        [2, 4]
+    );
 }
 
 /// A multi-line `after` place hangs on its last line, as `consumer.site_line` does.
@@ -469,11 +477,20 @@ c = 3
     let t = table(vec![]);
     let buf = prepared_original(&t, "main.lua", src);
     let go = |pos| {
-        let Patch::Pattern(a) = pattern("a", "a:1", "mark()
-b = 2", pos, "x()") else {
+        let Patch::Pattern(a) = pattern(
+            "a",
+            "a:1",
+            "mark()
+b = 2",
+            pos,
+            "x()",
+        ) else {
             unreachable!()
         };
-        a_sites(&a, &buf).iter().map(|s| (s.line, s.anchor_line)).collect::<Vec<_>>()
+        a_sites(&a, &buf)
+            .iter()
+            .map(|s| (s.line, s.anchor_line))
+            .collect::<Vec<_>>()
     };
     assert_eq!(go(InsertPosition::After), [(2, 3)]);
     assert_eq!(go(InsertPosition::Before), [(2, 2)]);
@@ -511,20 +528,18 @@ fn a_sites_number_places_as_the_engine_does() {
     let r = run(&t, src);
     let rec = &r.files_touched[0].records[0];
     let site = &rec.anchoring.as_ref().expect("a ladder").sites[0];
-    assert_eq!((site.vanilla_line, site.rung), (Some(8), Some(0)), "{rec:?}");
+    assert_eq!(
+        (site.vanilla_line, site.rung),
+        (Some(8), Some(0)),
+        "{rec:?}"
+    );
     assert_eq!(
         r.traces["main.lua"].text,
         "a()\nb()\nend\nx()\nc()\nx()\nd()\na()\nb()\nend\nc()\nd()\n"
     );
 }
 
-fn regex_at(
-    mod_id: &str,
-    id: &str,
-    re: &str,
-    position: InsertPosition,
-    payload: &str,
-) -> Patch {
+fn regex_at(mod_id: &str, id: &str, re: &str, position: InsertPosition, payload: &str) -> Patch {
     let mut p = regex(mod_id, id, re, payload);
     if let Patch::Regex(x) = &mut p {
         x.position = position;
@@ -544,7 +559,13 @@ fn a_regex_gets_region_rungs() {
         InsertPosition::At,
         "  if ok then\n    y2()\n  end",
     );
-    let a = regex_at("a", "a:1", r"(?m)^  y\(\)\n", InsertPosition::After, "  a()\n");
+    let a = regex_at(
+        "a",
+        "a:1",
+        r"(?m)^  y\(\)\n",
+        InsertPosition::After,
+        "  a()\n",
+    );
     let t = table(vec![(b.clone(), 10), (a, 20)]);
     let r = run(&t, SRC);
     let p = plan_of(&t, &r, "a:1");
@@ -577,7 +598,13 @@ fn a_regex_gets_region_rungs() {
 
     // A regex that reads its match has nothing to put at an edge: only the picker. A copy
     // on another line would lose the match, so a move is a rung too (D59).
-    let a = regex_at("a", "a:1", r"(?m)^  y\(\)\n", InsertPosition::After, "  a($0)\n");
+    let a = regex_at(
+        "a",
+        "a:1",
+        r"(?m)^  y\(\)\n",
+        InsertPosition::After,
+        "  a($0)\n",
+    );
     let t = table(vec![(b, 10), (a, 20)]);
     let r = run(&t, SRC);
     let p = plan_of(&t, &r, "a:1");
@@ -616,7 +643,11 @@ fn regex_sites_number_places_as_the_engine_does() {
     let r = run(&t, src);
     let rec = &r.files_touched[0].records[0];
     let site = &rec.anchoring.as_ref().expect("a ladder").sites[0];
-    assert_eq!((site.vanilla_line, site.rung), (Some(8), Some(0)), "{rec:?}");
+    assert_eq!(
+        (site.vanilla_line, site.rung),
+        (Some(8), Some(0)),
+        "{rec:?}"
+    );
 }
 
 /// A before/after patch on two lines whose lines another patch split is offered "Run it as

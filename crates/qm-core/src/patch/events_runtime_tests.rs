@@ -2,9 +2,10 @@
 /// stubbed: handlers, the three-failures rule, battles, waves, saves and loads.
 #[test]
 fn events_runtime_in_a_lua_interpreter() {
-    let Some(lua) = ["luajit", "lua5.1", "lua"].into_iter().find(|exe| {
-        std::process::Command::new(exe).arg("-v").output().is_ok()
-    }) else {
+    let Some(lua) = ["luajit", "lua5.1", "lua"]
+        .into_iter()
+        .find(|exe| std::process::Command::new(exe).arg("-v").output().is_ok())
+    else {
         eprintln!("skipping events runtime test: needs a Lua interpreter");
         return;
     };
@@ -20,7 +21,10 @@ fn events_runtime_in_a_lua_interpreter() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.status.success() && text.trim_end().ends_with("ok"), "events harness failed:\n{text}");
+    assert!(
+        out.status.success() && text.trim_end().ends_with("ok"),
+        "events harness failed:\n{text}"
+    );
 }
 
 #[test]

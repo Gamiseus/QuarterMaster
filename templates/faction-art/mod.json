@@ -1,0 +1,18 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A faction's soldiers drawn with frames of its own, the Sherman reskinned, its own voice lines, and other game images and sounds replaced while it is active.",
+  "category": "Content",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "faction_sprite_sizes",
+    "vehicles",
+    "vehicle_variants"
+  ]
+}

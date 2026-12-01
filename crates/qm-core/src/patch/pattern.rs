@@ -24,7 +24,9 @@ use crate::patch::anchor::{Rung, SiteKey};
 
 use super::anchor::{Place, SiteSource};
 use super::edits::{self, ApplyAs, EditsRefusal, Hunk, Keeper, Normalized, SkipAt};
-use super::linemap::{byte_edit, Attach, Edit, LineKind, LineMap, LineTag, Side, NO_LINE, NO_PATCH};
+use super::linemap::{
+    byte_edit, Attach, Edit, LineKind, LineMap, LineTag, Side, NO_LINE, NO_PATCH,
+};
 use super::stack::{place_in_stack, stacked_text, LegacySlot, StackHint};
 use super::{ApplyCtx, ApplyOutcome, InsertPosition, OnFailurePolicy, Priority, Target};
 
@@ -247,7 +249,8 @@ impl PatternPatch {
                 let here = at(v).filter(|&l| match keeper {
                     None => lines.get(l).is_some_and(|x| m.matches(x.trim())),
                     Some(k) => {
-                        let same = lines.get(l).map(|x| x.trim()) == source.get(v).map(|x| x.trim());
+                        let same =
+                            lines.get(l).map(|x| x.trim()) == source.get(v).map(|x| x.trim());
                         same || tags.get(l).is_some_and(|t| owns(k, t))
                     }
                 });
@@ -260,9 +263,7 @@ impl PatternPatch {
                             Some(&l) => l + 1,
                             None => (0..v).rev().find_map(&at).map_or(0, |l| l + 1),
                         };
-                        let hi = (v + 1..source.len())
-                            .find_map(&at)
-                            .unwrap_or(lines.len());
+                        let hi = (v + 1..source.len()).find_map(&at).unwrap_or(lines.len());
                         (lo..hi).find(|&l| tags.get(l).is_some_and(|t| owns(k, t)))
                     }
                     (None, Some(_)) => None,
@@ -278,8 +279,8 @@ impl PatternPatch {
             let (Some(&first), Some(&last)) = (found.first(), found.last()) else {
                 continue;
             };
-            let gaps_ok = (first..=last)
-                .all(|l| found.contains(&l) || skippable(ctx.lines, ctx.me, l));
+            let gaps_ok =
+                (first..=last).all(|l| found.contains(&l) || skippable(ctx.lines, ctx.me, l));
             let overlaps = strict
                 .iter()
                 .chain(&out)
@@ -391,9 +392,9 @@ impl PatternPatch {
                 _ if w.lines.len() == w.len => None,
                 Some(h) if !edits::split_ok(h, &w.lines) => Some(EditsRefusal::SplitChange),
                 Some(_)
-                    if long.as_ref().is_some_and(|s| {
-                        edits::site_in_long(s, w.line..w.line + w.len)
-                    }) =>
+                    if long
+                        .as_ref()
+                        .is_some_and(|s| edits::site_in_long(s, w.line..w.line + w.len)) =>
                 {
                     Some(EditsRefusal::LongString)
                 }
@@ -429,9 +430,9 @@ impl PatternPatch {
         }
         // With rungs, the ladder decides each site (§6.1). An `at` patch has one only in edits
         // mode, when it only keeps lines and adds new ones (§4.7).
-        let ladder = ctx
-            .ladder
-            .filter(|_| self.position != InsertPosition::At || hunks.is_some_and(edits::inserts_only));
+        let ladder = ctx.ladder.filter(|_| {
+            self.position != InsertPosition::At || hunks.is_some_and(edits::inserts_only)
+        });
         let own: Vec<Place> = own
             .into_iter()
             .map(|w| Place::from_window(w, self.position))

@@ -435,7 +435,9 @@ impl ModManifest {
 }
 
 /// The mod categories `mod.json` may name (the editor schema lists the same).
-pub const MOD_CATEGORIES: &[&str] = &["Core", "UI", "Gameplay", "Content", "Audio", "Visuals", "Tools", "Dev", "Modpack", "Other"];
+pub const MOD_CATEGORIES: &[&str] = &[
+    "Core", "UI", "Gameplay", "Content", "Audio", "Visuals", "Tools", "Dev", "Modpack", "Other",
+];
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -643,20 +645,40 @@ pub fn generate_qm_toml_schema() -> serde_json::Value {
 /// table (`[patches.pattern]` and so on); a key beside it stops the file from loading.
 fn move_shared_keys_into_patch_tables(schema: &mut serde_json::Value) {
     let shared = [
-        ("priority", serde_json::json!({ "type": "integer", "description": "Overrides the mod's priority for this patch. Lower runs first." })),
-        ("before", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "Patches this one runs before, by id, \"mod_id:patch_id\" or \"mod_id:*\"." })),
-        ("after", serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "Patches this one runs after, by id, \"mod_id:patch_id\" or \"mod_id:*\"." })),
-        ("on_failure", serde_json::json!({ "type": "string", "enum": ["warn", "skip_patch", "skip_mod", "abort"], "default": "warn" })),
+        (
+            "priority",
+            serde_json::json!({ "type": "integer", "description": "Overrides the mod's priority for this patch. Lower runs first." }),
+        ),
+        (
+            "before",
+            serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "Patches this one runs before, by id, \"mod_id:patch_id\" or \"mod_id:*\"." }),
+        ),
+        (
+            "after",
+            serde_json::json!({ "type": "array", "items": { "type": "string" }, "description": "Patches this one runs after, by id, \"mod_id:patch_id\" or \"mod_id:*\"." }),
+        ),
+        (
+            "on_failure",
+            serde_json::json!({ "type": "string", "enum": ["warn", "skip_patch", "skip_mod", "abort"], "default": "warn" }),
+        ),
         ("description", serde_json::json!({ "type": "string" })),
     ];
     for (kind, keys) in [
-        ("pattern", &["priority", "before", "after", "on_failure", "description"][..]),
-        ("regex", &["priority", "before", "after", "on_failure", "description"][..]),
+        (
+            "pattern",
+            &["priority", "before", "after", "on_failure", "description"][..],
+        ),
+        (
+            "regex",
+            &["priority", "before", "after", "on_failure", "description"][..],
+        ),
         ("copy", &["priority", "before", "after", "on_failure"][..]),
         ("module", &["priority", "on_failure"][..]),
     ] {
         let Some(props) = schema
-            .pointer_mut(&format!("/properties/patches/items/properties/{kind}/properties"))
+            .pointer_mut(&format!(
+                "/properties/patches/items/properties/{kind}/properties"
+            ))
             .and_then(|p| p.as_object_mut())
         else {
             continue;
@@ -667,7 +689,10 @@ fn move_shared_keys_into_patch_tables(schema: &mut serde_json::Value) {
             }
         }
     }
-    if let Some(entry) = schema.pointer_mut("/properties/patches/items").and_then(|e| e.as_object_mut()) {
+    if let Some(entry) = schema
+        .pointer_mut("/properties/patches/items")
+        .and_then(|e| e.as_object_mut())
+    {
         if let Some(props) = entry.get_mut("properties").and_then(|p| p.as_object_mut()) {
             for key in ["id", "name", "priority", "before", "after", "on_failure"] {
                 props.remove(key);
@@ -692,7 +717,9 @@ fn add_short_patch_lists(schema: &mut serde_json::Value) {
     });
     let mut lists = Vec::new();
     for name in TYPES {
-        let Some(table) = schema.pointer_mut(&format!("/properties/patches/items/properties/{name}")) else {
+        let Some(table) =
+            schema.pointer_mut(&format!("/properties/patches/items/properties/{name}"))
+        else {
             continue;
         };
         if let Some(props) = table.get_mut("properties").and_then(|p| p.as_object_mut()) {
@@ -843,6 +870,146 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             "vars": {
                 "type": "object",
                 "additionalProperties": { "type": "string" }
+            },
+            "buffs": {
+                "type": "object",
+                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus). Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "like": { "type": "string" },
+                        "name": { "type": "string" },
+                        "time": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "lasting" }] },
+                        "stack": { "type": "boolean" }
+                    },
+                    "additionalProperties": { "type": "number" }
+                }
+            },
+            "conditions": {
+                "type": "object",
+                "description": "Battle conditions drawn for a Campaign battle, for any mod: a game condition by its name (its title in lower case with underscores: rainy_day, barrage, replacements ...) changes it; any other key is a new condition, \"<mod id>:<key>\" in Lua. title, text, icon (an image's name in the game), weight (1 for a game condition), remove, like (game conditions whose effects it has: names or numbers), buffs (allied, axis or both -> a buff held while it holds), vehicle_swap (tag -> another, \"none\" or weights), loot ([{ item, count, at }]) and ordnance ([{ id, count, at }]) as the battle starts; at is start, front, enemy or anywhere. Needs \"conditions\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "title": { "type": "string" },
+                        "text": { "type": "string" },
+                        "icon": { "type": "string" },
+                        "weight": { "type": "number", "minimum": 0 },
+                        "remove": { "type": "boolean" },
+                        "like": { "oneOf": [{ "type": ["string", "integer"] }, { "type": "array", "items": { "type": ["string", "integer"] } }] },
+                        "buffs": { "type": "object", "propertyNames": { "enum": ["allied", "axis", "both"] }, "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object" }] } },
+                        "vehicle_swap": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] } },
+                        "loot": { "type": "array", "items": { "type": "object", "required": ["item"], "additionalProperties": false, "properties": { "item": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"] } } } },
+                        "ordnance": { "type": "array", "items": { "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"] } } } }
+                    }
+                }
+            },
+            "abilities": {
+                "type": "object",
+                "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike or drop ordnance id called in on a clicked spot; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time added per rarity tier). Needs \"abilities\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string" },
+                        "text": { "type": "string" },
+                        "icon": { "type": "string" },
+                        "weight": { "type": "number", "minimum": 0 },
+                        "remove": { "type": "boolean" },
+                        "cooldown": { "type": "number", "minimum": 0 },
+                        "ordnance": { "type": "string" },
+                        "vehicle": { "type": "string" },
+                        "minutes": { "type": "number", "minimum": 0 },
+                        "buff": { "oneOf": [{ "type": "string" }, { "type": "object" }] },
+                        "time": { "type": "number", "minimum": 0 },
+                        "sound": { "type": "string" },
+                        "announce": { "type": "string" },
+                        "per_rarity": {
+                            "type": "object",
+                            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time"] },
+                            "additionalProperties": { "type": "number" }
+                        }
+                    }
+                }
+            },
+            "perks": {
+                "type": "object",
+                "description": "Perks a promoted soldier can draw, for any mod: a game perk by its name (slugger, collector, recon, inglorious_basterd, avenger, mentor, supply_enthusiast, golden_boy, mud_for_blood, liaison_officer, combat_pioneer, psyko, village_burner, shell_shocked, line_backer, oathkeeper, no_mercy, raider, unshaken, eye_for_an_eye, gunfighter) changes it; any other key is a new perk, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), buff (held while he has the perk), weight (1 for a game perk), classes, and remove (a game perk is never drawn). Needs \"perks\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "name": { "type": "string" },
+                        "text": { "type": "string" },
+                        "icon": { "type": "string" },
+                        "buff": { "oneOf": [{ "type": "string" }, { "type": "object" }] },
+                        "weight": { "type": "number", "minimum": 0 },
+                        "classes": { "type": "array", "items": { "enum": ["rifle", "light", "gunner", "medic", "comms", "officer", "engy", "scout", "sniper", "commando", "sapper", "intel"] } },
+                        "remove": { "type": "boolean" }
+                    }
+                }
+            },
+            "vehicles": {
+                "type": "object",
+                "description": "Game vehicles' numbers and behaviour for any mod, by vehicle tag, or all, allied, axis for every vehicle or a side's (a tag's own setting wins): stats (a number, or [min, max] rolled as it spawns), scale (multipliers), deflect and deflect_behind (percent of direct anti-tank hits that glance off), swap (another vehicle, \"none\", or { tag = weight }) and call_signs. Needs \"vehicles\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "stats": {
+                            "type": "object",
+                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher"] },
+                            "additionalProperties": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 }] }
+                        },
+                        "scale": {
+                            "type": "object",
+                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher"] },
+                            "additionalProperties": { "type": "number", "minimum": 0 }
+                        },
+                        "deflect": { "type": "number", "minimum": 0, "maximum": 100 },
+                        "deflect_behind": { "type": "number", "minimum": 0, "maximum": 100 },
+                        "swap": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] },
+                        "call_signs": { "type": "array", "items": { "type": "string" } }
+                    }
+                }
+            },
+            "strings": {
+                "type": "object",
+                "description": "Text the game draws, replaced where it is drawn: sector names, announcements, anything shown on screen, including text written into the game's code. \"OMAHA BEACH\" = \"KURSK\" replaces it wherever it appears in a text; { to = \"...\", whole = true } only a text that is exactly the key. Needs \"strings\" in qm_features. See the modding wiki, Part 2: https://gamiseus.github.io/wiki/",
+                "additionalProperties": {
+                    "oneOf": [
+                        { "type": "string" },
+                        {
+                            "type": "object",
+                            "required": ["to"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "to": { "type": "string" },
+                                "whole": { "type": "boolean", "description": "Only a text that is exactly the key." }
+                            }
+                        }
+                    ]
+                }
+            },
+            "pools": {
+                "type": "object",
+                "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "propertyNames": { "enum": ["allied", "allied_sniper", "grunt", "para", "resistance", "smg", "axis", "axis_crew", "loot", "ammo_loot", "supply"] },
+                "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "add": { "type": "array", "items": { "type": "string" }, "description": "Weapon tags or item names that join the pool; one listed twice comes up twice as often." },
+                        "remove": { "type": "array", "items": { "type": "string" }, "description": "The game's entries taken out." },
+                        "weights": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "entry = n: in the pool n times; 0 takes it out." },
+                        "only": { "type": "array", "items": { "type": "string" }, "description": "The whole pool, in place of the game's." }
+                    }
+                }
             },
             "sprites": {
                 "type": "object",
@@ -1057,16 +1224,26 @@ mod tests {
     #[test]
     fn a_category_outside_the_list_is_a_warning() {
         let with = |c: &str| {
-            ModManifest::from_json_str(&format!(r#"{{"id": "m", "name": "M", "version": "1.0.0", "category": "{c}"}}"#))
-                .unwrap()
-                .validate()
+            ModManifest::from_json_str(&format!(
+                r#"{{"id": "m", "name": "M", "version": "1.0.0", "category": "{c}"}}"#
+            ))
+            .unwrap()
+            .validate()
         };
         assert!(with("Visuals").is_empty(), "{:?}", with("Visuals"));
         let d = with("Visual");
         assert_eq!(d.len(), 1, "{d:?}");
         assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
-        assert!(d[0].message.contains("'Visual' is not one of: Core, UI, Gameplay"), "{}", d[0].message);
-        assert_eq!(generate_mod_json_schema()["properties"]["category"]["enum"], serde_json::json!(MOD_CATEGORIES));
+        assert!(
+            d[0].message
+                .contains("'Visual' is not one of: Core, UI, Gameplay"),
+            "{}",
+            d[0].message
+        );
+        assert_eq!(
+            generate_mod_json_schema()["properties"]["category"]["enum"],
+            serde_json::json!(MOD_CATEGORIES)
+        );
     }
 
     #[test]
@@ -1198,9 +1375,13 @@ mod tests {
     fn the_qm_toml_schema_has_the_short_patch_lists_and_group() {
         let schema = generate_qm_toml_schema();
         for name in ["pattern", "regex", "copy", "module"] {
-            let short = schema.pointer(&format!("/properties/{name}/items/properties")).unwrap();
+            let short = schema
+                .pointer(&format!("/properties/{name}/items/properties"))
+                .unwrap();
             let long = schema
-                .pointer(&format!("/properties/patches/items/properties/{name}/properties"))
+                .pointer(&format!(
+                    "/properties/patches/items/properties/{name}/properties"
+                ))
                 .unwrap();
             assert_eq!(short, long, "{name}");
             assert!(short.get("group").is_some(), "{name}");
@@ -1213,7 +1394,10 @@ mod tests {
         let schema = generate_qm_toml_schema();
         let entry = schema.pointer("/properties/patches/items").unwrap();
         for key in ["id", "name", "priority", "before", "after", "on_failure"] {
-            assert!(entry.pointer(&format!("/properties/{key}")).is_none(), "{key}");
+            assert!(
+                entry.pointer(&format!("/properties/{key}")).is_none(),
+                "{key}"
+            );
         }
         assert_eq!(entry["maxProperties"], 1);
         for kind in ["pattern", "regex", "copy"] {
@@ -1222,6 +1406,8 @@ mod tests {
                 assert!(schema.pointer(&at).is_some(), "{at}");
             }
         }
-        assert!(schema.pointer("/properties/module/items/properties/priority").is_some());
+        assert!(schema
+            .pointer("/properties/module/items/properties/priority")
+            .is_some());
     }
 }

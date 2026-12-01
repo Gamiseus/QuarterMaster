@@ -72,7 +72,11 @@ pub fn copy_data_root(old_root: &Path, new_root: &Path) -> Result<u64, String> {
                 walk(&path, &target, &rel, count)?;
             } else if meta.is_file() {
                 fs::copy(&path, &target).map_err(|e| {
-                    format!("Failed to copy {} to {}: {e}", path.display(), target.display())
+                    format!(
+                        "Failed to copy {} to {}: {e}",
+                        path.display(),
+                        target.display()
+                    )
                 })?;
                 *count += 1;
             }
@@ -101,7 +105,8 @@ pub fn remove_tree_keeping_link_targets(dir: &Path) -> Result<(), String> {
 /// in place. Ok(true) when `dir` itself is gone.
 pub fn remove_tree_keeping(dir: &Path, keep: Option<&Path>) -> Result<bool, String> {
     let mut kept = false;
-    let entries = fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {e}", dir.display()))?;
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("Failed to read {}: {e}", dir.display()))?;
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         if keep.is_some_and(|k| k == path) {
@@ -111,7 +116,9 @@ pub fn remove_tree_keeping(dir: &Path, keep: Option<&Path>) -> Result<bool, Stri
         let fail = |e: std::io::Error| format!("Failed to remove {}: {e}", path.display());
         if is_reparse_point(&path) {
             // A junction or folder link goes with remove_dir, a file link with remove_file.
-            fs::remove_dir(&path).or_else(|_| fs::remove_file(&path)).map_err(fail)?;
+            fs::remove_dir(&path)
+                .or_else(|_| fs::remove_file(&path))
+                .map_err(fail)?;
         } else if path.is_dir() {
             if !remove_tree_keeping(&path, keep)? {
                 kept = true;
@@ -162,16 +169,25 @@ mod tests {
         let lib = old.join("library").join("gcore").join("1.0.0");
         create_dir_junction_or_copy(&lib, &staged.join("gcore")).unwrap();
         create_dir_junction_or_copy(&outside, &staged.join("linked")).unwrap();
-        assert!(is_reparse_point(&staged.join("gcore")), "the test needs real links");
+        assert!(
+            is_reparse_point(&staged.join("gcore")),
+            "the test needs real links"
+        );
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("settings.json"), "fresh").unwrap();
 
         let copied = copy_data_root(&old, &new).unwrap();
-        assert_eq!(copied, 4, "the mod file, the state file, settings and the hashes");
+        assert_eq!(
+            copied, 4,
+            "the mod file, the state file, settings and the hashes"
+        );
         assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), "{}");
         assert!(new.join("library/gcore/1.0.0/qm.toml").is_file());
         assert!(new.join("profiles/default/Mods/qm/state.json").is_file());
-        assert!(!new.join("profiles/default/Mods/gcore").exists(), "links are not copied");
+        assert!(
+            !new.join("profiles/default/Mods/gcore").exists(),
+            "links are not copied"
+        );
         assert!(!new.join("cache/import-staging-abc").exists());
         assert!(new.join("cache").join(RESTAGE_MARKER).is_file());
 
@@ -183,6 +199,9 @@ mod tests {
 
         remove_tree_keeping_link_targets(&old).unwrap();
         assert!(!old.exists());
-        assert_eq!(fs::read_to_string(outside.join("keep.txt")).unwrap(), "keep");
+        assert_eq!(
+            fs::read_to_string(outside.join("keep.txt")).unwrap(),
+            "keep"
+        );
     }
 }

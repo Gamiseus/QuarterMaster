@@ -1,11 +1,11 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: faction weapons.
 # The M1 Garand becomes the Example Rifle (new art, sound and stats). The Example SMG is a new
-# weapon built on the M3; it drops as Allied loot, joins the random pools, and takes the
-# Thompson's place wherever the game would give one.
-# The images and the sound in weapons/ are placeholders.
+# weapon built on the M3: it drops as Allied loot, joins two random pools, and takes the
+# Thompson's place wherever the game hands one out. The item pools change what the dead drop
+# and what supply crates hold. The art and the sound are placeholders.
 # Change first: the names, the art in weapons/, then the stats.
-# Wiki: Part 3, Weapons: https://gamiseus.github.io/wiki/faction-mods/#weapons-weapons
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#weapons-weapons
 
 schema = 1
 id = "example_army"
@@ -31,11 +31,16 @@ stats = { maxAmmo = 35 }           # ammo follows maxAmmo unless you set it
 loot_side = "allied"               # also drops as Allied loot
 pools = ["smg", "grunt"]           # and joins these random pools
 
-# A random pool: which weapons a spawn can roll.
 [pools.grunt]
-add = ["example_smg"]
+add = ["stenMKVI"]
 remove = ["springfield"]
 
-# Everywhere the game hands out a Thompson, it gives the Example SMG instead.
+[pools.loot]
+remove = ["loot_contactFrag"]          # no more contact grenades from the dead
+weights = { loot_medPack = 3 }         # med packs three times as often as one entry
+
+[pools.supply]
+only = ["loot_medPack", "loot_ration", "loot_ammo"]   # the whole list, in place of the game's
+
 [spawn_swap]
 tommy = "example_smg"

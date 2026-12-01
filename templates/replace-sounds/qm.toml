@@ -1,0 +1,11 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: sounds and music replaced. No code.
+# assets/sounds/garand1.wav replaces the game's garand1.wav, one of the M1 Garand's four shots,
+# and garand5.wav adds a fifth. mg42Sound1.wav and mg42Sound2.wav turn the MG42's one sound into
+# a pair the game picks from. assets/music/MudAndBloodLoop1.wav replaces that music track.
+# The files are short placeholder tones.
+# Change first: the files. Each name must match the game's.
+# Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#how-a-file-finds-what-it-replaces
+
+[manifest]
+version = "1.0.0"

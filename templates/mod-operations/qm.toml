@@ -1,5 +1,5 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
-# Example Mod: loads operations.lua, which has the page's button function.
+# Example Mod: loads operations.lua, which has the page's button and draws the screen.
 
 [manifest]
 version = "1.0.0"
@@ -11,6 +11,7 @@ source = "operations.lua"
 name = "includes/example_mod_operations"
 before = "main.lua"
 
+# Load it once the game's own files are loaded.
 [[patches]]
 [patches.pattern]
 id = "example_mod:operations_require"

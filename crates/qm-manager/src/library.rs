@@ -307,10 +307,12 @@ impl QuarterMasterPaths {
     /// game runs the files being edited. Old links are removed first; a mod installed into
     /// this library as a real copy is left alone and wins over a workspace folder of the
     /// same id and version. Nothing in the workspace folder is changed.
-    pub fn link_workspace_mods(&self, workspace_mods_dir: &Path) -> Result<Vec<InstalledMod>, String> {
+    pub fn link_workspace_mods(
+        &self,
+        workspace_mods_dir: &Path,
+    ) -> Result<Vec<InstalledMod>, String> {
         let _ = fs::create_dir_all(&self.library_dir);
-        let plain =
-            |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':']);
+        let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains(['/', '\\', ':']);
         // What the folder holds now: (id, version) -> the mod's folder.
         let mut wanted: Vec<(String, String, PathBuf, InstalledMod)> = Vec::new();
         if let Ok(entries) = fs::read_dir(workspace_mods_dir) {
@@ -422,37 +424,38 @@ impl QuarterMasterPaths {
         }
         let existing_mods = self.list_installed_mods();
 
-        let inspect_root =
-            |root: &Path, fallback_name: &str| -> Result<Vec<ArchiveModCandidate>, String> {
-                let mut mod_roots = find_mod_roots_in_tree(root);
-                if mod_roots.is_empty() {
-                    if !allow_unmanaged {
-                        return Err(format!("No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{fallback_name}'."));
-                    }
-                    mod_roots.push(root.to_path_buf());
+        let inspect_root = |root: &Path,
+                            fallback_name: &str|
+         -> Result<Vec<ArchiveModCandidate>, String> {
+            let mut mod_roots = find_mod_roots_in_tree(root);
+            if mod_roots.is_empty() {
+                if !allow_unmanaged {
+                    return Err(format!("No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{fallback_name}'."));
                 }
+                mod_roots.push(root.to_path_buf());
+            }
 
-                let mut candidates = Vec::new();
-                for mod_root in mod_roots {
-                    let default_folder = mod_root
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .filter(|s| !s.starts_with("import-inspect-"))
-                        .unwrap_or(fallback_name);
-                    let manifest = load_or_synthesize_manifest(&mod_root, default_folder)?;
-                    check_manifest_segments(&manifest)?;
-                    let existing = existing_mods.iter().find(|m| m.manifest.id == manifest.id);
-                    candidates.push(ArchiveModCandidate {
-                        already_installed_version: existing.map(|m| m.manifest.version.clone()),
-                        all_installed_versions: existing
-                            .map(|m| m.installed_versions.clone())
-                            .unwrap_or_default(),
-                        relative_folder: default_folder.to_string(),
-                        manifest,
-                    });
-                }
-                Ok(candidates)
-            };
+            let mut candidates = Vec::new();
+            for mod_root in mod_roots {
+                let default_folder = mod_root
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.starts_with("import-inspect-"))
+                    .unwrap_or(fallback_name);
+                let manifest = load_or_synthesize_manifest(&mod_root, default_folder)?;
+                check_manifest_segments(&manifest)?;
+                let existing = existing_mods.iter().find(|m| m.manifest.id == manifest.id);
+                candidates.push(ArchiveModCandidate {
+                    already_installed_version: existing.map(|m| m.manifest.version.clone()),
+                    all_installed_versions: existing
+                        .map(|m| m.installed_versions.clone())
+                        .unwrap_or_default(),
+                    relative_folder: default_folder.to_string(),
+                    manifest,
+                });
+            }
+            Ok(candidates)
+        };
 
         if source_path.is_file() {
             let temp = tempfile::Builder::new()
@@ -718,8 +721,10 @@ impl QuarterMasterPaths {
             .filter_map(|e| {
                 let name = e.file_name().to_str()?.to_string();
                 let path = e.path();
-                (path.is_dir() && !name.starts_with('.') && !crate::profiles::is_reparse_point(&path))
-                    .then_some((name, path))
+                (path.is_dir()
+                    && !name.starts_with('.')
+                    && !crate::profiles::is_reparse_point(&path))
+                .then_some((name, path))
             })
             .collect()
     }
@@ -805,7 +810,12 @@ impl QuarterMasterPaths {
                 else {
                     return 0;
                 };
-                used.extend(integrity.files.into_values().map(|s| s.to_ascii_lowercase()));
+                used.extend(
+                    integrity
+                        .files
+                        .into_values()
+                        .map(|s| s.to_ascii_lowercase()),
+                );
             }
         }
         let mut deleted = 0;
@@ -937,10 +947,7 @@ impl QuarterMasterPaths {
     /// Deletes `library/<mod_id>/` (every version) and removes the id from every profile's
     /// enabled list, priorities, locks, favorites, notes and pinned versions.
     pub fn uninstall_mod(&self, mod_id: &str) -> Result<(), String> {
-        if mod_id.is_empty()
-            || mod_id == "."
-            || mod_id == ".."
-            || mod_id.contains(['/', '\\', ':'])
+        if mod_id.is_empty() || mod_id == "." || mod_id == ".." || mod_id.contains(['/', '\\', ':'])
         {
             return Err(format!("Invalid mod id '{mod_id}'"));
         }
@@ -1161,7 +1168,9 @@ fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
             let dname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if dname.eq_ignore_ascii_case("assets") {
                 if let Some(parent) = p.parent() {
-                    if !mod_roots.contains(&parent.to_path_buf()) && has_supported_assets_dir(parent) {
+                    if !mod_roots.contains(&parent.to_path_buf())
+                        && has_supported_assets_dir(parent)
+                    {
                         mod_roots.push(parent.to_path_buf());
                     }
                 }
@@ -1450,7 +1459,11 @@ mod tests {
         let paths = QuarterMasterPaths::resolve(Some(temp.path()));
         let src = temp.path().join("downloads/ExampleMod");
         fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("mod.json"), r#"{"id": "example_mod", "name": "Example Mod", "version": "1.0.0"}"#).unwrap();
+        fs::write(
+            src.join("mod.json"),
+            r#"{"id": "example_mod", "name": "Example Mod", "version": "1.0.0"}"#,
+        )
+        .unwrap();
         fs::write(src.join("qm.toml"), "[manifest]\nversion = \"1.0.0\"\n").unwrap();
         fs::write(src.join("code.lua"), "return 1\n").unwrap();
         let imported = paths.import_mod_from_path(&src, None, false).unwrap();
@@ -1459,7 +1472,11 @@ mod tests {
         // Written through the same file, as an editor that saves in place does.
         let edit = |text: &str| {
             use std::io::Write;
-            let mut f = fs::OpenOptions::new().write(true).truncate(true).open(&installed).unwrap();
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&installed)
+                .unwrap();
             f.write_all(text.as_bytes()).unwrap();
         };
         edit("return 2\n");
@@ -1477,7 +1494,11 @@ mod tests {
         separate_cas_blobs(&cas);
         assert!(cas.join(CAS_COPIES_MARKER).is_file());
         edit("return 3\n");
-        assert_eq!(fs::read_to_string(&blob).unwrap(), "return 1\n", "the stored copy is its own file");
+        assert_eq!(
+            fs::read_to_string(&blob).unwrap(),
+            "return 1\n",
+            "the stored copy is its own file"
+        );
         let results = paths.verify_library();
         assert!(results.iter().all(|(_, _, r)| r.is_pristine), "{results:?}");
 

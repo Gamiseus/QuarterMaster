@@ -513,9 +513,7 @@ pub fn running_clashes(p: &ModProfile, fix: &ProfileFix) -> Vec<String> {
     };
     fixes(p)
         .filter(|f| {
-            !f.paused
-                && f.id != fix.id
-                && (slot(f).as_ref() == Some(&want) || opposite(fix, f))
+            !f.paused && f.id != fix.id && (slot(f).as_ref() == Some(&want) || opposite(fix, f))
         })
         .map(|f| f.id.clone())
         .collect()
@@ -548,8 +546,14 @@ fn opposite(a: &ProfileFix, b: &ProfileFix) -> bool {
             sa == sb && da == db && names(ba, aa, &pb.id) && names(bb, ab, &pa.id)
         }
         (
-            FixChange::SkipHunk { patch: pa, hunk: ha },
-            FixChange::SkipHunk { patch: pb, hunk: hb },
+            FixChange::SkipHunk {
+                patch: pa,
+                hunk: ha,
+            },
+            FixChange::SkipHunk {
+                patch: pb,
+                hunk: hb,
+            },
         ) => {
             ha.keep.as_deref() == Some(pb.id.as_str())
                 && hb.keep.as_deref() == Some(pa.id.as_str())
@@ -666,9 +670,8 @@ pub fn pause_in_place(p: &mut ModProfile, ids: &[String]) {
         return;
     }
     let after = ledger_fields(p);
-    p.disabled_patches.retain(|d| {
-        !before.disabled_patches.contains(d) || after.disabled_patches.contains(d)
-    });
+    p.disabled_patches
+        .retain(|d| !before.disabled_patches.contains(d) || after.disabled_patches.contains(d));
     for (k, v) in &before.patch_priorities {
         let now = after.patch_priorities.get(k);
         if now != Some(v) && p.patch_priorities.get(k) == Some(v) {
@@ -1266,11 +1269,7 @@ fn from_legacy(
         out.push(make_fix(
             raw,
             id_for("user_load_after", n),
-            format!(
-                "Load {} before {}",
-                mod_text(raw, m),
-                mod_text(raw, before)
-            ),
+            format!("Load {} before {}", mod_text(raw, m), mod_text(raw, before)),
             FixChange::ModOrder {
                 move_mod_id: m.clone(),
                 before_mod_id: before.clone(),
@@ -2070,7 +2069,10 @@ pub fn refresh_asset_excludes(
         let now = by_key.get(key).cloned().unwrap_or_default();
         if *excludes != now {
             *excludes = now;
-            f.log(FixEventKind::Rebound, "the files this choice leaves out changed");
+            f.log(
+                FixEventKind::Rebound,
+                "the files this choice leaves out changed",
+            );
             n += 1;
         }
     }
@@ -2101,10 +2103,14 @@ pub fn hunk_key(
         _ => return Err(format!("'{id}' names more than one patch.")),
     };
     let Some(qm_core::patch::Patch::Pattern(p)) = raw.patches.get(ix).map(|rp| &rp.patch) else {
-        return Err(format!("{id} does not replace lines, so it has no separate edits."));
+        return Err(format!(
+            "{id} does not replace lines, so it has no separate edits."
+        ));
     };
     if p.position != qm_core::patch::InsertPosition::At {
-        return Err(format!("{id} does not replace lines, so it has no separate edits."));
+        return Err(format!(
+            "{id} does not replace lines, so it has no separate edits."
+        ));
     }
     let hunks = p
         .normalized()
@@ -2194,9 +2200,7 @@ pub fn same_lines(a: &str, b: &str) -> bool {
         return true;
     }
     let fits = |x: &str, y: &str| {
-        x == y
-            || wildmatch::WildMatch::new(x).matches(y)
-            || wildmatch::WildMatch::new(y).matches(x)
+        x == y || wildmatch::WildMatch::new(x).matches(y) || wildmatch::WildMatch::new(y).matches(x)
     };
     a.lines().any(|x| b.lines().any(|y| fits(x, y)))
 }
@@ -2237,7 +2241,8 @@ fn undo_all(mut restores: Vec<UndoRecord>) -> UndoRecord {
     let Some(mut last) = restores.pop() else {
         return UndoRecord::Remove;
     };
-    if let UndoRecord::RestoreHunk { also, .. } | UndoRecord::RestoreStack { also, .. } = &mut last {
+    if let UndoRecord::RestoreHunk { also, .. } | UndoRecord::RestoreStack { also, .. } = &mut last
+    {
         *also = restores;
     }
     last
@@ -2269,12 +2274,10 @@ pub fn op_stack_set(
     let me = pin(raw, id, false).id;
     // The other block's rule at this line and side that names this patch orders the same two
     // blocks: the newer choice replaces it too.
-    let opposite = below.as_ref().or(above.as_ref()).map(|o| {
-        (
-            o.id.clone(),
-            stack_slot_key(&o.id, &site, side),
-        )
-    });
+    let opposite = below
+        .as_ref()
+        .or(above.as_ref())
+        .map(|o| (o.id.clone(), stack_slot_key(&o.id, &site, side)));
     let names_me = |f: &ProfileFix| match &f.change {
         FixChange::StackRule { below, above, .. } => [below, above]
             .into_iter()

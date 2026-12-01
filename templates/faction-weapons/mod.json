@@ -7,7 +7,10 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A weapon reskinned with new art, sound and stats, a new weapon based on another, and random pools.",
+  "description": "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, and a weapon swapped in everywhere.",
   "category": "Content",
-  "game_version": ">=0.5.3"
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "item_pools"
+  ]
 }

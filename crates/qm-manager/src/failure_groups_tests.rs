@@ -68,16 +68,31 @@ fn edges(r: &SimulationReport) -> Vec<(&str, &str)> {
 /// C replaces `y()`, so R loses its line; X hangs on R's code and Z on X's.
 fn chain(r: Patch) -> SimulationReport {
     simulate(vec![
-        (pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"), 10),
+        (
+            pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"),
+            10,
+        ),
         (r, 20),
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 30),
-        (pattern("z", "z:last", "  x1()", InsertPosition::After, "  z1()"), 40),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            30,
+        ),
+        (
+            pattern("z", "z:last", "  x1()", InsertPosition::After, "  z1()"),
+            40,
+        ),
     ])
 }
 
 #[test]
 fn a_three_patch_chain_groups_under_its_root() {
-    let r = chain(pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"));
+    let r = chain(pattern(
+        "r",
+        "r:root",
+        "  y()",
+        InsertPosition::After,
+        "  r1()",
+    ));
     assert_eq!(r.failure_groups.len(), 1, "{:?}", r.failure_groups);
     let g = &r.failure_groups[0];
     assert_eq!(g.root, "r:root");
@@ -91,7 +106,9 @@ fn a_three_patch_chain_groups_under_its_root() {
     // Each failed member still has its own broken-anchor conflict to fold.
     for id in ["r:root", "x:next", "z:last"] {
         assert!(
-            r.conflicts.iter().any(|c| c.patch_a_id == id && c.kind.starts_with("broken_anchor")),
+            r.conflicts
+                .iter()
+                .any(|c| c.patch_a_id == id && c.kind.starts_with("broken_anchor")),
             "{id}: {:?}",
             r.conflicts
         );
@@ -102,11 +119,20 @@ fn a_three_patch_chain_groups_under_its_root() {
 #[test]
 fn a_patch_failing_for_its_own_reason_is_not_grouped() {
     let r = simulate(vec![
-        (pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"), 10),
+        (
+            pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"),
+            10,
+        ),
         // Its line is in the game's file: C took it.
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
         // Its line is nowhere.
-        (pattern("t", "t:typo", "  q()", InsertPosition::After, "  t1()"), 30),
+        (
+            pattern("t", "t:typo", "  q()", InsertPosition::After, "  t1()"),
+            30,
+        ),
     ]);
     assert!(r.failure_groups.is_empty(), "{:?}", r.failure_groups);
     assert!(r.inferred_edges.is_empty(), "{:?}", r.inferred_edges);
@@ -114,7 +140,13 @@ fn a_patch_failing_for_its_own_reason_is_not_grouped() {
 
 #[test]
 fn a_turned_off_root_names_why() {
-    let r = chain(off(pattern("r", "r:root", "  x()", InsertPosition::After, "  r1()")));
+    let r = chain(off(pattern(
+        "r",
+        "r:root",
+        "  x()",
+        InsertPosition::After,
+        "  r1()",
+    )));
     assert_eq!(r.failure_groups.len(), 1, "{:?}", r.failure_groups);
     let g = &r.failure_groups[0];
     assert_eq!(g.root, "r:root");
@@ -125,10 +157,19 @@ fn a_turned_off_root_names_why() {
 #[test]
 fn applied_anchors_on_other_code_are_edges_and_no_group() {
     let r = simulate(vec![
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 30),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            30,
+        ),
         // An anchor on the game's line is no edge.
-        (pattern("v", "v:plain", "  z()", InsertPosition::After, "  v1()"), 40),
+        (
+            pattern("v", "v:plain", "  z()", InsertPosition::After, "  v1()"),
+            40,
+        ),
     ]);
     assert!(r.failure_groups.is_empty(), "{:?}", r.failure_groups);
     assert_eq!(edges(&r), [("x:next", "r:root")]);
@@ -138,8 +179,14 @@ fn applied_anchors_on_other_code_are_edges_and_no_group() {
 #[test]
 fn a_patch_that_runs_before_the_code_it_needs_is_not_grouped() {
     let r = simulate(vec![
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 10),
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            10,
+        ),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
     ]);
     assert!(r.failure_groups.is_empty(), "{:?}", r.failure_groups);
     assert_eq!(edges(&r), [("x:next", "r:root")]);
@@ -150,9 +197,18 @@ fn a_patch_that_runs_before_the_code_it_needs_is_not_grouped() {
 #[test]
 fn a_failed_patch_that_runs_later_is_not_a_cause() {
     let r = simulate(vec![
-        (pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"), 5),
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 10),
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
+        (
+            pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"),
+            5,
+        ),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            10,
+        ),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
     ]);
     assert!(r.failure_groups.is_empty(), "{:?}", r.failure_groups);
     // Still an inferred edge: X needs R's line.
@@ -164,14 +220,33 @@ fn a_failed_patch_that_runs_later_is_not_a_cause() {
 #[test]
 fn a_line_that_applied_code_also_has_is_not_a_cause() {
     let r = simulate(vec![
-        (pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"), 10),
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
-        (pattern("s", "s:early", "  z()", InsertPosition::After, "  r1()"), 24),
-        (pattern("t", "t:take", "  r1()", InsertPosition::At, "  t1()"), 26),
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 30),
+        (
+            pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"),
+            10,
+        ),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
+        (
+            pattern("s", "s:early", "  z()", InsertPosition::After, "  r1()"),
+            24,
+        ),
+        (
+            pattern("t", "t:take", "  r1()", InsertPosition::At, "  t1()"),
+            26,
+        ),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            30,
+        ),
     ]);
     let status = |id: &str| {
-        r.files_touched[0].records.iter().find(|rec| rec.patch_id == id).map(|rec| rec.status)
+        r.files_touched[0]
+            .records
+            .iter()
+            .find(|rec| rec.patch_id == id)
+            .map(|rec| rec.status)
     };
     assert_eq!(status("t:take"), Some(PatchOutcomeStatus::Applied));
     assert_eq!(status("x:next"), Some(PatchOutcomeStatus::ZeroMatches));
@@ -182,10 +257,22 @@ fn a_line_that_applied_code_also_has_is_not_a_cause() {
 #[test]
 fn a_line_that_later_code_has_does_not_keep_a_member_out() {
     let r = simulate(vec![
-        (pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"), 10),
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
-        (pattern("s", "s:late", "  z()", InsertPosition::After, "  r1()"), 40),
-        (pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"), 30),
+        (
+            pattern("c", "c:take", "  y()", InsertPosition::At, "  c()"),
+            10,
+        ),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
+        (
+            pattern("s", "s:late", "  z()", InsertPosition::After, "  r1()"),
+            40,
+        ),
+        (
+            pattern("x", "x:next", "  r1()", InsertPosition::After, "  x1()"),
+            30,
+        ),
     ]);
     assert_eq!(r.failure_groups.len(), 1, "{:?}", r.failure_groups);
     assert_eq!(r.failure_groups[0].root, "r:root");
@@ -200,8 +287,20 @@ fn a_skipped_patch_has_no_inferred_edge() {
         p.requires = vec!["q:miss".to_string()];
     }
     let r = simulate(vec![
-        (pattern("q", "q:miss", "  nothere()", InsertPosition::After, "  q1()"), 10),
-        (pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"), 20),
+        (
+            pattern(
+                "q",
+                "q:miss",
+                "  nothere()",
+                InsertPosition::After,
+                "  q1()",
+            ),
+            10,
+        ),
+        (
+            pattern("r", "r:root", "  y()", InsertPosition::After, "  r1()"),
+            20,
+        ),
         (x, 30),
     ]);
     let rec = r.files_touched[0]

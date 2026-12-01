@@ -1,11 +1,23 @@
 name = "Game events"
 part = 5
-order = 4
+order = 2
 section = "Game events: `QM.Events`"
-summary = "Code that answers a battle starting, a new wave, a save and a load, without patching the game's lines."
+summary = "Code that answers a battle starting, a new wave, a save, a load and a vehicle arriving, without patching the game's lines, and the vehicles the game sends changed."
 open = "events.lua"
 try_next = ["Answer battle_end too, and tidy up what your mod made in the battle.", "Send your mod's own event with QM.Events.emit(\"example_mod:<event>\")."]
 [[examples]]
 section = "Game events: `QM.Events`"
+block = 1
+file = "events.lua"
+[[examples]]
+section = "Vehicles: `QM.Vehicles`"
+block = 1
+file = "events.lua"
+[[examples]]
+section = "Every vehicle, from any mod"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Battle conditions: `QM.Conditions`"
 block = 1
 file = "events.lua"

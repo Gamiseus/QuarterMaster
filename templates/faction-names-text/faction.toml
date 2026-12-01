@@ -1,13 +1,9 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
-# Example Mod: faction names and text.
-# Soldiers get first and last names from names/first.txt and names/last.txt, written in full;
-# the faction's vehicles get call signs, and the french unit names of its own. [text] sets a
-# game text: here the rifleman's tooltip. [ranks] names the soldiers' ranks.
-# mod.json lists "ranks" in qm_features, for [ranks] (QuarterMaster 2.2.0).
+# Example Mod: a faction's names and words.
+# Soldier names from names/*.txt, vehicle call signs, names for the french unit, a game text, the
+# words of the opening, and rank names with the skill each promotion gives.
 # Change first: the names in names/*.txt.
-# Wiki: Part 3, Names: https://gamiseus.github.io/wiki/faction-mods/#names-names
-#       Part 3, Text: https://gamiseus.github.io/wiki/faction-mods/#text-text
-#       Part 3, Ranks: https://gamiseus.github.io/wiki/faction-mods/#ranks-ranks
+# Wiki: https://gamiseus.github.io/wiki/faction-mods/#names-names
 
 schema = 1
 id = "example_army"
@@ -24,8 +20,14 @@ french = { last = ["Martin", "Bernard"] }      # names for the french unit
 [text]
 mouseOverRifleSpec = "Rifleman, the backbone of the Example Army"
 
+[intro]
+date = "March 3, 1945"                    # over the landing
+unit = "1st Platoon, Example Army"        # under the date
+lines = ["Example Army loaded!"]          # on the first screen
+
 [ranks]
 soldier = ["Private", "Lance Corporal", "Corporal", "Sergeant"]   # ranks 0 to 3
 officer = ["Second Lieutenant", "Lieutenant", "Captain", "Major"]
 recruit = "Recruit"                       # a soldier with no rank yet
 sarge = "Top"                             # the Sarge's title
+promotion_skill = [5, 5, 5]               # skill gained at promotion to ranks 1, 2 and 3
