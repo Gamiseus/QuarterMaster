@@ -1,0 +1,350 @@
+-- QuarterMaster: the Campaign's maps (QM.Campaign)
+-- Which of the game's map builders makes the battle at a Campaign step, whether it snows there,
+-- and images shown while a map holds: [campaign] in qm.toml and in an Allied faction.
+--   campaign = { snow = false, maps = { { where = { steps = { 1, 1 } }, builder = "ruined",
+--     weight = 1, snow = false, sprites = { name = image | { image = img, scale = 2 } } } } }
+--   QM.Campaign.load(mod_id, t)   qm.toml's [campaign] (through QM.Data); QM.Campaign.add(owner,
+--                                 t, first) for a faction's (first: ahead of the mods')
+--   QM.Campaign.BUILDERS          name -> { the game's function, the step its maps start at }
+--   QM.Campaign.builder()         the builder (or map type id) of the battle now, or nil (the game chose)
+--   QM.Campaign.beach()           whether the battle now starts with the landing at Omaha
+-- The entries whose where block holds at the step are the map's candidates: one with "always"
+-- there is taken (the last one, if several), else one is drawn by its weight (a sector's
+-- weight, else weight, else 1). With Shuffle Maps on, the game shuffles every step after the
+-- first, and a builder is left to it. Step 1 on another map than the beach starts as any other
+-- battle (no landing): the game's checks for the beach ask QM.Campaign.beach (__qm_beach). A
+-- field the game built before the entries loaded (a new profile's first) is built again as its
+-- battle starts. A faction's [intro] date and unit open such a first battle in place of the
+-- landing's card (QM.Campaign.opening, __qm_opening). Outside a Campaign nothing changes.
+do
+  _G.QM = _G.QM or {}
+  if not _G.QM.Campaign then
+    local M = { sources = {}, installed = false }
+    _G.QM.Campaign = M
+
+    M.BUILDERS = {
+      beach = { "createBeach", 1 }, swamp = { "createSwamp", 2 }, hedgerow = { "createHedgerow", 5 },
+      town = { "createTown", 25 }, ruined = { "createRuined", 48 }, mortain = { "createMortain", 62 },
+      rural_brest = { "createRuralBrest", 68 }, new_brest = { "createNewBrest", 85 },
+      aachen = { "createAachen", 108 }, forest = { "createForest", 137 }, rhine = { "createRhine", 163 },
+      ardenne = { "createArdenne", 185 }, roer = { "createRoer", 216 }, cologne = { "createCologne", 232 },
+      heart_of_germany = { "createHeartOfGermany", 268 },
+    }
+
+    local function warn(msg) print("[QM][Campaign] " .. tostring(msg)) end
+
+    local function random(n)
+      if type(rawget(_G, "randNbr")) == "function" then return randNbr(n) end
+      return math.random(1, n)
+    end
+
+    local function campaign()
+      local p = rawget(_G, "player")
+      return type(p) == "table" and p.gameType == 0
+    end
+
+    function M.builder()
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or p.gameType ~= 0 then return nil end
+      return p.qmMap
+    end
+
+    function M.beach()
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or tonumber(p.gainz) ~= 1 then return false end
+      local b = p.gameType == 0 and p.qmMap or nil
+      return b == nil or b == "beach"
+    end
+    _G.__qm_beach = M.beach
+
+    -- The game's check for a Roer map (the river across the middle): the builder's, once chosen.
+    -- A map type named as a builder (QM.Maps), by the entry's owner.
+    local function map_type(e)
+      local Mt = _G.QM.Maps
+      if not (e and e.builder and Mt and Mt.find) or M.BUILDERS[e.builder] then return nil end
+      return Mt.find(e.builder, e.owner)
+    end
+
+    function M.roer(game)
+      local b = M.builder()
+      if b then
+        local Mt = _G.QM.Maps
+        local d = Mt and Mt.types[b]
+        if d then return d.start == "roer" end
+        return b == "roer"
+      end
+      return game
+    end
+    _G.__qm_roer = M.roer
+
+    -- Every entry, the faction's first, then the mods' in the order they loaded.
+    local function entries()
+      local out = {}
+      for _, s in ipairs(M.sources) do
+        for _, e in ipairs(s.maps) do out[#out + 1] = e end
+      end
+      return out
+    end
+
+    -- The entries that hold at a step, and the one whose builder makes the map.
+    function M.pick(step)
+      local W = _G.QM.Where
+      local held, pool, total, always = {}, {}, 0, nil
+      for _, e in ipairs(entries()) do
+        local h = true
+        if e.where ~= nil and W then h = W.check(e.where, step) end
+        if h then
+          held[#held + 1] = e
+          -- A builder that is neither the game's nor a loaded map type: the entry holds without
+          -- one (every map type is defined by the time a battle starts).
+          if e.builder and not M.BUILDERS[e.builder] and not map_type(e) then
+            warn(tostring(e.owner) .. ": there is no map builder or map type " .. tostring(e.builder) .. "; left out")
+            e.builder = nil
+          end
+          if e.builder then
+            if h == "always" then
+              always = e
+            else
+              local w = type(h) == "number" and h or (tonumber(e.weight) or 1)
+              if w > 0 then
+                pool[#pool + 1] = { e = e, w = w }
+                total = total + w
+              end
+            end
+          end
+        end
+      end
+      local pick = always
+      if not pick and total > 0 then
+        local r = (random(1000000) - 1) / 1000000 * total
+        for _, c in ipairs(pool) do
+          r = r - c.w
+          if r < 0 then pick = c.e break end
+        end
+        pick = pick or pool[#pool].e
+      end
+      return pick, held
+    end
+
+    local function find(id)
+      for _, e in ipairs(entries()) do
+        if e.id == id then return e end
+      end
+    end
+
+    -- The images of the map now: every entry that holds without a builder of its own, then the
+    -- one whose builder made it.
+    local function hold(ids)
+      local I = _G.QM.Images
+      if not I then return end
+      I.release("maps")
+      for _, id in ipairs(ids or {}) do
+        local e = find(id)
+        if e then I.hold_all("maps", I.LAYERS.maps, e.sprites) end
+      end
+    end
+
+    -- The map of the battle at a step, chosen once: the game's start of a fresh field
+    -- (menu_goButton) spawns both sides before it builds the map, and the beach's checks there
+    -- go by the map chosen here. With Shuffle Maps on, every step after the first is the game's.
+    function M.decide(step)
+      local p = rawget(_G, "player")
+      local pick, held = M.pick(step)
+      if tonumber(p.shuffleMaps) == 1 and step ~= 1 then pick = nil end
+      local mt = map_type(pick)
+      if pick and not M.BUILDERS[pick.builder] and not mt then
+        warn("there is no map builder or map type " .. tostring(pick.builder) .. "; the game's map instead")
+        pick = nil
+      end
+      p.qmMap = pick and (mt and mt.id or pick.builder) or nil
+      if step == 1 and p.qmMap and p.qmMap ~= "beach" then p.landed = 1 end
+      M.next = { step = step, pick = pick, held = held }
+      return M.next
+    end
+
+    function M.build(game, ...)
+      local p = rawget(_G, "player")
+      if not campaign() then
+        if type(p) == "table" then p.qmMap, p.qmMapHeld = nil, nil end
+        M.next = nil
+        hold(nil)
+        return game(...)
+      end
+      local step = tonumber(p.gainz) or 1
+      local d = M.next
+      if not d or d.step ~= step then d = M.decide(step) end
+      M.next = nil
+      local pick, held = d.pick, d.held
+      local b = pick and M.BUILDERS[pick.builder]
+      local mt = map_type(pick)
+      local r
+      if mt then
+        -- A map type: built from the game's pieces; the game's map sounds go by its start.
+        local s = mt.start and M.BUILDERS[mt.start]
+        p.shuffledMap = s and s[2] or 48
+        local ok, err = pcall(_G.QM.Maps.build, mt)
+        if ok and err then
+          r = {}
+          p.qmMap = mt.id
+        else
+          warn(mt.id .. ": " .. tostring(err) .. "; the game's map instead")
+          r = { game(...) }
+          p.qmMap = nil
+          pick = nil
+        end
+      elseif b and type(rawget(_G, b[1])) == "function" then
+        -- The game's map sounds go by the map it shuffled to; this is the builder's.
+        p.shuffledMap = b[2]
+        r = { _G[b[1]]() }
+        p.qmMap = pick.builder
+      else
+        r = { game(...) }
+        p.qmMap = nil
+        pick = nil
+      end
+      if step == 1 and p.qmMap and p.qmMap ~= "beach" then p.landed = 1 end
+      p.qmMapStep = step
+      -- Snow: the builder's entry, else the last entry that holds and says, else [campaign].
+      local snow = pick and pick.snow
+      -- A map type's own snow comes before the other entries' and [campaign]'s.
+      if snow == nil and pick and mt and mt.snow ~= nil then snow = mt.snow end
+      if snow == nil then
+        for _, e in ipairs(held) do
+          if e.builder == nil and e.snow ~= nil then snow = e.snow end
+        end
+      end
+      if snow == nil then
+        for _, src in ipairs(M.sources) do
+          if src.snow ~= nil then snow = src.snow end
+        end
+      end
+      if snow ~= nil then p.snowDay = snow and 1 or 0 end
+      local ids = {}
+      for _, e in ipairs(held) do
+        if e.builder == nil then ids[#ids + 1] = e.id end
+      end
+      if pick then ids[#ids + 1] = pick.id end
+      p.qmMapHeld = ids
+      hold(ids)
+      local E = _G.QM.Events
+      if E and E.emit then E.emit("map_built", p.qmMap, step) end
+      return (table.unpack or unpack)(r)
+    end
+
+    -- A fresh field at the start of a battle: the map is chosen before the squads spawn.
+    -- The game keeps the field of a battle not yet won. One it built before any entry loaded (a
+    -- new profile's first field is built as the game starts, before the factions and mods) is
+    -- built again here when an entry now gives its step a map.
+    function M.go(game, ...)
+      local p = rawget(_G, "player")
+      if campaign() and p.ui_gameStarted == 0 then
+        local step = tonumber(p.gainz) or 1
+        if p.ui_mapReset == 1 or (tonumber(p.flanking) or 0) > 0 then
+          M.decide(step)
+        elseif p.qmMap == nil and p.qmMapStep ~= step and type(rawget(_G, "mapReset")) == "function" then
+          if M.decide(step).pick then
+            _G.mapReset()
+            if type(rawget(_G, "affectMap")) == "function" then _G.affectMap() end
+          end
+          p.qmMapStep = step
+        end
+        M.card = nil
+        local date, unit = rawget(_G, "__qm_intro_date"), rawget(_G, "__qm_intro_unit")
+        if step == 1 and p.qmMap and p.qmMap ~= "beach" and (date or unit) then
+          M.card = { date = date or "", unit = unit or "" }
+        end
+      end
+      return game(...)
+    end
+
+    -- Step 1 on another map than the beach: a faction's [intro] date and unit, the landing's
+    -- card, open the battle on black and fade into the field.
+    M.CARD_HOLD, M.CARD_FADE = 3, 1.5
+    function M.opening()
+      local c = M.card
+      local g = love and love.graphics
+      if not (c and g) then return end
+      local now = love.timer and love.timer.getTime() or os.clock()
+      c.start = c.start or now
+      local t = now - c.start
+      if t >= M.CARD_HOLD + M.CARD_FADE then
+        M.card = nil
+        return
+      end
+      local a = t < M.CARD_HOLD and 1 or 1 - (t - M.CARD_HOLD) / M.CARD_FADE
+      local r, gr, b, al = g.getColor()
+      local font = g.getFont()
+      g.setColor(0, 0, 0, a)
+      g.rectangle("fill", 0, 0, 1280, 720)
+      g.setColor(1, 1, 1, a)
+      if rawget(_G, "hugeFont") then g.setFont(hugeFont) end
+      g.printf(c.date, 0, 250, 1280, "center")
+      if rawget(_G, "largeFont") then g.setFont(largeFont) end
+      g.printf(c.unit, 0, 400, 1280, "center")
+      if font then g.setFont(font) end
+      g.setColor(r, gr, b, al)
+    end
+    _G.__qm_opening = M.opening
+
+    local function wrap(name, fn)
+      local w = rawget(_G, "__qm_wrap")
+      local make = function(game) return function(...) return fn(game, ...) end end
+      if type(w) == "function" then w(name, make) else _G[name] = make(_G[name]) end
+    end
+
+    function M.install()
+      if M.installed or type(rawget(_G, "generateBiome")) ~= "function" then return end
+      M.installed = true
+      wrap("generateBiome", M.build)
+      if type(rawget(_G, "menu_goButton")) == "function" then wrap("menu_goButton", M.go) end
+    end
+
+    local function convert(owner, t, image)
+      local maps = {}
+      for i, e in ipairs(type(t.maps) == "table" and t.maps or {}) do
+        local m = { id = tostring(owner) .. "#" .. i, owner = owner, where = e.where, builder = e.builder,
+          weight = tonumber(e.weight), snow = e.snow, sprites = {} }
+        if m.builder ~= nil and type(m.builder) ~= "string" then m.builder = nil end
+        for name, s in pairs(type(e.sprites) == "table" and e.sprites or {}) do
+          local file = type(s) == "string" and s or (type(s) == "table" and s.file)
+          local img = type(file) == "string" and image(file) or nil
+          if img then
+            local h = { image = img }
+            if type(s) == "table" then for a, b in pairs(s) do if a ~= "file" then h[a] = b end end end
+            m.sprites[name] = h
+          end
+        end
+        maps[#maps + 1] = m
+      end
+      return maps
+    end
+
+    -- t: { maps, snow } with each sprite a file's full path (image(file) loads it). first: a
+    -- faction's, ahead of the mods'.
+    function M.add(owner, t, first, image)
+      if type(t) ~= "table" then return end
+      image = image or function(file)
+        local D = _G.QM.Data
+        return D and D.image and D.image(file)
+      end
+      local s = { owner = owner, maps = convert(owner, t, image) }
+      if t.snow ~= nil then s.snow = t.snow and true or false end
+      for i = #M.sources, 1, -1 do
+        if M.sources[i].owner == owner then table.remove(M.sources, i) end
+      end
+      if first then table.insert(M.sources, 1, s) else M.sources[#M.sources + 1] = s end
+      M.install()
+    end
+
+    function M.load(mod_id, t) M.add(mod_id, t, false) end
+
+    local E = _G.QM.Events
+    if E and type(E.on) == "function" then
+      -- A save's map: its images again.
+      E.on("game_loaded", function()
+        local p = rawget(_G, "player")
+        if type(p) == "table" and p.gameType == 0 then hold(p.qmMapHeld) else hold(nil) end
+      end, "qm:campaign")
+    end
+  end
+end

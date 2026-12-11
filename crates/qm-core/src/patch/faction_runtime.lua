@@ -31,8 +31,11 @@ R.VANILLA_POOLS = {
 
 -- Vanilla unit tag -> schema variant name, per side.
 R.VARIANTS = {
-  allied = { allied = "base", sarge = "sarge", para = "para", french = "french" },
-  axis = { axis = "base", officer = "officer", volks = "volks" },
+  allied = { allied = "base", sarge = "sarge", para = "para", french = "french", grunt = "grunt" },
+  axis = {
+    axis = "base", officer = "officer", volks = "volks", ss = "ss", fj = "fj", feld = "feld",
+    luft = "luft", jager = "jager", vg = "vg", crew = "crew", frie = "frie",
+  },
 }
 
 -- Magazine sprites the game's addParticle can drop (particlesSystem.lua). Any other name is
@@ -175,26 +178,84 @@ end
 -- Loading each faction's content
 ---------------------------------------------------------------------------------------------
 
+-- own_size: a frame drawn at its file's size, centred where the game's frame is drawn (the
+-- game's frame's box; the place keys of a [sprites] rule).
+function R.own_size_rule(img, game)
+  local S = _G.QM and _G.QM.Sprites
+  local ok, w, h = pcall(function()
+    if S and S.rawSize then return S.rawSize(img) end
+    return img:getWidth(), img:getHeight()
+  end)
+  local okg, gw, gh = pcall(function() return game:getWidth(), game:getHeight() end)
+  if not (ok and okg and w and gw) then return nil end
+  return { draw_size = { w, h }, offset = { (gw - w) / 2, (gh - h) / 2 } }
+end
+
+-- A frame worn from another unit: drawn at the size of the game's frame it was made for (`box`,
+-- that unit's), centred in this unit's; nil when the two are the same size.
+function R.worn_rule(box, game)
+  local okg, gw, gh = pcall(function() return game:getWidth(), game:getHeight() end)
+  if not (box and okg and gw) or (box[1] == gw and box[2] == gh) then return nil end
+  return { draw_size = { box[1], box[2] }, offset = { (gw - box[1]) / 2, (gh - box[2]) / 2 } }
+end
+
 function R.load_frames(f)
   local n = 0
+  local own = {}
+  for _, name in ipairs(f.own_size or {}) do own[name] = true end
+  local sizes, sized = {}, 0
+  -- The game's frames worn frames were made for, measured before any is replaced.
+  local worn, boxes = type(f.worn_from) == "table" and f.worn_from or {}, {}
+  for _, from in pairs(worn) do
+    local g = rawget(_G, from)
+    local ok, w, h = pcall(function() return g:getWidth(), g:getHeight() end)
+    if ok and w then boxes[from] = { w, h } end
+  end
   for tag, frames in pairs(f.frames or {}) do
     for frame, rel in pairs(frames) do
       local name = tag .. "_" .. frame
       local img = not R.left_out(f, name) and R.image(f.root, rel)
       if img then
+        local game = rawget(_G, name)
+        -- A launcher's pose frame (<pose>_bazooka) is new: it is shown at the size of the
+        -- unit's frame of that state.
+        local stood = game == nil and rawget(_G, tag .. "_" .. (frame:match("^[^_]+_(.+)$") or "")) or nil
         R.set_asset(f, name, img, rel)
+        if stood ~= nil and type(_G.__qm_sprite_inherit) == "function" then
+          _G.__qm_sprite_inherit(stood, img, name)
+        end
         n = n + 1
+        local ruled = f.sprite_sizes and f.sprite_sizes[name]
+        local rule
+        if own[name] and not ruled then
+          rule = game and R.own_size_rule(img, game)
+        elseif worn[name] and not ruled then
+          rule = game and R.worn_rule(boxes[worn[name]], game)
+        end
+        if rule then
+          sizes[name] = rule
+          sized = sized + 1
+        end
       end
     end
   end
   R.counts.frames = (R.counts.frames or 0) + n
+  if sized > 0 then
+    if type(_G.__qm_sprite_rules) == "function" then
+      _G.__qm_sprite_rules("faction:" .. f.id, sizes)
+    else
+      R.log("this QuarterMaster has no sprite sizes; own_size and worn frames keep the game frame's size")
+    end
+  end
 end
 
 function R.load_sprites_and_sounds(f)
   for name, rel in pairs(f.sprites or {}) do
     local img = not R.left_out(f, name) and R.image(f.root, rel)
     if img then
-      if rawget(_G, name) == nil then
+      -- One the game loads only later (the battle's ground) is taken when it does.
+      local later = type(_G.__qm_game_file_size) == "function" and _G.__qm_game_file_size("sprites/" .. name)
+      if rawget(_G, name) == nil and not later then
         R.log("sprite " .. name .. " is not a vanilla sprite; it is set anyway")
       end
       R.set_asset(f, name, img, rel)
@@ -220,6 +281,33 @@ function R.load_sprites_and_sounds(f)
     else
       R.log("this QuarterMaster has no sprite sizes; the faction's sizes are left out")
     end
+  end
+  R.load_sprite_variants(f)
+end
+
+-- [sprites] variants: other images for the map objects drawn with a game image (QM.Map picks
+-- one for each), each file the faction's image under its file's name.
+function R.load_sprite_variants(f)
+  if type(f.sprite_variants) ~= "table" or next(f.sprite_variants) == nil then return end
+  local M = _G.QM and _G.QM.Map
+  if not (M and M.set_variants) then
+    R.log("this QuarterMaster has no QM.Map; the faction's variants are left out")
+    return
+  end
+  for name, set in pairs(f.sprite_variants) do
+    local list = {}
+    for _, v in ipairs(set.list or {}) do
+      local e = { weight = v.weight, where = v.where }
+      for _, k in ipairs({ "file", "floor", "roof", "destroyed" }) do
+        if type(v[k]) == "string" then
+          local to = k == "file" and "image" or k
+          e[to] = R.image(f.root, v[k]) or nil
+          e[to .. "_key"] = f.id .. ":" .. v[k]
+        end
+      end
+      list[#list + 1] = e
+    end
+    M.set_variants(name, list, set.weight, "faction:" .. f.id)
   end
 end
 
@@ -250,6 +338,8 @@ function R.load_intro(f)
   if f.replaces == "allied" then
     if i.date then _G.__qm_intro_date = i.date end
     if i.unit then _G.__qm_intro_unit = i.unit end
+    local S = _G.QM and _G.QM.Strings
+    if type(i.years) == "table" and S and S.setYears then S.setYears(i.years[1], i.years[2]) end
   end
   if type(i.lines) == "table" and #i.lines > 0 then R.intro_lines[f.replaces] = i.lines end
 end
@@ -308,12 +398,25 @@ function R.wrap_ranks()
   end end)
 end
 
+-- [resources]: each <faction id>:<key> (and the key alone when no other resource has it); a
+-- soldier resource is kept by the faction's own side's soldiers unless it names a side.
+function R.load_resources(f)
+  if type(f.resources) ~= "table" or next(f.resources) == nil then return end
+  local M = _G.QM and _G.QM.Resources
+  if not M then R.log("this QuarterMaster has no QM.Resources; the faction's resources are left out") return end
+  M.load(f.id, f.resources, f.replaces)
+end
+
 -- [buffs]: defined with QM.Buffs before the weapons and skills that give them; a class's buff
 -- is held by every soldier of the class on the faction's side.
 function R.load_buffs(f)
   local B = _G.QM and _G.QM.Buffs
   if not B then return end
-  for id, def in pairs(f.buffs or {}) do B.define(id, def) end
+  for id, def in pairs(f.buffs or {}) do
+    -- A faction's buff is held by its own side's soldiers unless held_by names a side.
+    if type(def.held_by) == "table" and def.held_by.side == nil then def.held_by.side = f.replaces end
+    B.define(id, def)
+  end
   for spec, c in pairs(f.classes or {}) do
     if c.buff then B.class(spec, c.buff, f.replaces) end
   end
@@ -443,9 +546,10 @@ function R.load_classes(f)
     if cls.icon then
       local img = R.image(f.root, cls.icon)
       if img then
-        -- An icon of another resolution is shown at the size of the one it replaces.
+        -- An icon of another resolution is shown at the size of the one it replaces (one of
+        -- another shape whole inside it, centred).
         if type(_G.__qm_sprite_inherit) == "function" then
-          _G.__qm_sprite_inherit(rawget(_G, "spec_" .. spec), img, "spec_" .. spec)
+          _G.__qm_sprite_inherit(rawget(_G, "spec_" .. spec), img, "spec_" .. spec, true)
         end
         rawset(_G, "spec_" .. spec, img)
       end
@@ -496,6 +600,12 @@ function R.load_vehicles(f)
         R.set_asset(f, global, img, rel)
       end
     end
+    -- Its wreck where the game leaves another vehicle's (the m20 the greyHound's): its own.
+    local VQ = _G.QM and _G.QM.Vehicles
+    local husk = v.tag .. "_husk"
+    if v.parts and v.parts[husk] and VQ and VQ.HUSKS and VQ.HUSKS[v.tag] and rawget(_G, husk) ~= nil then
+      VQ.set(v.tag, { wreck = husk })
+    end
     if v.debris and #v.debris > 0 then
       local imgs, rels = {}, {}
       for _, rel in ipairs(v.debris) do
@@ -518,14 +628,18 @@ function R.load_vehicles(f)
             if not R.left_out(f, name) then R.set_asset(f, name, img, rels[k]) end
           end
         end
+        -- The pieces of other vehicles' its wreck throws (a landMattress throws the m5's): its own.
+        if VQ and VQ.set_debris then VQ.set_debris(v.tag, imgs) end
       end
     end
     if v.name then R.vehicle_names[v.tag] = v.name end
     -- Numbers, deflection and swap: QM.Vehicles sets them as the vehicle spawns.
     local VQ = _G.QM and _G.QM.Vehicles
-    if VQ and (v.stats or v.scale or v.deflect or v.deflect_behind or v.swap) then
+    if VQ and (v.stats or v.scale or v.deflect or v.deflect_behind or v.swap or v.overlays or v.fires
+      or v.turrets or v.dismounts) then
       VQ.set(v.tag, { stats = v.stats, scale = v.scale, deflect = v.deflect,
-        deflect_behind = v.deflect_behind, swap = v.swap })
+        deflect_behind = v.deflect_behind, swap = v.swap, overlays = R.overlays(f, v.overlays),
+        fires = v.fires, muzzle = v.muzzle, turrets = R.turrets(f, v.turrets), dismounts = v.dismounts })
     end
     if v.spawner and v.call_signs and #v.call_signs > 0 then
       R.wrap_spawner(v.spawner, v.tag, v.call_signs)
@@ -759,6 +873,10 @@ function R.wrap_spec_click()
   end end)
 end
 
+-- [names] units: the function the game names each of these units with (createGrunt,
+-- createPara). The french unit's is frenchNamer, under names.french.
+R.UNIT_NAMERS = { grunt = "firstNamer", para = "batiseurAirborne" }
+
 function R.make_name(pool)
   local last = R.pick(pool.last)
   if pool.format == "full" and pool.first and #pool.first > 0 then
@@ -788,6 +906,13 @@ function R.wrap_names(f)
     local pool = names.french
     R.wrap("frenchNamer", function() return function() return R.make_name(pool) end end)
   end
+  -- A unit's own names, through the function the game names that unit with.
+  for unit, pool in pairs(names.units or {}) do
+    local fn_name = R.UNIT_NAMERS[unit]
+    if fn_name and type(rawget(_G, fn_name)) == "function" then
+      R.wrap(fn_name, function() return function() return R.make_name(pool) end end)
+    end
+  end
   if names.vehicles and #names.vehicles > 0 then
     local list = names.vehicles
     R.wrap("vehicleNamer", function() return function() return R.pick(list) end end)
@@ -812,6 +937,38 @@ function R.load_perks(f)
   end
 end
 
+-- A vehicle's or variant's overlays as QM.Vehicles takes them: each file an image of the
+-- faction's.
+function R.overlays(f, list)
+  if not list then return nil end
+  local out = {}
+  for _, o in ipairs(list) do
+    local c = {}
+    for k, v in pairs(o) do c[k] = v end
+    c.file, c.image = nil, R.image(f.root, o.file)
+    if c.image then out[#out + 1] = c else R.log("vehicle overlay " .. tostring(o.file) .. " not loaded; left out") end
+  end
+  return out
+end
+
+-- A vehicle's or variant's turrets as QM.Vehicles takes them: each file an image of the
+-- faction's (one that won't load leaves the turret without a picture).
+function R.turrets(f, list)
+  if not list then return nil end
+  local out = {}
+  for _, t in ipairs(list) do
+    local c = {}
+    for k, v in pairs(t) do c[k] = v end
+    c.file = nil
+    if t.file then
+      c.image = R.image(f.root, t.file)
+      if not c.image then R.log("vehicle turret " .. tostring(t.id) .. ": " .. tostring(t.file) .. " not loaded; drawn without it") end
+    end
+    out[#out + 1] = c
+  end
+  return out
+end
+
 -- The faction's [[vehicle_variants]]: each part's image the faction's, its numbers through
 -- QM.Vehicles; a vehicle's own weight among its variants.
 function R.load_vehicle_variants(f)
@@ -833,12 +990,81 @@ function R.load_vehicle_variants(f)
     end
     VQ.variant(vr.of, vr.id, { weight = vr.weight, name = vr.name, images = images,
       debris = #debris > 0 and debris or nil, stats = vr.stats, scale = vr.scale, deflect = vr.deflect,
-      deflect_behind = vr.deflect_behind, call_signs = vr.call_signs })
+      deflect_behind = vr.deflect_behind, call_signs = vr.call_signs, overlays = R.overlays(f, vr.overlays),
+      fires = vr.fires, muzzle = vr.muzzle, turrets = R.turrets(f, vr.turrets), dismounts = vr.dismounts })
+  end
+end
+
+-- The faction's unit variants and class looks, through QM.Art: each variant's frames are
+-- images of the faction's, kept as globals qmart:<faction>:<unit>:<id>_<frame> (the name a
+-- soldier keeps in the save), and the units that wear its unit's art take them too.
+-- Hold points and [launchers] go to QM.Art too, owned by the faction: its launchers are drawn
+-- in its own soldiers' frames.
+function R.load_unit_art(f)
+  local has = (f.unit_art and #f.unit_art > 0) or (f.class_looks and next(f.class_looks) ~= nil)
+  local held = (f.launchers and next(f.launchers) ~= nil) or (f.holds and next(f.holds) ~= nil)
+  if not has and not held then return end
+  local A = _G.QM and _G.QM.Art
+  if not A or not A.variant then R.log("this QuarterMaster has no unit art; variants and class looks are left out") return end
+  if held and A.launcher then
+    for id, l in pairs(f.launchers or {}) do
+      local img = R.image(f.root, l.image)
+      local fired = l.fired and R.image(f.root, l.fired) or nil
+      if img then A.launcher(id, { image = img, fired = fired, grip = l.grip, owner = f.id }) end
+    end
+    for tag, frames in pairs(f.holds or {}) do A.hold(tag, frames, f.id) end
+  elseif held then
+    R.log("this QuarterMaster draws no held launchers; [launchers] and hold points are left out")
+  end
+  for _, ua in ipairs(f.unit_art or {}) do
+    for _, v in ipairs(ua.variants or {}) do
+      local images = {}
+      for frame, rel in pairs(v.frames or {}) do
+        local img = R.image(f.root, rel)
+        if img then images[frame] = img end
+      end
+      local art = "qmart:" .. f.id .. ":" .. ua.unit .. ":" .. v.id
+      for _, tag in ipairs(ua.tags or {}) do
+        A.variant(tag, v.id, { art = art, weight = v.weight, where = v["where"], images = images,
+          hold = v.hold, owner = f.id })
+      end
+    end
+    if ua.weight then
+      for _, tag in ipairs(ua.tags or {}) do A.base(tag, ua.weight) end
+    end
+  end
+  local side = f.replaces == "axis" and "axis" or "allied"
+  for class, frames in pairs(f.class_looks or {}) do
+    local images = {}
+    for frame, rel in pairs(frames) do
+      local img = R.image(f.root, rel)
+      if img then images[frame] = img end
+    end
+    A.class_look(class, { art = "qmlook:" .. f.id .. ":" .. class, side = side, images = images,
+      tags = (f.class_look_units or {})[class], hold = (f.class_look_holds or {})[class], owner = f.id })
   end
 end
 
 -- The faction's [abilities]: the game's changed by name, new ones as <faction id>:<key>, each
 -- icon an image of the faction's. Abilities are the player's, the Allied side's.
+-- A place list's image files as the faction's images (QM.Map keeps each under its file's name).
+function R.place_images(f, list)
+  if type(list) ~= "table" then return list end
+  local out = {}
+  for i, pl in ipairs(list) do
+    local e = {}
+    for k, v in pairs(pl) do e[k] = v end
+    for _, k in ipairs({ "image", "destroyed" }) do
+      if type(pl[k]) == "string" then
+        e[k] = R.image(f.root, pl[k])
+        e[k .. "_key"] = f.id .. ":" .. pl[k]
+      end
+    end
+    out[i] = e
+  end
+  return out
+end
+
 function R.load_abilities(f)
   if not f.abilities or next(f.abilities) == nil or f.replaces ~= "allied" then return end
   local A = _G.QM and _G.QM.Abilities
@@ -847,6 +1073,7 @@ function R.load_abilities(f)
     local keys = {}
     for k, v in pairs(a) do if k ~= "game" and k ~= "icon" then keys[k] = v end end
     if a.icon then keys.icon_image = R.image(f.root, a.icon) end
+    if a.place then keys.place = R.place_images(f, a.place) end
     if a.game then A.change(a.game, keys) else A.define(f.id .. ":" .. key, keys) end
   end
 end
@@ -857,12 +1084,76 @@ function R.load_conditions(f)
   if not f.conditions or next(f.conditions) == nil or f.replaces ~= "allied" then return end
   local C = _G.QM and _G.QM.Conditions
   if not C then R.log("this QuarterMaster has no QM.Conditions; the faction's conditions are left out") return end
-  for key, c in pairs(f.conditions) do
+  local order = {}
+  for key in pairs(f.conditions) do order[#order + 1] = key end
+  table.sort(order)
+  for _, key in ipairs(order) do
+    local c = f.conditions[key]
     local keys = {}
-    for k, v in pairs(c) do if k ~= "game" and k ~= "icon" then keys[k] = v end end
+    for k, v in pairs(c) do if k ~= "game" and k ~= "icon" and k ~= "sprites" then keys[k] = v end end
     if c.icon then keys.icon_image = R.image(f.root, c.icon) end
+    if c.place then keys.place = R.place_images(f, c.place) end
+    if type(c.objective) == "table" and type(c.objective.target) == "table" and c.objective.target[1] == nil then
+      local o = {}
+      for k, v in pairs(c.objective) do o[k] = v end
+      o.target = R.place_images(f, { c.objective.target })[1]
+      keys.objective = o
+    end
+    if type(c.sprites) == "table" then
+      keys.sprites = {}
+      for name, s in pairs(c.sprites) do
+        local img = R.image(f.root, s.file)
+        if img then
+          local t = { image = img }
+          for a, b in pairs(s) do if a ~= "file" then t[a] = b end end
+          keys.sprites[name] = t
+        end
+      end
+    end
     if c.game then C.change(c.game, keys) else C.define(f.id .. ":" .. key, keys) end
   end
+end
+
+-- The faction's [campaign]: its maps ahead of the mods', each image the faction's. The Campaign
+-- is the Allied player's.
+function R.load_campaign(f)
+  if type(f.campaign) ~= "table" or f.replaces ~= "allied" then return end
+  local M = _G.QM and _G.QM.Campaign
+  if not M then R.log("this QuarterMaster has no QM.Campaign; the faction's maps are left out") return end
+  M.add(f.id, f.campaign, true, function(file) return R.image(f.root, file) end)
+end
+
+-- The faction's [[civilians]]: each look's frames loaded from the faction's files, its groups
+-- ahead of the mods'.
+function R.load_civilians(f)
+  if type(f.civilians) ~= "table" or #f.civilians == 0 then return end
+  local M = _G.QM and _G.QM.Civilians
+  if not M then R.log("this QuarterMaster has no QM.Civilians; the faction's civilians are left out") return end
+  local list = {}
+  for _, g in ipairs(f.civilians) do
+    local c = {}
+    for k, v in pairs(g) do c[k] = v end
+    c.looks = {}
+    for _, l in ipairs(g.looks or {}) do
+      local frames = {}
+      for name, rel in pairs(l.files or {}) do
+        if type(rel) == "table" then rel = rel[1] end
+        local img = type(rel) == "string" and R.image(f.root, rel)
+        if img then frames[name] = img end
+      end
+      c.looks[#c.looks + 1] = { id = l.id, weight = l.weight, frames = frames }
+    end
+    list[#list + 1] = c
+  end
+  M.add(f.id, list, true)
+end
+
+-- The faction's [[waves]]: its entries ahead of the mods'. Waves are the enemy's, the Axis side's.
+function R.load_waves(f)
+  if type(f.waves) ~= "table" or #f.waves == 0 or f.replaces ~= "axis" then return end
+  local M = _G.QM and _G.QM.Waves
+  if not M then R.log("this QuarterMaster has no QM.Waves; the faction's waves are left out") return end
+  M.add(f.id, f.waves, true)
 end
 
 -- on_vehicle_created(vehicle, tag, side): every vehicle of a side the faction holds, once its
@@ -940,6 +1231,38 @@ function R.apply_profile(p)
   end
 end
 
+-- A save's weapons brought up to date with the factions: a weapon whose tag its side's
+-- spawn_swap maps becomes the swap's, and a weapon a faction defines takes the definition's
+-- numbers. Rebuilt by weaponCreator, as a new one is. Weapons are found as the save check
+-- finds them; a weapon's side is that of the table it is held in (a soldier's faction).
+function R.update_save(p)
+  if type(p) ~= "table" or type(rawget(_G, "weaponCreator")) ~= "function" then return end
+  local function stale(w, def)
+    for _, k in ipairs(R.STAT_KEYS) do
+      if k ~= "ammo" and def.stats[k] ~= nil and w[k] ~= def.stats[k] then return true end
+    end
+    return (def.sound ~= nil and w.sound ~= def.sound) or (def.mag ~= nil and w.magSprite ~= def.mag)
+  end
+  local seen = {}
+  local function walk(t, side, depth)
+    if depth > 12 or seen[t] then return end
+    seen[t] = true
+    if type(t.faction) == "string" then side = t.faction end
+    if type(t.tag) == "string" and t.maxAmmo ~= nil and t.magSprite ~= nil then
+      local to = nil
+      for s, map in pairs(R.swaps) do
+        if map[t.tag] and (side == nil or side == s) then to = map[t.tag] end
+      end
+      local def = R.weapons[to or t.tag]
+      if to or (def and stale(t, def)) then _G.weaponCreator(t, to or t.tag) end
+    end
+    for _, v in pairs(t) do
+      if type(v) == "table" then walk(v, side, depth + 1) end
+    end
+  end
+  walk(p, nil, 0)
+end
+
 function R.wrap_new_profile()
   if type(rawget(_G, "newProfile")) ~= "function" then return end
   R.wrap("newProfile", function(orig) return function(...)
@@ -997,54 +1320,7 @@ function R.load_ordnance(f)
     X.register(def)
   end
   for _, g in ipairs(f.ordnance or {}) do
-    local name = "qmf_" .. g.id:gsub("[^%w_]", "_")
-    -- A mortar round or an artillery shell may have no sprite: only its explosion shows.
-    local img = g.sprite and R.image(f.root, g.sprite) or nil
-    if img then _G[name] = img end
-    -- An air strike's or a drop's own plane.
-    local plane = nil
-    local planeImg = g.plane and R.image(f.root, g.plane) or nil
-    if planeImg then
-      plane = name .. "_plane"
-      _G[plane] = planeImg
-    end
-    local skill = nil
-    if g.skill_class and g.skill_slot then
-      skill = { class = g.skill_class, slot = g.skill_slot, unlock = g.skill_unlock,
-        sprite_icon = g.skill_sprite_icon or nil, backdrop = g.skill_backdrop or nil }
-      if g.skill_icon then
-        local icon = R.image(f.root, g.skill_icon)
-        if icon then
-          _G[name .. "_icon"] = icon
-          skill.icon = name .. "_icon"
-        end
-      end
-    end
-    G.register({
-      id = g.id,
-      name = g.name,
-      description = g.description,
-      sprite = g.sprite and name or nil,
-      -- A drop has no explosion.
-      explosion = g.explosion ~= "" and g.explosion or nil,
-      plane = plane,
-      contents = g.contents,
-      range = g.range,
-      cooldown = g.cooldown,
-      tension = g.tension,
-      spin = g.spin,
-      speed = g.speed,
-      replaces = R.replace_sides(f, g.id, g.replaces),
-      impact = g.impact or nil,
-      skill = skill,
-      kind = g.kind,
-      shots = g.shots,
-      spread = g.spread,
-      wall_immune = g.wall_immune,
-      wall_pass = g.wall_pass,
-      wall_pass_range = g.wall_pass_range,
-      scatter = g.scatter,
-    })
+    G.register(G.compiledDef(g, f.root, R.image, R.replace_sides(f, g.id, g.replaces), "faction"))
   end
 end
 
@@ -1070,6 +1346,7 @@ function R.load_skills(f)
       name = s.name,
       description = s.description,
       icon = icon,
+      icon_file = icon and true or nil,
       backdrop = s.backdrop or nil,
       sprite_icon = s.sprite_icon or nil,
       cooldown = s.cooldown,
@@ -1080,6 +1357,7 @@ function R.load_skills(f)
       buff = s.buff,
       buff_radius = s.buff_radius,
       buff_targets = s.buff_targets,
+      cost = s.cost,
     })
   end
 end
@@ -1091,6 +1369,14 @@ function R.summary(f)
   local classes = 0
   for _ in pairs(f.classes or {}) do classes = classes + 1 end
   if frames > 0 then parts[#parts + 1] = frames .. " frames" end
+  local variants, looks = 0, 0
+  for _, ua in ipairs(f.unit_art or {}) do variants = variants + #(ua.variants or {}) end
+  for _ in pairs(f.class_looks or {}) do looks = looks + 1 end
+  if variants > 0 then parts[#parts + 1] = variants .. " unit variants" end
+  if looks > 0 then parts[#parts + 1] = looks .. " class looks" end
+  local launchers = 0
+  for _ in pairs(f.launchers or {}) do launchers = launchers + 1 end
+  if launchers > 0 then parts[#parts + 1] = launchers .. " held launchers" end
   if f.weapons and #f.weapons > 0 then parts[#parts + 1] = #f.weapons .. " weapons" end
   if classes > 0 then parts[#parts + 1] = classes .. " classes" end
   if f.vehicles and #f.vehicles > 0 then parts[#parts + 1] = #f.vehicles .. " vehicles" end
@@ -1125,9 +1411,11 @@ function R.apply(data)
   for side, f in pairs(R.factions) do
     local label = f.name .. " (" .. f.id .. ")"
     R.try(label .. " unit art", R.load_frames, f)
+    R.try(label .. " unit variants and class looks", R.load_unit_art, f)
     R.try(label .. " sprites and sounds", R.load_sprites_and_sounds, f)
     R.try(label .. " text", R.apply_text, f)
     R.try(label .. " strings", R.apply_strings, f)
+    R.try(label .. " resources", R.load_resources, f)
     R.try(label .. " buffs", R.load_buffs, f)
     R.try(label .. " weapons", R.load_weapons, f)
     R.try(label .. " classes", R.load_classes, f)
@@ -1139,6 +1427,9 @@ function R.apply(data)
     R.try(label .. " skills", R.load_skills, f)
     R.try(label .. " abilities", R.load_abilities, f)
     R.try(label .. " conditions", R.load_conditions, f)
+    R.try(label .. " campaign", R.load_campaign, f)
+    R.try(label .. " waves", R.load_waves, f)
+    R.try(label .. " civilians", R.load_civilians, f)
     R.try(label .. " ranks", R.load_ranks, f)
     R.try(label .. " intro", R.load_intro, f)
     R.try(label .. " names", R.wrap_names, f)
@@ -1153,7 +1444,16 @@ function R.apply(data)
   R.try("soldier hooks", R.wrap_soldiers)
   R.try("vehicle hooks", R.wrap_vehicles)
   R.try("profile", R.apply_profile, player)
+  R.try("save weapons", R.update_save, player)
   R.try("new profile", R.wrap_new_profile)
+  -- A save read later (another mode's, or the Campaign's again) is brought up to date too.
+  local E = _G.QM and _G.QM.Events
+  if E and type(E.on) == "function" then
+    E.on("game_loaded", function()
+      R.try("profile", R.apply_profile, player)
+      R.try("save weapons", R.update_save, player)
+    end, "qm:faction")
+  end
   if R.counts.voices then R.log(R.counts.voices .. " voice lines replaced") end
 
   -- Public, read-only view for other mods.

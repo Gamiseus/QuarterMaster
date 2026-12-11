@@ -4,7 +4,7 @@
 # another, and one keeps its code next to the other mod's copy of the line it hooks. mod.json
 # requires both mods and loads after them.
 # Change first: the patch ids, which the launcher's Patches tab shows.
-# Wiki: https://gamiseus.github.io/wiki/working-with-other-mods/#compatibility-patches
+# Wiki: https://gamiseus.github.io/wiki/compatibility-patches-and-adjusted-copies/#compatibility-patches
 
 [manifest]
 version = "1.0.0"

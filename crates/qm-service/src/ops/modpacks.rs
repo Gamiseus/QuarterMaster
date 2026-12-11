@@ -45,35 +45,45 @@ impl Service {
                 .or_kind(ErrorKind::NotFound)?;
             let installed = paths.list_installed_mods();
             let tmp = dest.with_extension("qmpack.part");
-            let file = std::fs::File::create(&tmp).or_kind(ErrorKind::Io)?;
-            let mut zip = zip::ZipWriter::new(file);
-            let opts = zip::write::SimpleFileOptions::default();
-            let json = serde_json::to_string_pretty(&manifest)
-                .map_err(|e| QmError::new(ErrorKind::Internal, e.to_string()))?;
-            zip.start_file("qmpack.json", opts).or_kind_zip()?;
-            zip.write_all(json.as_bytes()).or_kind(ErrorKind::Io)?;
-            let total = manifest.mods.len().max(1);
-            for (i, entry) in manifest.mods.iter().enumerate() {
-                ctx.progress(
-                    0.1 + 0.85 * i as f32 / total as f32,
-                    &format!("Packing {}", entry.name),
-                );
-                let Some(m) = installed
-                    .iter()
-                    .find(|m| m.manifest.id == entry.id && m.manifest.version == entry.version)
-                    .or_else(|| installed.iter().find(|m| m.manifest.id == entry.id))
-                else {
-                    continue;
-                };
-                add_dir(
-                    &mut zip,
-                    &m.install_path,
-                    &format!("mods/{}", entry.id),
-                    opts,
-                )?;
+            let written = (|| -> QmResult<()> {
+                let file = std::fs::File::create(&tmp).or_kind(ErrorKind::Io)?;
+                let mut zip = zip::ZipWriter::new(file);
+                let opts = zip::write::SimpleFileOptions::default();
+                let json = serde_json::to_string_pretty(&manifest)
+                    .map_err(|e| QmError::new(ErrorKind::Internal, e.to_string()))?;
+                zip.start_file("qmpack.json", opts).or_kind_zip()?;
+                zip.write_all(json.as_bytes()).or_kind(ErrorKind::Io)?;
+                let total = manifest.mods.len().max(1);
+                for (i, entry) in manifest.mods.iter().enumerate() {
+                    ctx.progress(
+                        0.1 + 0.85 * i as f32 / total as f32,
+                        &format!("Packing {}", entry.name),
+                    );
+                    let Some(m) = installed
+                        .iter()
+                        .find(|m| m.manifest.id == entry.id && m.manifest.version == entry.version)
+                        .or_else(|| installed.iter().find(|m| m.manifest.id == entry.id))
+                    else {
+                        continue;
+                    };
+                    add_dir(
+                        &mut zip,
+                        &m.install_path,
+                        &format!("mods/{}", entry.id),
+                        opts,
+                    )?;
+                }
+                zip.finish().or_kind_zip()?;
+                Ok(())
+            })()
+            .and_then(|()| std::fs::rename(&tmp, &dest).or_kind(ErrorKind::Io));
+            if written.is_err() && tmp.exists() {
+                // A failed export leaves nothing in the user's folder.
+                if let Err(e) = std::fs::remove_file(&tmp) {
+                    log::warn!("could not remove {}: {e}", tmp.display());
+                }
             }
-            zip.finish().or_kind_zip()?;
-            std::fs::rename(&tmp, &dest).or_kind(ErrorKind::Io)?;
+            written?;
             Ok(dest.file_name().map(|n| n.to_string_lossy().into_owned()))
         }))
     }

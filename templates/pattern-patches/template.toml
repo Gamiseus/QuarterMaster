@@ -1,5 +1,5 @@
 name = "Pattern patches and groups"
-part = 4
+page = "Changing game code"
 order = 2
 section = "The three positions"
 summary = "Pattern patches in the three positions, a pattern of two lines, and patches in the short form sorted into groups for the Patches tab."

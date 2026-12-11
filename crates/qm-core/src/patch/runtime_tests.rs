@@ -26,7 +26,20 @@ fn run(runtimes: &[&str], body: &str) {
         script.push_str(&format!("dofile([[{}]])\n", dir.join(r).display()));
     }
     script.push_str(body.split("--RUNTIMES--").nth(1).unwrap_or(body));
-    let out = Command::new(lua).arg("-e").arg(&script).output().unwrap();
+    // A long script goes through a file: Windows caps a command line at 32K.
+    let out = if script.len() > 24_000 {
+        let file = std::env::temp_dir().join(format!(
+            "qm_runtime_test_{}_{:?}.lua",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&file, &script).unwrap();
+        let out = Command::new(lua).arg(&file).output().unwrap();
+        let _ = std::fs::remove_file(&file);
+        out
+    } else {
+        Command::new(lua).arg("-e").arg(&script).output().unwrap()
+    };
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -98,6 +111,25 @@ check(a.penetration == 35 and a.pinResist == 10, "held buffs count")
 check(a.buff[1].buffTimer == 999, "and never run out")
 buffUpdate()
 check(#a.buff == 2, "held once")
+local charged = true
+B.hold_with(function(dude, out) if charged and dude == a then out["charge"] = true end end)
+buffUpdate()
+check(a.pinResist == 110 and #a.buff == 3 and B.has(a, "charge"), "a game buff held by its name, with the game's numbers")
+buffUpdate()
+check(#a.buff == 3, "and held once")
+charged = false
+buffUpdate()
+check(a.pinResist == 10 and #a.buff == 2, "and off when no longer wanted")
+local high = true
+B.hold_with(function(dude, out) if high and dude == a then out["highGround"] = true end end)
+buffUpdate()
+local held
+for _, b in ipairs(a.buff) do if b.qmBuff == "highGround" then held = b end end
+check(held and held.buffType == "High ground" and held.damageResist == 10,
+  "a game buff the game takes off by name is held under a name of its own")
+high = false
+buffUpdate()
+check(#a.buff == 2, "and off again")
 a.weapon = { tag = "m1" }
 buffUpdate()
 check(a.penetration == 0 and #a.buff == 1, "gone with the weapon")
@@ -131,8 +163,270 @@ done()
     );
 }
 
+/// Held by and auras: a unit's and a rank's buff comes and goes with the unit and the rank; an
+/// aura reaches those in range of a holder (a soldier or a vehicle), allies, squad or enemies,
+/// and leaves those who walk out of it.
+#[test]
+fn auras() {
+    run(
+        &[
+            "data_runtime.lua",
+            "weapons_runtime.lua",
+            "buffs_runtime.lua",
+        ],
+        r#"
+function buffer() end
+function buffUpdate()
+  for _, d in ipairs(player.deployedTroops) do
+    d.damageResist, d.pinResist = 0, 0
+    for _, b in ipairs(d.buff) do
+      d.damageResist = d.damageResist + (b.damageResist or 0)
+      d.pinResist = d.pinResist + (b.pinResist or 0)
+    end
+  end
+end
+player = { deployedTroops = {}, deployedVehicles = {} }
+--RUNTIMES--
+local B = QM.Buffs
+local function soldier(x, faction, spec, tag, rank, mine)
+  local d = { x = x, y = 0, faction = faction, spec = spec, tag = tag, rank = rank, health = 100,
+    dead = 0, buff = {}, playerControlled = mine and 1 or 0 }
+  table.insert(player.deployedTroops, d)
+  return d
+end
+
+-- A unit's buff, and a rank's.
+B.define("ir:iotv", { time = "lasting", damage_resist = 10, held_by = { units = { "para" }, side = "allied" } })
+B.define("ir:veteran", { pin_resist = 20, held_by = { ranks = { 2, 3 } } })
+B.define("ir:green", { pin_resist = -10, held_by = { ranks = { "recruit" } } })
+local p = soldier(0, "allied", "rifle", "para", 0, true)
+local base = soldier(2000, "allied", "rifle", "allied", nil, true)
+local fj = soldier(4000, "axis", "rifle", "fj", 3)
+buffUpdate()
+check(p.damageResist == 10 and base.damageResist == 0 and fj.damageResist == 0, "the unit's buff, its side's only")
+check(fj.pinResist == 20 and base.pinResist == -10 and p.pinResist == 0, "a rank's buff, and no rank yet")
+local first = p.buff[1]
+buffUpdate()
+check(#p.buff == 1 and p.buff[1] == first, "held once, not made again")
+p.rank = 2
+buffUpdate()
+check(p.pinResist == 20, "promoted: the rank's buff")
+p.tag = "allied"
+buffUpdate()
+check(p.damageResist == 0 and #p.buff == 1, "another unit: its buff is off")
+check(not B.define("x:none", { pin_resist = 1, held_by = {} }).held_by, "held_by naming no one is left out")
+
+-- An aura: a squad leader's, allies within 150, not himself.
+B.define("ir:lead", { pin_resist = 15, aura = { radius = 150, self = false }, held_by = { classes = { "officer" } } })
+local lt = soldier(10000, "allied", "officer", "allied", 1, true)
+local near = soldier(10100, "allied", "rifle", "allied", 0, true)
+local far = soldier(10400, "allied", "rifle", "allied", 0, true)
+local foe = soldier(10050, "axis", "rifle", "axis", 0)
+buffUpdate()
+check(B.has(near, "ir:lead") and not B.has(far, "ir:lead") and not B.has(foe, "ir:lead"), "allies in range")
+check(not B.has(lt, "ir:lead"), "self = false: not the holder")
+near.x = 10300
+buffUpdate()
+check(not B.has(near, "ir:lead"), "walked out of it: off")
+far.x = 10120
+buffUpdate()
+check(B.has(far, "ir:lead"), "walked into it: on")
+lt.health = 0
+buffUpdate()
+check(not B.has(far, "ir:lead"), "a dead holder gives nothing")
+lt.health = 100
+
+-- Two holders: each, self = false, has it from the other.
+local lt2 = soldier(10100, "allied", "officer", "allied", 1, true)
+buffUpdate()
+check(B.has(lt, "ir:lead") and B.has(lt2, "ir:lead") and #lt.buff == 1, "holders in each other's range")
+
+-- Enemies, squad, and a vehicle's.
+B.define("ir:fear", { pin_resist = -25, aura = { radius = 200, targets = "enemies" }, held_by = { units = { "ss" } } })
+local ss = soldier(20000, "axis", "rifle", "ss", 0)
+local gi = soldier(20100, "allied", "rifle", "allied", 0, true)
+local ally = soldier(20050, "axis", "rifle", "axis", 0)
+buffUpdate()
+check(B.has(gi, "ir:fear") and not B.has(ally, "ir:fear") and B.has(ss, "ir:fear"), "enemies, and the holder holds it")
+B.define("ir:radio", { skill_bonus = 5, aura = { radius = 100, targets = "squad" }, held_by = { vehicles = { "sherman" } } })
+local tank = { x = 30000, y = 0, tag = "sherman", faction = "allied", dead = 0 }
+player.deployedVehicles[1] = tank
+local mine = soldier(30050, "allied", "rifle", "allied", 0, true)
+local ai = soldier(30050, "allied", "rifle", "grunt", 0, false)
+buffUpdate()
+check(B.has(mine, "ir:radio") and not B.has(ai, "ir:radio"), "a vehicle's aura, the squad only")
+tank.dead = 1
+buffUpdate()
+check(not B.has(mine, "ir:radio"), "a destroyed vehicle gives nothing")
+
+-- QM.Buffs.near takes the same targets.
+B.define("ir:smoke", { stealth = 50 })
+check(B.near(mine, "ir:smoke", 100, "squad") == 1 and not B.has(ai, "ir:smoke"), "near: the squad")
+
+-- A buff from qm.toml held by its plain name.
+QM.Data.apply("other_mod", { buffs = { steady = { pin_resist = 5, held_by = { classes = { "medic" } } } } })
+local doc = soldier(40000, "allied", "medic", "allied", 0, true)
+buffUpdate()
+local b1 = doc.buff[1]
+buffUpdate()
+check(#doc.buff == 1 and doc.buff[1] == b1 and doc.pinResist == 5, "qm.toml held_by, held once")
+done()
+"#,
+    );
+}
+
+/// QuarterMaster's buff numbers: plates stop hits and fill again (a buff starting, a battle's
+/// start, an item taken), morale_resist and bleed_resist take their share off, and
+/// wall_pass_bonus is added to the thrower's grenades.
+#[test]
+fn buff_numbers() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "weapons_runtime.lua",
+            "buffs_runtime.lua",
+            "ordnance_runtime.lua",
+        ],
+        r#"
+roll = 1
+function randNbr(n) return math.min(roll, n) end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
+function addParticle(p, typez, x, y, rot) p.typez, p.x, p.y, p.rotationz = typez, x, y, rot p.wallImmune = 0 end
+frag = {}
+local said = {}
+function floatyText(d, t) said[#said + 1] = t end
+function buffer() end
+function buffUpdate() end
+-- The game's morale loss, bleed check and item pickup, as far as these checks need them.
+function moraleHit(dude, hit) dude.morale = dude.morale - hit end
+local ribs = false
+function ribNoBleed(soldier) return ribs end
+local taken = {}
+function applyLoot(dude, loot) taken[#taken + 1] = loot end
+player = { deployedTroops = {}, particles = {} }
+--RUNTIMES--
+local B = QM.Buffs
+local a = { x = 0, y = 0, rotation = 0, xp = 0, faction = "allied", morale = 100, health = 100, dead = 0, buff = {} }
+player.deployedTroops[1] = a
+
+check(B.plates(a) == 0 and __qm_plate_stop(a) == false, "no plates: the hit goes through")
+B.define("ir:iotv", { time = "lasting", plates = 2, morale_resist = 0.25, bleed_resist = 1 })
+B.define("ir:mousehole", { time = "lasting", wall_pass_bonus = 40 })
+check(B.numbers and B.wrapped_numbers, "the game's functions are wrapped once a buff uses a number")
+B.give(a, "ir:iotv")
+local left, most = B.plates(a)
+check(left == 2 and most == 2, "the buff comes with its plates: " .. left .. "/" .. most)
+check(__qm_plate_stop(a) and __qm_plate_stop(a), "two hits stopped")
+check(__qm_plate_stop(a) == false and B.plates(a) == 0, "the third goes through")
+check(said[1] == "plate stopped it, 1 left" and said[2] == "plate stopped it, none left", "told: " .. tostring(said[1]))
+applyLoot(a, "medPack")
+check(taken[1] == "medPack" and B.plates(a) == 2, "an item taken fills them")
+__qm_plate_stop(a)
+QM.Events.emit("battle_start")
+check(B.plates(a) == 2, "full at a battle's start")
+B.remove(a, "ir:iotv")
+check(select(2, B.plates(a)) == 0 and B.plates(a) == 0, "the buff gone: no plates")
+
+-- Morale and bleeding.
+B.give(a, "ir:iotv")
+moraleHit(a, 20)
+check(a.morale == 85, "a quarter off the morale loss: " .. a.morale)
+moraleHit(a, -10)
+check(a.morale == 95, "a gain is left alone")
+check(ribNoBleed(a) == true, "bleed_resist 1: never bleeds")
+B.remove(a, "ir:iotv")
+check(ribNoBleed(a) == false, "without it: the game's check")
+check(B.total(a, "morale_resist") == 0, "none held")
+
+-- The wall bonus goes with the thrower's grenade.
+local G = QM.Ordnance
+local plain = G.register({ id = "t:plain", sprite = "frag" })
+local satchel = G.register({ id = "t:satchel", sprite = "frag", wall_pass = 30 })
+local p = G.launch(a, plain, 400, 0)
+check(p.qmWallBonus == nil and __qm_wall_hit(p, true) == true, "no bonus: a plain grenade bounces")
+B.give(a, "ir:mousehole")
+p = G.launch(a, plain, 400, 0)
+roll = 40
+check(p.qmWallBonus == 40 and __qm_wall_hit(p, true) == false, "a plain grenade goes in at 40")
+p = G.launch(a, plain, 400, 0)
+roll = 41
+check(__qm_wall_hit(p, true) == true, "and bounces at 41")
+p = G.launch(a, satchel, 400, 0)
+roll = 70
+check(__qm_wall_hit(p, true) == false, "30 + 40: goes in at 70")
+done()
+"#,
+    );
+}
+
 /// Ordnance and walls: wall_immune at the throw, wall_pass (in, no bounce while inside, back
 /// in on the way out), wall_pass_range by distance, and scatter by share and experience.
+/// A launcher's round: armed as the game's bazooka, fired with the game's shot but without its
+/// rocket, flying flat with its own sprite; it strays as the game's rocket does unless it has
+/// its own scatter; out of range, nothing is fired.
+#[test]
+fn ordnance_launcher() {
+    run(
+        &["ordnance_runtime.lua"],
+        r#"
+roll = 1
+function randNbr(n) return math.min(roll, n) end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
+function addParticle(p, typez, x, y, rot) p.typez, p.x, p.y, p.rotationz = typez, x, y, rot end
+function convertedId(id) return id end
+specID = 1
+player = { particles = {}, deployedTroops = {}, delayedAction = {}, screenx = 0, screeny = 0, textCue = {} }
+at4img = { getWidth = function() return 10 end, getHeight = function() return 30 end }
+zooked = 0
+function zooking(dude, x, y)
+  zooked = zooked + 1
+  local a = player.delayedAction
+  a[#a + 1] = { action = "bazookaBlasting" }
+  a[#a + 1] = { action = "bazookaHit", arg1 = x, arg2 = y }
+  dude.state, dude.aim, dude.skill1Timer = "bazookaFired", 0, 120
+end
+--RUNTIMES--
+local G = QM.Ordnance
+local at4 = G.register({ id = "t:at4", kind = "launcher", sprite = "at4img" })
+check(at4.kind == "launcher" and at4.explosion == "faustExplosion" and at4.cooldown == 300 and at4.range == 1000, "the bazooka's defaults")
+check(G.flat(at4) and not G.flat(G.register({ id = "t:frag", sprite = "at4img" })), "flies flat")
+local carl = G.register({ id = "t:carl", kind = "launcher", sprite = "at4img", scatter = 0, range = 800, cooldown = 20, speed = 700 })
+check(carl.speed == 700, "speed kept")
+
+local dude = { x = 0, y = 0, rotation = 0, xp = 0, health = 100, death = 0, skill1Timer = 0, skill3Timer = 0 }
+player.deployedTroops[1] = dude
+G.arm(dude, at4, 3)
+check(mousePrompt == at4.prompt and dude.state == "bazooka" and dude.aim == 1, "armed: shouldered")
+check(G.click(300, 0) == true, "the click is taken")
+check(zooked == 1, "the game's shot")
+local hits, blasting = 0, 0
+for _, a in ipairs(player.delayedAction) do
+  if a.action == "bazookaHit" then hits = hits + 1 elseif a.action == "bazookaBlasting" then blasting = blasting + 1 end
+end
+check(hits == 0 and blasting == 1, "without the game's rocket")
+local p = player.particles[#player.particles]
+check(p and p.typez == "rifleGrenade" and p.sprite == "at4img" and p.qmOrdnance == "t:at4" and p.qmBy == dude, "its round, flat")
+-- 300 away strays up to 30 each way, as the game's rocket: roll 1 is 28 over on each axis.
+check(p.targetx == 328 and p.targety == 28, "strays: " .. p.targetx .. "," .. p.targety)
+check(dude.skill3Timer == 300 and dude.skill1Timer == 0, "its slot's cooldown; the bazooka's left alone")
+
+-- Its own scatter (0: on the mark) and range.
+dude.skill3Timer, specID = 0, 1          -- the click deselects him (specID -99): select him again
+G.arm(dude, carl, 3)
+G.click(500, 40)
+p = player.particles[#player.particles]
+check(p.qmOrdnance == "t:carl" and p.targetx == 500 and p.targety == 40 and p.velocity == 700 and dude.skill3Timer == 20, "on the mark")
+local n = #player.particles
+dude.skill3Timer, specID = 0, 1          -- the click deselects him (specID -99): select him again
+G.arm(dude, carl, 3)
+G.click(900, 0)
+check(#player.particles == n and zooked == 2 and dude.state == "idle" and #player.textCue == 1, "too far: not fired")
+done()
+"#,
+    );
+}
+
 #[test]
 fn ordnance_walls_and_scatter() {
     run(
@@ -274,6 +568,65 @@ check(#d.perks == 1 and d.perks[1] == 3 and d.nextPerk ~= 123457, "tidied")
 QM.Data.apply("mymod", { perks = { iron = { name = "Iron", buff = { damage_resist = 5 } }, mentor = { weight = 3 } } })
 check(P.defs["mymod:iron"] and P.defs["mymod:iron"].buff == "mymod:perk_iron" and QM.Buffs.get("mymod:perk_iron"), "qm.toml perk and its buff")
 check(P.game[6].weight == 3, "qm.toml game perk")
+
+-- A qm.toml icon that names a file: the loader gives its full path as icon_file.
+local path = os.tmpname()
+local f = io.open(path, "wb") f:write("png bytes") f:close()
+love.filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end }
+love.graphics = { newImage = function(data) return { image = data.bytes } end }
+QM.Data.apply("mymod", { perks = { badge = { name = "Badge", text = "A badge.", icon_file = path } } })
+local badge = P.defs["mymod:badge"]
+check(badge and badge.icon_image and badge.icon_image.image == "png bytes" and badge.icon_file == nil, "an icon file is loaded")
+QM.Data.apply("mymod", { perks = { gone = { name = "Gone", text = "No file.", icon_file = path .. ".missing" } } })
+check(P.defs["mymod:gone"] and P.defs["mymod:gone"].icon_image == nil, "a missing icon file leaves no image")
+os.remove(path)
+
+-- An icon file is shown at the size of the game's icon in its place, the first one's for a new
+-- number; an icon that names an image keeps its size.
+local inherited = {}
+__qm_sprite_inherit = function(old, new, name) inherited[name] = { old, new } end
+local four = { "four" }
+P.change(4, { icon_image = four })
+P.apply()
+check(inherited.perk_4 and inherited.perk_4[1] == "img4" and inherited.perk_4[2] == four and perk_4 == four, "a game perk's icon file")
+local bn = badge.number
+check(inherited["perk_" .. bn] and inherited["perk_" .. bn][1] == "img1" and inherited["perk_" .. bn][2] == badge.icon_image, "a new perk's icon file")
+check(inherited["perk_" .. n] == nil, "a named icon keeps its size")
+P.apply()
+check(inherited.perk_4[1] == "img4", "the game's icon is kept, not the one put in its place")
+done()
+"#,
+    );
+}
+
+/// With no mod's perks or buffs: the game's draw is not wrapped, nothing is written to the save,
+/// and buffs a removed mod left on soldiers come off as a battle starts.
+#[test]
+fn perks_and_buffs_with_no_mod() {
+    run(
+        &[
+            "events_runtime.lua",
+            "buffs_runtime.lua",
+            "perks_runtime.lua",
+        ],
+        r#"
+function buffer() end
+function buffUpdate() end
+function assignNextPerk(s) s.nextPerk = 1 end
+local game_draw = assignNextPerk
+player = { gameState = 0, deployedTroops = { { perks = { 3 }, buff = {
+  { buffType = "Steady", qmBuff = "gone:steady", qmHeld = true, buffTimer = 999 },
+  { buffType = "brave", qmBuff = "gone:brave", buffTimer = 999 },
+  { buffType = "rally", buffTimer = 10 },
+} } } }
+--RUNTIMES--
+QM.Events.tick()
+local d = player.deployedTroops[1]
+check(assignNextPerk == game_draw, "the game's draw is left alone")
+check(d.qmPerkCount == nil, "nothing written to the save")
+QM.Events.emit("game_loaded")
+check(d.qmPerkCount == nil, "nor on load")
+check(#d.buff == 1 and d.buff[1].buffType == "rally", "a removed mod's buffs off, the game's kept: " .. #d.buff)
 done()
 "#,
     );
@@ -359,11 +712,213 @@ check(mousePrompt == barrage.prompt and mousePromptLock == 1, "armed")
 check(G.click(100, 200) == true and called and called.shots == 16 and called.x == 100, "called in")
 check(player.skill[3].timer == 1740 and mousePrompt == 0, "cooldown less 60 per tier")
 
+-- qm.toml: an ability names the mod's own [[ordnance]] by its short id.
+local own = G.register({ id = "mymod:shells", kind = "artillery", shots = 3 })
+QM.Data.apply("mymod", { abilities = { shells = { name = "Shells", text = "Shells.", ordnance = "shells" } } })
+local shells = A.number("mymod:shells")
+player.skill[4] = { name = "Shells", id = shells, rarity = 1, timer = 0 }
+_G["performPlayerSkill" .. shells](4)
+check(mousePrompt == own.prompt, "a short id is the mod's own ordnance")
+
 -- A save with an ability whose mod is gone.
 player.skill[4] = { name = "Gone", id = 123456, rarity = 2, timer = 5 }
 player.skillPick[1].id = 123457
 A.tidy()
 check(player.skill[4].id == 0 and player.skill[4].name == "" and player.skillPick[1].id ~= 123457, "tidied")
+
+-- An icon file is shown at the size of the game's icon in its place, the first one's for a new
+-- number. The game's icons come in love.load, after the first applies.
+local inherited = {}
+__qm_sprite_inherit = function(old, new, name) inherited[name] = { old, new } end
+for i = 1, 34 do _G["playerSkillIcon" .. i] = { "game" .. i } end
+local two, own_icon = { "two" }, { "own" }
+A.change(2, { icon_image = two })
+local drone = A.define("t:drone", { name = "Drone", icon_image = own_icon })
+A.apply()
+check(inherited.playerSkillIcon2 and inherited.playerSkillIcon2[1][1] == "game2" and playerSkillIcon2 == two, "a game ability's icon file")
+check(inherited["playerSkillIcon" .. drone] and inherited["playerSkillIcon" .. drone][1][1] == "game1", "a new ability's icon file")
+check(inherited["playerSkillIcon" .. kat] == nil, "a named icon keeps its size")
+done()
+"#,
+    );
+}
+
+/// 2.4.0 item 6: an ability's reveal, heal (on a clicked spot), reinforce and uses, a game
+/// ability's uses counted when its timer starts, and a new battle giving them back.
+#[test]
+fn ability_kinds() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "abilities_runtime.lua",
+            "conditions_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+said = {}
+function anounceStuff(t) said[#said + 1] = t end
+allSpotTxt = "All enemies have been spotted!!"
+stabilized = "stabilized"
+heals = 0
+healSound = { clone = function() return { play = function() heals = heals + 1 end } end }
+function floatyText() end
+function alliedFrontLine() return 800 end
+function hasBuffByTag(tag, s) return tag == "stealth" and s.stealth end
+function unstealth(s) s.stealth = false end
+nextId = 0
+function createAlliedSoldier(d)
+  nextId = nextId + 1
+  d.id, d.faction, d.health, d.maxHealth, d.dead, d.weapon, d.tag, d.promo = nextId, "allied", 100, 100, 0, {}, "allied", 0
+end
+function weaponCreator(w, tag) w.tag = tag end
+function getRandomAlliedGun() return "thompson" end
+function batiseur() return "Pvt Joe" end
+specID, specDisplay = -5, 1
+function specClick(spec)
+  for _, d in ipairs(player.deployedTroops) do
+    if d.id == specID then d.spec = spec d.promo = d.promo - 1 if spec == "medic" then weaponCreator(d.weapon, "m1") end end
+  end
+  specDisplay, specID, buttoned = 0, -99, 1
+end
+fired = 0
+function performPlayerSkill5(slot) fired = fired + 1 mousePrompt = 18 end
+player = { gameState = 1, landed = 1, screenx = 0, screeny = 0, endLine = 3000, skill = {},
+  deployedTroops = {}, deployedVehicles = {} }
+--RUNTIMES--
+local A = QM.Abilities
+local G = QM.Ordnance
+local E = QM.Events
+player.gameState = 0
+E.tick()
+local function last() return said[#said] end
+
+-- reveal, growing with rarity.
+local spot = A.define("t:spot", { name = "SPOT", reveal = 30, per_rarity = { reveal = 5 } })
+player.deployedTroops = {
+  { faction = "axis", x = 2000, y = 300, health = 100, dead = 0, flagged = 0, stealth = true },
+  { faction = "axis", x = 2100, y = 300, health = 100, dead = 1, flagged = 0 },
+}
+player.deployedVehicles = { { faction = "axis", dead = 0, flagged = 0 }, { faction = "allied", dead = 0, flagged = 0 } }
+player.skill[1] = { id = spot, timer = 0, rarity = 2 }
+_G["performPlayerSkill" .. spot](1)
+local t = player.deployedTroops
+check(t[1].flagged == 35 and t[1].stealth == false and t[2].flagged == 0, "reveal marks the living enemy: " .. t[1].flagged)
+check(player.deployedVehicles[1].flagged == 35 and player.deployedVehicles[2].flagged == 0, "and his vehicles")
+check(player.skill[1].timer == 1800 and last() == allSpotTxt, "used: " .. tostring(last()))
+
+-- heal on a clicked spot, two uses.
+local med = A.define("t:air_ambulance", { name = "Air ambulance", heal = { radius = 100 }, uses = 2, cooldown = 0 })
+player.deployedTroops = {
+  { faction = "allied", x = 100, y = 100, health = 5, maxHealth = 100, dead = 0, state = "dead", frangibled = 1 },
+  { faction = "allied", x = 130, y = 100, health = 50, maxHealth = 120, dead = 0, state = "idle" },
+  { faction = "allied", x = 500, y = 500, health = 20, maxHealth = 100, dead = 0, state = "idle" },
+  { faction = "allied", x = 100, y = 120, health = 0, maxHealth = 100, dead = 1, state = "dead" },
+  { faction = "axis", x = 110, y = 100, health = 30, maxHealth = 100, dead = 0, state = "idle" },
+}
+t = player.deployedTroops
+player.skill[2] = { id = med, timer = 0, rarity = 1 }
+_G["performPlayerSkill" .. med](2)
+check(mousePrompt == A.prompt and G.byPrompt[A.prompt] ~= nil, "armed for a spot")
+check(G.click(900, 900) == true and last() == "No one to heal there" and A.uses_left("t:air_ambulance") == 2, "nobody there: not used")
+_G["performPlayerSkill" .. med](2)
+check(G.click(100, 100) == true and mousePrompt == 0, "the click is taken")
+check(t[1].health == 100 and t[1].state == "idle" and t[1].frangibled == 0, "the downed one gets up: " .. t[1].health)
+check(t[2].health == 120 and t[3].health == 20 and t[4].health == 0 and t[5].health == 30, "only the living of the side in reach")
+check(heals == 1 and A.uses_left("t:air_ambulance") == 1 and last() == "Air ambulance: 1 left this battle", "one use: " .. tostring(last()))
+_G["performPlayerSkill" .. med](2)
+G.click(500, 500)
+check(t[3].health == 100 and A.uses_left("t:air_ambulance") == 0 and last() == "Air ambulance: none left this battle", "the second")
+mousePrompt = 0
+_G["performPlayerSkill" .. med](2)
+check(mousePrompt == 0 and last() == "Air ambulance: none left this battle", "then refused")
+
+-- heal by an amount at once for all: one still down stops bleeding.
+local aid = A.define("t:aid", { name = "AID", heal = { amount = 3, at = "all" } })
+t[1].health, t[1].state = 4, "dead"
+t[3].health = 90
+player.skill[3] = { id = aid, timer = 0, rarity = 1 }
+_G["performPlayerSkill" .. aid](3)
+check(t[1].health == 7 and t[1].noBleed == 1 and t[1].state == "dead" and t[3].health == 93, "by 3, everywhere: " .. t[1].health)
+
+-- reinforce from the start line, of a unit and a class.
+local qrf = A.define("t:qrf", { name = "QRF", reinforce = { soldiers = { { unit = "grunt", class = "medic", count = 2 }, { count = 1 } } } })
+local before = #player.deployedTroops
+player.skill[4] = { id = qrf, timer = 0, rarity = 1 }
+_G["performPlayerSkill" .. qrf](4)
+local new = {}
+for i = before + 1, #player.deployedTroops do new[#new + 1] = player.deployedTroops[i] end
+check(#new == 3, "three came: " .. #new)
+check(new[1].tag == "grunt" and new[2].tag == "grunt" and new[3].tag == "allied", "their units")
+check(new[1].spec == "medic" and new[1].weapon.tag == "m1" and new[1].promo == 0 and new[3].spec == nil and new[3].weapon.tag == "thompson", "their classes")
+check(new[1].playerControlled == 0 and new[1].npc == 1 and new[1].targetx == 800 and new[1].name == "Pvt Joe", "led by the AI to the front")
+check(specID == -5 and specDisplay == 1, "the class menu as it was")
+
+-- A game ability's uses: refused when used up, counted when its timer starts.
+A.change("mortars", { uses = 1 })
+player.skill[5] = { id = 5, timer = 0, rarity = 1 }
+E.tick()
+performPlayerSkill5(5)
+check(fired == 1, "the game's own runs")
+E.tick()
+check(A.uses_left("mortars") == 1, "not used until its timer starts")
+player.skill[5].timer = 1800
+E.tick()
+check(A.uses_left("mortars") == 0 and last() == "mortars: none left this battle", "used: " .. tostring(last()))
+player.skill[5].timer = 0
+E.tick()
+performPlayerSkill5(5)
+check(fired == 1, "then refused")
+
+-- A new battle gives the uses back.
+player.gameState = 1
+E.tick()
+player.gameState = 0
+E.tick()
+check(A.uses_left("t:air_ambulance") == 2 and A.uses_left("mortars") == 1, "a new battle")
+done()
+"#,
+    );
+}
+
+/// QM.Events.after: once, by the battle's clock (not while it stands still), protected, and
+/// dropped when the battle ends.
+#[test]
+fn events_after() {
+    run(
+        &["events_runtime.lua"],
+        r#"
+player = { gameState = 1, missionTime = 0 }
+--RUNTIMES--
+local E = QM.Events
+local ran = {}
+E.tick()
+player.gameState = 0
+E.tick()
+E.after(30, function() ran[#ran + 1] = "a" end, "t")
+local id = E.after(10, function() ran[#ran + 1] = "b" end, "t")
+E.after(5, function() error("boom") end, "t")
+E.after(0, function() ran[#ran + 1] = "now" end, "t")
+E.tick()
+check(#ran == 1 and ran[1] == "now", "0: at once")
+player.missionTime = 9
+E.tick()
+E.tick()
+check(#ran == 1, "a failing one is logged, the rest wait: " .. #ran)
+check(E.off(id), "off() cancels one")
+player.missionTime = 30
+E.tick()
+E.tick()
+check(#ran == 2 and ran[2] == "a", "the 30 second one, once: " .. table.concat(ran, ","))
+E.after(5, function() ran[#ran + 1] = "late" end, "t")
+player.gameState = 1
+E.tick()
+player.gameState = 0
+player.missionTime = 100
+E.tick()
+check(#ran == 2 and #E.timers == 0, "dropped with the battle")
+check(E.after(5, "x") == nil, "needs a function")
 done()
 "#,
     );
@@ -372,6 +927,93 @@ done()
 /// QM.Conditions: new conditions in the draw (weights, the game's rules), like through
 /// checkBc, side buffs, vehicle swaps while one holds, loot and call-ins at the start,
 /// condition_start, and old saves tidied.
+/// A condition's game numbers (added once, a flag set, cleared with bcReset), darkness (the
+/// night drawn at its strength) and blocks (the game's call-ins, an ability's button and a
+/// mod's ordnance refused, the other side's let through).
+#[test]
+fn condition_keys() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "abilities_runtime.lua",
+            "conditions_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+said = {}
+function anounceStuff(t) said[#said + 1] = t end
+noAirTxt = "Air asset cancelled due to battle conditions!!"
+player = { bc = {}, gameType = 0, landed = 1, skill = {}, deployedTroops = {}, deployedVehicles = {},
+  bcModAlliesSpeed = 0, bcModNight = 0, bcModAlliesMoraleBuff = 0 }
+function checkBc() return false end
+function affectBc() player.bcModAlliesSpeed = player.bcModAlliesSpeed + 5 end
+function bcReset() player.bcModAlliesSpeed, player.bcModNight, player.bcModAlliesMoraleBuff = 0, 0, 0 end
+function setNewBc() end
+fired = {}
+function alliedArtyPrefire(x, y) fired[#fired + 1] = "arty" end
+function germanArtyPrefire(x, y) fired[#fired + 1] = "german arty" end
+function alliedCargoDrop(x) fired[#fired + 1] = "drop" end
+function performPlayerSkill5(slot) fired[#fired + 1] = "mortars" end
+function performPlayerSkill4(slot) fired[#fired + 1] = "sherman" end
+function playerSkillClick(nbr) _G["performPlayerSkill" .. player.skill[nbr].id](nbr) end
+--RUNTIMES--
+local C = QM.Conditions
+local G = QM.Ordnance
+local n = C.define("t:roe", { title = "RULES OF ENGAGEMENT", bc_mods = { allies_speed = 10, night = 1, allies_morale_buff = 4, trust = 1 },
+  darkness = 0.4, blocks = { "artillery", "airstrike" } })
+local m = C.define("t:netting", { title = "STREET NETTING", blocks = { axis = { "artillery" }, both = { "supply" } } })
+player.bc = { { id = n }, { id = 2 }, { id = 3 } }
+
+-- Numbers: added on top of the game's once, however often it holds again.
+affectBc()
+check(player.bcModAlliesSpeed == 15 and player.bcModNight == 1 and player.bcModAlliesMoraleBuff == 4,
+  "added to the game's: " .. player.bcModAlliesSpeed .. " " .. player.bcModNight .. " " .. player.bcModAlliesMoraleBuff)
+check(player.bcModtrust == nil, "a name the game never reads is left out")
+player.bcModAlliesMoraleBuff = 0   -- the game uses it up as the battle starts
+C.hold()
+C.hold()
+check(player.bcModAlliesSpeed == 15 and player.bcModAlliesMoraleBuff == 0 and player.bcModNight == 1, "once: " .. player.bcModAlliesSpeed)
+bcReset()
+check(player.qmBcAdded == nil and player.bcModAlliesSpeed == 0, "bcReset clears them")
+affectBc()
+check(player.bcModAlliesSpeed == 15, "and the next battle adds them again: " .. player.bcModAlliesSpeed)
+
+-- Darkness: the night drawn at the condition's strength.
+check(__qm_night(false) == true and math.abs(__qm_night_strength() - 0.4) < 1e-9, "darkness 0.4")
+player.bc = { { id = 2 }, { id = 3 }, { id = 4 } }
+bcReset()
+C.hold()
+check(__qm_night(false) == false and __qm_night(true) == true and __qm_night_strength() == 1, "no condition: the game's night as it was")
+player.bc = { { id = n }, { id = 2 }, { id = 3 } }
+C.hold()
+
+-- Blocks: the game's call-ins, the ability button, a mod's ordnance.
+check(C.refuses("artillery") and not C.refuses("artillery", "axis") and not C.refuses("supply"), "the Allies' artillery only")
+alliedArtyPrefire(1, 2)
+germanArtyPrefire(1, 2)
+check(#fired == 1 and fired[1] == "german arty" and said[1] and said[1]:find("Artillery cancelled"), "the Allied barrage refused, told")
+player.skill = { { id = 5, timer = 0 }, { id = 4, timer = 0 } }
+playerSkillClick(1)
+playerSkillClick(2)
+check(fired[2] == "sherman" and #fired == 2, "the mortars button refused, the Sherman's not")
+local barrage = G.register({ id = "t:corps", kind = "artillery" })
+check(G.callIn(barrage, 10, 10) == false, "a mod's artillery refused")
+local drop = G.register({ id = "t:crate", kind = "drop" })
+player.bc = { { id = n }, { id = m }, { id = 3 } }
+C.hold()
+check(C.refuses("supply") and C.refuses("artillery", "axis") and C.refuses("supply", "axis"), "both sides")
+alliedCargoDrop(5)
+germanArtyPrefire(1, 2)
+check(#fired == 2, "a supply drop and the German barrage refused")
+player.gameType = 1
+check(not C.refuses("artillery"), "no conditions outside a Campaign battle")
+done()
+"#,
+    );
+}
+
 #[test]
 fn conditions() {
     run(
@@ -417,6 +1059,17 @@ local n = C.define("t:rasputitsa", { title = "RASPUTITSA", text = "Mud.", icon =
   loot = { { item = "loot_panzerFaust", count = 2, at = "start" } }, ordnance = { { id = "t:corps", count = 3 } } })
 check(n >= 100000, "a number of its own")
 check(_G["conditionTitle_" .. n] == "RASPUTITSA" and _G["cond" .. n] == mud, "shown where the game looks")
+-- get: a copy of the keys as they stand.
+C.change("link_up", { where = { sectors = { [3] = 8, [4] = 1 }, __qm = { stale = true } } })
+local got = C.get("link_up")
+check(got and got.id == "link_up" and got.where.sectors[3] == 8, "get a changed game condition")
+check(got.where.__qm == nil, "without QM.Where's compiled form, so a changed copy is read afresh")
+got.where.sectors[3] = 16
+check(C.get("link_up").where.sectors[3] == 8, "a copy")
+C.change("link_up", { where = got.where })
+check(C.get(C.number("link_up")).where.sectors[3] == 16, "changed back in, by number")
+check(C.get("t:rasputitsa").title == "RASPUTITSA" and C.get(n).number == n, "a mod's own")
+check(C.get("rainy_day").id == "rainy_day" and C.get("nope") == nil, "an unchanged one, an unknown one")
 
 -- The draw: only the new one and two game ones, by weight.
 for i = 1, 74 do C.change(i, { remove = true }) end
@@ -451,11 +1104,636 @@ check(#player.lootables == 2 and player.lootables[1].name == "loot_panzerFaust" 
 check(calls == 3, "call-ins: " .. calls)
 check(started[1] == "t:rasputitsa" and started[2] == "violence_of_action", "condition_start: " .. tostring(started[1]))
 check(C.holds("t:rasputitsa") and C.holds(1) and not C.holds("rainy_day"), "holds")
+-- A mission retried after a retreat keeps its conditions: no second lot of loot; a new draw lays it.
+QM.Events.emit("battle_end")
+QM.Events.emit("battle_start")
+check(#player.lootables == 2, "loot once for a draw: " .. #player.lootables)
+bcReset()
+QM.Events.emit("battle_start")
+check(#player.lootables == 4, "loot again after a new draw: " .. #player.lootables)
 
 -- A save with a condition whose mod is gone.
 player.bc = { { id = 123456 }, { id = 2 }, { id = 3 } }
 C.tidy()
 check(player.bc[1].id >= 1 and player.bc[1].id <= 74 and player.bc[1].id ~= 2 and player.bc[1].id ~= 3, "tidied: " .. player.bc[1].id)
+
+-- A card's file is shown at the size of the game's card in its place, the first one's for a new
+-- number; a card that names an image keeps its size.
+local inherited = {}
+__qm_sprite_inherit = function(old, new, name) inherited[name] = { old, new } end
+local sand = { "sand" }
+C.change(2, { icon_image = sand })
+local smoke = C.define("t:smoke", { title = "SMOKE", icon_image = { "smoke" } })
+C.apply()
+check(inherited.cond2 and inherited.cond2[2] == sand and cond2 == sand, "a game condition's card file")
+check(inherited["cond" .. smoke] and inherited["cond" .. smoke][1] == cond1, "a new condition's card file")
+check(inherited["cond" .. n] == nil, "a named card keeps its size")
+done()
+"#,
+    );
+}
+
+/// Repeating call-ins: every, first and times on a condition's ordnance, stopped by bcReset and
+/// the battle's end; the squad and line places; the Axis's call-ins fly the game's Stuka and Ju 52
+/// and mark their explosions as the Axis's.
+#[test]
+fn condition_call_ins() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "buffs_runtime.lua",
+            "vehicles_runtime.lua",
+            "conditions_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+love = { math = { random = function() return 0.5 end } }
+function buffer() end
+function buffUpdate() end
+function distanceCheck() return 0 end
+mud = { "mud" }
+function standarize() end
+function delayUpdate() end
+function alliedFrontLine() return 900 end
+played = {}
+local function snd(name)
+  _G[name] = { clone = function()
+    return { play = function() played[#played + 1] = name end, setPitch = function() end, setVolume = function() end }
+  end }
+end
+for _, n in ipairs({ "stukaSound", "planeWarn1", "alliedPlane1", "farShot1", "incoming1" }) do snd(n) end
+function addPlane(part, kind) part.kind = kind end
+player = { bc = {}, gameType = 0, gainz = 3, dayz = 1, endLine = 3000, lootables = {}, planes = {}, explosions = {},
+  topParticles = {}, deployedVehicles = {},
+  deployedTroops = { { faction = "allied", x = 400, y = 300, health = 100 }, { faction = "axis", x = 2000, y = 500, health = 100 } } }
+function createExplosion(kind, x, y, dad) player.explosions[#player.explosions + 1] = { kind = kind, x = x, y = y } end
+function checkBc(n) for i = 1, 3 do if player.bc[i].id == n then return true end end return false end
+function checkViolence() return false end
+function affectBc() end
+function bcReset() end
+function setNewBc() end
+--RUNTIMES--
+local C = QM.Conditions
+local G = QM.Ordnance
+G.register({ id = "t:mortars", kind = "artillery", shots = 1, delay = 0, interval = 1 })
+G.register({ id = "t:stuka", kind = "airstrike", shots = 1, delay = 0 })
+local fired = {}
+QM.Events.on("ordnance_fired", function(id, dude, side) fired[#fired + 1] = id .. ":" .. tostring(side) end)
+
+-- Places: squad is around a soldier of the other side; line is at the front line.
+local x, y = C.place("squad", "axis")
+check(x >= 320 and x <= 480 and y >= 220 and y <= 380, "axis fire on the Allies' squad: " .. x .. "," .. y)
+x, y = C.place("squad")
+check(x >= 1920 and x <= 2080, "allied fire on the Axis's squad: " .. x)
+x = C.place("line")
+check(x >= 850 and x <= 950, "line: " .. x)
+-- Every place keeps y on the 720-high map, at the top of each roll and next to a soldier at its edge.
+local roll = randNbr
+randNbr = function(n) return n end
+player.deployedTroops[1].y = 715
+for _, at in ipairs({ "squad", "line", "front", "enemy", "anywhere", "rear" }) do
+  local _, py = C.place(at, "axis")
+  check(py >= 50 and py <= 700, at .. " stays on the map: " .. py)
+end
+randNbr = roll
+player.deployedTroops[1].y = 300
+
+local n = C.define("t:shelled", { title = "SHELLED", text = "Mortars.", icon = "mud",
+  ordnance = { { id = "t:mortars", every = 10, first = 2, times = 3, by = "axis", at = "squad" } } })
+local m = C.define("t:watched", { title = "WATCHED", text = "Stukas.", icon = "mud",
+  ordnance = { { id = "t:stuka", every = { 20, 40 } , by = "axis" } } })
+player.bc = { { id = n }, { id = m }, { id = 1 } }
+QM.Events.emit("battle_start")
+local function tick(s) for _ = 1, s do delayUpdate(1) end end
+check(#fired == 0, "nothing before first")
+tick(2)
+check(fired[1] == "t:mortars:axis", "first at 2 s: " .. tostring(fired[1]))
+tick(10)
+check(#fired == 2, "every 10 s: " .. #fired)
+-- 0.5 of 20..40 is 30 s, the Stuka's first wait as there is no first.
+tick(18)
+check(#fired == 4 and fired[4] == "t:stuka:axis", "the Stuka at 30 s, mortars 3 times: " .. table.concat(fired, " "))
+tick(40)
+check(#fired == 5, "mortars stop at times, the Stuka goes on: " .. table.concat(fired, " "))
+local heard = {}
+for _, s in ipairs(played) do heard[s] = true end
+check(heard.stukaSound and heard.planeWarn1, "the Stuka's sound and the warning: " .. table.concat(played, " "))
+local stuka = false
+for _, p in ipairs(player.planes) do if p.kind == "stukaSprite" then stuka = true end end
+check(stuka, "the Axis's plane is the Stuka")
+for _, s in ipairs(played) do check(s ~= "alliedPlane1", "no Allied plane sound") end
+local e = player.explosions[1]
+check(e and e.qmOrdnance == "t:mortars" and e.qmSide == "axis", "explosion marked: " .. tostring(e and e.qmSide))
+
+-- The battle ends: nothing more comes.
+QM.Events.emit("battle_end")
+local before = #fired
+tick(120)
+check(#fired == before, "stopped at the battle's end: " .. #fired)
+
+-- bcReset stops them too.
+player.bc = { { id = m }, { id = 1 }, { id = 2 } }
+QM.Events.emit("battle_start")
+bcReset()
+tick(120)
+check(#fired == before, "stopped at bcReset: " .. #fired)
+
+-- An Allied call-in as before.
+G.callIn("t:stuka", 100, 100)
+tick(3)
+check(fired[#fired] == "t:stuka:allied" and player.explosions[#player.explosions].qmSide == "allied", "allied")
+done()
+"#,
+    );
+}
+
+/// QM.Where and the draw: sectors by step, a block's checks, "always" ahead of the rest (three
+/// at most), a sector's weight, not_in, and every condition drawn as before outside a Campaign.
+#[test]
+fn condition_where() {
+    run(
+        &[
+            "events_runtime.lua",
+            "where_runtime.lua",
+            "conditions_runtime.lua",
+        ],
+        r#"
+local seq = {}
+love = { math = { random = function() return table.remove(seq, 1) or 0.5 end } }
+player = { bc = {}, gameType = 0, gainz = 1, dayz = 0 }
+function setNewBc() for i = 1, 3 do player.bc[i] = { id = i } end end
+--RUNTIMES--
+local W = QM.Where
+check(W.sector(1) == 1 and W.sector(4) == 2 and W.sector(5) == 3 and W.sector(62) == 6, "sectors by step")
+local n, name = W.sector(400)
+check(n == 19 and name == "berlin", "past the last: " .. tostring(name))
+check(W.check({ steps = { 5, 30 } }, 4) == nil and W.check({ steps = { 5, 30 } }, 30) == true, "steps")
+check(W.check({ sectors = { 3, "st_lo" } }, 30) == true and W.check({ sectors = { 3, "st_lo" } }, 50) == nil, "a list, by number or name")
+check(W.check({ sectors = { ["6"] = "always", brest_fortress = 3.5 } }, 62) == "always", "always")
+check(W.check({ sectors = { ["6"] = "always", brest_fortress = 3.5 } }, 90) == 3.5, "a weight there")
+check(W.check({ not_in = { "vire" } }, 50) == nil and W.check({ not_in = { "vire" } }, 70) == true, "not_in")
+check(W.check(nil) == true, "no block: everywhere")
+
+local C = QM.Conditions
+for i = 1, 74 do C.change(i, { remove = true }) end
+C.change("barrage", { remove = false })
+C.change("k_rations", { remove = false, where = { not_in = { 1 } } })
+local car = C.define("t:car_bombs", { title = "CAR BOMBS", where = { sectors = { [6] = "always" } } })
+local night = C.define("t:night", { title = "NIGHT", weight = 0.001, where = { sectors = { ["8"] = 1000 } } })
+local function drawn()
+  local out = {}
+  for i = 1, 3 do out[#out + 1] = player.bc[i].id end
+  return out
+end
+local function has(list, x) for _, v in ipairs(list) do if v == x then return true end end return false end
+
+-- Sector 6: CAR BOMBS always, first; the other two by weight.
+player.gainz = 63
+setNewBc()
+local d = drawn()
+check(d[1] == car and has(d, 6) and has(d, 11), "always at 6: " .. table.concat(d, " "))
+-- Sector 8: NIGHT's weight there wins over its own; CAR BOMBS is never drawn.
+player.gainz = 90
+for _ = 1, 20 do
+  seq = { 0.2, 0.2, 0.2 }
+  setNewBc()
+  d = drawn()
+  check(not has(d, car), "not outside sector 6: " .. table.concat(d, " "))
+end
+seq = { 0.1, 0.1, 0.1 }
+setNewBc()
+check(has(drawn(), night), "a sector's weight: " .. table.concat(drawn(), " "))
+-- Step 1: K Rations is not_in sector 1, and NIGHT only in 8.
+C.change("dug_in", { remove = false })
+C.change("cold_day", { remove = false })
+player.gainz = 1
+setNewBc()
+d = drawn()
+check(has(d, 6) and has(d, 8) and has(d, 12), "not_in: " .. table.concat(d, " "))
+
+-- Four always in one sector: the first three.
+local extra = C.define("t:extra", { title = "EXTRA", where = { sectors = { [6] = "always" } } })
+C.change("barrage", { where = { sectors = { operation_luttich = "always" } } })
+C.change("k_rations", { where = { sectors = { [6] = "always" } } })
+player.gainz = 64
+setNewBc()
+d = drawn()
+check(d[1] == 6 and d[2] == 11 and d[3] == car, "three always, game ones first: " .. table.concat(d, " "))
+
+-- Outside a Campaign, a where block draws as before.
+player.gameType = 1
+player.gainz = 10
+local seen = false
+for i = 1, 30 do
+  seq = { (i % 10) / 10 + 0.05, 0.5, 0.9 }
+  setNewBc()
+  if has(drawn(), car) then seen = true end
+end
+check(seen, "CAR BOMBS drawn outside a Campaign")
+done()
+"#,
+    );
+}
+
+/// QM.Conditions sprites: images shown while a condition holds (the later of the three wins
+/// one image), sized once like the image they stand in for or as their rule says, put back at
+/// bcReset; a changed game condition's swaps, sprites and loot work as a new one's; qm.toml's
+/// files become images.
+#[test]
+fn condition_sprites() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "images_runtime.lua",
+            "vehicles_runtime.lua",
+            "conditions_runtime.lua",
+            "faction_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+love = { math = { random = function() return 0.5 end },
+  filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end },
+  graphics = { newImage = function(fd) return { file = fd.name } end } }
+function standarize() end
+cloud1, cloud2, mist = { "c1" }, { "c2" }, { "m" }
+player = { bc = {}, gameType = 0, endLine = 3000, lootables = {}, deployedVehicles = {} }
+function checkBc(n) for i = 1, 3 do if player.bc[i].id == n then return true end end return false end
+function affectBc() end
+function bcReset() end
+function setNewBc() end
+function createLootByName(name, x, y) player.lootables[#player.lootables + 1] = { name = name, life = 60 } end
+--RUNTIMES--
+local calls = {}
+QM.Sprites = {
+  setSize = function(img, w, h) calls[#calls + 1] = "size " .. img[1] .. " " .. w .. "x" .. h end,
+  setScale = function(img, k) calls[#calls + 1] = "scale " .. img[1] .. " " .. k end,
+  matchSize = function(img, like) calls[#calls + 1] = "match " .. img[1] .. " " .. like[1] end,
+  setTransform = function(img, t) calls[#calls + 1] = "place " .. img[1] .. " " .. tostring(t.rotate) end,
+}
+local smoke, smoke2, dark = { "smoke" }, { "smoke2" }, { "dark" }
+local C = QM.Conditions
+local a = C.define("t:oil_fires", { title = "OIL FIRES", sprites = { cloud1 = { image = smoke }, mist = dark } })
+local b = C.define("t:sandstorm", { title = "SANDSTORM", sprites = { cloud1 = { image = smoke2, scale = 2, rotate = 90 } } })
+C.change("heavy_clouds", { vehicle_swap = { sherman = "none" }, sprites = { cloud2 = { image = dark, like = "cloud1" } },
+  loot = { { item = "loot_beer", count = 1 } } })
+
+player.bc = { { id = a }, { id = b }, { id = 13 } }
+affectBc()
+check(cloud1 == smoke2, "the later condition wins one image")
+check(mist == dark and cloud2 == dark, "each its images")
+check(QM.Vehicles.swaps.sherman and QM.Vehicles.swaps.sherman.none == 1, "a game condition's swap holds")
+local got = table.concat(calls, ", ")
+check(got:find("match smoke c1", 1, true) and got:find("scale smoke2 2", 1, true) and got:find("place smoke2 90", 1, true), got)
+check(got:find("match dark m", 1, true), "sized like the image it stands in for: " .. got)
+check(not got:find("match dark c2", 1, true), "an image is sized once: " .. got)
+local n = #calls
+affectBc()
+check(#calls == n and cloud1 == smoke2, "again: sized once, still held")
+
+bcReset()
+check(cloud1[1] == "c1" and cloud2[1] == "c2" and mist[1] == "m", "put back at bcReset")
+check(QM.Vehicles.swaps.sherman == nil, "the swap let go")
+
+-- A save loaded: its conditions hold without a draw (the game doesn't call affectBc).
+player.bc = { { id = b }, { id = 2 }, { id = 3 } }
+QM.Events.emit("game_loaded")
+check(cloud1 == smoke2 and mist[1] == "m", "a loaded save's images")
+player.bc = { { id = 1 }, { id = 2 }, { id = 3 } }
+QM.Events.emit("game_loaded")
+check(cloud1[1] == "c1", "another save's go back")
+player.bc = { { id = a }, { id = b }, { id = 13 } }
+
+-- The battle starts: they hold, and a changed game condition's loot.
+QM.Events.emit("battle_start")
+check(cloud1 == smoke2 and QM.Vehicles.swaps.sherman, "held at the start")
+check(#player.lootables == 1 and player.lootables[1].name == "loot_beer", "a game condition's loot: " .. #player.lootables)
+
+-- qm.toml: files by full path (the loader's), made images.
+local path = os.tmpname()
+local f = io.open(path, "wb") f:write("png") f:close()
+C.load("m", { night = { title = "NIGHT", sprites = { cloud1 = path, mist = { file = path, size = { 10, 20 } }, cloud2 = path .. ".gone" } } })
+local d = C.defs["m:night"]
+check(d.sprites.cloud1.image and d.sprites.cloud1.image.file and d.sprites.mist.size[2] == 20, "made images")
+check(d.sprites.cloud2 == nil, "a file that can't be read is left out")
+
+-- A faction's: files of the faction, their rule kept.
+local dir, file = path:match("^(.*)[/\\]([^/\\]+)$")
+local R = __qm_factions_runtime
+R.load_conditions({ id = "red", replaces = "allied", root = dir,
+  conditions = { night = { title = "NIGHT", sprites = { cloud1 = { file = file, rotate = 45 } } } } })
+local r = C.defs["red:night"]
+check(r and r.sprites.cloud1.image and r.sprites.cloud1.image.file == file and r.sprites.cloud1.rotate == 45
+  and r.sprites.cloud1.file == nil, "a faction's condition images")
+-- A faction's objective target: its image the faction's file, named for saves.
+R.load_conditions({ id = "red", replaces = "allied", root = dir,
+  conditions = { raid = { title = "RAID", objective = { kind = "destroy", target = { object = "car", image = file } } },
+    run = { title = "RUN", objective = { kind = "reach", target = { 100, 200 } } } } })
+local o = C.defs["red:raid"].objective
+check(o.kind == "destroy" and o.target.image and o.target.image.file == file and o.target.image_key == "red:" .. file, "a faction's target image")
+check(C.defs["red:run"].objective.target[2] == 200, "a spot stays a spot")
+os.remove(path)
+done()
+"#,
+    );
+}
+
+/// Campaign maps: the builder of a step (always, weights, sector weights), Shuffle Maps left to
+/// the game, step 1 off the beach (no landing), snow, the map's images under a condition's, a
+/// save's images again, the Roer's river by the builder, outside a Campaign nothing, and a
+/// faction's maps ahead of the mods'.
+#[test]
+fn campaign_maps() {
+    run(
+        &[
+            "events_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "data_runtime.lua",
+            "campaign_runtime.lua",
+            "faction_runtime.lua",
+        ],
+        r#"
+local roll = 1
+function randNbr(n) return math.min(roll, n) end
+love = { math = { random = function() return 0.5 end },
+  filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end },
+  graphics = { newImage = function(fd) return { file = fd.name } end } }
+cloud1, cloud2 = { "c1" }, { "c2" }
+local built = {}
+for _, f in ipairs({ "createBeach", "createSwamp", "createTown", "createRuined", "createForest",
+    "createArdenne", "createRoer" }) do
+  _G[f] = function() built[#built + 1] = f end
+end
+-- The game's: the builder by the step, snow on the forest's.
+function generateBiome()
+  built[#built + 1] = "game"
+  player.shuffledMap = player.gainz
+  player.snowDay = 1
+end
+-- The game's start of a fresh field: the squads spawn (the beach's checks), then the map.
+local beachAtSpawn
+function menu_goButton()
+  beachAtSpawn = __qm_beach()
+  if player.ui_mapReset == 1 then
+    roll = 1000000
+    generateBiome()
+  end
+  player.ui_gameStarted = 1
+end
+player = { gameType = 0, gainz = 1, shuffleMaps = 0, landed = 0, snowDay = 0 }
+--RUNTIMES--
+local M, I = QM.Campaign, QM.Images
+local seen = {}
+QM.Events.on("map_built", function(b, step) seen[#seen + 1] = tostring(b) .. "@" .. step end)
+check(__qm_beach(), "the beach before anything loads")
+-- A new profile: the game builds the first field as it starts, before anything loads.
+function mapReset() generateBiome() end
+local affected = 0
+function affectMap() affected = affected + 1 end
+generateBiome()
+check(built[#built] == "game" and player.qmMap == nil, "the game's first field")
+
+local sand, smoke = { "sand" }, { "smoke" }
+M.add("m", { snow = false, maps = {
+  { where = { steps = { 1, 1 } }, builder = "ruined" },
+  { where = { steps = { 25, 47 } }, builder = "town", weight = 3 },
+  { where = { steps = { 25, 47 } }, builder = "swamp" },
+  { where = { sectors = { ardenne = "always", hurtgen_forest = 2 } }, builder = "town" },
+  { where = { sectors = { ardenne = "always" } }, builder = "forest" },
+  { where = { sectors = { "ardenne" } }, snow = true, sprites = { cloud1 = "art/sand.png" } },
+} }, false, function(file) return file == "art/sand.png" and sand or nil end)
+check(generateBiome ~= nil and M.installed, "installed")
+
+-- That field, kept for its battle, is built again by the entry for its step as the battle starts.
+player.ui_gameStarted, player.ui_mapReset, player.flanking = 0, 0, 0
+menu_goButton()
+check(built[#built] == "createRuined" and player.qmMap == "ruined" and affected == 1,
+  "the first field built again: " .. tostring(built[#built]))
+check(beachAtSpawn == false and player.landed == 1, "no landing on it")
+check(M.card == nil, "no opening card without a faction's [intro]")
+-- Lost and fought again: QuarterMaster's field is kept. A faction's [intro] opens it.
+local n = #built
+player.ui_gameStarted = 0
+__qm_intro_date, __qm_intro_unit = "October 17, 2016", "Task Force Fury"
+menu_goButton()
+check(#built == n and affected == 1, "a field of QuarterMaster's is kept")
+check(M.card and M.card.date == "October 17, 2016" and M.card.unit == "Task Force Fury", "the opening card")
+local now, printed, alpha = 0, {}, nil
+love.timer = { getTime = function() return now end }
+love.graphics.getColor = function() return 1, 1, 1, 1 end
+love.graphics.getFont = function() return nil end
+love.graphics.setFont = function() end
+love.graphics.setColor = function(r, g, b, a) alpha = a end
+love.graphics.rectangle = function() end
+love.graphics.printf = function(s) printed[#printed + 1] = s end
+__qm_opening()
+check(printed[1] == "October 17, 2016" and printed[2] == "Task Force Fury", "the card drawn")
+now = M.CARD_HOLD + M.CARD_FADE / 2
+printed = {}
+__qm_opening()
+check(#printed == 2 and alpha == 1, "fading, the colour put back")
+now = M.CARD_HOLD + M.CARD_FADE
+__qm_opening()
+check(M.card == nil, "the card gone after its fade")
+__qm_intro_date, __qm_intro_unit = nil, nil
+-- A field the game built at a step no entry gives a map: kept, and not asked again.
+player.gainz, player.qmMap, player.qmMapStep, player.ui_gameStarted = 3, nil, nil, 0
+menu_goButton()
+check(#built == n and player.qmMapStep == 3, "no entry at the step: the game's field kept")
+player.gainz, player.landed = 1, 0
+
+-- Step 1 on ruined: no landing, the beach's checks off, no snow.
+generateBiome()
+check(built[#built] == "createRuined" and player.qmMap == "ruined", "step 1: " .. tostring(built[#built]))
+check(player.shuffledMap == 48 and player.landed == 1, "the builder's sounds, no landing")
+check(not __qm_beach() and player.snowDay == 0, "off the beach, no snow")
+check(seen[1] == "ruined@1", "map_built: " .. tostring(seen[1]))
+
+-- Weights: 3 to 1.
+player.gainz = 30
+roll = 1
+generateBiome()
+check(player.qmMap == "town", "the first roll draws town")
+roll = 1000000
+generateBiome()
+check(player.qmMap == "swamp", "the last roll draws swamp")
+
+-- A fresh field: the map is chosen before the squads spawn, and built as chosen.
+player.ui_gameStarted, player.ui_mapReset = 0, 1
+player.gainz, player.landed, player.qmMap = 1, 0, "town"
+menu_goButton()
+check(beachAtSpawn == false and player.qmMap == "ruined" and player.landed == 1, "step 1 chosen before the spawns")
+player.gainz, player.ui_gameStarted, roll = 30, 0, 1
+menu_goButton()
+check(player.qmMap == "town", "built as chosen, whatever the roll as it is built: " .. tostring(player.qmMap))
+player.ui_gameStarted, player.ui_mapReset = 1, 0
+roll = 1
+menu_goButton()
+check(player.qmMap == "town", "a battle fought again keeps its map")
+
+-- Always: the last one in the sector; its snow and images from the entry without a builder.
+player.gainz = 190
+generateBiome()
+check(player.qmMap == "forest" and built[#built] == "createForest", "always, the last: " .. tostring(player.qmMap))
+check(player.snowDay == 1, "an entry's snow over [campaign]'s")
+check(cloud1 == sand, "the map's image")
+
+-- A condition's image over the map's, and the map's again after.
+I.hold("conditions", I.LAYERS.conditions, "cloud1", smoke)
+check(cloud1 == smoke, "the condition's over the map's")
+I.release("conditions")
+check(cloud1 == sand, "the map's again")
+
+-- A save: its map's images again.
+I.release("maps")
+check(cloud1[1] == "c1", "released")
+QM.Events.emit("game_loaded")
+check(cloud1 == sand, "a save's map images")
+
+-- A sector weight: hurtgen_forest's town at 2 against nothing else.
+player.gainz = 140
+generateBiome()
+check(player.qmMap == "town" and cloud1[1] == "c1", "a sector weight; the images let go")
+
+-- Shuffle Maps: after step 1 the game's map, [campaign] snow still.
+player.shuffleMaps = 1
+player.gainz = 30
+generateBiome()
+check(built[#built] == "game" and player.qmMap == nil and player.snowDay == 0, "shuffled: the game's, no snow")
+player.gainz = 1
+generateBiome()
+check(player.qmMap == "ruined", "step 1 is still the mod's with Shuffle Maps on")
+player.shuffleMaps = 0
+
+-- Nothing holds: the game's, and the beach at step 1 when nothing says otherwise.
+M.sources = {}
+player.landed = 0
+generateBiome()
+check(built[#built] == "game" and player.qmMap == nil and __qm_beach() and player.landed == 0, "the game's beach")
+check(player.snowDay == 1, "no [campaign] snow: the game's")
+
+-- The Roer's river goes by the builder.
+player.qmMap = "roer"
+check(__qm_roer(false) == true, "a roer map has the river")
+player.qmMap = "town"
+check(__qm_roer(true) == false, "a town map at the Roer's steps has none")
+player.qmMap = nil
+check(__qm_roer(true) == true, "the game's own")
+
+-- Outside a Campaign: the game's, nothing held.
+M.add("m", { snow = false, maps = { { builder = "town" } } }, false, function(img) return img end)
+player.gameType = 1
+player.snowDay = 1
+generateBiome()
+check(built[#built] == "game" and player.qmMap == nil and player.snowDay == 1, "outside a Campaign")
+check(__qm_roer(true) == true, "the game's river outside a Campaign")
+player.gameType = 0
+
+-- qm.toml: files by full path (the loader's), made images; an unknown builder left out.
+local path = os.tmpname()
+local f = io.open(path, "wb") f:write("png") f:close()
+M.load("q", { maps = { { builder = "moon", sprites = { cloud2 = path, cloud1 = path .. ".gone" } } } })
+local q = M.sources[#M.sources].maps[1]
+check(q.builder == "moon" and q.sprites.cloud2.image.file and q.sprites.cloud1 == nil, "qm.toml's images; a builder kept (it may be a map type)")
+
+-- A faction's: ahead of the mods', its files; an Axis faction's left out.
+local dir, file = path:match("^(.*)[/\\]([^/\\]+)$")
+local R = __qm_factions_runtime
+R.load_campaign({ id = "red", replaces = "allied", root = dir,
+  campaign = { maps = { { builder = "ardenne", sprites = { cloud1 = { file = file, scale = 2 } } } } } })
+check(M.sources[1].owner == "red" and M.sources[1].maps[1].sprites.cloud1.image.file == file
+  and M.sources[1].maps[1].sprites.cloud1.scale == 2, "a faction's maps first")
+R.load_campaign({ id = "grey", replaces = "axis", root = dir, campaign = { maps = { { builder = "town" } } } })
+check(M.sources[1].owner == "red" and M.sources[#M.sources].owner ~= "grey", "an Axis faction's left out")
+player.gainz = 30
+roll = 1
+generateBiome()
+check(player.qmMap == "ardenne", "the faction's first in the draw: " .. tostring(player.qmMap))
+roll = 1000000
+generateBiome()
+check(player.qmMap == "town", "then the mods': " .. tostring(player.qmMap))
+check(q.builder == nil, "a builder that is no map type is left out in the draw")
+os.remove(path)
+done()
+"#,
+    );
+}
+
+/// own_size: each frame of an own-size unit drawn at its file's size, centred in the game
+/// frame's box; a frame with its own [sprites] rule left to it; other units as before.
+#[test]
+fn unit_own_size() {
+    run(
+        &["faction_runtime.lua"],
+        r#"
+local sizes = {}
+local function image(name)
+  local w, h = sizes[name][1], sizes[name][2]
+  return { name = name, getWidth = function() return w end, getHeight = function() return h end }
+end
+love = { filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end },
+  graphics = { newImage = function(fd) return image(fd.name:match("([^/\\]+)$")) end } }
+--RUNTIMES--
+local rules = {}
+_G.__qm_sprite_rules = function(id, t) for k, v in pairs(t) do rules[k] = v end end
+QM = QM or {}
+QM.Sprites = { rawSize = function(img) return img.getWidth(), img.getHeight() end }
+local paths = {}
+for i = 1, 3 do
+  local p = os.tmpname()
+  local f = io.open(p, "wb") f:write("png") f:close()
+  paths[i] = p
+end
+local dir = paths[1]:match("^(.*)[/\\][^/\\]+$")
+local function base(p) return p:match("([^/\\]+)$") end
+sizes[base(paths[1])] = { 51, 94 }
+sizes[base(paths[2])] = { 70, 94 }
+sizes[base(paths[3])] = { 30, 60 }
+sizes.game = { 40, 80 }
+allied_bazooka, para_bazooka, allied_idle, sarge_idle = image("game"), image("game"), image("game"), image("game")
+local R = __qm_factions_runtime
+R.load_frames({ id = "red", replaces = "allied", root = dir,
+  frames = { allied = { bazooka = base(paths[1]), idle = base(paths[3]) }, para = { bazooka = base(paths[2]) },
+    sarge = { idle = base(paths[3]) } },
+  own_size = { "allied_bazooka", "para_bazooka", "allied_idle" },
+  sprite_sizes = { allied_idle = { offset = { 0, 2 } } } })
+local a, p = rules.allied_bazooka, rules.para_bazooka
+check(a and a.draw_size[1] == 51 and a.draw_size[2] == 94 and a.offset[1] == -5.5 and a.offset[2] == -7,
+  "allied_bazooka at its own 51x94, centred")
+check(p and p.draw_size[1] == 70 and p.draw_size[2] == 94 and p.offset[1] == -15, "para_bazooka at its own 70x94")
+check(rules.allied_idle == nil, "a frame with its own rule is left to it")
+check(rules.sarge_idle == nil, "a unit without own_size as before")
+check(allied_bazooka.name == base(paths[1]), "the frame is set")
+-- A worn frame: drawn at the size of the game frame it was made for, centred in this unit's.
+rules = {}
+sizes.axis_game, sizes.ss_game = { 100, 100 }, { 49, 57 }
+axis_parry, ss_parry, fj_parry, ss_idle = image("axis_game"), image("ss_game"), image("axis_game"), image("ss_game")
+R.load_frames({ id = "isis", replaces = "axis", root = dir,
+  frames = { axis = { parry = base(paths[1]) }, ss = { parry = base(paths[1]), idle = base(paths[3]) },
+    fj = { parry = base(paths[1]) } },
+  worn_from = { ss_parry = "axis_parry", fj_parry = "axis_parry", ss_idle = "axis_idle" },
+  sprite_sizes = { ss_idle = { offset = { 0, 2 } } } })
+local s = rules.ss_parry
+check(s and s.draw_size[1] == 100 and s.draw_size[2] == 100 and s.offset[1] == -25.5 and s.offset[2] == -21.5,
+  "ss_parry drawn as axis_parry's 100x100, centred in its 49x57")
+check(rules.fj_parry == nil, "a worn frame the same size as its own: no rule")
+check(rules.ss_idle == nil, "a worn frame with its own rule is left to it")
+check(rules.axis_parry == nil, "a unit's own frame as before")
+-- [sprites] variants go to QM.Map, each file the faction's image under its file's name.
+local got = {}
+QM.Map = { set_variants = function(name, list, w, owner) got[name] = { list = list, w = w, owner = owner } end }
+R.load_sprite_variants({ id = "red", root = dir, sprite_variants = {
+  car = { weight = 2, list = { { file = base(paths[1]), destroyed = base(paths[2]), weight = 3, where = { steps = { 1, 4 } } } } },
+  church = { list = { { floor = base(paths[3]), weight = 1 } } } } })
+local v = got.car and got.car.list[1]
+check(v and got.car.w == 2 and got.car.owner == "faction:red" and v.image.name == base(paths[1])
+  and v.image_key == "red:" .. base(paths[1]) and v.destroyed.name == base(paths[2]) and v.weight == 3
+  and v.where.steps[2] == 4 and v.file == nil, "a car's variant")
+check(got.church and got.church.list[1].floor.name == base(paths[3]) and got.church.list[1].floor_key == "red:" .. base(paths[3]), "a building's")
+for _, p in ipairs(paths) do os.remove(p) end
 done()
 "#,
     );
@@ -474,6 +1752,12 @@ local seq = {}
 love = { math = { random = function() return table.remove(seq, 1) or 0.5 end } }
 shermanBody, shermanTurret, shermanDriver, sherman_husk, sherman_debris1, sherman_debris2 = {"b"}, {"t"}, {"d"}, {"h"}, {"d1"}, {"d2"}
 t34Body, t34Husk, t34Debris = {"T34 body"}, {"T34 husk"}, {"T34 debris"}
+local placed = { [shermanBody] = { draw_size = { 320, 320 }, offset = { -35, -35 } } }
+QM = { Sprites = {
+  scaleOf = function(img) return img.k or 1, img.k or 1 end,
+  transformOf = function(img) return placed[img] end,
+  matchSize = function(img, like) img.like = like return true end,
+  setTransform = function(img, t) placed[img] = t return true end } }
 player = { deployedVehicles = {}, deco = {}, particles = {} }
 function standarize() end
 function spawnSherman()
@@ -504,6 +1788,9 @@ check(t.qmVariant == "t34_76" and t.qmArt == "qmv_t34_76", "the variant")
 check(t.health == 180 and t.maxHealth == 180, "its numbers over the tag's: " .. t.health)
 check(qmv_t34_76Body == t34Body and qmv_t34_76Turret == shermanTurret and qmv_t34_76_husk == t34Husk, "its images, the rest the vehicle's")
 check(qmv_t34_76_debris1 == t34Debris and qmv_t34_76_debris2 == t34Debris, "debris spread")
+check(t34Body.like == shermanBody and placed[t34Body] == placed[shermanBody], "shown as the vehicle's body: its size and place")
+check(t34Husk.like == sherman_husk and placed[t34Husk] == nil, "the wreck at the wreck's size")
+check(t34Debris.like == sherman_debris1, "debris at the first piece's size")
 check(V.label(t) == "T-34/76" and V.label(s) == nil, "label")
 
 shermanExplo(t)
@@ -511,12 +1798,4054 @@ check(player.deco[1].name == "qmv_t34_76_husk" and player.deco[1].qmBase == "she
 check(player.particles[1].sprite == "qmv_t34_76_debris2" and player.particles[2].sprite == "smoke1", "its debris")
 shermanExplo(s)
 check(player.deco[2].name == "sherman_husk", "the base's wreck stays")
+local sized = { "sized body", k = 0.5 }
+V.variant("sherman", "t34_85", { weight = 0, images = { Body = sized } })
+V.build_art(V.byVariant.t34_85)
+check(qmv_t34_85Body == sized and sized.like == nil and placed[sized] == nil, "a size of its own is kept")
 
 -- A save made with the variant, loaded without it.
 V.byVariant.t34_76 = nil
 qmv_t34_76Body, qmv_t34_76_husk = nil, nil
 V.tidy()
 check(t.qmArt == nil and player.deco[1].name == "sherman_husk", "tidied")
+done()
+"#,
+    );
+}
+
+/// A vehicle's own wreck: an image (sized like the game's wreck for it), a file from qm.toml,
+/// or an image global; taken even where the game leaves another vehicle's wreck (the m20 the
+/// greyHound's, the churchill the sherman's); a variant's own wreck first; one vehicle at a
+/// time; the game's wreck for the rest; a save without the mod tidied.
+#[test]
+fn vehicle_wrecks() {
+    run(
+        &["events_runtime.lua", "vehicles_runtime.lua"],
+        r#"
+function randNbr(n) return 1 end
+local seq = {}
+love = { math = { random = function() return table.remove(seq, 1) or 0.5 end } }
+local sized = {}
+QM = { Sprites = { matchSize = function(img, box) sized[#sized + 1] = { img, box } return true end },
+  Data = { image = function(path) if path == "C:/m/wreck.png" then return { "file wreck" } end end } }
+greyHound_husk, m20_husk, sherman_husk, churchill_husk, m20Body = {"gh husk"}, {"m20 husk"}, {"sh husk"}, {"ch husk"}, {"m20 body"}
+local mine, late = {"my m20 wreck"}, {"late m20 wreck"}
+player = { deployedVehicles = {}, deco = {}, particles = {} }
+function standarize() end
+local function spawner(tag) return function()
+  local v = { tag = tag, faction = "allied" }
+  player.deployedVehicles[#player.deployedVehicles + 1] = v
+  standarize(v)
+  return v
+end end
+spawnM20, spawnGreyHound, spawnChurchill = spawner("m20"), spawner("greyHound"), spawner("churchill")
+local function explo(name) return function(veh) player.deco[#player.deco + 1] = { name = name } end end
+m20Explo, greyHoundExplo, churchillExplo = explo("greyHound_husk"), explo("greyHound_husk"), explo("sherman_husk")
+--RUNTIMES--
+local V = QM.Vehicles
+local function last() return player.deco[#player.deco] end
+
+V.set("all", { wreck = mine })
+check(V.wrecks.all == nil, "one vehicle at a time")
+V.set("m20", { wreck = mine })
+check(V.get("m20").wreck == "qmwreck:m20" and rawget(_G, "qmwreck:m20") == mine, "kept as a global")
+local m = spawnM20()
+m20Explo(m)
+check(last().name == "qmwreck:m20" and last().qmBase == "greyHound_husk", "the m20's own wreck: " .. tostring(last().name))
+check(#sized == 1 and sized[1][1] == mine and sized[1][2] == m20_husk, "sized like the game's m20 wreck")
+m20Explo(spawnM20())
+check(#sized == 1, "sized once")
+greyHoundExplo(spawnGreyHound())
+check(last().name == "greyHound_husk" and last().qmBase == nil, "the greyHound keeps the game's")
+
+-- A variant's own wreck comes first; one without takes the vehicle's.
+V.variant("m20", "late", { weight = 1, images = { _husk = late } })
+V.variant("m20", "plain", { weight = 1 })
+seq = { 0.1 }
+local l = spawnM20()
+check(l.qmVariant == "late", "the late variant")
+m20Explo(l)
+check(last().name == "qmv_late_husk" and last().qmBase == "greyHound_husk", "the variant's own wreck: " .. tostring(last().name))
+seq = { 0.9 }
+local pl = spawnM20()
+check(pl.qmVariant == "plain", "the plain variant")
+m20Explo(pl)
+check(last().name == "qmwreck:m20", "a variant without one: the vehicle's")
+
+-- An image global, and a file from qm.toml.
+V.set("churchill", { wreck = "churchill_husk" })
+churchillExplo(spawnChurchill())
+check(last().name == "churchill_husk" and last().qmBase == "sherman_husk", "by name")
+V.load("example_mod", { greyHound = { wreck_file = "C:/m/wreck.png" } })
+greyHoundExplo(spawnGreyHound())
+check(last().name == "qmwreck:greyHound" and rawget(_G, "qmwreck:greyHound")[1] == "file wreck", "a qm.toml file")
+V.load("example_mod", { churchill = { wreck_file = "C:/m/missing.png" } })
+churchillExplo(spawnChurchill())
+check(last().name == "churchill_husk", "a missing file keeps what was set")
+
+-- A save made with the wreck, loaded without the mod.
+_G["qmwreck:m20"] = nil
+V.tidy()
+check(player.deco[1].name == "greyHound_husk", "tidied")
+done()
+"#,
+    );
+}
+
+/// A vehicle's own debris: each piece of another vehicle's its wreck throws (the landMattress
+/// throws the m5's and an opel's) is one of its own in turn, sized like the piece it first
+/// stands in for; its own pieces stay; one vehicle at a time; an empty list is the game's again.
+#[test]
+fn vehicle_debris() {
+    run(
+        &["events_runtime.lua", "vehicles_runtime.lua"],
+        r#"
+function randNbr(n) return 1 end
+love = { math = { random = function() return 0.5 end } }
+local sized = {}
+QM = { Sprites = { matchSize = function(img, box) sized[#sized + 1] = { img, box } return true end,
+  scaleOf = function() return 1, 1 end, transformOf = function() return nil end, setTransform = function() end } }
+m5_debris1, m5_debris2, opel_debris1, deuce_debris1 = {"m5 1"}, {"m5 2"}, {"opel 1"}, {"deuce 1"}
+player = { deployedVehicles = {}, deco = {}, particles = {} }
+function standarize() end
+local function spawner(tag) return function()
+  local v = { tag = tag, faction = "allied" }
+  player.deployedVehicles[#player.deployedVehicles + 1] = v
+  standarize(v)
+  return v
+end end
+spawnLandMattress, spawnDeuce, spawnM5 = spawner("landMattress"), spawner("deuce"), spawner("m5")
+local function explo(...) local pieces = { ... } return function(veh)
+  player.deco[#player.deco + 1] = { name = "m5_husk" }
+  for _, s in ipairs(pieces) do player.particles[#player.particles + 1] = { sprite = s } end
+end end
+landMattressExplo = explo("m5_debris1", "m5_debris2", "opel_debris1")
+m5Explo = explo("m5_debris1", "m5_debris2")
+deuceExplo = explo("deuce_debris1", "opel_debris1")
+--RUNTIMES--
+local V = QM.Vehicles
+local function sprites(from)
+  local out = {}
+  for i = from, #player.particles do out[#out + 1] = player.particles[i].sprite end
+  return table.concat(out, ",")
+end
+
+check(V.set("all", { debris = { "x" } }) and V.debris.all == nil, "one vehicle at a time")
+local a, b = {"himars piece a"}, {"himars piece b"}
+V.set("landMattress", { debris = { a, b } })
+check(V.get("landMattress").debris[1] == "qmdebris:landMattress:1" and rawget(_G, "qmdebris:landMattress:2") == b, "kept as globals")
+landMattressExplo(spawnLandMattress())
+check(sprites(1) == "qmdebris:landMattress:1,qmdebris:landMattress:2,qmdebris:landMattress:1", "its own pieces in turn: " .. sprites(1))
+check(#sized == 2 and sized[1][1] == a and sized[1][2] == m5_debris1 and sized[2][1] == b and sized[2][2] == m5_debris2,
+  "each sized like the piece it first stands in for")
+local n = #player.particles
+m5Explo(spawnM5())
+check(sprites(n + 1) == "m5_debris1,m5_debris2", "the m5 keeps the game's")
+
+-- Its own pieces stay its own; another vehicle's take its list, by image name too.
+truck_bit = {"truck bit"}
+V.set("deuce", { debris = { "truck_bit" } })
+n = #player.particles
+deuceExplo(spawnDeuce())
+check(sprites(n + 1) == "deuce_debris1,truck_bit", "own piece kept, the opel's its own: " .. sprites(n + 1))
+
+-- An empty list: the game's pieces again.
+V.set("landMattress", { debris = {} })
+n = #player.particles
+landMattressExplo(spawnLandMattress())
+check(sprites(n + 1) == "m5_debris1,m5_debris2,opel_debris1", "the game's again")
+done()
+"#,
+    );
+}
+
+/// QM.Map: an object built as the game builds it (its cover tied by cheeseID, taken with it),
+/// through a game builder (everything it put down tagged, cover changed), drawn with its own
+/// image while that is loaded and the game's otherwise, its own destroyed image left when the
+/// game destroys it (laid for it where the game leaves only flying debris); place lists in a
+/// line and scattered, on a condition, an ability's click and [map] (once a battle), and auras.
+#[test]
+fn placed_objects() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "ordnance_runtime.lua",
+            "map_runtime.lua",
+            "abilities_runtime.lua",
+            "conditions_runtime.lua",
+        ],
+        r#"
+local rolls = 0
+function randNbr(n) rolls = rolls + 1 return 1 + rolls % n end
+love = { math = { random = function(n) return n and 1 or 0.5 end } }
+said = {}
+function anounceStuff(t) said[#said + 1] = t end
+function alliedFrontLine() return 800 end
+car, car_destroyed, sandBags, crate1, crate2_destroyed, hayStack, dirt1, plankPile = {"car"}, {"car wreck"}, {"sandbags"}, {"crate"}, {"debris"}, {"hay"}, {"dirt"}, {"planks"}
+player = { gameState = 1, landed = 1, gameType = 0, gainz = 3, endLine = 3000, screenx = 0, screeny = 0, skill = {}, bc = {},
+  placeables = {}, deco = {}, buildings = {}, rocks = {}, groundType = {}, deployedTroops = {}, deployedVehicles = {}, lootables = {} }
+deleted = {}
+function deleteRelatedCover(id)
+  deleted[#deleted + 1] = id
+  for i = #player.groundType, 1, -1 do if player.groundType[i].cheeseID == id then table.remove(player.groundType, i) end end
+end
+function mapSanity(s) return s.x > 300 end
+-- The game's builder: a placeable, dirt decos, two cover boxes.
+function createSandBagWall2(x, y)
+  local id = randNbr(9999999999)
+  player.placeables[#player.placeables + 1] = { name = "sandBags", x = x, y = y, size = 14, rotation = 0, cheeseID = id }
+  player.deco[#player.deco + 1] = { name = "dirt1", x = x, y = y, size = 2 }
+  player.groundType[#player.groundType + 1] = { x = x - 40, y = y - 60, width = 30, length = 120, cover = 51, midpoint = x, cheeseID = id }
+  player.groundType[#player.groundType + 1] = { x = x + 10, y = y - 60, width = 30, length = 120, cover = 51, midpoint = x, cheeseID = id }
+end
+-- The game's destruction, as far as these checks need it: a car leaves its wreck, a plank pile
+-- only flying planks.
+function destruction(x, y, radius)
+  for i = #player.placeables, 1, -1 do
+    local p = player.placeables[i]
+    local dx, dy = p.x - x, p.y - y
+    if dx * dx + dy * dy < radius * radius and (p.name == "car" or p.name == "plankPile") then
+      if p.name == "car" then player.deco[#player.deco + 1] = { name = "car_destroyed", x = p.x, y = p.y, size = 10, rotation = 0 } end
+      deleteRelatedCover(p.cheeseID)
+      table.remove(player.placeables, i)
+    end
+  end
+end
+function checkBc(n) for i = 1, 3 do if player.bc[i] and player.bc[i].id == n then return true end end return false end
+function checkViolence() return false end
+function affectBc() end
+function bcReset() end
+function setNewBc() end
+local held = {}
+QM = { Buffs = { hold_with = function(fn) held[#held + 1] = fn end, define = function(name, t) QM.Buffs.defined = name end },
+  Sprites = { matchSize = function(img, base) img.like = base end },
+  Data = { image = function(path) if path == "C:/m/logs.png" then return { "file logs" } end end } }
+--RUNTIMES--
+local M = QM.Map
+local E = QM.Events
+player.gameState = 0
+E.tick()
+
+-- A car as the game builds one: its cover either side, tied by cheeseID.
+local c = M.place("car", 1000, 400)
+check(c and c.name == "car" and c.size == 9.5 and c.qmObject == "car" and c.qmPlaced == true, "a car")
+check(#player.groundType == 2, "two cover boxes: " .. #player.groundType)
+local g1, g2 = player.groundType[1], player.groundType[2]
+check(g1.cheeseID == c.cheeseID and g1.cover == 50 and g1.x == 940 and g1.width == 30 and g1.length == 110 and g1.y == 345 and g1.midpoint == 1000, "left box")
+check(g2.x == 1030 and g2.cover == 50, "right box")
+check(M.img(c) == car, "drawn as the game's car")
+
+-- The game destroys it: its cover goes, its wreck stays.
+destruction(1000, 400, 50)
+check(#player.placeables == 0 and #player.groundType == 0 and player.deco[1].name == "car_destroyed", "destroyed by the game")
+check(player.deco[1].qmArt == nil, "the game's wreck")
+
+-- With images of its own: drawn with them, its own wreck, the game's without the mod.
+local mine, wreck = { "my car" }, { "my wreck" }
+local o = M.place("car", 2000, 400, { image = mine, image_key = "t:car", destroyed = wreck, destroyed_key = "t:wreck", cover = 70 })
+check(o.name == "car" and o.qmArt == "qmmap:t:car" and rawget(_G, "qmmap:t:car") == mine, "kept as a global, the game's name in the save")
+check(mine.like == car and wreck.like == car_destroyed, "sized like the game's car and wreck")
+check(player.groundType[1].cover == 70, "cover 70")
+check(M.img(o) == mine, "drawn with its own")
+rawset(_G, "qmmap:t:car", nil)
+check(M.img(o) == car, "without the mod: the game's car")
+rawset(_G, "qmmap:t:car", mine)
+destruction(2000, 400, 50)
+local d = player.deco[#player.deco]
+check(d.name == "car_destroyed" and d.qmArt == "qmmap:t:wreck" and M.img(d) == wreck, "its own wreck, the game's name kept")
+
+-- One the game leaves nothing of but flying debris, with a destroyed image: laid for it.
+local h = M.place("plankPile", 2500, 400, { destroyed = wreck, destroyed_key = "t:planks" })
+check(#player.groundType == 2, "the pile's cover")
+local nd = #player.deco
+destruction(2500, 400, 60)
+d = player.deco[#player.deco]
+check(#player.placeables == 0 and #player.groundType == 0 and #player.deco == nd + 1, "destroyed by the game")
+check(d.name == "crate2_destroyed" and d.qmArt == "qmmap:t:planks" and d.x == 2500 and M.img(d) == wreck, "its own wreck laid")
+check(deleted[#deleted] == h.cheeseID, "its cover by cheeseID")
+
+-- Through the game's builder: everything it put down is one group; cover changed; removed whole.
+local s = M.place("sandBags", 1500, 300, { cover = 80 })
+check(s.name == "sandBags" and s.size == 14 and s.qmObject == "sandBags", "the game's sandbags")
+check(player.deco[#player.deco].qmGroup == s.qmGroup and player.groundType[1].qmGroup == s.qmGroup, "its dirt and cover tagged")
+check(player.groundType[1].cover == 80 and player.groundType[2].cover == 80, "cover 80")
+check(#M.objects({ object = "sandBags" }) == 1 and #M.objects({ placed = true, list = "placeables" }) == 1, "found")
+check(M.remove(s) and #player.placeables == 0 and #player.groundType == 0, "removed with its cover")
+check(M.place("sandBags", 1, 1, { cover = false }) and player.groundType[1].cover == 0, "no cover")
+M.remove(M.objects({ object = "sandBags" })[1].entry)
+
+-- Cover on an object without any: a box around it; a table: sides, box or round.
+local cr = M.place("crate", 3000, 400, { cover = 40 })
+local gb = player.groundType[#player.groundType]
+check(gb.cover == 40 and gb.x == 2970 and gb.y == 370 and gb.width == 60 and gb.length == 60, "a box around it")
+M.remove(cr)
+cr = M.place("crate", 3000, 400, { cover = { shape = "sides", value = 60, width = 20, length = 80, gap = 5 } })
+local l, r = player.groundType[#player.groundType - 1], player.groundType[#player.groundType]
+check(l.x == 2975 and r.x == 3005 and l.width == 20 and l.length == 80 and l.y == 360 and l.midpoint == 3000 and r.cover == 60, "sides")
+M.remove(cr)
+cr = M.place("crate", 3000, 400, { cover = { radius = 40 } })
+gb = player.groundType[#player.groundType]
+check(gb.radius == 40 and gb.x == 3000 and gb.cover == 50, "round")
+M.remove(cr)
+check(#player.groundType == 0, "all taken with it")
+
+-- A place entry: a line, gap apart; scattered where the map allows.
+check(M.place_entry({ object = "crate", count = 3, at = { 1000, 300 }, line = true, gap = 50 }) == 3, "three in a line")
+local ys = {}
+for _, x in ipairs(M.objects({ object = "crate" })) do ys[#ys + 1] = x.entry.y check(x.entry.x == 1000, "in a column") end
+check(ys[1] == 250 and ys[2] == 300 and ys[3] == 350, "50 apart: " .. table.concat(ys, ","))
+for _, x in ipairs(M.objects({ object = "crate" })) do M.remove(x.entry) end
+check(M.place_entry({ image = mine, count = 1, at = { 200, 300 } }) == 1, "an image alone")
+check(player.placeables[1].name == "crate1" and player.placeables[1].qmObject == "prop", "stands on prop")
+M.remove(player.placeables[1])
+check(M.place_entry({ object = "nothing" }) == 0, "an unknown object")
+
+-- qm.toml files, and [map] at each battle's start, once.
+M.load("t", { place = { { object = "sandBags", image_file = "C:/m/logs.png", count = 2, at = "line", line = true },
+  { object = "crate", where = { steps = { 10, 20 } } } } })
+check(rawget(_G, "qmmap:t:C:/m/logs.png")[1] == "file logs", "the file loaded under its name")
+player.gameState = 1 E.tick() player.gameState = 0 E.tick()
+local logs = M.objects({ placed = "map:t" })
+check(#logs == 2 and logs[1].entry.qmArt == "qmmap:t:C:/m/logs.png" and logs[1].entry.x >= 750 and logs[1].entry.x <= 850, "two at the line: " .. #logs)
+check(#M.objects({ object = "crate" }) == 0, "where: not at step 3")
+E.emit("battle_start")
+check(#M.objects({ placed = "map:t" }) == 2, "once a battle")
+for _, x in ipairs(logs) do M.remove(x.entry) end
+
+-- A condition's place as the battle starts.
+local C = QM.Conditions
+local n = C.define("t:logs_line", { title = "LOGS LINE", text = "Dug in.",
+  place = { { object = "barbWire", count = 2, at = "front", line = true }, { object = "hayStack", aura = { buff = { move_bonus = 5 }, radius = 100 } } } })
+check(C.defs["t:logs_line"].place[2].aura.buff == "t:logs_line:place2_aura" and QM.Buffs.defined == "t:logs_line:place2_aura", "an inline aura buff")
+player.bc = { { id = n }, { id = 2 }, { id = 3 } }
+C.start()
+check(#M.objects({ placed = "condition:t:logs_line" }) == 3, "the condition's objects")
+local wire = M.objects({ object = "barbWire" })[1].entry
+local slow = false
+for _, gt in ipairs(player.groundType) do if gt.cheeseID == wire.cheeseID and gt.name == "wire" and gt.slowy == "yes" then slow = true end end
+check(slow and wire.rotation == math.rad(90), "wire slows, turned as the game's")
+C.start()
+check(#M.objects({ placed = "condition:t:logs_line" }) == 3, "not twice")
+
+-- Its aura: held by the soldiers near it, of its side.
+check(#held == 1, "held through QM.Buffs")
+local hay = M.objects({ object = "hayStack" })[1].entry
+local near = { faction = "allied", x = hay.x + 50, y = hay.y }
+local far = { faction = "allied", x = hay.x + 500, y = hay.y }
+local foe = { faction = "axis", x = hay.x, y = hay.y }
+local out = {} held[1](near, out)
+check(out["t:logs_line:place2_aura"] == true, "near it")
+out = {} held[1](far, out) check(next(out) == nil, "too far")
+out = {} held[1](foe, out) check(next(out) == nil, "not the other side")
+M.remove(hay)
+M.cache = nil
+out = {} held[1](near, out) check(next(out) == nil, "gone with it")
+
+-- An ability: at the clicked spot.
+local A = QM.Abilities
+local G = QM.Ordnance
+local wall = A.define("t:wall", { name = "WALL", place = { { object = "sandBags" } } })
+player.skill[1] = { id = wall, timer = 0, rarity = 1 }
+_G["performPlayerSkill" .. wall](1)
+check(mousePrompt == A.prompt, "armed for a spot")
+check(G.click(1200, 333) == true, "the click is taken")
+local wl = M.objects({ placed = "ability:t:wall" })
+check(#wl == 1 and wl[1].entry.x == 1200 and wl[1].entry.y == 333 and player.skill[1].timer > 0, "put down there")
+done()
+"#,
+    );
+}
+
+/// A faction's husk for a vehicle the game leaves another's wreck for (the m20 the
+/// greyHound's) is its wreck; one for a vehicle with a wreck of its own needs nothing more.
+/// A faction's debris is its vehicle's own pieces, also where the game throws another's.
+#[test]
+fn faction_vehicle_wreck() {
+    run(
+        &[
+            "events_runtime.lua",
+            "vehicles_runtime.lua",
+            "faction_runtime.lua",
+        ],
+        r#"
+love = { filesystem = { newFileData = function(bytes, name) return { name = name } end },
+  graphics = { newImage = function(fd) return { fd.name } end } }
+greyHound_husk, m20_husk, sherman_husk = {"gh"}, {"m20"}, {"sh"}
+--RUNTIMES--
+local p = os.tmpname()
+local f = io.open(p, "wb") f:write("png") f:close()
+local dir, file = p:match("^(.*)[/\\]([^/\\]+)$")
+local R = __qm_factions_runtime
+R.load_vehicles({ id = "red", root = dir, vehicles = {
+  { tag = "m20", parts = { m20_husk = file } },
+  { tag = "sherman", parts = { sherman_husk = file } },
+  { tag = "landMattress", debris = { file, file } } } })
+os.remove(p)
+check(m20_husk[1] == file, "the husk is set")
+local own = QM.Vehicles.debris.landMattress
+check(own and #own == 2 and rawget(_G, own[1])[1] == file, "the landMattress's own debris")
+check(rawget(_G, "landMattress_debris1") ~= nil, "named as its pieces")
+check(QM.Vehicles.wrecks.m20 and QM.Vehicles.wrecks.m20.name == "m20_husk", "the m20's wreck is its husk")
+check(QM.Vehicles.wrecks.sherman == nil, "the sherman's own wreck needs nothing")
+done()
+"#,
+    );
+}
+
+/// Unit art: variants by weight over 1000 soldiers, kept once picked; a frame a variant lacks
+/// is the unit's; a class look ahead of the variant that follows the class; where blocks; the
+/// corpse; a save without the mod; a vehicle's parts.
+#[test]
+fn unit_art() {
+    run(
+        &["events_runtime.lua", "where_runtime.lua", "art_runtime.lua"],
+        r#"
+math.randomseed(7)
+love = { math = { random = function() return math.random() end } }
+sarge_idle, sarge_fire, sarge_dead, axis_idle = {"sarge idle"}, {"sarge fire"}, {"sarge dead"}, {"axis idle"}
+desertIdle, desertDead, medicIdle, lateIdle = {"desert idle"}, {"desert dead"}, {"medic idle"}, {"late idle"}
+player = { gameType = 1, gainz = 1, deco = {} }
+--RUNTIMES--
+local A = QM.Art
+local desert = A.variant("sarge", "desert", { weight = 3, images = { idle = desertIdle, dead = "desertDead" } })
+A.base("sarge", 1)
+check(desert == "qmart:sarge:desert" and rawget(_G, desert .. "_idle") == desertIdle and rawget(_G, desert .. "_dead") == desertDead, "its frames as globals")
+
+local n = 0
+local men = {}
+for i = 1, 1000 do
+  local s = { tag = "sarge", faction = "allied", spec = "rifle" }
+  men[i] = s
+  if __qm_art(s, "_idle", true) == desertIdle then n = n + 1 end
+end
+check(n > 700 and n < 800, "3 to 1 over 1000 soldiers: " .. n)
+local d, o
+for _, s in ipairs(men) do
+  if s.qmArt == desert then d = d or s elseif s.qmArt == false then o = o or s end
+end
+check(d and o, "both picked")
+check(__qm_art(d, "_fire", true) == sarge_fire, "a frame the variant lacks is the unit's")
+check(__qm_art(o, "_idle", true) == sarge_idle, "the unit itself")
+for _ = 1, 20 do check(__qm_art(d, "_idle", true) == desertIdle, "kept") end
+
+-- A class look, ahead of the variant; it follows the class.
+A.class_look("medic", { images = { idle = medicIdle } })
+d.spec = "medic"
+check(__qm_art(d, "_idle", true) == medicIdle, "the medic's look")
+check(__qm_art(d, "_fire", true) == sarge_fire, "a frame the look lacks: his variant's, else the unit's")
+d.spec = "rifle"
+check(__qm_art(d, "_idle", true) == desertIdle, "back to his variant")
+local axis = { tag = "axis", faction = "axis", spec = "medic" }
+check(__qm_art(axis, "_idle", true) == axis_idle and axis.qmArt == nil, "the other side and a unit with no variants")
+
+-- A class look for some units only; another for other units of the class; one for the rest.
+french_idle, gunIdle, cgunIdle = {"french idle"}, {"saw gunner idle"}, {"cts gunner idle"}
+local fr = { tag = "french", faction = "allied", spec = "medic", qmArt = false }
+check(__qm_art(fr, "_idle", true) == medicIdle, "a look with no tags: every unit")
+A.class_look("gunner", { images = { idle = gunIdle }, tags = { "allied", "sarge" } })
+fr.spec = "gunner"
+check(__qm_art(fr, "_idle", true) == french_idle, "a look on other units: his unit's")
+d.spec = "gunner"
+check(__qm_art(d, "_idle", true) == gunIdle, "a look on his unit")
+A.class_look("gunner", { images = { idle = cgunIdle }, tags = { "french" } })
+check(__qm_art(fr, "_idle", true) == cgunIdle and __qm_art(d, "_idle", true) == gunIdle, "one look a unit")
+A.class_look("gunner", { images = { idle = medicIdle } })
+check(__qm_art({ tag = "para", faction = "allied", spec = "gunner" }, "_idle", true) == medicIdle, "the rest")
+check(__qm_art(fr, "_idle", true) == medicIdle, "the last set that fits him")
+d.spec = "rifle"
+
+-- where: steps 5 to 10 of a Campaign; anywhere outside one.
+A.variant("grunt", "late", { images = { idle = lateIdle }, where = { steps = { 5, 10 } } })
+grunt_idle = {"grunt idle"}
+local g = { tag = "grunt", faction = "allied" }
+check(__qm_art(g, "_idle", true) == lateIdle, "outside a Campaign it comes")
+player.gameType, player.gainz = 0, 1
+local h = { tag = "grunt", faction = "allied" }
+check(__qm_art(h, "_idle", true) == grunt_idle and h.qmArt == false, "not at step 1")
+player.gainz = 6
+local k = { tag = "grunt", faction = "allied" }
+check(__qm_art(k, "_idle", true) == lateIdle, "at step 6")
+
+-- His corpse keeps the look; a save without the mod draws the game's.
+player.deco[1] = { name = "sarge_dead" }
+__qm_art_deco(player.deco[1], d, "_dead")
+check(player.deco[1].name == desert .. "_dead" and player.deco[1].qmBase == "sarge_dead", "the corpse")
+player.deco[2] = { name = "sarge_dead" }
+__qm_art_deco(player.deco[2], o, "_dead")
+check(player.deco[2].name == "sarge_dead" and player.deco[2].qmBase == nil, "the unit's own corpse")
+rawset(_G, desert .. "_dead", nil)
+rawset(_G, desert .. "_idle", nil)
+A.tidy()
+check(player.deco[1].name == "sarge_dead", "tidied")
+d.spec = "rifle"
+check(__qm_art(d, "_idle", true) == sarge_idle, "a look the mod no longer has: the game's")
+
+-- A vehicle's parts: its variant's, else the tag's.
+shermanBody, shermanTurret, qmv_lateBody = {"b"}, {"t"}, {"late b"}
+local v = { tag = "sherman", qmArt = "qmv_late" }
+check(__qm_art(v, "Body") == qmv_lateBody and __qm_art(v, "Turret") == shermanTurret, "a vehicle's parts")
+check(__qm_art({ tag = "sherman" }, "Body") == shermanBody, "the game's vehicle")
+
+-- Each frame of a variant or class look is shown at the size of the unit's own frame it stands
+-- in for; one given by name is left as is; a pose frame takes the unit's frame of that state.
+local sized = {}
+__qm_sprite_inherit = function(old, new, name) sized[name] = old end
+allied_idle, allied_bazooka, allied_bazookaFired = {"allied idle"}, {"allied zook"}, {"allied fired"}
+local bigIdle, at4Zook, lookFired = {"big idle"}, {"at4 zook"}, {"look at4 fired"}
+local tall = A.variant("allied", "tall", { images = { idle = bigIdle, at4_bazooka = at4Zook, fire = "sarge_fire" } })
+check(sized[tall .. "_idle"] == allied_idle, "a variant's frame: the unit's size")
+check(sized[tall .. "_at4_bazooka"] == allied_bazooka, "a pose frame: the unit's frame of that state")
+check(sized[tall .. "_fire"] == nil, "a frame given by name is left as is")
+local engy = A.class_look("engy", { images = { at4_bazookaFired = lookFired } })
+check(sized[engy .. "_at4_bazookaFired"] == allied_bazookaFired, "a class look with no units: the side's unit")
+cgun2 = {"cts gunner 2"}
+local cg = A.class_look("sapper", { images = { idle = cgun2 }, tags = { "french" } })
+check(sized[cg .. "_idle"] == french_idle, "a class look for some units: their frame")
+
+-- A launcher's pose: his look's, his variant's or his unit's pose frame while he aims and fires;
+-- drawn in any other state, the pose is over.
+allied_at4_bazooka = {"unit at4"}
+local s = { tag = "allied", faction = "allied", spec = "rifle", qmArt = tall, qmPose = "at4" }
+check(__qm_art(s, "_bazooka", true) == at4Zook, "the variant's pose frame")
+check(__qm_art(s, "_bazookaFired", true) == allied_bazookaFired, "one no one has: the plain frame")
+s.spec = "engy"
+check(__qm_art(s, "_bazookaFired", true) == lookFired, "the class look's pose frame")
+check(__qm_art(s, "_bazooka", true) == at4Zook, "the look lacks it: the variant's")
+local u = { tag = "allied", faction = "allied", spec = "rifle", qmArt = false, qmPose = "at4" }
+check(__qm_art(u, "_bazooka", true) == allied_at4_bazooka, "the unit's own pose frame")
+check(__qm_art(u, "_idle", true) == allied_idle and u.qmPose == nil, "another state ends the pose")
+check(__qm_art(u, "_bazooka", true) == allied_bazooka, "then the plain frame")
+para_bazooka, para_at4_bazooka = {"para zook"}, {"para at4"}
+check(__qm_art({ tag = "para", faction = "neutral", qmPose = "at4" }, "_bazooka", true) == para_at4_bazooka, "a unit with no art of its own")
+check(__qm_art({ tag = "para", faction = "neutral" }, "_bazooka", true) == para_bazooka, "and without a pose")
+done()
+"#,
+    );
+}
+
+/// vehicle_damage on ordnance: each vehicle's multiplier (variant, tag, armour level, default)
+/// on what the ordnance's explosion rolls against it, set off directly, by a grenade's blast or
+/// from the game's queue; any other explosion, and one the ordnance's sets off in turn, as rolled.
+#[test]
+fn ordnance_vehicle_damage() {
+    run(
+        &["events_runtime.lua", "ordnance_runtime.lua"],
+        r#"
+function randNbr(n) return 1 end
+love = { math = { random = function() return 0.5 end } }
+function distanceCheck() return 0 end
+function delayUpdate() end
+player = { explosions = {}, particles = {}, planes = {}, delayedAction = {}, deployedTroops = {},
+  deployedVehicles = {
+    { tag = "tiger", armor = 2 }, { tag = "jeep", armor = 1 }, { tag = "sherman", armor = 2 },
+    { tag = "sherman", armor = 2, qmVariant = "t:abrams" },
+  } }
+hits = {}
+-- The game's createExplosion, cut down: each vehicle in reach rolls 10; a "chain" explosion
+-- sets off a "secondary" one first, as a vehicle blowing up does.
+function createExplosion(kind, x, y, dad)
+  player.explosions[#player.explosions + 1] = { tag = kind, x = x, y = y }
+  local e = player.explosions[#player.explosions]
+  if kind == "chain" then createExplosion("secondary", x, y, nil) end
+  for _, v in ipairs(player.deployedVehicles) do
+    hits[kind .. ":" .. (v.qmVariant or v.tag)] = __qm_ord_vehicle_scale(e, v, 10)
+  end
+end
+--RUNTIMES--
+local G = QM.Ordnance
+local at = G.register({ id = "t:at", kind = "artillery", explosion = "shell",
+  vehicle_damage = { armor_1 = 2, tiger = 0.5, default = 1.5, ["t:abrams"] = 0, bad = -1 } })
+check(at.vehicle_damage and at.vehicle_damage.tiger == 0.5 and at.vehicle_damage.bad == nil, "a bad entry left out")
+G.register({ id = "t:plain", kind = "artillery", explosion = "plainShell" })
+local drop = G.register({ id = "t:drop", kind = "drop", vehicle_damage = { default = 2 } })
+check(drop and drop.vehicle_damage == nil, "a drop has none")
+
+-- Set off directly.
+local e = G.explode(at, nil, "shell", 1, 2, nil)
+check(hits["shell:tiger"] == 5, "tiger by tag: " .. tostring(hits["shell:tiger"]))
+check(hits["shell:jeep"] == 20, "jeep by armour: " .. tostring(hits["shell:jeep"]))
+check(hits["shell:sherman"] == 15, "sherman by default: " .. tostring(hits["shell:sherman"]))
+check(hits["shell:t:abrams"] == 0, "the variant before its tag: " .. tostring(hits["shell:t:abrams"]))
+check(e and e.qmOrdnance == "t:at", "the explosion is marked")
+check(__qm_ord_vehicle_scale(e, { tag = "tiger", armor = 2 }, 3) == 2, "rounded: 1.5 to 2")
+
+-- Another explosion, and an ordnance without the key, as rolled.
+createExplosion("mine", 1, 2, nil)
+check(hits["mine:tiger"] == 10 and hits["mine:jeep"] == 10, "the game's own explosion")
+G.explode(G.byId["t:plain"], nil, "plainShell", 1, 2, nil)
+check(hits["plainShell:jeep"] == 10, "ordnance without vehicle_damage")
+
+-- What the ordnance's explosion sets off is not the ordnance's.
+G.explode(at, nil, "chain", 1, 2, nil)
+check(hits["chain:jeep"] == 20 and hits["secondary:jeep"] == 10, "a chained explosion as rolled: "
+  .. tostring(hits["chain:jeep"]) .. " " .. tostring(hits["secondary:jeep"]))
+check(G.now == nil, "nothing left set")
+
+-- From the game's queue: a round queued as the ordnance's goes off as it.
+local a = { action = "createExplosion", arg1 = "shell", arg2 = 5, arg3 = 6, arg4 = 0, arg5 = 0 }
+G.markQueued(a, at)
+check(a.action ~= "createExplosion" and type(_G[a.action]) == "function", "queued under its own name")
+hits = {}
+_G[a.action](a.arg1, a.arg2, a.arg3, a.arg4, a.arg5)
+check(hits["shell:jeep"] == 20, "the queued round: " .. tostring(hits["shell:jeep"]))
+local b = { action = "createExplosion", arg1 = "plainShell" }
+G.markQueued(b, G.byId["t:plain"])
+check(b.action == "createExplosion", "left as the game's without vehicle_damage")
+
+-- An error in the game's code leaves nothing set.
+local ok = pcall(G.explode, at, function() error("boom") end, "shell", 1, 2, nil)
+check(not ok and G.now == nil, "an error passes through and clears")
+done()
+"#,
+    );
+}
+
+/// Combat events: every way the game kills a soldier or a vehicle is told once, with its
+/// killer and weapon; soldiers taken off the field are not; promotions and battle results.
+#[test]
+fn combat_events() {
+    run(
+        &["events_runtime.lua", "combat_events_runtime.lua"],
+        r#"
+player = { deployedTroops = {}, deployedVehicles = {}, explosions = {}, gameState = 0 }
+local T, V = player.deployedTroops, player.deployedVehicles
+local function soldier(id, faction, x, health)
+  T[#T + 1] = { id = id, faction = faction, x = x, y = 100, health = health or 100, dead = 0,
+    onFire = 0, rank = 0, weapon = { tag = faction == "allied" and "m1garand" or "kar98" } }
+  return T[#T]
+end
+function convertedId(id) for i, d in ipairs(T) do if d.id == id then return i end end return -1 end
+-- The game's: death only marks; a bullet takes health and the next frame's update calls death.
+function death(d) if d.health <= 0 and d.dead == 0 then d.dead = 1 end end
+local deathGame = death
+function soldierHit(a1, a2) local t = T[convertedId(a2)] t.health = t.health - 50 end
+function gib(d) d.x, d.y, d.dead, d.health = 10000, 10000, 1, 0 end
+function soldierHit2(a1, a2)
+  local t = T[a2] t.health = t.health - 200
+  if t.gibMe then gib(t) return end
+  if t.health <= 0 and t.dead == 0 then t.dead = 1 end
+end
+function cqc(a, d) d.health = 0 death(d) end
+function createExplosion(tag, x, y, dad)
+  player.explosions[#player.explosions + 1] = { tag = tag, dad = dad }
+  for _, d in ipairs(T) do
+    if d.dead == 0 and math.abs(d.x - x) < 50 then d.health = d.health - 200 d.dead = 1 end
+  end
+  for _, v in ipairs(V) do
+    if math.abs(v.x - x) < 50 then
+      v.health = v.health - 1000
+      for _, pid in ipairs(v.passengers) do
+        local w = T[convertedId(pid)]
+        w.health, w.x, w.y, w.dead = 0, v.x, v.y, 1
+      end
+      v.passengers = {}
+      soldier(999, "axis", v.x, 0) T[#T].dead = 1 -- the body for a crew member with no soldier
+    end
+  end
+end
+function bazookaHit(a1, a2, a3, a4) createExplosion("faustExplosion", a1, a2, a3, a4) end
+function fireUpdate() for _, d in ipairs(T) do if d.x == 700 then d.health = d.health - 500 end end end
+function soldierAI(s) if s.onFire > 0 then s.health = s.health - 500 if s.health <= 0 and s.dead == 0 then s.dead = 1 end end end
+function promoSelectButton() local d = T[convertedId(specID)] d.rank = d.rank + 1 end
+function skillSelectButton() local d = T[convertedId(specID)] d.skillUpgrade = (d.skillUpgrade or 0) + 1 end
+function postMissionAdmin() player.gameState = 1 end
+--RUNTIMES--
+local E = QM.Events
+local kills, wrecks, promos, results = {}, {}, {}, {}
+check(death == deathGame, "nothing wrapped before a mod listens")
+E.on("soldier_killed", function(v, k, w) kills[#kills + 1] = { v = v, k = k, w = w } end)
+E.on("vehicle_destroyed", function(v, k, w) wrecks[#wrecks + 1] = { v = v, k = k, w = w } end)
+E.on("promoted", function(s, r) promos[#promos + 1] = { s = s, r = r } end)
+local levels = {}
+E.on("skill_level", function(s, l) levels[#levels + 1] = { s = s, l = l } end)
+E.on("battle_won", function(how) results[#results + 1] = "won " .. how end)
+E.on("battle_lost", function(how) results[#results + 1] = "lost " .. how end)
+E.on("battle_end", function() results[#results + 1] = "end" end)
+check(death ~= deathGame, "listening wraps the game's functions")
+local function last() return kills[#kills] end
+
+local gi = soldier(1, "allied", 0)
+local fritz = soldier(2, "axis", 300, 40)
+E.tick()
+soldierHit(1, 2)
+check(#kills == 0, "the hit alone tells nothing")
+death(fritz)
+check(#kills == 1 and last().v == fritz and last().k == gi and last().w == "m1garand", "a bullet, dead on the next frame")
+death(fritz)
+E.tick()
+check(#kills == 1, "told once")
+
+local hans = soldier(3, "axis", 320, 60)
+soldierHit(1, 3)
+hans.health = 0 -- bleeding, in the game's update
+death(hans)
+check(#kills == 2 and last().k == gi and last().w == "bleed", "bled out, to the wound's maker")
+
+local tank = { id = 1, tag = "sherman", faction = "allied", x = 900, health = 500, dead = 0, passengers = {} }
+V[1] = tank
+local karl = soldier(4, "axis", 340)
+soldierHit2(1, convertedId(4))
+check(#kills == 3 and last().v == karl and last().k == tank and last().w == "vehicle_gun", "a vehicle's machine gun")
+
+local blown = soldier(14, "axis", 345, 500) blown.gibMe = true
+soldierHit2(1, convertedId(14))
+check(#kills == 4 and last().v == blown and last().k == tank and last().w == "vehicle_gun", "blown apart alive, off the field")
+local otto = soldier(5, "axis", 360)
+cqc(gi, otto)
+check(#kills == 5 and last().v == otto and last().k == gi and last().w == "melee", "melee, to the other")
+
+local panzer = { id = 2, tag = "panzer4", faction = "axis", x = 500, health = 800, dead = 0, passengers = { 7 } }
+V[2] = panzer
+local crew = soldier(7, "axis", 10000) crew.y, crew.dead, crew.health = 10000, 1, 0
+local near = soldier(6, "axis", 510)
+E.tick()
+check(#kills == 5, "a crew member is off the field, not dead")
+local n = #kills
+bazookaHit(500, 100, 1.57, gi)
+local seen = {}
+for i = n + 1, #kills do seen[kills[i].v.id] = kills[i] end
+check(seen[6] and seen[6].k == gi and seen[6].w == "explosion", "an explosion, to the gun's shooter")
+check(seen[7] and seen[7].k == gi, "a crew member killed in the vehicle")
+check(seen[999] and seen[999].k == gi, "the body put down for a crew member")
+check(#kills == n + 3, "three told")
+panzer.dead = 1 -- the vehicle's update, a frame later
+E.tick()
+check(#wrecks == 1 and wrecks[1].v == panzer and wrecks[1].k == gi and wrecks[1].w == "explosion", "the vehicle, on the next frame")
+E.tick()
+check(#wrecks == 1, "the vehicle told once")
+
+local mortared = soldier(8, "axis", 610)
+QM.Ordnance = { now = { g = { id = "t:shell" }, at = #player.explosions + 1 } }
+createExplosion("mortarExplosion", 600, 100, nil)
+QM.Ordnance = nil
+check(last().v == mortared and last().k == nil and last().w == "t:shell", "ordnance by its id")
+
+local burning = soldier(9, "axis", 650) burning.onFire = 3
+E.tick()
+soldierAI(burning, 1)
+check(last().v == burning and last().w == "fire", "burning")
+local scorched = soldier(10, "axis", 700)
+E.tick()
+fireUpdate()
+death(scorched)
+check(last().v == scorched and last().w == "fire" and last().k == nil, "fire on the ground")
+
+local left = soldier(11, "allied", 50)
+E.tick()
+left.x, left.y, left.dead, left.health = 10000, 10000, 1, 0
+local other = soldier(12, "axis", 800)
+E.tick()
+n = #kills
+other.dead = 1 -- some other code
+E.tick()
+check(#kills == n + 1 and last().v == other and last().w == nil, "a death by other code, on the next frame")
+check(not (function() for _, k in ipairs(kills) do if k.v == left then return true end end end)(), "leaving the map is not a death")
+local corpse = soldier(13, "axis", 820) corpse.dead = 1
+E.tick()
+check(last().v ~= corpse, "a soldier put down dead is not told")
+
+specID = 1
+promoSelectButton()
+check(#promos == 1 and promos[1].s == gi and promos[1].r == 1, "promoted")
+specID = 1
+skillSelectButton()
+check(#levels == 1 and levels[1].s == gi and levels[1].l == 1, "his next skill level")
+
+player.ui_mapReset, player.ui_sack = 1, 0
+postMissionAdmin()
+E.tick()
+check(results[1] == "won advanced" and results[2] == "end", "won, before battle_end: " .. table.concat(results, ","))
+player.gameState = 0 E.tick()
+player.ui_mapReset, player.ui_sack = 0, 1
+postMissionAdmin()
+check(results[#results] == "lost retreated", "retreated")
+player.ui_sack, player.ui_squadLostFade = 0, 300
+postMissionAdmin()
+check(results[#results] == "lost squad_lost", "squad lost")
+player.mnb2SubGame, player.mnb2Miss = 8, 3
+postMissionAdmin()
+check(results[#results] == "won held", "trench held")
+player.mnb2Miss = 12
+postMissionAdmin()
+check(results[#results] == "lost overrun", "trench overrun")
+
+local ok = pcall(soldierHit, 1, 4242)
+check(not ok and QM.Events.combat.cause == nil, "an error passes through and clears the cause")
+done()
+"#,
+    );
+}
+
+/// QM.Save: values kept and copied, what a save cannot keep refused with the mod's name, a
+/// round trip through the game's own save writer (ser.lua), and the save stamp listing each
+/// mod's data under the mod.
+#[test]
+fn mod_save() {
+    let ser = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/ser.lua");
+    if !ser.is_file() {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    }
+    let payload = crate::patch::loader::STEAM_SAFETY_PAYLOAD;
+    let at = payload.find("_G.__qm_stamp_save = function(p)").unwrap();
+    let stamp = &payload[at..];
+    let stamp = &stamp[..stamp.find("\nend\n").unwrap() + 5];
+    let body = r#"
+local loadstr = loadstring or load
+--RUNTIMES--
+local S = QM.Save
+local function fails(f, ...)
+  local ok, err = pcall(f, ...)
+  return not ok and tostring(err) or nil
+end
+check(S.set("ir", "cash", 1) == false and S.get("ir", "cash") == nil, "no game yet: nothing kept")
+player = { rank = 3 }
+check(S.set("ir", "cash", 120) and S.get("ir", "cash") == 120, "a number")
+S.set("ir", "intel", { chain = { 1, 2, 3 }, seen = { mosul = true }, name = "Hamza" })
+local got = S.get("ir", "intel")
+check(got.chain[3] == 3 and got.seen.mosul == true and got.name == "Hamza", "a nested table")
+got.chain[1] = 99
+check(S.get("ir", "intel").chain[1] == 1, "get gives a copy")
+local mine = { 5 }
+S.set("ir", "list", mine)
+mine[1] = 6
+check(S.get("ir", "list")[1] == 5, "set keeps a copy")
+check(player.mod_save_ir.cash == 120 and player.mod_save_ir.list[1] == 5, "under mod_save_<id>")
+local e = fails(S.set, "ir", "f", print)
+check(e and e:find("QM.Save (ir)", 1, true) and e:find("function", 1, true), "a function: " .. tostring(e))
+e = fails(S.set, "ir", "deep", { a = { b = coroutine.create(print) } })
+check(e and e:find("deep.a.b", 1, true) and e:find("thread", 1, true), "where inside: " .. tostring(e))
+local loop = {} loop.me = loop
+e = fails(S.set, "ir", "loop", loop)
+check(e and e:find("loop", 1, true), "a loop: " .. tostring(e))
+e = fails(S.set, "ir", "k", { [true] = 1 })
+check(e and e:find("boolean", 1, true), "a boolean key: " .. tostring(e))
+check(fails(S.set, "IR", "x", 1), "an id with capitals")
+check(fails(S.get, "ir", {}), "a table key")
+check(player.mod_save_ir.f == nil and player.mod_save_ir.deep == nil, "a refused value leaves nothing")
+S.set("other_mod", "n", 1)
+local all = S.all("ir")
+check(all.cash == 120 and all.n == nil, "all: the mod's own")
+S.set("other_mod", "n", nil)
+check(player.mod_save_other_mod == nil, "the last key gone, the field goes")
+-- Through the game's save writer and back, as a save and a load do.
+local ser = dofile([[SER]])
+local text = ser(player)
+player = loadstr(text)()
+check(player.rank == 3 and S.get("ir", "cash") == 120 and S.get("ir", "intel").chain[2] == 2
+  and S.get("ir", "intel").seen.mosul == true, "a round trip through ser.lua")
+-- The save stamp lists each mod's data as a field of the mod's.
+local info = { stamp = { profile_id = "p", mods = { ir = "1.0.0" }, fields = { ir = { "irCash" } } } }
+local function __qm_get_save_info() return info end
+local function __qm_deep_copy(v)
+  if type(v) ~= "table" then return v end
+  local o = {}
+  for k, x in pairs(v) do o[k] = __qm_deep_copy(x) end
+  return o
+end
+STAMP
+S.set("gone_mod", "x", 1)
+__qm_stamp_save(player)
+local f = player._qm_meta.fields
+check(f.ir[1] == "irCash" and f.ir[2] == "mod_save_ir" and #f.ir == 2, "added to the mod's fields")
+check(f.gone_mod[1] == "mod_save_gone_mod", "a mod not in the profile: its data still listed")
+__qm_stamp_save(player)
+check(#player._qm_meta.fields.ir == 2, "listed once")
+S.clear("ir")
+check(player.mod_save_ir == nil and S.get("ir", "cash") == nil, "clear")
+done()
+"#
+    .replace("SER", &ser.display().to_string())
+    .replace("STAMP", stamp);
+    run(&["save_runtime.lua"], &body);
+}
+
+/// QM.Map variants: [sprites] variants from qm.toml (through QM.Data, files loaded, a missing one
+/// left out) and set_variants, picked once per object by weight against the game's own image,
+/// by where in a Campaign (anywhere outside one), kept on the object; a destroyed image left by
+/// the game's destruction; a building's floor and roof; a tree and its stump; a variant drawn in
+/// its game image's place; a save without the mod draws the game's.
+#[test]
+fn map_variants() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "map_runtime.lua",
+        ],
+        r#"
+R = 0.5
+love = { math = { random = function(n) if n then return 1 end return R end } }
+function randNbr(n) return 1 end
+car, car_destroyed, crate2_destroyed, tree3, tree_destroyed = {"car"}, {"car wreck"}, {"debris"}, {"tree3"}, {"stump"}
+germanBuilding_floor, germanBuilding_roof, germanBuilding_destroyed = {"floor"}, {"roof"}, {"ruin"}
+bunker2a_floor, bunker2a_roof = {"bunker floor"}, {"bunker roof"}
+player = { gameState = 1, gameType = 0, gainz = 3, placeables = {}, deco = {}, buildings = {}, rocks = {}, forest = {}, groundType = {} }
+function deleteRelatedCover() end
+-- The game's destruction: a car leaves its wreck, a tree its stump.
+function destruction(x, y, radius)
+  for i = #player.placeables, 1, -1 do
+    local p = player.placeables[i]
+    if math.abs(p.x - x) < radius and math.abs(p.y - y) < radius then
+      player.deco[#player.deco + 1] = { name = "car_destroyed", x = p.x, y = p.y, size = 10, rotation = 0 }
+      table.remove(player.placeables, i)
+    end
+  end
+  for i = #player.forest, 1, -1 do
+    local t = player.forest[i]
+    if math.abs(t.x - x) < radius and math.abs(t.y - y) < radius then
+      player.deco[#player.deco + 1] = { name = "tree_destroyed", x = t.x, y = t.y, size = t.size, rotation = 1 }
+      table.remove(player.forest, i)
+    end
+  end
+  -- A building leaves <name>_destroyed; a bunker2a is rebuilt as the next stage, leaving none.
+  for i = #player.buildings, 1, -1 do
+    local b = player.buildings[i]
+    if math.abs(b.x - x) < radius and math.abs(b.y - y) < radius then
+      if b.name ~= "bunker2a" then player.deco[#player.deco + 1] = { name = b.name .. "_destroyed", x = b.x, y = b.y, size = 10, rotation = 0 } end
+      table.remove(player.buildings, i)
+    end
+  end
+end
+local files = { ["C:/m/sedan.png"] = { "sedan" }, ["C:/m/van.png"] = { "van" }, ["C:/m/burnt.png"] = { "burnt" } }
+QM = { Sprites = { matchSize = function(img, base) img.like = base end } }
+--RUNTIMES--
+QM.Data.image = function(path) return files[path] end
+local M = QM.Map
+check(M.any_variants == false, "none yet")
+
+-- qm.toml: [sprites.car] variants, through the mod's data.
+QM.Data.apply("m", { map = { variants = { car = { weight = 1, list = {
+  { image_file = "C:/m/sedan.png", image_key = "m:sedan.png", destroyed_file = "C:/m/burnt.png", destroyed_key = "m:burnt.png", weight = 1 },
+  { image_file = "C:/m/van.png", image_key = "m:van.png", weight = 3, where = { steps = { 1, 5 } } },
+  { image_file = "C:/m/gone.png", image_key = "m:gone.png" },
+} } } } })
+local set = M.variants.car
+check(set and set.weight == 1 and #set.list == 2, "two variants, the missing file left out")
+check(set.list[1].art == "qmmap:m:sedan.png" and rawget(_G, "qmmap:m:sedan.png") == files["C:/m/sedan.png"], "kept under its key")
+check(files["C:/m/sedan.png"].like == car and files["C:/m/burnt.png"].like == car_destroyed, "sized like the game's car and wreck")
+
+-- Weights: 1 (the game's) + 1 (sedan) + 3 (van) at step 3.
+local function car_at(x, r)
+  R = r
+  local c = { name = "car", x = x, y = 100, size = 10, rotation = 0 }
+  player.placeables[#player.placeables + 1] = c
+  return c, M.img(c)
+end
+local a, ia = car_at(100, 0.1)
+check(ia == car and a.qmPick == true and a.qmArt == nil, "the game's own: " .. tostring(ia[1]))
+local b, ib = car_at(200, 0.3)
+check(ib == files["C:/m/sedan.png"] and b.qmArt == "qmmap:m:sedan.png" and b.qmDestroyed == "qmmap:m:burnt.png", "the sedan")
+local c, ic = car_at(300, 0.9)
+check(ic == files["C:/m/van.png"] and c.qmDestroyed == nil, "the van")
+R = 0.1
+check(M.img(c) == files["C:/m/van.png"] and M.img(a) == car, "picked once and kept")
+
+-- Where: past step 5 the van is out (1 + 1).
+player.gainz = 8
+local d, id = car_at(400, 0.9)
+check(id == files["C:/m/sedan.png"], "where by step: the sedan")
+-- Outside a Campaign a where block holds anywhere.
+player.gameType = 1
+local e, ie = car_at(500, 0.9)
+check(ie == files["C:/m/van.png"], "outside a Campaign: the van")
+player.gameType = 0
+
+-- The game destroys the sedan: its own wreck on the game's.
+destruction(200, 100, 10)
+local w = player.deco[#player.deco]
+check(w.name == "car_destroyed" and w.qmArt == "qmmap:m:burnt.png" and M.img(w) == files["C:/m/burnt.png"], "its own wreck")
+-- The van leaves the game's.
+destruction(300, 100, 10)
+w = player.deco[#player.deco]
+check(w.qmArt == nil and M.img(w) == car_destroyed, "the game's wreck")
+
+-- A save without the mod: the game's car; with it again, the sedan.
+rawset(_G, "qmmap:m:sedan.png", nil)
+check(M.img(d) == car, "without the mod: the game's car")
+rawset(_G, "qmmap:m:sedan.png", files["C:/m/sedan.png"])
+check(M.img(d) == files["C:/m/sedan.png"], "with it: the sedan")
+-- An object from a save with the game's pick keeps it.
+local old = { name = "car", x = 1, y = 1, qmPick = true }
+R = 0.9
+check(M.img(old) == car and old.qmArt == nil, "a save's pick kept")
+
+-- A building: its floor and roof, the fortified floor the game's.
+local fl, rf, ruin = { "my floor" }, { "my roof" }, { "my ruin" }
+check(M.set_variants("germanBuilding", { { floor = fl, floor_key = "m:floor.png", roof = rf, roof_key = "m:roof.png",
+  destroyed = ruin, destroyed_key = "m:ruin.png" } }, nil, "m") == 1, "a building's variant")
+check(fl.like == germanBuilding_floor and rf.like == germanBuilding_roof and ruin.like == germanBuilding_destroyed, "sized like the game's floor, roof and ruin")
+local bld = { name = "germanBuilding", x = 0, y = 0 }
+check(M.part(bld, "_floor") == fl and M.part(bld, "_roof") == rf and bld.qmArt == "qmmap:m:floor.png", "drawn with its floor and roof")
+rawset(_G, "qmmap:m:floor.png_floor", nil)
+check(M.part(bld, "_floor") == germanBuilding_floor and M.part(bld, "_roof") == rf, "a part not loaded: the game's")
+-- Destroyed: its own ruin on the game's.
+local hit = { name = "germanBuilding", x = 1500, y = 1500 }
+player.buildings[#player.buildings + 1] = hit
+M.part(hit, "_floor")
+check(hit.qmArt == "qmmap:m:floor.png" and hit.qmDestroyed == "qmmap:m:ruin.png", "picked with its ruin")
+local nd = #player.deco
+destruction(1500, 1500, 10)
+w = player.deco[#player.deco]
+check(#player.deco == nd + 1 and w.name == "germanBuilding_destroyed" and w.qmArt == "qmmap:m:ruin.png" and M.img(w) == ruin, "its own ruin")
+-- A bunker the game rebuilds as its next stage: no ruin laid.
+M.set_variants("bunker2a", { { floor = fl, floor_key = "m:bunker.png", destroyed = ruin, destroyed_key = "m:ruin.png" } }, nil, "m")
+local bk = { name = "bunker2a", x = 1700, y = 1700 }
+player.buildings[#player.buildings + 1] = bk
+M.part(bk, "_floor")
+nd = #player.deco
+destruction(1700, 1700, 10)
+check(bk.qmDestroyed and #player.deco == nd, "a bunker's next stage: nothing laid")
+local plain = { name = "cityBlock", x = 0, y = 0 }
+cityBlock_floor = { "city floor" }
+check(M.part(plain, "_floor") == cityBlock_floor and plain.qmPick == nil, "a building without variants")
+
+-- A tree and its stump.
+local palm, stump = { "palm" }, { "palm stump" }
+M.set_variants("tree3", { { image = palm, image_key = "m:palm.png", destroyed = stump, destroyed_key = "m:stump.png" } }, 0, "m")
+check(stump.like == tree_destroyed, "a stump sized like the game's")
+local t = { type = 3, x = 700, y = 700, size = 10, rotation = 0 }
+player.forest[1] = t
+check(M.tree(t) == palm and t.qmDestroyed == "qmmap:m:stump.png", "a palm")
+local t5 = { type = 5, x = 0, y = 0 }
+tree5 = { "tree5" }
+check(M.tree(t5) == tree5, "another tree: the game's")
+destruction(700, 700, 10)
+w = player.deco[#player.deco]
+check(w.name == "tree_destroyed" and w.qmArt == "qmmap:m:stump.png" and M.img(w) == stump, "its stump")
+
+-- A variant is drawn in its game image's place: the tractor turned by its [sprites] rule turns
+-- its variants with it; an image a place list puts down keeps its own.
+local turn = { rotate = 90, draw_size = { 124, 200 } }
+QM.Sprites.transformOf = function(img) return img.tf end
+QM.Sprites.setTransform = function(img, tf) img.tf = tf end
+tractor = { "tractor", tf = turn }
+local red = { "red tractor" }
+M.set_variants("tractor", { { image = red, image_key = "m:red.png" } }, 0, "m")
+local tr = { name = "tractor", x = 0, y = 0 }
+check(M.img(tr) == red and red.tf == turn, "the red tractor turned as the game's tractor")
+local own = { "humvee" }
+M.image_name(own, "m:humvee.png", "tractor")
+local put = { name = "tractor", x = 5, y = 5, qmArt = "qmmap:m:humvee.png" }
+check(M.img(put) == own and own.tf == nil, "a placed object's own image keeps its place")
+
+-- Bad lists are left alone.
+check(M.set_variants(nil, {}) == 0 and M.set_variants("car", "x") == 0, "bad calls")
+done()
+"#,
+    );
+}
+
+/// Objectives: each kind met and failed, the XP they pay at the end of the battle, a
+/// condition's objective begun as its battle starts, and the escort steered by the game's
+/// movement orders.
+#[test]
+fn objectives() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "map_runtime.lua",
+            "abilities_runtime.lua",
+            "conditions_runtime.lua",
+            "objectives_runtime.lua",
+        ],
+        r#"
+love = { math = { random = function(n) if n then return 1 end return 0.5 end } }
+function randNbr(n) return 1 end
+lines = {}
+function anounceStuff(t) lines[#lines + 1] = t end
+function alliedFrontLine() return 800 end
+function deleteRelatedCover() end
+function createAlliedSoldier(d) d.faction = "allied" d.health = 100 d.dead = 0 d.weapon = {} end
+function createLootByName(name, x, y) player.lootables[#player.lootables + 1] = { name = name, x = x, y = y, life = 60 } end
+function soldierAI(d) d.targetx, d.targety = 0, 0 end
+function vehicleUpdate(dt) for _, v in ipairs(player.deployedVehicles) do v.targetx = -1000 end end
+car = { "car" }
+player = { gameState = 0, gameType = 0, missionTime = 0, placeables = {}, deco = {}, buildings = {}, rocks = {},
+  forest = {}, groundType = {}, deployedTroops = {}, deployedVehicles = {}, lootables = {}, endLine = 3000 }
+--RUNTIMES--
+local O = QM.Objectives
+local E = QM.Events
+local seen = {}
+E.on("objective_met", function(id, kind) seen[#seen + 1] = "met " .. id .. " " .. kind end)
+E.on("objective_failed", function(id, kind) seen[#seen + 1] = "failed " .. id .. " " .. kind end)
+local function guy(x, y, side) local d = { x = x, y = y, faction = side or "allied", health = 100, dead = 0, playerControlled = side == "axis" and 0 or 1 }
+  player.deployedTroops[#player.deployedTroops + 1] = d return d end
+local function step(s) player.missionTime = player.missionTime + s O.check() end
+local function fresh() player.qmObjectives = nil player.deployedTroops = {} player.missionTime = 0 O.last = nil seen = {} end
+local function st(id) return O.get(id).state end
+
+-- reach: met by a soldier of the squad in the radius; failed when the minutes run out.
+fresh()
+O.begin({ kind = "reach", target = { 1000, 400 }, minutes = 1, title = "LINK UP" }, "a")
+O.begin({ kind = "reach", target = { 1000, 400 }, minutes = 1 }, "b")
+check(#O.list() == 1 + 1, "two begun")
+check(O.begin({ kind = "reach", target = { 0, 0 } }, "a") == O.get("a") and #O.list() == 2, "again: the same one")
+local d = guy(100, 400)
+step(10)
+check(st("a") == "active", "not there yet")
+d.x = 950
+O.get("b").x = 5000
+step(10)
+check(st("a") == "met" and lines[#lines] == "Objective met: LINK UP", "reach met: " .. tostring(lines[#lines]))
+step(50)
+check(st("b") == "failed" and seen[#seen] == "failed b reach", "reach failed in time: " .. tostring(seen[#seen]))
+check(O.get("a").state == "met", "a met one stays met")
+
+-- hold: the squad there with no enemy, for seconds in all.
+fresh()
+O.begin({ kind = "hold", target = { 500, 500 }, seconds = 20 }, "h")
+guy(500, 500)
+local foe = guy(520, 500, "axis")
+step(1) step(15)
+check(st("h") == "active" and O.get("h").held == 0, "no hold with an enemy there")
+foe.health = 0
+step(10)
+check(st("h") == "active" and O.get("h").held == 10, "held 10")
+step(10)
+check(st("h") == "met", "hold met")
+fresh()
+O.begin({ kind = "hold", target = { 500, 500 }, seconds = 20, minutes = 0.5 }, "h2")
+step(1) step(30)
+check(st("h2") == "failed", "hold failed: no one there in time")
+
+-- clear: no enemy for seconds on end.
+fresh()
+O.begin({ kind = "clear", target = { 500, 500 }, seconds = 10, minutes = 1 }, "c")
+local f2 = guy(500, 500, "axis")
+step(1) step(5)
+check(O.get("c").held == 0, "an enemy there")
+f2.health = 0
+step(5)
+f2.health = 100
+step(5)
+check(O.get("c").held == 0 and st("c") == "active", "clear starts again")
+f2.health = 0
+step(5) step(5)
+check(st("c") == "met", "clear met")
+fresh()
+O.begin({ kind = "clear", target = { 500, 500 }, seconds = 10, minutes = 1 }, "c2")
+guy(500, 500, "axis")
+step(1) step(60)
+check(st("c2") == "failed", "clear failed")
+
+-- destroy: the target object put down and marked; met when it is gone.
+fresh()
+local s = O.begin({ kind = "destroy", target = { object = "car", at = { 1200, 300 } } }, "w")
+local mark = player.placeables[#player.placeables]
+check(s.mark and mark and mark.qmObjective == "objective:w" and mark.x == 1200 and mark.qmPlaced == "objective:w", "the marker")
+step(1)
+check(st("w") == "active", "standing")
+table.remove(player.placeables)
+step(1)
+check(st("w") == "met", "destroy met")
+fresh()
+O.begin({ kind = "destroy", target = { object = "car", at = { 1300, 300 } }, minutes = 1 }, "w2")
+step(1) step(60)
+check(st("w2") == "failed", "destroy failed")
+-- A bunker rebuilt as its next stage is still the mark.
+fresh()
+local b = { name = "bunker2a", x = 50, y = 60, qmObjective = "objective:bk" }
+player.buildings[#player.buildings + 1] = b
+O.begin({ kind = "destroy", target = { object = "bunker", at = { 50, 60 } } }, "bk")
+check(O.get("bk").mx == 50, "found its mark: " .. tostring(O.get("bk").mx))
+table.remove(player.buildings)
+player.buildings[#player.buildings + 1] = { name = "bunker2b", x = 50, y = 60 }
+step(1)
+check(st("bk") == "active" and player.buildings[#player.buildings].qmObjective == "objective:bk", "the next stage")
+table.remove(player.buildings)
+step(1)
+check(st("bk") == "met", "the bunker down")
+
+-- carry: the game's crate, carried to the target; with none, to the end of a battle won.
+fresh()
+player.lootables = {}
+O.begin({ kind = "carry", from = { 100, 300 }, target = { 1500, 300 } }, "k")
+local crate = player.lootables[1]
+check(crate and crate.name == "loot_supplyBox" and crate.x == 100 and crate.life == 999, "the crate laid")
+local c = guy(1500, 300)
+step(1)
+check(st("k") == "active", "not carried")
+c.supplyBox = 1
+step(1)
+check(st("k") == "met", "carry met")
+fresh()
+O.begin({ kind = "carry" }, "k2")
+check(O.get("k2").x == nil, "carried to the end")
+local carrier = guy(2000, 300)
+carrier.supplyBox = 1
+player.ui_mapReset = 1
+check(O.xp(100) == 200, "won with the crate: x2")
+fresh()
+O.begin({ kind = "carry" }, "k3")
+player.ui_mapReset = 1
+check(O.xp(100) == 0, "won without it: none")
+
+-- timer: the battle won in the minutes.
+fresh()
+O.begin({ kind = "timer", minutes = 20 }, "t")
+step(60)
+player.ui_mapReset = 1
+check(O.xp(1000) == 2000 and seen[#seen] == "met t timer", "timer met")
+fresh()
+O.begin({ kind = "timer", minutes = 1, reward = 3, fail = 0.5 }, "t2")
+step(1) step(61)
+check(st("t2") == "failed", "timer failed")
+check(O.xp(1000) == 500 and player.qmObjectives == nil, "fail multiplies; the list is done")
+fresh()
+O.begin({ kind = "timer", minutes = 5 }, "t3")
+player.ui_mapReset = 0
+player.ui_squadLostFade = 300
+check(O.xp(1000) == 0, "the squad lost: failed")
+player.ui_squadLostFade = 0
+
+-- escort: a soldier made at from, steered to the target, failed if it dies.
+fresh()
+O.begin({ kind = "escort", from = { 100, 200 }, target = { 1400, 600 }, name = "the wounded" }, "e")
+local esc = player.deployedTroops[#player.deployedTroops]
+check(esc and esc.qmEscort == "objective:e" and esc.name == "the wounded" and esc.playerControlled == 0 and esc.npc == 1 and esc.x == 100, "the escort made")
+soldierAI(esc)
+check(esc.targetx == 900 and esc.targety == 600, "steered: no more than 100 ahead of the front: " .. tostring(esc.targetx))
+step(1)
+check(st("e") == "active", "on the way")
+esc.x, esc.y = 1400, 600
+step(1)
+check(st("e") == "met", "escort met")
+fresh()
+O.begin({ kind = "escort", from = { 100, 200 }, target = { 1400, 600 } }, "e2")
+esc = player.deployedTroops[#player.deployedTroops]
+esc.health = 0
+step(1)
+check(st("e2") == "failed", "escort died")
+-- A vehicle escort.
+QM.Vehicles = { spawn = function(tag, x, y) local v = { tag = tag, x = x, y = y, operationalTimer = 0, health = 100, dead = 0 } player.deployedVehicles[#player.deployedVehicles + 1] = v return v end }
+fresh()
+O.begin({ kind = "escort", vehicle = "deuce", target = { 300, 100 } }, "e3")
+local v = player.deployedVehicles[#player.deployedVehicles]
+vehicleUpdate(0.1)
+check(v.qmEscort == "objective:e3" and v.targetx == 300 and v.targety == 100 and v.operationalTimer == 600, "a vehicle steered")
+v.x, v.y = 300, 100
+step(1)
+check(st("e3") == "met", "vehicle escort met")
+
+-- Lua's own: complete and fail.
+fresh()
+O.begin({ kind = "reach", target = { 0, 0 }, met_text = "Done!" }, "l1")
+O.begin({ kind = "reach", target = { 0, 0 }, failed_text = "Lost!" }, "l2")
+check(O.complete("l1") and O.fail("l2") and lines[#lines - 1] == "Done!" and lines[#lines] == "Lost!", "own lines")
+check(not O.complete("nope"), "no such objective")
+check(O.xp(100) == 0, "x2 and x0")
+check(O.begin({ kind = "dance" }, "x") == nil, "a bad kind")
+
+-- Through the hook, a failure leaves the XP as it was.
+check(__qm_objective_xp(70) == 70, "no objectives: the same")
+
+-- A condition's objective begins as its battle starts, with the condition's title.
+fresh()
+player.bc = { { id = 1 }, { id = 2 }, { id = 3 } }
+local C = QM.Conditions
+C.define("m:hold_corner", { title = "HOLD THE CORNER", weight = 1, objective = { kind = "hold", target = { 10, 10 }, seconds = 5, text = "Hold it" } })
+local n = C.number("m:hold_corner")
+player.bc[1] = { id = n }
+C.start()
+local h = O.get("m:hold_corner")
+check(h and h.kind == "hold" and h.title == "HOLD THE CORNER" and lines[#lines] == "Hold it", "begun with the battle")
+C.start()
+check(#O.list() == 1, "once a battle")
+E.tick()
+check(#O.list() == 1, "battle_start again: still one")
+player.gameState = 1
+E.tick()
+check(player.qmObjectives == nil, "battle_end: done")
+-- A save written mid-battle loads into the menus: its objectives are dropped.
+player.qmObjectives = { { id = "q", kind = "escort", state = "active" } }
+E.emit("game_loaded")
+check(player.qmObjectives == nil, "loaded outside a battle: none")
+done()
+"#,
+    );
+}
+
+/// Wave tables: the enemy's units made by the game's own makers, Classic waves added to and
+/// replaced (soldiers, vehicles), chance, the Campaign's battle filled and topped up, a
+/// faction's entries first.
+#[test]
+fn wave_tables() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "waves_runtime.lua",
+        ],
+        r#"
+love = { math = { random = function(n) if n then return 1 end return 0.5 end } }
+function randNbr(n) return 1 end
+function alliedFrontLine() return 1000 end
+function spawnAxisTroops(x, y, spec)
+  player.deployedTroops[#player.deployedTroops + 1] = { x = x, y = y, faction = "axis", tag = "axis",
+    name = "Wehrmacht soldier", health = 50, dead = 0, weapon = { tag = "k98" }, skill = 6, detectRange = 1000 }
+end
+function officify(d) if d.tag == "axis" then d.tag = "officer" d.name = "German Officer" d.germRank = 1 end end
+function volksify(d) if d.tag == "axis" then d.tag = "volks" d.name = "VolksSturm soldier" end end
+function feldefy(d) d.tag = "feld" d.health = d.health + 100 end
+function luftefy(d) d.tag = "luft" end
+function jagerify(d) if d.tag == "axis" then d.tag = "jager" end end
+function grenify(d) if d.tag == "axis" then d.tag = "vg" end end
+local function group(tag, name) return function(x, y, n)
+  for _, d in ipairs(player.deployedTroops) do
+    if d.faction == "axis" and d.tag == "axis" and n > 0 then n = n - 1 d.tag = tag d.name = name d.x, d.y = x, y end
+  end
+end end
+createSS = group("ss", "SS soldier")
+createFJs = group("fj", "Fallschirmjager soldier")
+function createAxisCrew(x, y) spawnAxisTroops(x, y, "") player.deployedTroops[#player.deployedTroops].tag = "crew" end
+function weaponCreator(w, tag) w.tag = tag end
+-- The game's wave, with the two hooks waves.rs puts in it.
+function spawnMNB2Wave()
+  local nbr = 3
+  if __qm_wave_troops then nbr = __qm_wave_troops(nbr) end
+  for o = 1, nbr do spawnAxisTroops(1750, 100, "") player.deployedTroops[#player.deployedTroops].game = true end
+  if (not __qm_wave_vehicles or __qm_wave_vehicles()) and (true) then
+    player.deployedVehicles[#player.deployedVehicles + 1] = { tag = "panzer4", game = true, health = 100 }
+  end
+  player.currentWave = player.currentWave + 1
+end
+function resetEnemies()
+  for i = 1, 30 - #player.deployedTroops do spawnAxisTroops(5000, 100, "") player.deployedTroops[#player.deployedTroops].game = true end
+end
+replenishEnemies = resetEnemies
+player = { gameState = 0, gameType = 1, currentWave = 0, gainz = 1, deployedTroops = {}, deployedVehicles = {} }
+--RUNTIMES--
+QM.Vehicles = { spawn = function(tag, x, y)
+  local v = { tag = tag, health = 100, dead = 0, x = x, y = y }
+  player.deployedVehicles[#player.deployedVehicles + 1] = v
+  return v
+end }
+local M = QM.Waves
+local function count(f) local n = 0 for _, d in ipairs(player.deployedTroops) do if f(d) then n = n + 1 end end return n end
+local function tagged(t) return count(function(d) return d.tag == t end) end
+local function game() return count(function(d) return d.game end) end
+local function vcount(t) local n = 0 for _, v in ipairs(player.deployedVehicles) do if v.tag == t then n = n + 1 end end return n end
+
+-- Each unit, by the game's own maker; createSS and createFJs change only the new soldier.
+local other = { tag = "axis", faction = "axis", health = 50, weapon = {} }
+player.deployedTroops = { other }
+for unit, tag in pairs(M.UNITS) do
+  local d = M.soldier(unit, 100, 200)
+  check(d ~= nil and d.tag == tag, unit .. " -> " .. tostring(d and d.tag))
+end
+check(other.tag == "axis", "the other soldier is left as it was")
+local s = M.soldier("ss", 100, 200)
+check(s.name == "SS soldier" and s.x == 100 and s.y == 200, "an SS soldier, by createSS")
+check(M.soldier("feld", 1, 2).health == 150, "a Feldgendarm, by feldefy")
+local g = M.soldier("base", 1, 2, "gunner")
+check(g.spec == "gunner" and g.weapon.tag == "mg42" and g.tag == "axis", "a gunner: " .. tostring(g.weapon.tag))
+local sn = M.soldier("fj", 1, 2, "sniper", "g43")
+check(sn.spec == "sniper" and sn.weapon.tag == "g43" and sn.detectRange == 3000 and sn.skill == 16, "a sniper with its own weapon")
+check(M.soldier("nope", 1, 2) == nil, "no such unit")
+local roll = spawnAxisTroops
+spawnAxisTroops = function(x, y, spec) roll(x, y, spec) local d = player.deployedTroops[#player.deployedTroops] d.tag = "officer" d.name = "German Officer" end
+check(M.soldier("base", 1, 2).tag == "axis" and M.soldier("volks", 1, 2).tag == "volks", "the game's own officer roll makes a plain soldier first")
+spawnAxisTroops = roll
+
+-- Classic.
+player.deployedTroops, player.deployedVehicles = {}, {}
+QM.Data.apply("example_mod", { waves = {
+  { wave = { 2, 3 }, units = { { unit = "ss", count = 2 } } },
+  { wave = 3, mode = "replace", units = { { unit = "fj", count = { 1, 1 } } } },
+  { wave = 4, mode = "replace", vehicles = { { tag = "tiger", count = 2 } } },
+  { units = { { unit = "volks" } } },
+  { where = { sectors = { 11 } }, units = { { unit = "jager", count = 3 } } },
+  { wave = 5, chance = 0, units = { { unit = "vg" } } },
+  { wave = 12, units = { { unit = "luft" } } },
+} })
+check(#M.list() == 7 and M.list()[1].id == "example_mod#1", "loaded through QM.Data")
+spawnMNB2Wave()
+check(game() == 3 and tagged("volks") == 1 and tagged("ss") == 0 and #player.deployedVehicles == 1, "wave 1: the game's and the volks")
+spawnMNB2Wave()
+local ss = {}
+for _, d in ipairs(player.deployedTroops) do if d.tag == "ss" then ss[#ss + 1] = d end end
+check(#ss == 2 and ss[1].x == 1750 and ss[1].qmWave == "example_mod#1:u1", "wave 2: two SS where the wave comes")
+check(game() == 6 and tagged("volks") == 2, "wave 2: the game's too")
+spawnMNB2Wave()
+check(game() == 6 and tagged("fj") == 1 and tagged("ss") == 4 and tagged("volks") == 3, "wave 3: no soldiers of the game's")
+check(#player.deployedVehicles == 3, "wave 3: the game's vehicle still comes")
+spawnMNB2Wave()
+check(game() == 9 and vcount("tiger") == 2 and vcount("panzer4") == 3, "wave 4: two Tigers and no vehicle of the game's")
+spawnMNB2Wave()
+check(tagged("vg") == 0 and tagged("jager") == 0, "wave 5: chance 0, and a Campaign entry never comes")
+for _ = 6, 11 do spawnMNB2Wave() end
+spawnMNB2Wave()
+local luft
+for _, d in ipairs(player.deployedTroops) do if d.tag == "luft" then luft = d end end
+check(luft ~= nil and luft.x == 2501, "wave 12: past wave 11 the game sends them further on: " .. tostring(luft and luft.x))
+
+-- From Lua at a place: the vehicles come there too; with none, where their game spawn puts them.
+local _, at = M.spawn({ vehicles = { { tag = "goliath" } } }, 3000, 300)
+check(#at == 1 and at[1].x == 2941 and at[1].y == 241, "a vehicle at the place given: " .. tostring(at[1] and at[1].x))
+local _, own = M.spawn({ vehicles = { { tag = "goliath" } } })
+check(#own == 1 and own[1].x == nil, "a vehicle with no place given comes where the game puts it")
+check(player.currentWave == 12, "the game's count goes on")
+
+-- The Campaign: the battle's enemy as it starts, and topped up when it is fought again.
+player = { gameState = 0, gameType = 0, gainz = 140, deployedTroops = {}, deployedVehicles = {} }
+resetEnemies()
+check(game() == 30 and tagged("jager") == 3 and tagged("volks") == 1 and tagged("ss") == 0, "a battle in the Hurtgen Forest: the game's 30, three Jager, a volks")
+check(#player.qmWaves == 2, "the entries that came are kept")
+player.gainz = 200
+player.deployedTroops = {}
+resetEnemies()
+check(tagged("jager") == 0 and tagged("volks") == 1, "elsewhere, no Jager")
+M.add("faction", { { where = { sectors = { ["11"] = true } }, mode = "replace",
+  units = { { unit = "base", count = 5 }, { unit = "officer" } }, vehicles = { { tag = "puma", count = 1 } } } }, true)
+check(M.list()[1].id == "faction#1", "a faction's entries come first")
+player.gainz = 140
+player.deployedTroops, player.deployedVehicles = {}, {}
+resetEnemies()
+check(game() == 0 and tagged("axis") == 5 and tagged("officer") == 1 and tagged("jager") == 3 and vcount("puma") == 1, "replace: only the tables' soldiers")
+for _, d in ipairs(player.deployedTroops) do if d.tag == "jager" and d.health > 0 then d.health = 0 break end end
+player.deployedVehicles[1].health = 0
+replenishEnemies()
+check(game() == 0 and tagged("jager") == 4 and count(function(d) return d.tag == "jager" and d.health > 0 end) == 3, "fought again: the Jager topped up")
+check(tagged("axis") == 5 and vcount("puma") == 2, "fought again: the rest topped up as needed")
+player.gameType = 1
+player.deployedTroops = {}
+resetEnemies()
+check(game() == 30 and tagged("jager") == 0, "outside a Campaign the game's battle is its own")
+done()
+"#,
+    );
+}
+
+/// Drones: called in, a drone flies in from its side's edge, circles the spot, then dives on
+/// the nearest target (or the spot), or drops its grenades and flies home; the enemy's soldiers
+/// in range shoot it down, and a dropper shot down only crashes.
+#[test]
+fn loiter_ordnance() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+        ],
+        r#"
+roll = 100
+function randNbr(n) return math.min(roll, n) end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
+function addParticle(p, typez, x, y, rot)
+  p.typez, p.x, p.y, p.rotationz, p.velocity, p.lifeSpan, p.scale, p.expand, p.shrink, p.bounce = typez, x, y, rot, 500, 4, 1, 0, 0, 0
+  p.drag, p.spin, p.innerRotation, p.wallImmune = 1, 0, 0, 0
+end
+frag = { getWidth = function() return 8 end, getHeight = function() return 8 end }
+player = { deployedTroops = {}, deployedVehicles = {}, particles = {}, explosions = {} }
+--RUNTIMES--
+local G = QM.Ordnance
+local atan2 = math.atan2 or math.atan
+local booms = {}
+G.explode = function(g, _, e, x, y, by) booms[#booms + 1] = { id = g.id, x = x, y = y, by = by } end
+-- The game's particle update, each frame: the steering hook, the landing (an impact round goes
+-- off there), the flight, and the blast once its time is up.
+local function frame(dt)
+  for i = #player.particles, 1, -1 do
+    local p = player.particles[i]
+    p.lifeSpan = p.lifeSpan - dt
+    if p.qmGuided then G.steer(p, dt) end
+    if p.targetx and p.bounce == 0 and distanceCheck(p.x, p.y, p.targetx, p.targety) < 10 then
+      p.bounce = 1
+      if p.qmImpact then p.velocity, p.lifeSpan = 0, -1 else p.velocity = 0 end
+    end
+    if p.targetx and p.bounce ~= 1 then
+      local rot = atan2(p.y - p.targety, p.x - p.targetx) + math.pi / 2
+      p.x = p.x + math.sin(rot + math.pi) * p.velocity * dt
+      p.y = p.y - math.cos(rot + math.pi) * p.velocity * dt
+    end
+    if p.lifeSpan < 0 then
+      if p.typez == "fragGrenade" then G.blast(p, p.x, p.y) end
+      table.remove(player.particles, i)
+    end
+  end
+end
+local function run(seconds, each)
+  for f = 1, math.floor(seconds / 0.02) do
+    frame(0.02)
+    if each and each(f * 0.02) then return f * 0.02 end
+  end
+end
+local function dist(a, x, y) return math.sqrt((a.x - x) ^ 2 + (a.y - y) ^ 2) end
+
+-- What it keeps.
+local diver = G.register({ id = "t:diver", kind = "loiter", sprite = "frag", loiter = 5, radius = 100 })
+local plain = G.register({ id = "t:plain", kind = "loiter", sprite = "frag" })
+local vog = G.register({ id = "t:vog", sprite = "frag", impact = true })
+local dropper = G.register({ id = "t:dropper", kind = "loiter", sprite = "frag", radius = 80, drops = { id = "t:vog", count = 3, every = 1 }, guided = true })
+check(plain.loiter == 20 and plain.radius == 150 and plain.speed == 150 and plain.health == 1 and plain.shot_chance == 2, "every default")
+check(plain.guided and plain.guided.turn_rate == 120 and plain.guided.top_attack, "a diver dives as a guided round, on top")
+check(dropper.drops.count == 3 and dropper.drops.every == 1 and dropper.guided == nil, "a dropper drops and never dives")
+check(G.register({ id = "t:odd", kind = "loiter", sprite = "frag", radius = 5 }).radius == 150, "a radius out of range: 150")
+local c = G.compiledDef({ id = "f:drone", kind = "loiter", sprite = "x.png", loiter = 9, radius = 60, health = 3, shot_chance = 0,
+  drops = { id = "f:vog", count = 2, every = 3 } }, "", function() return frag end, nil, "faction")
+local cd = G.register(c)
+check(cd.radius == 60 and cd.health == 3 and cd.shot_chance == 0 and cd.drops.id == "f:vog", "a compiled entry keeps its drone keys")
+
+-- A diver for the Allies: in from the left, round the spot, then onto the tank.
+local tank = { tag = "tiger", x = 640, y = 330, faction = "axis", health = 300, dead = 0 }
+player.deployedVehicles = { tank }
+local fired = {}
+QM.Events.on("ordnance_fired", function(id, _, side) fired[#fired + 1] = id .. ":" .. side end)
+check(G.callIn("t:diver", 600, 300, nil, "allied") == true, "a drone is called in")
+local d = player.particles[#player.particles]
+check(d.x < 0 and d.qmLoiter.state == "in" and d.scale > 1, "it comes from the left, high: " .. d.x)
+check(#G.drones() == 1, "one drone in the air")
+local circled, lo, hi, turned, lastA = nil, math.huge, 0, 0, nil
+run(30, function(t)
+  local L = d.qmLoiter
+  if L.state == "circle" then
+    circled = circled or t
+    if t - circled > 1.5 then
+      local r = dist(d, 600, 300)
+      lo, hi = math.min(lo, r), math.max(hi, r)
+      local a = atan2(d.y - 300, d.x - 600)
+      if lastA then turned = turned + math.abs((a - lastA + math.pi) % (2 * math.pi) - math.pi) end
+      lastA = a
+    end
+  end
+  return #booms > 0
+end)
+check(circled, "it reached the spot and circled")
+check(lo > 70 and hi < 130, "round the spot at its radius: " .. math.floor(lo) .. " to " .. math.floor(hi))
+check(turned > math.pi, "it went round: " .. math.floor(math.deg(turned)) .. " degrees")
+check(#booms == 1 and booms[1].id == "t:diver" and dist(tank, booms[1].x, booms[1].y) < 15, "it dove onto the Tiger: " .. (booms[1] and math.floor(dist(tank, booms[1].x, booms[1].y)) or "none"))
+check(booms[1].by.faction == "allied", "the Allies' explosion")
+check(fired[1] == "t:diver:allied", "ordnance_fired")
+
+-- No target near the spot: it dives on the spot.
+booms = {}
+player.deployedVehicles = {}
+G.callIn("t:diver", 600, 300, nil, "allied")
+run(40, function() return #booms > 0 end)
+check(#booms == 1 and dist({ x = 600, y = 300 }, booms[1].x, booms[1].y) < 15, "with nothing near, on the spot")
+
+-- A dropper for the Axis: from the right, three grenades on the spot, then home, no blast.
+booms = {}
+G.callIn("t:dropper", 600, 300, nil, "axis")
+d = player.particles[#player.particles]
+check(d.x > 1200, "the Axis' come from the right")
+local gone = run(60, function() return #G.drones() == 0 end)
+local vogs = 0
+for _, b in ipairs(booms) do
+  if b.id == "t:vog" and dist({ x = 600, y = 300 }, b.x, b.y) < 110 then vogs = vogs + 1 end
+end
+check(gone and vogs == 3 and #booms == 3, "three grenades round the spot, and home: " .. vogs .. " of " .. #booms)
+check(d.qmLoiter.state == "gone" and dist(d, 600, 300) > 1200, "flown off")
+
+-- Shot down: an enemy in range hits it every second (roll 1 of 100); health 2.
+booms = {}
+roll = 1
+local downs = {}
+QM.Events.on("ordnance_downed", function(id, x, y, side) downs[#downs + 1] = id .. ":" .. side end)
+local foe = { x = 300, y = 300, faction = "axis", health = 100, dead = 0, weapon = { range = 400 } }
+local friend = { x = 300, y = 320, faction = "allied", health = 100, dead = 0, weapon = { range = 400 } }
+player.deployedTroops = { foe, friend }
+local tough = G.register({ id = "t:tough", kind = "loiter", sprite = "frag", health = 2, shot_chance = 100 })
+G.callIn("t:tough", 600, 300, nil, "allied")
+d = player.particles[#player.particles]
+local downAt = run(30, function() return d.qmLoiter.state == "down" end)
+check(downAt and d.qmLoiter.hits == 2, "two hits bring it down")
+check(dist(d, 300, 300) < 420, "within the soldier's range: " .. math.floor(dist(d, 300, 300)))
+local fx, fy = d.x, d.y
+run(3, function() return #booms > 0 end)
+check(#booms == 1 and booms[1].id == "t:tough" and dist({ x = fx, y = fy }, booms[1].x, booms[1].y) < 40, "a diver shot down goes off where it falls")
+check(downs[1] == "t:tough:allied", "ordnance_downed")
+-- Its own side never shoots at it; a dropper shot down only crashes.
+player.deployedTroops = { friend }
+G.callIn("t:tough", 600, 300, nil, "allied")
+d = player.particles[#player.particles]
+run(8)
+check(d.qmLoiter.hits == 0, "its own side holds fire")
+player.particles = {}
+booms = {}
+player.deployedTroops = { foe }
+local weak = G.register({ id = "t:weak", kind = "loiter", sprite = "frag", shot_chance = 100, drops = { id = "t:vog", count = 9, every = 5 } })
+G.callIn("t:weak", 600, 300, nil, "allied")
+d = player.particles[#player.particles]
+run(20, function() return d.qmLoiter.state == "down" end)
+local dropsBefore = #booms
+run(3)
+local still = false
+for _, p in ipairs(player.particles) do if p == d then still = true end end
+check(d.qmLoiter.state == "down" and #booms == dropsBefore and not still, "a dropper shot down only crashes")
+check(G.down(d) == false, "down only once")
+done()
+"#,
+    );
+}
+
+/// Guided ordnance: a guided round locks on the nearest enemy near its mark and meets a moving
+/// target, turns no faster than its turn rate, looks again when its target dies, goes for
+/// what a launcher fired at, and a top-attack round climbs, dives and skips glancing blows.
+#[test]
+fn guided_ordnance() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "vehicles_runtime.lua",
+        ],
+        r#"
+roll = 1
+function randNbr(n) return math.min(roll, n) end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
+function addParticle(p, typez, x, y, rot)
+  p.typez, p.x, p.y, p.rotationz, p.velocity, p.lifeSpan, p.scale, p.expand, p.shrink, p.bounce = typez, x, y, rot, 500, 4, 1, 0, 0, 0
+end
+frag = { getWidth = function() return 8 end, getHeight = function() return 8 end }
+player = { deployedTroops = {}, deployedVehicles = {}, particles = {}, explosions = {} }
+--RUNTIMES--
+local G = QM.Ordnance
+-- The game's flight, each frame: the steering hook, then straight at the target point; true
+-- once within 10 of it (where the game sets off a rifle grenade or an impact one).
+local function fly(part, frames, each)
+  for f = 1, frames do
+    if part.qmGuided then G.steer(part, 0.02) end
+    local rot = (math.atan2 or math.atan)(part.y - part.targety, part.x - part.targetx) + 1.57079632679
+    part.rotationz = rot
+    part.x = part.x + math.sin(rot + math.pi) * part.velocity * 0.02
+    part.y = part.y - math.cos(rot + math.pi) * part.velocity * 0.02
+    if each then each(f) end
+    if math.sqrt((part.x - part.targetx) ^ 2 + (part.y - part.targety) ^ 2) < 10 then return f end
+  end
+end
+local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+
+local shooter = { x = 0, y = 0, rotation = 0, faction = "allied", xp = 0, health = 100, dead = 0 }
+local friend = { x = 600, y = 0, faction = "allied", health = 100, dead = 0 }
+local foe = { x = 650, y = 40, faction = "axis", health = 100, dead = 0 }
+local tank = { tag = "tiger", x = 600, y = 200, faction = "axis", health = 300, dead = 0 }
+player.deployedTroops = { shooter, friend, foe }
+player.deployedVehicles = { tank }
+
+-- What it keeps.
+local plain = G.register({ id = "t:plain", sprite = "frag" })
+local atgm = G.register({ id = "t:atgm", sprite = "frag", kind = "rifle", guided = { turn_rate = 180, seek = 300, top_attack = true } })
+local seeker = G.register({ id = "t:seeker", sprite = "frag", guided = true })
+local slow = G.register({ id = "t:slow", sprite = "frag", kind = "rifle", guided = { turn_rate = 30, seek = 2000, targets = "both" } })
+local men = G.register({ id = "t:men", sprite = "frag", guided = { targets = "soldiers", seek = 200 } })
+check(plain.guided == nil, "a plain grenade is not guided")
+check(atgm.guided.turn_rate == 180 and atgm.guided.seek == 300 and atgm.guided.targets == "vehicles" and atgm.guided.top_attack, "the keys as set")
+check(seeker.guided.turn_rate == 120 and seeker.guided.seek == 250 and seeker.guided.targets == "vehicles" and not seeker.guided.top_attack, "true: every default")
+local mortar = G.register({ id = "t:mortar", kind = "mortar", guided = true })
+check(mortar.guided == nil, "a mortar is never guided")
+check(G.register({ id = "t:odd", sprite = "frag", guided = { targets = "planes" } }).guided.targets == "vehicles", "an unknown targets: vehicles")
+-- A faction's or qm.toml's entry, as the loader compiles it, keeps its guided.
+local c = G.compiledDef({ id = "f:atgm", kind = "rifle", sprite = "x.png", guided = { turn_rate = 60, seek = 250, targets = "both", top_attack = true } },
+  "", function() return frag end, nil, "faction")
+local cg = G.register(c).guided
+check(cg and cg.turn_rate == 60 and cg.targets == "both" and cg.top_attack, "a compiled entry keeps guided")
+
+-- The nearest enemy near the mark, never its own side.
+check(G.seek(600, 0, 300, "vehicles", "allied") == tank, "vehicles: the Tiger")
+check(G.seek(600, 0, 300, "soldiers", "allied") == foe, "soldiers: the enemy, not the friend nearer the mark")
+check(G.seek(600, 0, 100, "vehicles", "allied") == nil, "none within seek")
+check(G.seek(600, 160, 300, "both", "allied") == tank, "both: the nearest of either")
+
+-- A moving tank is met; a plain grenade lands on the mark.
+local p = G.launch(shooter, plain, 600, 0)
+check(fly(p, 400) and dist(p, tank) > 150, "a plain grenade lands where it was thrown")
+p = G.launch(shooter, seeker, 600, 0)
+check(p.qmGuided and p.qmImpact and p.qmMarkX == 600, "a thrown guided round goes off where it meets its target")
+check(p.lifeSpan > 4 - 0.001, "a fuse long enough to turn: " .. p.lifeSpan)
+local f = fly(p, 400, function() tank.y = tank.y + 100 * 0.02 end)
+check(f and p.qmLock == tank and dist(p, tank) < 12, "the moving Tiger is met: " .. tostring(f) .. ", " .. math.floor(dist(p, tank)))
+
+-- Turn rate: never more than 30 degrees a second.
+tank.x, tank.y = 0, 800
+p = G.launchFlat(shooter, slow, 600, 0)
+p.qmLock = tank
+local most, last = 0, p.qmHeading
+fly(p, 50, function()
+  local d = math.abs((p.qmHeading - last + math.pi) % (2 * math.pi) - math.pi)
+  if d > most then most = d end
+  last = p.qmHeading
+end)
+check(most <= math.rad(30) * 0.02 + 1e-9 and most > 0, "it turns at most its rate: " .. math.deg(most) / 0.02)
+
+-- Its target dies: it looks again from there.
+tank.x, tank.y = 600, 200
+local other = { tag = "panzer4", x = 640, y = 260, faction = "axis", health = 100, dead = 0 }
+player.deployedVehicles[2] = other
+p = G.launch(shooter, seeker, 600, 0)
+G.steer(p, 0.02)
+check(p.qmLock == tank, "locked on the Tiger")
+tank.health = 0
+G.steer(p, 0.02)
+check(p.qmLock == other, "the Tiger burns: the Panzer next to it")
+tank.health = 300
+player.deployedVehicles[2] = nil
+
+-- A launcher's shot goes for what it fired at; soldiers only skips the tank.
+p = G.launch(shooter, men, 650, 40, foe)
+check(p.qmLock == foe, "a launcher's target")
+p = G.launch(shooter, seeker, 650, 40, foe)
+check(p.qmLock == nil, "a round for vehicles never takes a soldier as its target")
+p = G.launch(shooter, men, 600, 200, tank)
+G.steer(p, 0.02)
+check(p.qmLock == foe, "soldiers only: the soldier near the tank")
+
+-- Top attack: up while far off, down on the last stretch, and through the Tiger's armour.
+p = G.launchFlat(shooter, atgm, 600, 200)
+G.steer(p, 0.02)
+check(p.lob == 0 and p.expand > 0, "it climbs")
+p.scale = 2
+p.x, p.y = 500, 200
+G.steer(p, 0.02)
+check(p.expand == 0 and p.shrink > 0, "it dives")
+roll = 1
+check(__qm_veh_struck(tank, shooter) == false, "a Tiger turns an ordinary hit aside (roll 1)")
+G.now = { g = atgm, at = 1 }
+check(__qm_veh_struck(tank, shooter) == true, "a top-attack round's explosion goes in")
+G.now = { g = plain, at = 1 }
+check(__qm_veh_struck(tank, shooter) == false, "a plain one's does not")
+G.now = nil
+
+-- Called in (an ability or a battle condition): fired from the side's own edge, at the spot.
+player.particles = {}
+local fired = {}
+QM.Events.on("ordnance_fired", function(id, dude, side) fired[#fired + 1] = id .. ":" .. side end)
+check(G.callIn("t:atgm", 600, 200, nil, "allied") == true, "a guided round can be called in")
+local inP = player.particles[#player.particles]
+check(inP and inP.qmGuided and inP.typez == "rifleGrenade", "a guided rifle round in the air")
+check(inP.x < 600 and inP.y < 200, "allied: from the left, above: " .. inP.x .. ", " .. inP.y)
+check(inP.qmBy.faction == "allied" and inP.qmBy.qmFiredIn, "fired for the allies, by no soldier")
+f = fly(inP, 400)
+check(f and dist(inP, tank) < 12, "it meets the Tiger")
+check(G.callIn("t:seeker", 600, 200, nil, "axis") == true, "a thrown one too")
+inP = player.particles[#player.particles]
+check(inP.typez == "fragGrenade" and inP.x > 600, "axis: from the right: " .. inP.x)
+check(G.callIn("t:plain", 600, 200) == false, "an unguided grenade is not called in")
+check(fired[1] == "t:atgm:allied" and fired[2] == "t:seeker:axis" and #fired == 2, "ordnance_fired for each")
+done()
+"#,
+    );
+}
+
+/// Vehicle overlays: where each is drawn as it follows the body or the turret, spin, when it
+/// shows (moving, stopped, firing by gun), the target it turns to (the gun's, the machine
+/// gun's, the nearest enemy in range) at its turn rate and back, the most specific layer's
+/// list, [] taking them away, a variant's own, a qm.toml file, and the vehicle_fired event.
+#[test]
+fn vehicle_overlays() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "vehicles_runtime.lua",
+            "ai_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+local now = 0
+local drawn = {}
+local function image(name, w, h) return { name = name, getWidth = function() return w end, getHeight = function() return h end } end
+love = { timer = { getTime = function() return now end },
+  graphics = { draw = function(img, x, y, a, sx, sy, ox, oy)
+    drawn[#drawn + 1] = { name = img.name, x = x, y = y, a = a, sx = sx, sy = sy, ox = ox, oy = oy }
+  end } }
+hatch, gun, flash, dust, rotor = image("hatch", 20, 20), image("gun", 22, 40), image("flash", 16, 20), image("dust", 90, 40), image("rotor", 100, 100)
+player = { deployedVehicles = {}, deployedTroops = {} }
+function standarize() end
+--RUNTIMES--
+local V = QM.Vehicles
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+local function frame(veh)
+  drawn = {}
+  __qm_veh_parts(veh, "above_body")
+  __qm_veh_parts(veh, "above_turret")
+  __qm_veh_parts_top()
+  local by = {}
+  for _, d in ipairs(drawn) do by[d.name] = d end
+  return by
+end
+local tank = { tag = "sherman", faction = "allied", x = 100, y = 200, rotation = 0, turret = 1,
+  turretCurrentAngle = math.pi / 2, secondTurret = 0, coaxCurrentAmmo = 50, flagged = 0 }
+player.deployedVehicles[1] = tank
+
+V.set("sherman", { overlays = {
+  { image = "hatch", follows = "turret", offset = { 10, 0 }, layer = "above_turret" },
+  { image = "gun", follows = "target", offset = { 0, -40 }, pivot = { 0, -8 }, range = 300, turn_rate = 90 },
+  { image = "flash", when = "firing", gun = "coax" },
+  { image = "dust", when = "moving", size = { 45, 20 }, layer = "top" },
+  { image = "rotor", spin = 90, when = "stopped" },
+  { image = "nothing" },
+  { image = "hatch", follows = "sideways" },
+} })
+check(#V.get("sherman").overlays == 6, "an overlay without an image is left out, an unknown follows falls back")
+
+-- Body and turret: the offset turns with what it follows.
+local d = frame(tank)
+check(d.hatch and near(d.hatch.x, 100) and near(d.hatch.y, 210) and near(d.hatch.a, math.pi / 2), "the turret's hatch, turned with it")
+check(d.gun and near(d.gun.x, 100) and near(d.gun.y, 160) and near(d.gun.a, 0) and near(d.gun.oy, 20 - 8), "the gun on the body, its pivot, at the front with no enemy")
+check(d.rotor and not d.dust and not d.flash, "stopped: the rotor, no dust, no flash")
+check(drawn[#drawn].name == "hatch" or drawn[#drawn].name == "rotor", "the layers in order")
+
+local function advance(veh, secs)
+  local last
+  for _ = 1, math.floor(secs / 0.05 + 0.5) do
+    now = now + 0.05
+    last = frame(veh)
+  end
+  return last
+end
+
+-- Spin and moving.
+now = 0.1
+tank.y = 205
+d = frame(tank)
+check(d.dust and near(d.dust.sx, 0.5) and near(d.dust.sy, 0.5) and not d.rotor, "moving: dust at its size, no rotor")
+now = 0.2
+d = frame(tank)
+check(d.dust, "still moving a moment after")
+d = advance(tank, 1)
+check(d.rotor and not d.dust and near(math.deg(d.rotor.a), 90 * 1.2), "stopped again, spun 90 degrees a second: " .. tostring(d.rotor and math.deg(d.rotor.a)))
+
+-- Firing: the coax's shots show the flash for its time; the main gun's do not.
+tank.coaxCurrentAmmo = 49
+d = frame(tank)
+check(d.flash, "a coax shot")
+d = advance(tank, 0.2)
+check(not d.flash, "gone after 0.15 s")
+__qm_veh_fired(tank, nil, 25)
+d = frame(tank)
+check(not d.flash, "a main-gun shot is not the coax's")
+
+-- The target: the nearest enemy in range, turned to at 90 degrees a second; the gun's own
+-- target over it; back to the front with none; the machine gun's.
+tank.y = 200
+local ally = { x = 100, y = 100, faction = "allied", health = 100, dead = 0 }
+local far = { x = 1000, y = 160, faction = "axis", health = 100, dead = 0 }
+local foe = { x = 0, y = 160, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops = { ally, far, foe }
+d = advance(tank, 0.5)
+check(near(math.deg(d.gun.a), 45), "turning to the foe on its left, 90 degrees a second: " .. math.deg(d.gun.a))
+d = advance(tank, 1)
+check(near(d.gun.a, math.pi / 2), "on it")
+local other = { x = 100, y = -40, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops[4] = other
+local seen = {}
+QM.Events.on("vehicle_fired", function(v, t) seen[#seen + 1] = t end)
+__qm_veh_fired(tank, other, 25)
+check(seen[1] == other, "vehicle_fired with its target")
+d = advance(tank, 1.5)
+check(near(math.abs(d.gun.a), math.pi), "the gun's target, behind it, over the nearer foe: " .. math.deg(d.gun.a))
+foe.dead, other.dead = 1, 1
+d = advance(tank, 2.5)
+check(near(d.gun.a, 0), "none alive in range: back to the front: " .. math.deg(d.gun.a))
+foe.dead = 0
+player.deployedTroops = { ally, far, other, foe }
+tank.coaxTgt, tank.vehicleTarget = 4, 0
+d = advance(tank, 1.5)
+check(near(d.gun.a, math.pi / 2), "the machine gun's target")
+other.dead = 0
+check(QM.AI.target(tank, other), "QM.AI.target")
+d = advance(tank, 1.5)
+check(near(math.abs(d.gun.a), math.pi), "the target QM.AI ordered, over the machine gun's: " .. math.deg(d.gun.a))
+QM.AI.target(tank, nil)
+d = advance(tank, 1.5)
+check(near(d.gun.a, math.pi / 2), "cleared: the machine gun's again")
+other.dead = 1
+
+-- The most specific layer gives the list; [] takes them away; a variant's own.
+V.set("allied", { overlays = { { image = "dust" } } })
+local jeep = { tag = "jeep", faction = "allied", x = 0, y = 0, rotation = 0 }
+d = frame(jeep)
+check(d.dust and not d.hatch, "the side's")
+V.set("jeep", { overlays = {} })
+d = frame(jeep)
+check(next(d) == nil, "[] takes them away")
+V.variant("sherman", "easy8", { overlays = { { image = "rotor" } } })
+local easy = { tag = "sherman", faction = "allied", x = 0, y = 0, rotation = 0, qmVariant = "easy8" }
+d = frame(easy)
+check(d.rotor and not d.hatch, "a variant's own")
+
+-- The top layer only for vehicles the player can see.
+local hidden = { tag = "kubel", faction = "axis", x = 0, y = 0, rotation = 0, flagged = 0 }
+V.set("axis", { overlays = { { image = "dust", layer = "top" } } })
+player.deployedVehicles = { hidden }
+drawn = {}
+__qm_veh_parts_top()
+check(#drawn == 0, "an unseen enemy's top overlays are not drawn")
+hidden.flagged = 10
+__qm_veh_parts_top()
+check(#drawn == 1, "a seen one's are")
+
+-- qm.toml: a file through QM.Data.
+QM.Data.image = function(path) if path == "C:/m/hatch.png" then return hatch end end
+V.load("example_mod", { m20 = { overlays = { { image_file = "C:/m/hatch.png", offset = { 0, 5 } }, { image_file = "C:/m/gone.png" } } } })
+check(#V.get("m20").overlays == 1, "a qm.toml file, one missing left out")
+local m20 = { tag = "m20", faction = "allied", x = 0, y = 0, rotation = math.pi }
+d = frame(m20)
+check(d.hatch and near(d.hatch.y, -5), "drawn turned with the body")
+-- Manned and unmanned: while the vehicle's gunner is in, or out.
+local crewed = { tag = "deuce", faction = "allied", x = 0, y = 0, rotation = 0, gunner = 1 }
+crewman, lid = image("crewman", 10, 10), image("lid", 10, 10)
+V.set("deuce", { overlays = { { image = "crewman", when = "manned" }, { image = "lid", when = "unmanned" } } })
+d = frame(crewed)
+check(d.crewman and not d.lid, "manned: shown while the gunner is in")
+crewed.gunner = 0
+d = frame(crewed)
+check(d.lid and not d.crewman, "unmanned: while he is out")
+done()
+"#,
+    );
+}
+
+/// Vehicle guns that fire ordnance: a placed gun's shot leaves as the round from its muzzle
+/// and the guided one finds its target; the game's shot is skipped, a queued one (a direct
+/// hit, the far explosion after a near miss) turned into the game's empty crediting; the most
+/// specific layer's fires, "" the game's gun again; a qm.toml id through its mod; an unknown
+/// id leaves the shot to the game.
+#[test]
+fn vehicle_fires() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "vehicles_runtime.lua",
+        ],
+        r#"
+roll = 1
+function randNbr(n) return math.min(roll, n) end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
+function addParticle(p, typez, x, y, rot)
+  p.typez, p.x, p.y, p.rotationz, p.velocity, p.lifeSpan, p.scale, p.expand, p.shrink, p.bounce = typez, x, y, rot, 500, 4, 1, 0, 0, 0
+end
+function standarize() end
+function crediting() end
+frag = { getWidth = function() return 8 end, getHeight = function() return 8 end }
+player = { deployedTroops = {}, deployedVehicles = {}, particles = {}, explosions = {}, delayedAction = {} }
+--RUNTIMES--
+local G, V = QM.Ordnance, QM.Vehicles
+local function fly(part, frames, each)
+  for f = 1, frames do
+    if part.qmGuided then G.steer(part, 0.02) end
+    local rot = (math.atan2 or math.atan)(part.y - part.targety, part.x - part.targetx) + 1.57079632679
+    part.rotationz = rot
+    part.x = part.x + math.sin(rot + math.pi) * part.velocity * 0.02
+    part.y = part.y - math.cos(rot + math.pi) * part.velocity * 0.02
+    if each then each(f) end
+    if math.sqrt((part.x - part.targetx) ^ 2 + (part.y - part.targety) ^ 2) < 10 then return f end
+  end
+end
+local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+
+G.register({ id = "ir:javelin", sprite = "frag", guided = { turn_rate = 180, seek = 300, top_attack = true } })
+G.register({ id = "ir:rocket", sprite = "frag", kind = "rifle" })
+local gun = { tag = "m5", faction = "allied", x = 0, y = 0, rotation = math.pi / 2, turret = 0, skill = 60, health = 100 }
+local tank = { tag = "tiger", faction = "axis", x = -600, y = 0, health = 300, dead = 0 }
+player.deployedVehicles = { gun, tank }
+
+-- Not set: the game's shot.
+check(__qm_veh_fired(gun, tank, 75) == false and #player.particles == 0, "no fires: the game's shot")
+
+-- The shot leaves from the muzzle (40 in front of the gun, which faces left) as the round.
+V.set("m5", { fires = "ir:javelin", muzzle = { 0, 40 } })
+local seen = {}
+QM.Events.on("vehicle_fired", function(v, t) seen[#seen + 1] = t end)
+check(__qm_veh_fired(gun, tank, 75) == true, "the game's shot is skipped")
+check(seen[1] == tank, "vehicle_fired still sent")
+local p = player.particles[1]
+check(p and p.qmOrdnance == "ir:javelin" and near(p.x, -40) and near(p.y, 0), "the round, from the muzzle: " .. tostring(p and p.x) .. ", " .. tostring(p and p.y))
+check(p.qmBy.faction == "allied" and p.qmBy.qmVehicle == gun and p.qmLock == tank, "the gun's side, locked on its target")
+check(#player.delayedAction == 1 and player.delayedAction[1].action == "crediting", "a stand-in for the action the game's caller writes to")
+local f = fly(p, 400, function() tank.y = tank.y + 80 * 0.02 end)
+check(f and dist(p, tank) < 12, "the guided round meets the moving tank: " .. math.floor(dist(p, tank)))
+
+-- A queued direct hit becomes crediting; a near miss's tracer and its far explosion too.
+player.particles, player.delayedAction = {}, {}
+local a = { action = "ATdirectHit", timer = 1, arg1 = gun, arg2 = tank }
+__qm_veh_queued(gun, a)
+check(a.action == "crediting" and #player.particles == 1, "a direct hit: the round instead")
+check(__qm_veh_fired(gun, tank) == true and #player.delayedAction == 0, "a near miss: the round, no stand-in")
+local far = { action = "distantHitEffects", timer = 2 }
+__qm_veh_queued(gun, far)
+check(far.action == "crediting", "its far explosion is not heard")
+far = { action = "distantHitEffects", timer = 2 }
+__qm_veh_queued(gun, far)
+check(far.action == "distantHitEffects", "only once")
+
+-- A rifle kind flies flat; the turret's facing places the muzzle.
+V.set("sherman", { fires = "ir:rocket", muzzle = { 0, 50 } })
+local sherman = { tag = "sherman", faction = "allied", x = 100, y = 100, rotation = 0, turret = 1, turretCurrentAngle = math.pi, skill = 50 }
+player.particles = {}
+__qm_veh_fired(sherman, tank, 25)
+p = player.particles[1]
+check(p and p.typez == "rifleGrenade" and near(p.x, 100) and near(p.y, 50), "flat, from the turret's muzzle")
+
+-- The most specific layer; "" the game's gun again; a queued shot left alone.
+V.set("allied", { fires = "ir:rocket" })
+V.set("sherman", { fires = "" })
+player.particles = {}
+check(__qm_veh_fired(sherman, tank, 25) == false and #player.particles == 0, "\"\": the game's gun")
+a = { action = "ATdirectHit", timer = 1, arg1 = sherman, arg2 = tank }
+__qm_veh_queued(sherman, a)
+check(a.action == "ATdirectHit", "its queued hit stays")
+local jeep = { tag = "jeep", faction = "allied", x = 0, y = 0, rotation = 0, skill = 50 }
+check(__qm_veh_fired(jeep, tank, 25) == true, "the side's")
+
+-- qm.toml: a bare id is the mod's; an unknown one leaves the shot to the game.
+G.register({ id = "example_mod:tow", sprite = "frag", kind = "rifle" })
+V.load("example_mod", { halfTrack = { fires = "tow" }, kubel = { fires = "nothing" } })
+player.particles = {}
+check(__qm_veh_fired({ tag = "halfTrack", faction = "allied", x = 0, y = 0, rotation = 0 }, tank, 25) == true
+  and player.particles[1].qmOrdnance == "example_mod:tow", "a qm.toml id through its mod")
+check(__qm_veh_fired({ tag = "kubel", faction = "axis", x = 0, y = 0, rotation = 0 }, gun, 25) == false, "an unknown id: the game's shot")
+check(__qm_veh_fired(gun, nil, 25) == false, "no target: the game's")
+done()
+"#,
+    );
+}
+
+/// Aircraft that land: called in, one flies in from its side's edge, comes down over the spot,
+/// delivers its soldiers, crates and healing once, hovers (or stands, land = true) for its time
+/// and flies back out; the enemy's soldiers and anti-aircraft guns shoot it down, and then it
+/// crashes, goes off and leaves its wreck, its load lost; drawn with its spinning overlay.
+#[test]
+fn aircraft_lands() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "air_runtime.lua",
+        ],
+        r#"
+roll = 100
+function randNbr(n) return math.min(roll, n) end
+function addParticle(p, typez, x, y, rot) p.typez, p.x, p.y = typez, x, y end
+function delayUpdate(dt) end
+function mapReset() end
+local function image(name, w, h) return { name = name, getWidth = function() return w end, getHeight = function() return h end } end
+heli, rotor, wreckImg = image("heli", 60, 80), image("rotor", 100, 100), image("wreck", 60, 80)
+local drawn = {}
+love = { graphics = { setColor = function() end, draw = function(img, x, y, a, sx, sy, ox, oy)
+  drawn[#drawn + 1] = { name = img.name, x = x, y = y, a = a, sx = sx, sy = sy, ox = ox, oy = oy }
+end } }
+player = { deployedTroops = {}, deployedVehicles = {}, particles = {}, explosions = {}, lootables = {} }
+--RUNTIMES--
+local G, A = QM.Ordnance, QM.Air
+local function near(a, b, e) return math.abs(a - b) < (e or 1e-6) end
+local made, healed, booms, placed = {}, {}, {}, {}
+QM.Abilities = { make_soldier = function(unit, class, x, y) made[#made + 1] = { side = "allied", unit = unit, class = class, x = x, y = y } return {} end,
+  heal = function(h, x, y, amount) healed[#healed + 1] = { radius = h.radius, x = x, y = y, amount = amount } return 1 end }
+QM.Waves = { soldier = function(unit, x, y, class) made[#made + 1] = { side = "axis", unit = unit, class = class, x = x, y = y } return {} end }
+QM.Map = { place = function(object, x, y, o) placed[#placed + 1] = { object = object, x = x, y = y, image = o.image } return {} end }
+G.explode = function(g, _, e, x, y) booms[#booms + 1] = { id = g.id, e = e, x = x, y = y } return {} end
+local events = {}
+for _, name in ipairs({ "ordnance_delivered", "ordnance_downed" }) do
+  QM.Events.on(name, function(id, x, y, side) events[#events + 1] = name .. ":" .. tostring(id) .. ":" .. tostring(side) end)
+end
+QM.Events.on("ordnance_fired", function(id, dude, side) events[#events + 1] = "ordnance_fired:" .. tostring(id) .. ":" .. tostring(side) end)
+local function run(secs) for _ = 1, math.floor(secs / 0.05 + 0.5) do delayUpdate(0.05) end end
+
+local g = G.register({ id = "ir:blackhawk", kind = "lands", sprite = "heli", speed = 200, hover = 5,
+  soldiers = { { unit = "para", class = "medic", count = 2 }, { count = 1 } },
+  contents = { "loot_medPack" }, shots = 4, heal = { amount = 50, radius = 200 }, wreck = "wreckImg",
+  overlays = { { image = "rotor", size = { 50, 50 }, offset = { 0, -10 }, spin = 720 }, { image = "missing" } } })
+check(g and g.kind == "lands" and g.hover == 5 and g.health == 6 and g.cargo == 1 and #g.overlays == 1, "its keys, a missing overlay left out")
+check(g.explosion == "bombExplosion", "it goes off as a bomb unless set")
+check(G.callIn(g, 500, 400) == true and events[1] == "ordnance_fired:ir:blackhawk:allied", "called in")
+local c = A.list()[1]
+check(c and near(c.x, 500 - A.REACH) and near(c.scale, A.CRUISE), "the Allies' comes in from the left, up high")
+
+-- In at its speed (about 1110 away at 200), down over the spot.
+run(5)
+check(c.state == "in" and #made == 0, "on its way, nothing yet")
+run(1)
+check(c.state == "descend" and near(c.x, 500) and near(c.y, 400), "over the spot: " .. c.state)
+check(#made == 0, "nothing yet")
+run(1.2)
+check(c.state == "hover" and near(c.scale, A.HOVER), "hovering: " .. c.state)
+check(#made == 3 and made[1].unit == "para" and made[1].class == "medic" and made[3].unit == nil and made[1].side == "allied", "its soldiers")
+check(#player.lootables == 1 and player.lootables[1].name == "cargoCrate" and player.lootables[1].argument == 4
+  and player.lootables[1].qmDrop == "ir:blackhawk", "a crate of four of its contents")
+check(#healed == 1 and healed[1].amount == 50 and healed[1].radius == 200 and near(healed[1].x, 500), "the soldiers near the spot healed")
+check(events[2] == "ordnance_delivered:ir:blackhawk:allied", "ordnance_delivered")
+
+-- Drawn: the shadow, the body, the rotor turning.
+drawn = {}
+__qm_air_draw()
+check(#drawn == 3 and drawn[2].name == "heli" and near(drawn[2].sx, A.HOVER) and drawn[3].name == "rotor", "shadow, body, rotor")
+check(near(drawn[3].sx, 0.5 * A.HOVER) and near(math.sqrt((drawn[3].x - 500) ^ 2 + (drawn[3].y - 400) ^ 2), 10 * A.HOVER, 1e-3), "the rotor at its size and offset")
+check(-math.sin(drawn[2].a) > 0.9, "the nose, at the bottom of the image as a vehicle's, points the way it came in: right")
+local turned = drawn[3].a
+run(0.1)
+drawn = {}
+__qm_air_draw()
+check(near(drawn[3].a - turned, math.rad(72), 1e-3), "spinning 720 degrees a second")
+
+-- Its time over the spot, then up and away, delivering once.
+run(5)
+check(c.state == "climb" or c.state == "out", "climbing away: " .. c.state)
+run(10)
+check(#A.list() == 0 and #made == 3 and #player.lootables == 1, "gone, delivered once")
+
+-- land = true: it sets down; the Axis's comes from the right with its own soldiers; no heal.
+local h = G.register({ id = "ir:hip", kind = "lands", sprite = "heli", land = true, hover = 2, speed = 400,
+  soldiers = { { unit = "grenadier", count = 2 } }, heal = { amount = "full" }, shot_chance = 0 })
+check(h.cargo == 0 and h.heal.amount == "full", "no crates without contents")
+G.callIn(h, 1000, 300, nil, "axis")
+c = A.list()[1]
+check(near(c.x, 1000 + A.REACH), "the Axis's from the right")
+run(4.5)
+check(c.state == "landed" and near(c.scale, 1), "set down: " .. c.state)
+check(#made == 5 and made[4].side == "axis" and made[4].unit == "grenadier", "the Axis's soldiers")
+check(#healed == 1, "an Axis aircraft heals no one")
+run(1)
+check(c.state == "landed", "still there")
+run(2)
+check(c.state == "climb", "off again")
+A.reset()
+
+-- Shot down: the enemy's soldiers in range, once a second; an AA gun five times as often.
+local foe = { faction = "axis", x = 500, y = 500, health = 100, dead = 0, weapon = { range = 600 } }
+player.deployedTroops = { foe }
+local tough = G.register({ id = "ir:little", kind = "lands", sprite = "heli", health = 2, shot_chance = 10,
+  soldiers = { { count = 4 } }, explosion = "frag", wreck = "wreckImg" })
+roll = 10
+made, booms, placed, events = {}, {}, {}, {}
+G.callIn(tough, 500, 400)
+c = A.list()[1]
+run(3)
+check(c.state == "in" and c.hits == 0, "out of his range")
+run(3)
+check(c.hits >= 1, "hit once in range: " .. c.hits)
+run(2)
+check(c.state == "down" or c.state == "gone", "two hits: down")
+run(1.2)
+check(#A.list() == 0 and #booms == 1 and booms[1].e == "frag", "it goes off as its explosion: " .. tostring(booms[1] and booms[1].e))
+check(#placed == 1 and placed[1].object == "decal" and placed[1].image == "wreckImg", "its wreck")
+check(#made == 0, "its soldiers lost")
+local downed = false
+for _, e in ipairs(events) do if e == "ordnance_downed:ir:little:allied" then downed = true end end
+check(downed, "ordnance_downed")
+
+player.deployedTroops = {}
+roll = 50
+local flak = { tag = "flak38", faction = "axis", x = 500, y = 900, health = 100, dead = 0 }
+player.deployedVehicles = { flak }
+G.callIn(tough, 500, 400)
+c = A.list()[1]
+run(9)
+check(c.state == "down" or c.state == "gone", "an AA gun: 10 x 5 in 100")
+A.reset()
+roll = 100
+player.deployedVehicles = {}
+
+-- A down one with nothing left to lose, and A.down by hand; mapReset clears the sky.
+G.callIn(tough, 500, 400)
+c = A.list()[1]
+check(A.down(c) == true and A.down(c) == false, "down once")
+G.callIn(tough, 500, 400)
+mapReset()
+check(#A.list() == 0, "a new map: none")
+
+-- Carrying nothing: a warning, still flies.
+check(G.register({ id = "ir:empty", kind = "lands", sprite = "heli" }).cargo == 0, "empty")
+done()
+"#,
+    );
+}
+
+#[test]
+fn civilians() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "civilians_runtime.lua",
+        ],
+        r#"
+roll = 50
+function randNbr(n) return math.min(roll, n) end
+function neutralsUpdate(dt) end
+function mapReset() end
+local calls = {}
+function soldierMissed(a1, a2) calls[#calls + 1] = "missed" end
+function soldierHit(a1, a2) calls[#calls + 1] = "hit" end
+function soldierMissed2(a1, a2) calls[#calls + 1] = "missed2" end
+function soldierHit2(a1, a2) calls[#calls + 1] = "hit2" end
+function createExplosion(tag, x, y, dad)
+  player.explosions[#player.explosions + 1] = { x = x, y = y, blastRadius = 200, fragRadius = 150, fragDamage = 30, dad = dad }
+end
+function airBurst(x, y) end
+function convertedId(id) return id end
+function alliedFrontLine() return 0 end
+local texts, bloods = {}, 0
+function floatyText(d, t) texts[#texts + 1] = t end
+function spawnBlood(c) bloods = bloods + 1 end
+function los() return true end
+local function image(name) return { name = name, getWidth = function() return 20 end, getHeight = function() return 30 end } end
+civIdle, civScared, civPinned, civDead = image("idle"), image("scared"), image("pinned"), image("dead")
+allied_deadBBQ = image("allied_deadBBQ")
+for i = 1, 4 do _G["allied_buringMan" .. i] = image("allied_buringMan" .. i) end
+local drawn = {}
+local tint = 1
+love = { graphics = { setColor = function(r, g, b, a) tint = (r == 0 and a or 1) end,
+  draw = function(img, x, y, a, sx) drawn[#drawn + 1] = { name = img.name, x = x, y = y, a = a, sx = sx, shadow = tint < 1 } end } }
+player = { deployedTroops = {}, deployedVehicles = {}, explosions = {}, endLine = 4000,
+  groundType = { { name = "wood", cover = 50, x = 1000, y = 200, width = 200, length = 150 }, { name = "dirt", cover = 10, x = 0, y = 0, width = 50, length = 50 },
+    { name = "wood", cover = 40, x = 2000, y = 100, width = 90, length = 300, cheeseID = 77 }, { name = "concrete", cover = 75, x = 2500, y = 300, width = 100, length = 100 },
+    { name = "wood", cover = 30, x = 3000, y = 100, width = 60, length = 120 } },
+  buildings = { { name = "boxCar", x = 2045, y = 250, cheeseID = 77 } } }
+--RUNTIMES--
+local C = QM.Civilians
+local hs = C.houses()
+check(#hs == 1 and hs[1].x == 1000, "a house's floor is a building; a boxcar's, a truck's, a bunker's and a dirt patch are not")
+player.groundType[#player.groundType + 1] = { name = "wood", cover = 40, x = 3500, y = 200, width = 235, length = 200 }
+check(#C.houses() == 2, "a ruin's floor (wood of 40, no boxcar) is a building")
+table.remove(player.groundType)
+campaign = false
+QM.Where = { campaign = function() return campaign end, check = function(w) return w.ok and true or nil end }
+local made = {}
+QM.Waves = { soldier = function(unit, x, y, class) local s = { unit = unit, x = x, y = y, class = class } made[#made + 1] = s return s end }
+local events = {}
+for _, name in ipairs({ "civilian_hit", "civilian_killed", "civilian_revealed" }) do
+  QM.Events.on(name, function(c, by, n) events[#events + 1] = { name = name, c = c, by = by, n = n } end)
+end
+local looks = { { id = "man", frames = { idle = "civIdle", scared = "civScared", pinned = "civPinned", dead = "civDead" } },
+  { id = "woman", weight = 0, frames = { idle = "civIdle" } }, { id = "nobody", frames = { scared = "civScared" } } }
+QM.Data.apply("example_mod", { civilians = {
+  { count = { 3, 3 }, looks = looks, penalty_xp = 10 },
+  { count = 5, where = { ok = true }, looks = looks } } })
+check(#C.groups == 2 and #C.groups[1].looks == 2, "two groups; the look with no idle left out")
+
+-- A battle: the first group only (the second's where holds only in the Campaign).
+QM.Events.emit("battle_start")
+local list = C.list()
+check(#list == 3, "three on the map: " .. #list)
+for _, c in ipairs(list) do
+  check(c.look == "man" and c.x == 1060 and c.y == 260 and c.health == 100, "inside the house, as the man")
+end
+check(player.qmCivSpawned == 1, "spawned once")
+QM.Events.emit("battle_start")
+check(#C.list() == 3, "a loaded battle keeps its civilians")
+
+-- They wait, then wander near where they started, walking.
+for _ = 1, 50 do neutralsUpdate(0.1) end
+local c1 = list[1]
+check(c1.moving == true or (c1.x ~= 1060 or c1.y ~= 260), "wandering")
+drawn = {}
+__qm_civ_draw()
+check(#drawn == 6 and drawn[2].sx == 0.5, "three drawn with their shadows, at half size as the game's soldiers")
+check(drawn[1].shadow and not drawn[2].shadow and drawn[1].name == drawn[2].name
+  and drawn[1].x == drawn[2].x + 2 and drawn[1].y == drawn[2].y + 2, "the soldiers' shadow, 2 px down and right")
+check(drawn[2].name == "idle", "they walk in their idle frame, as soldiers do: " .. drawn[2].name)
+
+-- A missed shot along their row: the first on the line is hit (stray 30 against a roll of 10).
+for _, c in ipairs(list) do c.x, c.y, c.tx, c.ty, c.wait = 1060 + _ * 10, 260, 1060 + _ * 10, 260, 99 end
+local s = { faction = "allied", x = 500, y = 260, health = 100, xp = 50 }
+local t = { faction = "axis", x = 1300, y = 260, health = 100 }
+player.deployedTroops = { s, t }
+roll = 10
+soldierMissed(1, 2)
+check(calls[#calls] == "missed", "the game's own soldierMissed still runs")
+check(list[1].health == 65 and list[2].health == 100, "the first on the line hit for 35: " .. list[1].health)
+check(events[1] and events[1].name == "civilian_hit" and events[1].by == s and events[1].n == 35, "civilian_hit")
+check(list[1].fear > 0 and list[2].fear > 0, "scared")
+check(list[1].pin == 5 and list[2].pin == 5, "close to the hit, they drop: " .. tostring(list[1].pin))
+check(bloods == 1, "blood")
+local x1 = list[1].x
+neutralsUpdate(0.1)
+drawn = {}
+__qm_civ_draw()
+check(drawn[2].name == "pinned" and list[1].x == x1, "pinned, where it is: " .. tostring(drawn[2].name))
+for _ = 1, 52 do neutralsUpdate(0.1) end
+drawn = {}
+__qm_civ_draw()
+check(list[1].pin == nil and drawn[2].name == "scared", "then up and running: " .. tostring(drawn[2].name))
+
+-- A hit on the target hurts no one.
+local before = list[2].health
+soldierHit(1, 2)
+check(list[2].health == before and calls[#calls] == "hit", "a hit only scares")
+
+-- Killed by a stray: the shooter loses his XP.
+for _, c in ipairs(list) do c.x, c.y, c.tx, c.ty, c.wait = 1060 + _ * 10, 260, 1060 + _ * 10, 260, 99 end
+list[1].health = 5
+soldierMissed(1, 2)
+check(list[1].dead == true, "dead")
+local k = events[#events]
+check(k.name == "civilian_killed" and k.by == s and k.n == "shot", "civilian_killed, by the shooter")
+check(s.xp == 40 and texts[#texts] == "-10 XP", "penalty: " .. s.xp)
+
+-- A vehicle's machine gun misses too.
+player.deployedVehicles = { { x = 500, y = 260 } }
+roll = 100
+soldierMissed2(1, 2)
+check(calls[#calls] == "missed2", "the game's soldierMissed2 runs")
+
+-- An explosion among them: inside half its blast, killed; by its maker.
+roll = 10
+createExplosion("mineExplosion", 1080, 260, s)
+check(list[2].dead == true and list[3].dead == true, "the blast kills them")
+check(events[#events].name == "civilian_killed" and events[#events].by == s, "killed by the explosion's maker")
+drawn = {}
+__qm_civ_draw()
+check(#drawn == 3 and drawn[1].name == "dead" and not drawn[1].shadow, "the dead drawn, with their dead frame and no shadow")
+
+-- A new map: none, then a new battle's.
+mapReset()
+check(#C.list() == 0 and player.qmCivSpawned == nil, "mapReset clears them")
+campaign = true
+QM.Events.emit("battle_start")
+check(#C.list() == 8, "a Campaign battle the second group's where holds: " .. #C.list())
+
+-- A hidden fighter shows himself when the player's soldier comes near.
+C.add("hidden_mod", { { count = 0, looks = looks, hidden = { unit = "volks", class = "gunner", chance = 100, range = 250 } } })
+local h = C.spawn(2000, 300, "hidden_mod")
+check(h and h.hidden == true, "hidden")
+s.x, s.y = 1900, 300
+roll = 10
+neutralsUpdate(0.1)
+check(h.gone == true and #made == 1 and made[1].unit == "volks" and made[1].class == "gunner" and made[1].x == 2000, "revealed as a volks gunner")
+check(events[#events].name == "civilian_revealed" and events[#events].by == made[1], "civilian_revealed")
+
+-- Air bursts hurt them; scare moves them away.
+local a = C.spawn(3000, 400)
+airBurst(3000, 400)
+check(a.health < 100 and a.fear > 0, "an air burst")
+local b = C.spawn(3500, 400)
+C.scare(3400, 400, 300)
+check(b.tx > 3500, "runs away from the noise")
+check(C.spawn(1, 1, "no_such_mod") == nil, "no group, no civilian")
+
+-- Fire: in its reach hurt and set alight; burning, in the soldiers' burning frames, no shadow.
+for _, c in ipairs(C.list()) do c.gone = true end
+local f = C.spawn(2600, 400)
+player.fire = { { x = 2600, y = 420, size = 1 } }
+roll = 10
+local hits, blood0 = #events, bloods
+neutralsUpdate(1)
+check(f.burn == true and f.health < 90, "burning: " .. f.health)
+check(events[hits + 1].name == "civilian_hit" and events[hits + 1].n == 10 and events[hits + 1].by == nil, "fire hurts, by no one")
+drawn = {}
+__qm_civ_draw()
+check(#drawn == 1 and drawn[1].name == "allied_buringMan" .. f.bf and drawn[1].sx == 0.5, "the soldiers' burning frame: " .. tostring(drawn[1] and drawn[1].name))
+check(bloods == blood0, "fire draws no blood: " .. bloods)
+f.health = 1
+for _ = 1, 10 do neutralsUpdate(0.1) end
+check(f.dead and f.bbq and not f.burn, "burnt to death")
+check(events[#events].name == "civilian_killed" and events[#events].n == "fire" and events[#events].by == nil, "killed by fire")
+drawn = {}
+__qm_civ_draw()
+check(drawn[1].name == "allied_deadBBQ", "the soldiers' burnt body: " .. drawn[1].name)
+player.fire = {}
+
+-- A flamethrower's flame sets one alight; its death costs the flamer.
+local flamer = { faction = "allied", x = 3000, y = 600, health = 100, xp = 30, flaming = 1, pinned = 0, onFire = 0 }
+player.deployedTroops = { flamer }
+function coneOfVision(a, b) return b.x > a.x end
+local g = C.spawn(3200, 600)
+local behind = C.spawn(2900, 600)
+neutralsUpdate(0.1)
+check(g.burn and not behind.burn, "in the cone, alight; behind, not")
+flamer.flaming = 0
+g.health = 1
+for _ = 1, 10 do neutralsUpdate(0.1) end
+check(g.dead and g.bbq and flamer.xp == 20, "the flamer pays: " .. flamer.xp)
+
+-- A body in a fire burns.
+local body = C.spawn(3400, 200)
+body.dead = true
+player.fire = { { x = 3400, y = 210, size = 0.5 } }
+neutralsUpdate(1)
+check(body.bbq == true, "a body in the fire burns")
+player.fire = {}
+
+-- A group's chance: with the dice at 50, one at 40 in 100 stays away, one at 60 comes.
+roll, campaign = 50, false
+QM.Data.apply("other_mod", { civilians = { { count = 2, chance = 40, looks = looks }, { count = 4, chance = 60, looks = looks } } })
+C.populate()
+check(#C.list() == 7, "the first group's three and the second chance's four: " .. #C.list())
+done()
+"#,
+    );
+}
+
+/// A TOML value as a Lua table literal.
+fn lua_of(v: &toml::Value) -> String {
+    match v {
+        toml::Value::String(s) => format!("{s:?}"),
+        toml::Value::Integer(i) => i.to_string(),
+        toml::Value::Float(f) => f.to_string(),
+        toml::Value::Boolean(b) => b.to_string(),
+        toml::Value::Array(a) => format!(
+            "{{ {} }}",
+            a.iter().map(lua_of).collect::<Vec<_>>().join(", ")
+        ),
+        toml::Value::Table(t) => format!(
+            "{{ {} }}",
+            t.iter()
+                .map(|(k, v)| format!("[{k:?}] = {}", lua_of(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        toml::Value::Datetime(d) => format!("{:?}", d.to_string()),
+    }
+}
+
+/// The map types' plan is the same in Lua (the game builds from it) and in Rust (the Mod
+/// Engine's preview draws it), for every layout, on many seeds.
+#[test]
+fn map_type_plans_match() {
+    let types = [
+        r#"
+length = 9000
+roads = [{ kind = "cobble", count = 2 }, { count = 1, from = 3000, to = 4000 }]
+buildings = [
+  { object = "smallHouse", count = 7, layout = "rows", gap = 30 },
+  { object = "germanBuilding", count = 5, layout = "blocks", from = 5000, street = "dirt" },
+  { object = "tent", count = 6, gap = 20 },
+]
+rooftops = { chance = 60 }
+"#,
+        r#"
+buildings = [
+  { object = "cityBlock", count = 30, layout = "blocks", street = "none", street_width = 40 },
+  { object = "barn", count = 4, layout = "rows", rows = [100, 360, 620], from = 9000 },
+  { object = "manor", count = 3 },
+]
+rooftops = { chance = 100, on = ["barn", "manor"] }
+"#,
+        r#"
+length = 4000
+roads = [{ count = 9 }]
+buildings = [{ object = "church", count = 6 }, { object = "ruins", count = 12, layout = "rows", rows = [300] }]
+rooftops = {}
+"#,
+        r#"
+length = 11000
+roads = [{ kind = "cobble", along = true, count = 2, from = 0, to = 3000 }, { along = true, rows = [360], from = 9000 }, { count = 2, from = 600, to = 2800 }]
+buildings = [
+  { object = "smallHouse", count = 20, layout = "blocks", from = 3200, to = 8800, cross_streets = true, section = 2, vacant = 20 },
+  { object = "tinyHouse", count = 9, layout = "rows", rows = [150, 570], from = 9000, vacant = 40 },
+  { object = "ruins", count = 6, gap = 250, vacant = 50 },
+]
+rooftops = { chance = 50 }
+"#,
+        r#"
+length = 10000
+roads = [{ kind = "cobble", along = true, rows = [360], from = 0, to = 2000 }]
+buildings = [
+  { object = ["smallHouse", "tinyHouse", "bigHouse"], count = 18, layout = "blocks", from = 2200, to = 6000, cross_streets = true, section = 2, vacant = 15 },
+  { object = ["bigHouse", "smallHouse"], count = 8, layout = "rows", rows = [140, 580], from = 6200, to = 9000, gap = 80 },
+  { object = ["tinyHouse", "workshop"], count = 5, vacant = 20 },
+  { object = ["cityBlock"], count = 1, from = 9000 },
+]
+rooftops = { chance = 50, on = ["smallHouse", "bigHouse"] }
+"#,
+    ];
+    let mut body = String::from("--RUNTIMES--\nlocal M = QM.Maps\nlocal n = 0\n");
+    for (ti, src) in types.iter().enumerate() {
+        let value: toml::Value = toml::from_str(src).unwrap();
+        let def: qm_schema::faction::maps::MapTypeDef = value.clone().try_into().unwrap();
+        body.push_str(&format!("local t{ti} = {}\n", lua_of(&value)));
+        for seed in [1i64, 2, 3, 77, 4242, 99_999, 2_147_483_646, -5] {
+            let p = qm_schema::faction::maps::plan(&def, seed, None);
+            let roads: Vec<String> = p
+                .roads
+                .iter()
+                .map(|r| format!("{}@{},{},{},{}", r.kind, r.x, r.y, r.length, r.along))
+                .collect();
+            let spots: Vec<String> = p
+                .crossings
+                .iter()
+                .chain(p.lots.iter())
+                .map(|c| format!("{},{},{},{}", c.x, c.y, c.w, c.l))
+                .collect();
+            let buildings: Vec<String> = p
+                .buildings
+                .iter()
+                .map(|b| format!("{}@{},{}", b.object, b.x, b.y))
+                .collect();
+            let roofs: Vec<String> = p.rooftops.iter().map(|i| (i + 1).to_string()).collect();
+            let want = format!(
+                "{}|{}|{}|{}|{}",
+                roads.join(" "),
+                buildings.join(" "),
+                roofs.join(" "),
+                spots.join(" "),
+                p.dropped
+            );
+            body.push_str(&format!(
+                r#"do
+  local p = M.plan(t{ti}, {seed})
+  local r, b, f, c = {{}}, {{}}, {{}}, {{}}
+  for _, x in ipairs(p.roads) do r[#r + 1] = x.kind .. "@" .. x.x .. "," .. x.y .. "," .. x.length .. "," .. tostring(x.along == true) end
+  for _, x in ipairs(p.crossings) do c[#c + 1] = x.x .. "," .. x.y .. ",0,0" end
+  for _, x in ipairs(p.lots) do c[#c + 1] = x.x .. "," .. x.y .. "," .. x.w .. "," .. x.l end
+  for _, x in ipairs(p.buildings) do b[#b + 1] = x.object .. "@" .. x.x .. "," .. x.y end
+  for _, x in ipairs(p.rooftops) do f[#f + 1] = tostring(x) end
+  local got = table.concat(r, " ") .. "|" .. table.concat(b, " ") .. "|" .. table.concat(f, " ") .. "|" .. table.concat(c, " ") .. "|" .. p.dropped
+  check(got == {want:?}, "type {ti} seed {seed}: " .. got)
+  n = n + #p.buildings
+end
+"#
+            ));
+        }
+    }
+    body.push_str("check(n > 100, \"plans with buildings: \" .. n)\ndone()\n");
+    run(&["events_runtime.lua", "maps_runtime.lua"], &body);
+}
+
+/// Map types: built from the game's pieces on Classic's field (by weight, with the game's own
+/// as a choice) and as a Campaign map; the same seed builds the same map; buildings whose
+/// builders choose their own spot are moved, floors and all; rooftops hold the high ground; the
+/// background is held over the game's.
+#[test]
+fn map_types() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "map_runtime.lua",
+            "structures_runtime.lua",
+            "campaign_runtime.lua",
+            "maps_runtime.lua",
+        ],
+        r##"
+-- The game's dice: love.math's random state, which can be seeded and set back.
+local state = 1
+love = { math = {
+    random = function(a, b)
+      state = (state * 48271) % 2147483647
+      if a == nil then return state / 2147483647 end
+      if b == nil then a, b = 1, a end
+      return a + state % (b - a + 1)
+    end,
+    setRandomSeed = function(s) state = (s % 2147483646) + 1 end,
+    getRandomState = function() return tostring(state) end,
+    setRandomState = function(s) state = tonumber(s) end },
+  graphics = { newImage = function(path) return { file = path } end } }
+function randNbr(n) return love.math.random(1, n) end
+bg = { file = "sprites/bg.png" }
+local made = {}
+local function counter(name) return function(n) made[name] = (made[name] or 0) + n end end
+createTree, createRock, createHedge, createLeave, createFlower, createPlant, createMud =
+  counter("trees"), counter("rocks"), counter("hedges"), counter("leaves"), counter("flowers"), counter("plants"), counter("mud")
+cleared = 0
+function roadClear(r) cleared = cleared + 1 end
+function mapSanity(s) return true end
+function deleteRelatedCover(id)
+  for i = #player.groundType, 1, -1 do if player.groundType[i].cheeseID == id then table.remove(player.groundType, i) end end
+end
+-- A house builder that picks its own spot: the building, its floor, a chair on it.
+function createSmallHouse()
+  local x, y, id = 500 + randNbr(9000), 200 + randNbr(300), randNbr(9999999)
+  player.buildings[#player.buildings + 1] = { name = "smallHouse", x = x, y = y, rotation = 0, cheeseID = id }
+  player.groundType[#player.groundType + 1] = { name = "wood", x = x - 130, y = y - 90, width = 260, length = 180, cover = 50, cheeseID = id, radius = 0, midpoint = 0 }
+  player.deco[#player.deco + 1] = { name = "chair", x = x + 20, y = y, size = 2 }
+end
+-- A builder at a spot: the floor from the spot to the right and down.
+function createGermanBuilding(x, y)
+  local id = randNbr(9999999)
+  player.buildings[#player.buildings + 1] = { name = "germanBuilding", x = x, y = y, rotation = 0, cheeseID = id }
+  player.groundType[#player.groundType + 1] = { name = "concrete", x = x, y = y, width = 320, length = 490, cover = 75, cheeseID = id, radius = 0, midpoint = 0 }
+end
+function createSandBagWall2(x, y)
+  local id = randNbr(9999999)
+  player.placeables[#player.placeables + 1] = { name = "sandBags", x = x, y = y, size = 14, rotation = 0, cheeseID = id }
+  player.groundType[#player.groundType + 1] = { x = x - 40, y = y - 60, width = 30, length = 120, cover = 51, cheeseID = id, radius = 0, midpoint = 0 }
+end
+function createRoer() made.roer = (made.roer or 0) + 1 end
+local field = 0
+function createMNB2Map() field = field + 1 end
+function generateBiome() made.game = (made.game or 0) + 1 end
+local function fresh(kind)
+  player = { gameType = kind, gainz = 1, shuffleMaps = 0, landed = 0, snowDay = 0, endLine = 12600, bcModfieldIncrease = 10,
+    groundType = {}, deco = {}, placeables = {}, buildings = {}, forest = {}, rocks = {}, leaves = {}, bgPatch = {},
+    road = {}, lootables = {}, deployedTroops = {}, deployedVehicles = {}, skill = {}, bc = {} }
+end
+fresh(1)
+local auras = {}
+QM = { Buffs = { hold_with = function(fn) auras[#auras + 1] = fn end, define = function() end } }
+--RUNTIMES--
+local Mt, Map = QM.Maps, QM.Map
+local built = {}
+QM.Events.on("map_type_built", function(id, seed) built[#built + 1] = id .. "#" .. seed end)
+
+-- qm.toml's tables, as the loader hands them over.
+local alleys = { name = "Old City alleys", length = 8000, background = "bgCologne", snow = false,
+  ground = { spots = 30, mud = 2, leaves = 99999 },
+  roads = { { kind = "cobble", count = 2, from = 700, to = 3000 } },
+  buildings = { { object = "smallHouse", count = 4, layout = "rows", from = 3200 }, { object = "germanBuilding", count = 4, layout = "blocks", from = 4500 } },
+  rooftops = { chance = 100, on = { "germanBuilding" } },
+  trees = 5, rocks = 3 }
+QM.Data.apply("ir", { map_types = { alleys = alleys, riverside = { start = "roer", length = 5000 } },
+  map = { types = { { type = "alleys", weight = 1 } } } })
+check(Mt.types["ir:alleys"] and Mt.find("alleys") == Mt.types["ir:alleys"] and Mt.find("riverside", "ir").start == "roer", "types by id and key")
+check(#Mt.classics == 1 and Mt.installed, "Classic's list, installed")
+
+-- Classic: the type instead of the game's field.
+local s0 = state
+createMNB2Map()
+local p = player
+check(field == 0 and p.qmMapType == "ir:alleys" and type(p.qmMapSeed) == "number", "built: " .. tostring(p.qmMapType))
+check(p.endLine == 8000, "its length, not stretched on Classic: " .. tostring(p.endLine))
+check(#p.road >= 2 and p.road[1].name == "cobbleRoad" and cleared == #p.road, "roads laid and cleared: " .. #p.road)
+local pebbles, odd = 0, nil
+for _, d in ipairs(p.deco) do
+  if d.imunity == 1 then
+    pebbles = pebbles + 1
+    if not (d.name:match("^roadPebble[123]$") or d.name:match("^dirt[123]$")) then odd = d.name end
+  end
+end
+check(pebbles == 100 * #p.road and odd == nil, "the game's road pebbles and dirt: " .. pebbles .. " " .. tostring(odd))
+local plan = Mt.plan(Mt.types["ir:alleys"], p.qmMapSeed, 8000)
+check(#plan.buildings == 8 and #p.buildings == #plan.buildings, "every building: " .. #p.buildings)
+-- Each building's floors are centred on its plan spot, whether its builder chose the spot or not.
+for i, b in ipairs(plan.buildings) do
+  local e = p.buildings[i]
+  local box = e.qmBox
+  check(box and math.abs((box[1] + box[3]) / 2 - b.x) < 0.01 and math.abs((box[2] + box[4]) / 2 - b.y) < 0.01,
+    "building " .. i .. " centred")
+end
+local house = p.buildings[1]
+local floor
+for _, g in ipairs(p.groundType) do if g.cheeseID == house.cheeseID then floor = g end end
+check(floor and floor.x == house.x - 130 and floor.y == house.y - 90, "a moved house keeps its floor under it")
+local chair
+for _, d in ipairs(p.deco) do if d.name == "chair" and d.qmGroup == house.qmGroup then chair = d end end
+check(chair and chair.x == house.x + 20, "and what stood on it")
+check(#p.qmRooftops == 4 and #Mt.rooftops() == 4, "a rooftop on each German building: " .. #p.qmRooftops)
+local roof = p.placeables[#p.placeables]
+check(roof.name == "sandBags" and roof.qmAura and roof.qmAura.buff == "highGround" and roof.qmAura.targets == "all", "sandbags up there, holding the high ground")
+check(made.trees == 5 and made.rocks == 3 and made.mud == 2 and made.leaves == 1200, "scatter, capped: " .. tostring(made.leaves))
+check(#p.bgPatch == 30 and p.snowDay == 0, "ground spots, no snow")
+check(bg.file == "sprites/bgCologne.png", "its background: " .. tostring(bg.file))
+check(p.deco[#p.deco].x == 8300, "deco to the end, so the length holds")
+check(built[1] == "ir:alleys#" .. p.qmMapSeed, "map_type_built")
+check(state == (((s0 * 48271) % 2147483647) * 48271) % 2147483647, "the game's random state is set back (two rolls: the pick, the seed)")
+
+-- The same seed builds the same map.
+local seed, xs = p.qmMapSeed, {}
+for i, b in ipairs(p.buildings) do xs[i] = b.x .. "," .. b.y end
+fresh(1)
+Mt.build("ir:alleys", seed)
+local same = #player.buildings == #xs
+for i, b in ipairs(player.buildings) do same = same and xs[i] == b.x .. "," .. b.y end
+check(same, "same seed, same map")
+
+-- The game sets its background again as the battle starts: the type's comes back.
+bg = { file = "sprites/bg.png" }
+QM.Events.emit("battle_start")
+check(bg.file == "sprites/bgCologne.png" and QM.Images.game("bg").file == "sprites/bg.png", "background held over the game's new one")
+
+-- "game" in Classic's list: the game's own field, and the type's images let go.
+Mt.classic("ir", { { type = "game" } })
+fresh(1)
+createMNB2Map()
+check(field == 1 and player.qmMapType == nil and bg.file == "sprites/bg.png", "the game's field")
+
+-- Campaign: an entry names the type as its builder.
+QM.Campaign.add("ir", { maps = { { where = { steps = { 1, 2 } }, builder = "riverside" }, { where = { steps = { 3, 3 } }, builder = "alleys", snow = true } } })
+fresh(0)
+generateBiome()
+check(player.qmMap == "ir:riverside" and player.qmMapType == "ir:riverside" and made.roer == 1, "Campaign: a type with the game's start")
+check(player.endLine == 5500, "stretched by the battle: " .. player.endLine)
+check(player.shuffledMap == QM.Campaign.BUILDERS.roer[2], "the start's map sounds")
+check(__qm_roer(false) == true, "Roer's river checks go by the type's start")
+fresh(0)
+player.gainz = 3
+generateBiome()
+check(player.qmMap == "ir:alleys" and player.snowDay == 1, "the entry's snow over the type's")
+fresh(0)
+player.gainz = 9
+generateBiome()
+check(player.qmMap == nil and player.qmMapType == nil and made.game == 1, "elsewhere, the game's")
+
+-- QM.Map: a building whose builder picks its spot, put at a spot, clears what was there.
+fresh(1)
+player.deco[1] = { name = "crate", x = 2000, y = 400 }
+local e = Map.place("smallHouse", 2000, 400)
+check(e and e.x == 2000 and e.y == 400 and #player.groundType == 1, "moved to the spot")
+check(#player.deco == 1 and player.deco[1].name == "chair", "the crate under it is gone")
+
+-- Streets along the map: the road image turned, end to end; crossings and empty lots listed;
+-- trees the scatter put on a street moved beside it.
+Mt.define("ir:grid", { length = 6000, roads = { { kind = "cobble", along = true, rows = { 360 }, from = 0, to = 2500 }, { count = 1, from = 1000, to = 2000 } },
+  buildings = { { object = "tinyHouse", count = 4, layout = "rows", rows = { 150 }, from = 3000, vacant = 100 } } })
+createTree = function(n)
+  for i = 1, n do player.forest[#player.forest + 1] = { x = 500 + i * 100, y = 360 } end
+end
+fresh(1)
+check(Mt.build("ir:grid", 5), "the grid built")
+local turned = 0
+for _, r in ipairs(player.road) do
+  if r.rotation == math.pi / 2 and r.y == 360 and r.name == "cobbleRoad" then turned = turned + 1 end
+end
+check(turned == 3, "a street 2500 long, three images end to end: " .. turned)
+local cr = Mt.crossings()
+check(#cr == 1 and cr[1].y == 360 and cr[1].x >= 1000 and cr[1].x <= 2000, "the crossing: " .. #cr)
+check(#Mt.lots() == 4 and #player.buildings == 0, "four empty lots, no houses: " .. #Mt.lots())
+Mt.define("ir:grid", { length = 6000, trees = 20, roads = { { along = true, rows = { 360 }, from = 0, to = 2500 } } })
+fresh(1)
+Mt.build("ir:grid", 5)
+local on_street = 0
+for _, t in ipairs(player.forest) do
+  if t.x < 2500 and math.abs(t.y - 360) < 80 then on_street = on_street + 1 end
+end
+check(#player.forest == 20 and on_street == 0, "trees moved off the street: " .. on_street)
+
+-- Objects keep off the buildings and each other, by the room their images take; on_roads ones
+-- stand on a street, turned along it, on_roads = false ones keep off it.
+local function img(w, h) return { getWidth = function() return w end, getHeight = function() return h end } end
+cobbleRoad, dirtRoad, car = img(161, 1186), img(161, 1186), img(120, 60)
+local function meet(a, b) return a[1] < b[3] and a[3] > b[1] and a[2] < b[4] and a[4] > b[2] end
+Mt.define("ir:street", { length = 6000, roads = { { kind = "cobble", along = true, rows = { 360 } } },
+  buildings = { { object = "smallHouse", count = 6, layout = "rows", rows = { 140, 580 }, from = 1000, to = 5000 } },
+  objects = { { object = "car", count = 10, on_roads = false }, { object = "car", count = 6, on_roads = true } } })
+fresh(1)
+Mt.build("ir:street", 7)
+local cars, bad, on_road = {}, nil, 0
+for _, e in ipairs(player.placeables) do
+  if e.name == "car" then
+    local f = Map.footprint(e, "placeables")
+    for _, b in ipairs(player.buildings) do if meet(f, b.qmBox) then bad = "on a house" end end
+    for _, o in ipairs(cars) do if meet(f, o) then bad = "on another car" end end
+    if f[2] < 440 and f[4] > 280 then
+      on_road = on_road + 1
+      if math.abs(math.cos(e.rotation)) < 0.95 then bad = "across the street" end
+      if f[2] < 280 or f[4] > 440 then bad = "half off the street" end
+    end
+    cars[#cars + 1] = f
+  end
+end
+check(#player.buildings == 6 and #cars == 16 and on_road == 6 and bad == nil, "cars: " .. #cars .. " " .. on_road .. " " .. tostring(bad))
+
+-- Unset, things a street has stand on it now and then (turned along it); the rest keep off.
+Mt.define("ir:street2", { length = 6000, roads = { { kind = "cobble", along = true, rows = { 360 } } },
+  objects = { { object = "car", count = 24 }, { object = "trench", count = 6 } } })
+fresh(1)
+Mt.build("ir:street2", 11)
+local cars2, along2, trench_on = 0, 0, 0
+for _, l in ipairs({ "placeables", "deco" }) do
+  for _, e in ipairs(player[l]) do
+    local f = Map.footprint(e, l)
+    local on = f and f[2] < 440 and f[4] > 280
+    if e.name == "car" and on then
+      cars2 = cars2 + 1
+      if math.abs(math.cos(e.rotation)) > 0.95 then along2 = along2 + 1 end
+    elseif e.qmObject == "trench" and on then
+      trench_on = trench_on + 1
+    end
+  end
+end
+check(cars2 >= 3 and cars2 <= 16 and along2 == cars2 and trench_on == 0, "street things: " .. cars2 .. " " .. along2 .. " " .. trench_on)
+
+-- A house with a door (its structures profile) is turned to face the street: the row below it
+-- half a turn, with its floor and what stood on it; the row above as built.
+QM.Structures.define("smallHouse", { zones = { { kind = "wall", line = { { -130, 90 }, { 130, 90 } } },
+  { kind = "door", line = { { -20, 90 }, { 20, 90 } } } } }, "ir")
+Mt.define("ir:doors", { length = 4000, roads = { { kind = "cobble", along = true, rows = { 360 } } },
+  buildings = { { object = "smallHouse", count = 4, layout = "rows", rows = { 140, 580 }, from = 1000, to = 3000 } } })
+fresh(1)
+Mt.build("ir:doors", 3)
+local up, down, moved = 0, 0, true
+for _, b in ipairs(player.buildings) do
+  local half_turn = math.abs(math.cos(b.rotation or 0) + 1) < 1e-6
+  local d = QM.Structures.doors(b)[1]
+  local floor, chair
+  for _, g in ipairs(player.groundType) do if g.cheeseID == b.cheeseID then floor = g end end
+  for _, o in ipairs(player.deco) do if o.name == "chair" and o.qmGroup == b.qmGroup then chair = o end end
+  moved = moved and floor and math.abs(floor.x - (b.x - 130)) < 1e-6 and math.abs(floor.y - (b.y - 90)) < 1e-6
+  if b.y < 360 and not half_turn and d.ny > 0.99 and math.abs(chair.x - (b.x + 20)) < 1e-6 then up = up + 1 end
+  if b.y > 360 and half_turn and d.ny < -0.99 and math.abs(chair.x - (b.x - 20)) < 1e-6 then down = down + 1 end
+end
+check(#player.buildings == 4 and up == 2 and down == 2 and moved, "doors to the street: " .. up .. " " .. down .. " " .. tostring(moved))
+QM.Structures.define("smallHouse", nil)
+
+-- A rooftop too big for its roof is turned to fit, then made smaller.
+sandBags = img(60, 300)
+Mt.define("ir:roofs", { length = 4000, buildings = { { object = "smallHouse", count = 2, layout = "rows", rows = { 360 }, from = 1000, to = 3000 } },
+  rooftops = { chance = 100, on = { "smallHouse" } } })
+fresh(1)
+Mt.build("ir:roofs", 3)
+local roofs, inside = 0, true
+for _, e in ipairs(player.placeables) do
+  if e.name == "sandBags" then
+    roofs = roofs + 1
+    local f = Map.footprint(e, "placeables")
+    local on = false
+    for _, b in ipairs(player.buildings) do
+      local h = b.qmBox
+      if f[1] >= h[1] and f[3] <= h[3] and f[2] >= h[2] and f[4] <= h[4] then on = true end
+    end
+    inside = inside and on and math.abs(math.sin(e.rotation)) > 0.99
+  end
+end
+check(roofs == 2 and inside, "rooftops turned and kept on their roofs: " .. roofs)
+
+-- Camouflage nets: none hung inside a building; one over a wall moved off it while it still
+-- covers its spot; one dropped in a building moved right out.
+camNet_roof = img(300, 180)
+function createMNB2CamNet(x, y)
+  player.buildings[#player.buildings + 1] = { name = "camNet", x = x, y = y, rotation = math.pi / 2, radius = 100, cheeseID = 5 }
+end
+function deployFieldCamNet(d) d.lootNet = 0 createMNB2CamNet(d.x, d.y) end
+QM.Events.emit("game_loaded")
+fresh(1)
+Map.place("smallHouse", 2000, 400)
+local nets = function() local n = {} for _, b in ipairs(player.buildings) do if b.name == "camNet" then n[#n + 1] = b end end return n end
+local inner = { x = 2000, y = 400, lootNet = 1, playerControlled = 0 }
+deployFieldCamNet(inner)
+check(inner.lootNet == 1 and #nets() == 0, "no net inside the house")
+deployFieldCamNet({ x = 2200, y = 400, lootNet = 1 })
+check(#nets() == 1 and nets()[1].x == 2220 and nets()[1].y == 400, "off the wall: " .. nets()[1].x)
+createMNB2CamNet(2000, 400)
+check(#nets() == 2 and nets()[2].x == 1780 and nets()[2].y == 400, "out of the house: " .. nets()[2].x)
+-- Houses close on both sides: the net goes where it lies over them least, across the street.
+fresh(1)
+Map.place("smallHouse", 2000, 400)
+Map.place("smallHouse", 2300, 400)
+createMNB2CamNet(2150, 400)
+local n = nets()[1]
+check(n.x == 2150 and n.y == 280, "it stays over the street between them, slid to lie over them less: " .. n.x .. "," .. n.y)
+done()
+"##,
+    );
+}
+
+/// The AI hook: hooks called at their rate for the soldiers and vehicles their filters pick
+/// (not the dead), off, a failing hook; move, hold and a pose held against a game AI that walks
+/// home, stands idle and looks for targets; a target through the game's own choice (the mark
+/// set back), a vehicle as a soldier's target; a vehicle's engage redirected to the ordered
+/// target, of either kind, and engaged when the game chose none; a vehicle's hold and move;
+/// 200 soldiers with a hook and 50 orders under 1 ms a frame, the calls spread over frames.
+#[test]
+fn ai_hook() {
+    run(
+        &["ai_runtime.lua"],
+        r##"
+player = { deployedTroops = {}, deployedVehicles = {} }
+stub_off = false
+ai_calls = {}
+vs_log = {}
+function los3(a, b) return not b.hidden end
+local function live(e) return e.dead == 0 and e.health > 0 end
+-- The game's choice of target: kept while he aims at one alive; else one marked for him, else
+-- the nearest. Each turn he is also sent home (his patrol).
+function soldierAI(s, i)
+  ai_calls[s] = (ai_calls[s] or 0) + 1
+  s.targetx, s.targety = s.homex, s.homey
+  -- As the game's: compared with 0, so a nil target stops him.
+  if s.aim == 1 and s.targetPointer > 0 then
+    for _, e in ipairs(s.vehicleTarget == 1 and player.deployedVehicles or player.deployedTroops) do
+      if e.id == s.targetPointer and live(e) then return end
+    end
+  end
+  local best, bd
+  -- A machine gunner lists every enemy he sees and takes the nearest; marks are not his.
+  if s.spec == "gunner" then s.targetOpportunities = {} end
+  for _, e in ipairs(player.deployedTroops) do
+    if e.faction ~= s.faction and live(e) then
+      local d = (e.x - s.x) ^ 2 + (e.y - s.y) ^ 2
+      if s.spec == "gunner" then
+        s.targetOpportunities[#s.targetOpportunities + 1] = e.id
+      elseif e.marked == s.id then
+        d = -1
+      end
+      if not best or d < bd then best, bd = e, d end
+    end
+  end
+  if best then s.targetPointer, s.vehicleTarget, s.aim, s.state = best.id, 0, 1, "aim" end
+end
+local function step_to(e, speed, dt)
+  if not e.targetx then return end
+  local dx, dy = e.targetx - e.x, e.targety - e.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d > 0.5 then
+    local st = math.min(d, speed * dt)
+    e.x, e.y = e.x + dx / d * st, e.y + dy / d * st
+  end
+end
+function infantryUpdate(dt)
+  if stub_off then return end
+  for i, s in ipairs(player.deployedTroops) do
+    if live(s) then
+      s.stateTimer = math.max(0, (s.stateTimer or 0) - dt)
+      if s.stateTimer <= 0 and s.state ~= "aim" then s.state = "idle" end
+      s.temporaryStop = math.max(0, (s.temporaryStop or 0) - dt)
+      s.actionTimer = (s.actionTimer or 0) - dt
+      if s.actionTimer <= 0 then s.actionTimer = 0.5 soldierAI(s, i) end
+      if s.temporaryStop <= 0 then step_to(s, 100, dt) end
+    end
+  end
+end
+function vehicleVsInfantry(v, k)
+  vs_log[#vs_log + 1] = { v = v, kind = "infantry", k = k }
+  v.targetPointer, v.vehicleTarget = player.deployedTroops[k].id, 0
+end
+function vehicleVsVehicle(v, k)
+  vs_log[#vs_log + 1] = { v = v, kind = "vehicle", k = k }
+end
+-- A vehicle's turn every 1.5 s: home, and the nearest enemy soldier within its range.
+function vehicleUpdate(dt)
+  if stub_off then return end
+  for _, v in ipairs(player.deployedVehicles) do
+    v.temporaryStop = math.max(0, (v.temporaryStop or 0) - dt)
+    v.actionTimer = (v.actionTimer or 0) - dt
+    if v.actionTimer <= 0 then
+      v.actionTimer = 1.5
+      v.targetx, v.targety = v.homex, v.homey
+      local best, bd
+      for k, e in ipairs(player.deployedTroops) do
+        if e.faction ~= v.faction and live(e) then
+          local d = (e.x - v.x) ^ 2 + (e.y - v.y) ^ 2
+          if d < (v.range or 400) ^ 2 and (not best or d < bd) then best, bd = k, d end
+        end
+      end
+      if best then vehicleVsInfantry(v, best) end
+    end
+    if v.temporaryStop <= 0 then step_to(v, 60, dt) end
+  end
+end
+local function soldier(id, faction, x, y, spec, tag)
+  return { id = id, faction = faction, tag = tag or faction, spec = spec or "rifleman", x = x, y = y,
+    homex = x, homey = y, health = 100, dead = 0, actionTimer = 0, aim = 0, state = "idle" }
+end
+--RUNTIMES--
+local AI = QM.AI
+local DT = 0.05
+local function frames(n, fn)
+  for _ = 1, n do
+    vehicleUpdate(DT)
+    infantryUpdate(DT)
+    if fn then fn() end
+  end
+end
+local function near(a, b, tol) return math.abs(a - b) <= (tol or 1e-6) end
+
+local a1 = soldier(1, "allied", 0, 0)
+local a2 = soldier(2, "allied", 0, 50, "sniper")
+local x1 = soldier(3, "axis", 200, 0, "rifleman", "volksgrenadier")
+local x2 = soldier(4, "axis", 600, 0)
+player.deployedTroops = { a1, a2, x1, x2 }
+
+-- Hooks.
+check(not AI.installed, "nothing wrapped before it is used")
+local calls, dts = {}, {}
+local h1 = AI.on({ side = "axis" }, function(s, dt) calls[s] = (calls[s] or 0) + 1 dts[#dts + 1] = dt end, 2)
+check(AI.installed, "wrapped with the first hook")
+local sn, vg, base = 0, 0, 0
+local h2 = AI.on({ class = { "sniper", "mg" } }, function(s) check(s == a2, "the class's") sn = sn + 1 end)
+local h3 = AI.on({ unit = "volksgrenadier", side = "axis" }, function(s) check(s == x1, "the unit's") vg = vg + 1 end, 4)
+local h4 = AI.on({ unit = "base", side = { "axis" } }, function(s) check(s == x2, "the side's base unit") base = base + 1 end)
+frames(100)
+check(calls[x1] and calls[x1] >= 9 and calls[x1] <= 11 and calls[x2] >= 9 and calls[x2] <= 11,
+  "twice a second for 5 s: " .. tostring(calls[x1]) .. ", " .. tostring(calls[x2]))
+check(not calls[a1] and not calls[a2], "the side's only")
+check(sn >= 9 and sn <= 11, "the default rate, 2: " .. sn)
+check(vg >= 19 and vg <= 21, "4 a second: " .. vg)
+check(base >= 9 and base <= 11, "base: " .. base)
+for i = 3, #dts do check(near(dts[i], 0.5, 0.051), "dt the time since his last call: " .. dts[i]) end
+x2.dead = 1
+local c2 = calls[x2]
+frames(20)
+check(calls[x2] == c2, "not the dead")
+x2.dead = 0
+check(AI.off(h1) and not AI.off(h1), "off, once")
+local c1 = calls[x1]
+frames(20)
+check(calls[x1] == c1, "no calls after off")
+AI.off(h2) AI.off(h3) AI.off(h4)
+local h5 = AI.on({}, function() error("boom") end, 30)
+local ran = 0
+local h6 = AI.on({}, function() ran = ran + 1 end)
+frames(10)
+check(ran > 0, "a failing hook leaves the others")
+AI.off(h5) AI.off(h6)
+local h7 = AI.on({}, function() end, 100)
+check(#AI.hooks == 1 and AI.hooks[1].rate == 30, "a rate over 30 is 30")
+AI.off(h7)
+check(AI.on({}, "fn") == nil and #AI.hooks == 0, "a hook needs a function")
+
+-- Move: held against his patrol home.
+for _, s in ipairs(player.deployedTroops) do s.aim = 0 s.state = "idle" end
+a1.x, a1.y = 0, 0
+check(AI.move(a1, 300, 0), "move")
+check(a1.targetx == 300 and a1.state == "idle", "as the player's order: at once")
+frames(20)
+check(a1.x > 50, "walking to the order, not home: " .. a1.x)
+local done_at
+frames(100, function() if not done_at and AI.order(a1) == nil then done_at = a1.x end end)
+check(done_at and near(done_at, 300, 10), "there, and the order done: " .. tostring(done_at))
+
+-- Hold: where he is, for 2 s, still fighting.
+a1.homex = -500
+check(AI.hold(a1, 2), "hold")
+local hx, n1 = a1.x, ai_calls[a1] or 0
+frames(30)
+check(near(a1.x, hx, 0.5), "held: " .. a1.x .. " from " .. hx)
+check((ai_calls[a1] or 0) > n1, "still looking for targets")
+frames(60)
+check(a1.x < hx - 20 and AI.order(a1) == nil, "after 2 s his patrol again: " .. a1.x)
+
+-- A pose: observe for 1 s, not fighting, against the game's idle.
+local n2 = ai_calls[a2] or 0
+check(AI.state(a2, "observe", 1), "state")
+check(a2.state == "observe", "at once")
+frames(10)
+check(a2.state == "observe" and (ai_calls[a2] or 0) == n2, "held, and no turns to fight")
+frames(15)
+check(a2.state ~= "observe" and AI.order(a2) == nil and (ai_calls[a2] or 0) > n2, "back after 1 s: " .. a2.state)
+check(not AI.state(a2, "kneel"), "a pose of the game's only")
+check(AI.state(a2, "aim") and AI.order(a2).state == "aim", "aim")
+check(AI.state(a2, nil) and AI.order(a2) == nil, "nil clears the pose")
+
+-- Target: through the game's own choice, as a mark for him; the mark set back.
+a1.x, a1.y, a1.homex, a1.homey = 0, 0, 0, 0
+a1.aim = 0
+frames(12)
+check(a1.targetPointer == x1.id, "the game's own: the nearest")
+x2.marked = 7
+check(AI.target(a1, x2), "target")
+check(not AI.target(a1, a2), "not one of his own side")
+frames(12)
+check(a1.targetPointer == x1.id and a1.aim == 1, "the ordered one past the distance he sees at: he goes on firing at his own")
+x2.flagged = 5
+frames(45)
+check(a1.targetPointer == x2.id and a1.aim == 1, "spotted: the ordered one, over the nearer")
+check(x2.marked == 7, "the mark set back")
+check(AI.order(a1).target == x2, "order")
+x2.dead = 1
+frames(1)
+check(AI.order(a1) == nil, "a dead target: the order dropped")
+x2.dead = 0
+
+-- A machine gunner: his own look around, not marks; the ordered one kept once it finds him.
+local g = soldier(9, "allied", 0, 100, "gunner")
+player.deployedTroops = { g, x1, x2 }
+frames(12)
+check(g.targetPointer == x1.id and #g.targetOpportunities == 2, "the game's own: the nearest of those he found")
+check(AI.target(g, x2), "a gunner's target")
+frames(12)
+check(g.targetPointer == x2.id and g.aim == 1 and #g.targetOpportunities == 1 and g.targetOpportunities[1] == x2.id,
+  "the ordered one, the only one he keeps: " .. tostring(g.targetPointer))
+AI.clear(g)
+-- A target lost to nil while he aims: no target, so the game's check does not stop on it.
+g.targetPointer, g.aim, g.targetOpportunities = nil, 1, {}
+frames(12)
+check(g.targetPointer == x1.id and g.aim == 1, "nil set back to none, then the game's own: " .. tostring(g.targetPointer))
+-- The fix to the game's gunner code. As the game's: weaponFiring takes list[randNbr(#list)]
+-- (randNbr(0) is 1) and infantryVsInfantry the nearest, list[0] when there is none.
+function weaponFiring(idz)
+  local s = player.deployedTroops[idz]
+  if s.spec == "gunner" then s.targetPointer = s.targetOpportunities[math.max(#s.targetOpportunities, 1)] end
+  s.aim = 1
+end
+function infantryVsInfantry(dude)
+  if dude.spec == "gunner" then
+    local spot = 0
+    for i = 1, #dude.targetOpportunities do spot = i end
+    dude.targetPointer = dude.targetOpportunities[spot]
+  end
+end
+AI.fix_gunners()
+local fixed_fire = weaponFiring
+AI.fix_gunners()
+check(weaponFiring == fixed_fire, "the fix goes in once")
+g.targetPointer, g.aim, g.targetOpportunities = x2.id, 1, {}
+weaponFiring(1)
+check(g.targetPointer == x2.id and g.aim == 1 and #g.targetOpportunities == 0, "an empty list: he keeps his target")
+g.targetOpportunities = { x1.id }
+weaponFiring(1)
+check(g.targetPointer == x1.id, "a list: the game's pick")
+g.targetOpportunities = {}
+infantryVsInfantry(g)
+check(g.targetPointer == x1.id and #g.targetOpportunities == 0, "the nearest of none: his own")
+g.targetPointer = 0
+infantryVsInfantry(g)
+check(g.targetPointer == 0 and g.aim == 0, "none to keep: none, not nil")
+player.deployedTroops = { a1, a2, x1, x2 }
+
+-- A vehicle as a soldier's target; hidden: the game's own.
+local tank = { id = 50, faction = "axis", tag = "panzer", x = 100, y = 300, homex = 100, homey = 300,
+  health = 100, dead = 0, actionTimer = 1, range = 400, driver = 1, gunner = 0, pax = 0 }
+player.deployedVehicles = { tank }
+check(not AI.is_vehicle(a1) and AI.is_vehicle(tank), "is_vehicle")
+tank.hidden = true
+a1.aim = 0
+AI.target(a1, tank)
+frames(12)
+check(a1.targetPointer == x1.id and a1.vehicleTarget == 0, "out of sight: the game's choice")
+tank.hidden = nil
+a1.aim = 0
+frames(12)
+check(a1.targetPointer == 50 and a1.vehicleTarget == 1 and a1.aim == 1 and a1.state == "aim", "in sight: aimed at the vehicle")
+-- Empty vehicles, by the game's rule for its soldiers.
+tank.driver = 0
+frames(1)
+check(AI.order(a1) == nil, "the vehicle emptied: the order dropped")
+check(not AI.target(a1, tank), "an empty vehicle: refused")
+tank.tag = "m10"
+check(AI.target(a1, tank), "an empty m10: the game still fires at it")
+tank.tag, tank.driver = "panzer", 1
+local cart = { id = 52, faction = "axis", tag = "horseCart", driver = 1, gunner = 0, pax = 0, health = 100, dead = 0 }
+player.deployedVehicles = { tank, cart }
+check(not AI.target(a1, cart), "a horse cart with no gunner: refused")
+cart.gunner = 1
+check(AI.worth(cart) and AI.target(a1, cart), "with its gunner: taken")
+player.deployedVehicles = { tank }
+AI.clear(a1)
+check(AI.order(a1) == nil, "clear")
+
+-- A vehicle's engage: the game's nearest, then the ordered one in its place, once a turn.
+vs_log = {}
+frames(32)
+check(#vs_log == 1 and vs_log[1].k == 2, "the game's own: the nearest")
+AI.target(tank, a1)
+vs_log = {}
+frames(32)
+check(#vs_log == 1 and vs_log[1].kind == "infantry" and vs_log[1].k == 1 and tank.targetPointer == a1.id, "redirected to the ordered one, once")
+tank.range = 10
+vs_log = {}
+frames(32)
+check(#vs_log == 1 and vs_log[1].k == 1, "engaged when the game chose none")
+local jeep = { id = 51, faction = "allied", tag = "jeep", x = 300, y = 300, homex = 300, homey = 300,
+  health = 100, dead = 0, actionTimer = 100 }
+player.deployedVehicles = { tank, jeep }
+tank.range = 400
+check(AI.target(tank, jeep), "a vehicle")
+vs_log = {}
+frames(32)
+check(#vs_log == 1 and vs_log[1].kind == "vehicle" and vs_log[1].k == 2 and tank.vehicleTarget == 1, "to vehicleVsVehicle")
+check(not AI.state(tank, "observe"), "a vehicle has no poses")
+
+-- A vehicle's hold and move.
+tank.homex = 1000
+AI.hold(tank, 1)
+local tx = tank.x
+frames(18)
+check(near(tank.x, tx, 0.5) and tank.temporaryStop >= 0.4, "held")
+AI.move(tank, 100, 600)
+local moved
+frames(160, function() if not moved and not (AI.order(tank) or {}).move then moved = { tank.x, tank.y } end end)
+check(moved and near(moved[2], 600, 20), "moved there, the move done: " .. tostring(moved and moved[2]))
+AI.clear(tank)
+
+-- 200 soldiers, a hook and 50 orders.
+player.deployedVehicles = {}
+local many = {}
+for i = 1, 200 do many[i] = soldier(100 + i, i % 2 == 0 and "allied" or "axis", i * 5, 0) end
+player.deployedTroops = many
+for i = 1, 50 do AI.move(many[i], 5000, 0) end
+local hits, per, most = 0, 0, 0
+local hp = AI.on({}, function(s, dt) hits = hits + 1 per = per + 1 end)
+stub_off = true
+local t0 = os.clock()
+for _ = 1, 200 do
+  per = 0
+  vehicleUpdate(DT)
+  infantryUpdate(DT)
+  if per > most then most = per end
+end
+local ms = (os.clock() - t0) * 1000 / 200
+check(ms < 1, "under 1 ms a frame: " .. ms)
+check(hits >= 3800 and hits <= 4200, "200 soldiers twice a second for 10 s: " .. hits)
+check(most <= 40, "spread over frames: at most " .. most .. " in one")
+AI.off(hp)
+done()
+"##,
+    );
+}
+
+/// QM.Resources: kept per soldier and for the commander, regen and drain, costs on skills,
+/// abilities and weapons, buff drains, bars, and the fields a save keeps.
+#[test]
+fn resources() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "ordnance_runtime.lua",
+            "buffs_runtime.lua",
+            "vehicles_runtime.lua",
+            "weapons_runtime.lua",
+            "skills_runtime.lua",
+            "abilities_runtime.lua",
+            "resources_runtime.lua",
+        ],
+        r##"
+function randNbr(n) return 1 end
+love = { math = { random = function() return 0.5 end }, graphics = {} }
+drawn = {}
+function love.graphics.setColor() end
+function love.graphics.rectangle(mode, x, y, w, h) drawn[#drawn + 1] = { x = x, y = y, w = w, h = h } end
+function love.graphics.print(t, x, y) drawn[#drawn + 1] = { text = t, x = x, y = y } end
+floats = {}
+function floatyText(d, t) floats[#floats + 1] = t end
+anounced = {}
+function anounceStuff(t) anounced[#anounced + 1] = t end
+buffSound = { clone = function() return { play = function() end } end }
+poop = buffSound
+function buffer(dude, t) dude.buff[#dude.buff + 1] = { buffType = t, buffTimer = 10 } end
+function buffUpdate() end
+function distanceCheck() return 0 end
+function getActionTimer() return 1.5 end
+function infantryUpdate(dt) end
+function displayMousePromptIcons() end
+-- The game's shots: a magazine round each call while he aims and has ammo.
+fired = 0
+local function fire(idz)
+  local d = player.deployedTroops[idz]
+  if d.weapon.ammo > 0 then d.weapon.ammo = d.weapon.ammo - 1 d.state = "fire" fired = fired + 1 end
+end
+weaponFiring = fire
+weaponFiring2 = fire
+specID = 1
+function convertedId(id) return id end
+function skillClick(n) gameclicks = (gameclicks or 0) + 1 end
+player = { skill = {}, skillPick = {}, deployedTroops = {}, deployedVehicles = {}, screenx = 0, screeny = 0,
+  gameState = 0, gameType = 2 }
+for i = 1, 12 do player.skill[i] = { name = "", id = 0, rarity = 1, timer = 0 } end
+showFaces = 1
+--RUNTIMES--
+local R = QM.Resources
+local function soldier(faction, spec, tag, pc)
+  local d = { x = 100 * (#player.deployedTroops + 1), y = 200, faction = faction, spec = spec, tag = tag or faction,
+    health = 100, dead = 0, buff = {}, weapon = { tag = "m1", ammo = 8 }, playerControlled = pc and 1 or 0,
+    id = #player.deployedTroops + 1, state = "aim", aim = 1 }
+  table.insert(player.deployedTroops, d)
+  return d
+end
+local a = soldier("allied", "sniper", nil, true)
+local b = soldier("allied", "medic", "para", true)
+local x = soldier("axis", "sniper")
+
+-- Defined from qm.toml (QM.Data) and a faction (R.load with its side).
+QM.Data.apply("ex", { resources = {
+  battery = { max = 60, regen = -1, colour = { 120, 255, 120 }, classes = { "sniper" }, label = "Battery" },
+  command = { scope = "commander", max = 10, start = 2, regen = 0.5 },
+} })
+R.load("fac", { stamina = { max = 100, start = 50, regen = 4, units = { "base" } } }, "allied")
+check(R.find("ex:battery") and R.find("battery") == R.find("ex:battery"), "by its full id and its key")
+check(R.find("command").label == "command" and R.find("battery").label == "Battery", "label: the key unless set")
+check(R.get(a, "battery") == 60 and R.get(b, "battery") == nil and R.get(x, "battery") == 60, "classes: snipers of both sides")
+check(R.get(a, "stamina") == 50 and R.get(b, "stamina") == nil and R.get(x, "stamina") == nil, "units and the faction's side")
+check(R.get(nil, "command") == 2 and R.get(a, "command") == nil, "the commander's")
+check(a.qmRes["ex:battery"] == 60 and player.qmRes["ex:command"] == 2, "kept on the soldier and the player (the save)")
+check(R.set(a, "battery", 500) == 60 and R.give(a, "battery", -70) == 0 and R.set(a, "battery", 30) == 30, "0 to max")
+check(R.can(a, { battery = 30 }) and not R.can(a, { battery = 31 }), "can")
+local ok, short = R.can(a, { stamina = 10, battery = 40 })
+check(not ok and short == "battery", "the one short")
+check(not R.spend(a, { stamina = 10, battery = 40 }) and R.get(a, "stamina") == 50, "spend: all or nothing")
+check(R.spend(a, { stamina = 10, battery = 5 }) and R.get(a, "stamina") == 40 and R.get(a, "battery") == 25, "spend: paid")
+check(R.can(b, { battery = 5 }), "not his: costs him nothing")
+
+-- Installed once the game's functions are there; regen and drain every 0.25 s.
+check(R.installed, "installed")
+for i = 1, 4 do infantryUpdate(0.25) end
+check(math.abs(R.get(a, "battery") - 24) < 1e-9 and math.abs(R.get(a, "stamina") - 44) < 1e-9, "regen and drain: " .. R.get(a, "battery") .. " " .. R.get(a, "stamina"))
+check(math.abs(R.get(nil, "command") - 2.5) < 1e-9, "the commander's regen")
+x.health, x.dead = 0, 1
+local xb = R.get(x, "battery")
+infantryUpdate(1)
+check(R.get(x, "battery") == xb, "the dead keep theirs")
+
+-- A buff that drains: on while it is paid, off when it can't be.
+QM.Buffs.define("ex:nods", { night_sight = 1, time = "lasting", drain = { battery = 4 } })
+check(QM.Buffs.drains and QM.Buffs.defs["ex:nods"].drain.battery == 4, "drain kept")
+QM.Buffs.give(a, "ex:nods")
+R.set(a, "battery", 10)
+infantryUpdate(1)
+check(QM.Buffs.has(a, "ex:nods") and math.abs(R.get(a, "battery") - 5) < 1e-9, "drained: " .. R.get(a, "battery"))
+infantryUpdate(1)
+infantryUpdate(1)
+check(not QM.Buffs.has(a, "ex:nods"), "off when short")
+check(floats[#floats] == "Battery too low", "told: " .. tostring(floats[#floats]))
+-- A held buff stays off until its drain for 5 s is there.
+QM.Buffs.define("ex:goggles", { detect_bonus = 5, drain = { battery = 2 }, held_by = { classes = { "sniper" } } })
+R.set(a, "battery", 1)
+QM.Buffs.hold(a)
+check(QM.Buffs.has(a, "ex:goggles"), "held")
+infantryUpdate(1)
+check(not QM.Buffs.has(a, "ex:goggles") and a.qmResOff and a.qmResOff["ex:goggles"], "off, and kept off")
+QM.Buffs.hold(a)
+check(not QM.Buffs.has(a, "ex:goggles"), "not held again while short")
+R.set(a, "battery", 60)
+infantryUpdate(0.25)
+check(a.qmResOff == nil, "back once 5 s of drain is there")
+QM.Buffs.hold(a)
+check(QM.Buffs.has(a, "ex:goggles"), "held again")
+QM.Buffs.defs["ex:goggles"].held_by = nil
+QM.Buffs.held["ex:goggles"] = nil
+QM.Buffs.hold(a)
+
+-- A skill with a cost: refused when short, paid when it is used.
+used = 0
+QM.Skills.set({ class = "sniper", slot = 4, name = "Sprint", icon = "x", use = function() used = used + 1 end, cooldown = 10,
+  cost = { stamina = 30 } })
+QM.Skills.install()
+R.set(a, "stamina", 20)
+floats = {}
+for k in pairs(R.told) do R.told[k] = nil end
+a.skillUpgrade = 3
+skillClick(4)
+check(used == 0 and floats[1] == "stamina too low", "refused: " .. tostring(floats[1]))
+R.set(a, "stamina", 50)
+skillClick(4)
+check(used == 1 and R.get(a, "stamina") == 20 and a.skill4Timer == 10, "used and paid")
+check(QM.Skills.set({ class = "sniper", slot = 5, use = function() end, icon = "x", cost = { stamina = -1 } }).cost == nil, "a wrong cost is left out")
+-- An ordnance skill: paid once its timer starts (thrown), not when armed.
+QM.Skills.set({ class = "sniper", slot = 2, cost = { stamina = 10 }, cooldown = 30 })
+gameclicks = 0
+skillClick(2)
+check(gameclicks == 1 and R.get(a, "stamina") == 20, "the game's skill runs; not paid yet")
+skillClick(2)
+check(#R.pending == 1, "pending once")
+a.skill2Timer = 30
+infantryUpdate(0.1)
+check(R.get(a, "stamina") == 10 and #R.pending == 0, "paid when its timer started")
+
+-- A commander ability with a cost.
+local n = QM.Abilities.define("ex:cas", { name = "CAS", use = function() return true end, cooldown = 60, cost = { command = 3 } })
+player.skill[1] = { name = "CAS", id = n, rarity = 1, timer = 0 }
+R.set(nil, "command", 2)
+anounced = {}
+_G["performPlayerSkill" .. n](1)
+check(player.skill[1].timer == 0 and anounced[1] == "CAS: command too low", "ability refused: " .. tostring(anounced[1]))
+R.set(nil, "command", 5)
+_G["performPlayerSkill" .. n](1)
+check(player.skill[1].timer == 60 and R.get(nil, "command") == 2, "ability used and paid")
+-- A game ability given a cost: the game's runs, paid when its timer starts.
+performPlayerSkill5 = function(slot) player.skill[slot].timer = 900 end
+QM.Abilities.change("mortars", { cost = { command = 2 } })
+QM.Abilities.apply()
+player.skill[2] = { name = "Mortars", id = 5, rarity = 1, timer = 0 }
+QM.Abilities.watch()
+performPlayerSkill5(2)
+QM.Abilities.watch()
+check(player.skill[2].timer == 900 and R.get(nil, "command") == 0, "game ability paid")
+player.skill[2].timer = 0
+QM.Abilities.watch()
+performPlayerSkill5(2)
+check(player.skill[2].timer == 0, "game ability refused when short")
+
+-- A weapon with a cost: each round paid; short, he does not fire.
+QM.Weapons.set("m1", { cost = { stamina = 2 } })
+R.set(a, "stamina", 5)
+fired = 0
+weaponFiring(1)
+weaponFiring2(1)
+check(fired == 2 and R.get(a, "stamina") == 1, "paid per round: " .. R.get(a, "stamina"))
+a.state = "aim"
+weaponFiring(1)
+check(fired == 2 and a.aim == 0 and a.state == "idle" and a.actionTimer == 1.5, "short: not fired, as the gun not ready")
+b.weapon.tag = "m1"
+weaponFiring(2)
+check(fired == 3, "not his resource: fires free")
+QM.Weapons.clear("m1")
+
+-- Bars: under the player's soldiers, over their faces, the commander's at the right.
+drawn = {}
+displayMousePromptIcons()
+local under, face, cmd = 0, 0, 0
+for _, r in ipairs(drawn) do
+  if r.w == 32 and r.y == a.y + 23 then under = under + 1 end
+  if r.w == 42 and r.y == 658 then face = face + 1 end
+  if r.text == "command" then cmd = cmd + 1 end
+end
+check(under == 1 and face == 1 and cmd == 1, "bars drawn: " .. under .. " " .. face .. " " .. cmd)
+player.gameType = 1
+drawn = {}
+displayMousePromptIcons()
+face = 0
+for _, r in ipairs(drawn) do if r.w == 42 then face = face + 1 end end
+check(face == 0, "Classic has no faces")
+
+-- A new battle starts at start; one loaded from a save keeps what it had.
+R.set(a, "stamina", 7)
+R.set(nil, "command", 9)
+player.gameState = 1
+QM.Events.tick()
+player.gameState = 0
+QM.Events.tick()
+check(R.get(a, "stamina") == 50 and R.get(nil, "command") == 2, "reset at battle start: " .. R.get(a, "stamina"))
+R.set(a, "stamina", 7)
+player.gameState = 1
+QM.Events.tick()
+QM.Events.pendingLoad = "save"
+player.gameState = 0
+QM.Events.tick()
+check(R.get(a, "stamina") == 7, "a loaded battle keeps its amounts")
+done()
+"##,
+    );
+}
+
+/// Vehicle turrets: a tree of them travels with the body and the game's turret (parents first
+/// whatever the order written; a missing parent, a loop or a reserved id left out), each drawn
+/// at its layer; one that aims turns at its rate inside its arc to a target it can take, and a
+/// machine gun fires bursts within its cone while the gunner is in, each round sent as
+/// turret_fired, landing after its flight as the game's hit with the gun's damage; ammo runs
+/// out; QM.Vehicles.aim gives a target; an ordnance gun launches its round; a variant's turrets
+/// take the vehicle's place; qm.toml files through QM.Data.
+#[test]
+fn vehicle_turrets() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "vehicles_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+local drawn = {}
+local function image(name, w, h) return { name = name, getWidth = function() return w end, getHeight = function() return h end } end
+love = { timer = { getTime = function() return 0 end },
+  graphics = { draw = function(img, x, y, a, sx, sy, ox, oy)
+    drawn[#drawn + 1] = { name = img.name, x = x, y = y, a = a, layer = drawing }
+  end } }
+cupola, mg, bow, muzzleFlash1 = image("cupola", 20, 20), image("mg", 6, 20), image("bow", 10, 10), image("flash", 16, 20)
+local hits, misses, sounds = {}, {}, 0
+function soldierHit2(vi, ti) hits[#hits + 1] = { vi = vi, ti = ti, bonus = player.deployedVehicles[vi].damageBonus } end
+function soldierMissed2(vi, ti) misses[#misses + 1] = { vi = vi, ti = ti } end
+function addParticle(p, kind, x, y, r) p.sprite = kind == "muzzleFlash" and "muzzleFlash1" or "shell" p.velocity = 0 p.x, p.y = x, y end
+coax1 = { clone = function() sounds = sounds + 1 return { setPitch = function() end, setVolume = function() end, play = function() end } end }
+for i = 2, 8 do _G["coax" .. i] = coax1 end
+player = { deployedVehicles = {}, deployedTroops = {}, particles = {}, topParticles = {}, gameType = 0 }
+function standarize() end
+function delayUpdate(dt) end
+--RUNTIMES--
+local V = QM.Vehicles
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+local tank = { tag = "sherman", faction = "allied", x = 100, y = 200, rotation = 0, turret = 1,
+  turretCurrentAngle = math.pi / 2, secondTurret = 0, gunner = 1, skill = 50, damageBonus = 10, noFireTimer = 0, health = 100 }
+player.deployedVehicles[1] = tank
+
+-- The tree: written child first, a gun on the commander's cupola on the game's turret.
+V.set("sherman", { turrets = {
+  { id = "cmdr_mg", parent = "cmdr", image = "mg", offset = { 0, 5 } },
+  { id = "cmdr", parent = "turret", image = "cupola", offset = { 10, 0 } },
+  { id = "bow", image = "bow", offset = { 0, 30 }, aims = "target", arc = { -45, 45 }, turn_rate = 90,
+    range = 500, targets = "soldiers",
+    gun = { damage = 200, burst = { 2, 2 }, interval = 0.1, reload = 1, ammo = 3, cone = 10 } },
+  { id = "lost", parent = "nowhere", image = "mg" },
+  { id = "a", parent = "b" }, { id = "b", parent = "a" },
+  { id = "body", image = "mg" },
+} })
+local list = V.get("sherman").turrets
+check(#list == 3 and list[1].id == "cmdr" and list[2].id == "bow" and list[3].id == "cmdr_mg",
+  "parents first; a missing parent, a loop and the id body left out")
+check(list[1].layer == "above_turret" and list[3].layer == "above_turret" and list[2].layer == "above_body",
+  "a turret's layer: the game turret's, the body's, its parent's")
+local by = {}
+for _, t in ipairs(V.turrets(tank)) do by[t.id] = t end
+check(near(by.cmdr.x, 100) and near(by.cmdr.y, 210) and near(by.cmdr.angle, math.pi / 2), "on the game's turret, turned with it")
+check(near(by.cmdr_mg.x, 95) and near(by.cmdr_mg.y, 210) and near(by.cmdr_mg.angle, math.pi / 2), "on the cupola, turned with it")
+check(near(by.bow.x, 100) and near(by.bow.y, 230), "on the body")
+tank.turretCurrentAngle = 0
+for _, t in ipairs(V.turrets(tank)) do by[t.id] = t end
+check(near(by.cmdr_mg.x, 110) and near(by.cmdr_mg.y, 205), "the game's turret turns: the cupola and its gun go with it")
+
+drawn = {}
+drawing = "above_body" __qm_veh_parts(tank, "above_body")
+drawing = "above_turret" __qm_veh_parts(tank, "above_turret")
+check(#drawn == 3 and drawn[1].name == "bow" and drawn[1].layer == "above_body" and drawn[2].name == "cupola"
+  and drawn[3].name == "mg" and drawn[3].layer == "above_turret", "each drawn at its layer, parents first")
+
+-- Aiming: an enemy behind is outside the arc; one ahead and to the side is turned to.
+local friend = { x = 100, y = 260, faction = "allied", health = 100, dead = 0 }
+local behind = { x = 100, y = 0, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops = { friend, behind }
+V.tick(0.2)
+check(V.turrets(tank)[2].target == nil, "nothing in its arc")
+local ahead = { x = 250, y = 430, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops[3] = ahead
+local fired = {}
+QM.Events.on("turret_fired", function(v, id, u) fired[#fired + 1] = { v = v, id = id, u = u } end)
+V.tick(0.2)
+local bowt = V.turrets(tank)[2]
+check(bowt.target == ahead and near(bowt.angle, -math.rad(18)), "turns toward it at its rate")
+check(#fired == 0, "holds fire until within its cone")
+V.tick(0.2)
+check(#fired == 1 and fired[1].v == tank and fired[1].id == "bow" and fired[1].u == ahead, "fires once in its cone: turret_fired")
+check(sounds == 1 and #player.topParticles == 1 and #player.particles == 1 and tank.flagged == 15, "heard, a flash and a case, shown on the map")
+V.tick(0.05)
+check(#fired == 1, "the next round after the interval")
+V.tick(0.06)
+check(#fired == 2, "the burst's second round")
+check(#hits == 0, "rounds still on their way")
+V.tick(0.2) V.tick(0.2)
+check(#hits == 2 and hits[1].vi == 1 and hits[1].ti == 3 and near(hits[1].bonus, 120) and tank.damageBonus == 10,
+  "they land as the game's hit, its damage doubled, the bonus put back")
+V.tick(0.25)
+check(#fired == 2, "a reload between bursts")
+V.tick(0.25) V.tick(0.25)
+check(#fired == 3, "the next burst")
+for i = 1, 10 do V.tick(0.25) end
+check(#fired == 3, "out of ammunition")
+
+-- No gunner, no fire; an order picks the target.
+V.set("sherman", { turrets = { { id = "pintle", parent = "turret", aims = "target", gun = { burst = { 1, 1 }, reload = 0.5 } } } })
+local near_one = { x = 100, y = 300, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops = { near_one, ahead }
+tank.gunner = 0
+fired = {}
+V.tick(0.1)
+check(#fired == 0, "holds fire while the gunner is out")
+tank.gunner = 1
+check(V.aim(tank, "pintle", ahead) and not V.aim(tank, "none", ahead), "aim: a turret the vehicle has")
+for i = 1, 20 do V.tick(0.1) end
+check(#fired > 0 and fired[1].u == ahead, "fires at the target it was given")
+V.aim(tank, "pintle", nil)
+for i = 1, 20 do V.tick(0.1) end
+check(V.turrets(tank)[1].target == near_one, "with no order, the nearest")
+QM.AI = { orders = { [tank] = { target = ahead } } }
+for i = 1, 20 do V.tick(0.1) end
+check(V.turrets(tank)[1].target == ahead, "one QM.AI ordered the vehicle to fire at")
+QM.AI = nil
+
+-- A gun on a turret that aims: its range and targets handed down, its parent's target taken.
+V.set("sherman", { turrets = {
+  { id = "ring", parent = "turret", aims = "target", range = 900, targets = "soldiers" },
+  { id = "ring_mg", parent = "ring", gun = { burst = { 1, 1 }, reload = 0.2 } },
+  { id = "own", parent = "ring", range = 300, targets = "any" },
+} })
+local rl = V.get("sherman").turrets
+check(rl[2].range == 900 and rl[2].targets == "soldiers" and rl[3].range == 300 and rl[3].targets == "any",
+  "range and targets: the parent turret's unless set")
+tank.turretCurrentAngle = 0
+local far = { x = 100, y = -600, faction = "axis", health = 100, dead = 0 }
+local nearer = { x = 130, y = 0, faction = "axis", health = 100, dead = 0 }
+player.deployedTroops = { nearer, far }
+V.aim(tank, "ring", far)
+fired = {}
+for i = 1, 20 do V.tick(0.1) end
+local rmg = {}
+for _, f in ipairs(fired) do if f.id == "ring_mg" then rmg[#rmg + 1] = f end end
+check(#rmg > 0 and rmg[#rmg].u == far, "the gun fires at what its turret turned to, past the default range")
+
+-- An ordnance gun: its round launched from the muzzle.
+local launched = {}
+QM.Ordnance = { find = function(id, mod) if id == "rocket" and mod == "example_mod" then return { kind = "thrown" } end end,
+  launch = function(from, g, x, y, lock) launched[#launched + 1] = { from = from, lock = lock } return {} end }
+V.load("example_mod", { sherman = { turrets = { { id = "pod", gun = { fires = "rocket", muzzle = { 0, 10 } } } } } })
+check(V.get("sherman").turrets[1].gun.reload == 4 and V.get("sherman").turrets[1].gun.burst[2] == 1, "an ordnance gun's defaults")
+player.deployedTroops = { { x = 100, y = 300, faction = "axis", health = 100, dead = 0 } }
+fired = {}
+V.tick(0.1)
+check(#launched == 1 and near(launched[1].from.y, 210) and launched[1].from.qmVehicle == tank and #fired == 1,
+  "launched from the muzzle, sent as turret_fired")
+
+-- A variant's turrets in place of its vehicle's; {} takes them away.
+V.variant("sherman", "bare", { turrets = {} })
+local v2 = { tag = "sherman", faction = "allied", x = 0, y = 0, rotation = 0, qmVariant = "bare" }
+check(#V.turrets(v2) == 0, "a variant's {} takes them away")
+
+-- qm.toml: a file through QM.Data.
+QM.Data.image = function(path) if path == "C:/m/cupola.png" then return cupola end end
+V.load("example_mod", { m20 = { turrets = { { id = "ring", image_file = "C:/m/cupola.png" }, { id = "gone", image_file = "C:/m/gone.png" } } } })
+local m20 = V.get("m20").turrets
+check(#m20 == 2 and m20[1].image == cupola and m20[2].image == nil, "a qm.toml file; one missing drawn without it")
+check(V.tick_wrapped, "the frame hook is in")
+
+-- A crewman in the hatch while the gunner is in; the closed lid while he is out.
+V.set("sherman", { turrets = {
+  { id = "hatch", parent = "turret", image = "cupola" },
+  { id = "crew", parent = "hatch", image = "mg", when = "manned" },
+  { id = "lid", parent = "hatch", image = "bow", when = "unmanned" },
+  { id = "odd", parent = "hatch", image = "bow", when = "sometimes" },
+} })
+check(V.get("sherman").turrets[4].when == "always", "an unknown when: always")
+tank.gunner = 1
+drawn = {}
+drawing = "above_turret" __qm_veh_parts(tank, "above_turret")
+check(#drawn == 3 and drawn[2].name == "mg", "manned: the crewman, not the lid")
+tank.gunner = 0
+drawn = {}
+__qm_veh_parts(tank, "above_turret")
+check(#drawn == 3 and drawn[2].name == "bow" and drawn[3].name == "bow", "unmanned: the lid, not the crewman")
+done()
+"#,
+    );
+}
+
+/// QM.Debrief: handlers' lines in order (a string, a list, nil), an erroring handler logged and
+/// skipped, asked once while a screen stays open, capped per screen, drawn outlined in the
+/// game's fade, with the battle's reason from battle_won.
+#[test]
+fn debrief_lines() {
+    run(
+        &["events_runtime.lua", "debrief_runtime.lua"],
+        r#"
+local clock = 0
+local printed, font = {}, "game"
+love = {
+  timer = { getTime = function() return clock end },
+  graphics = {
+    getFont = function() return font end,
+    setFont = function(f) font = f end,
+    printf = function(t, x, y, w, align) printed[#printed + 1] = { text = t[2], col = t[1], x = x, y = y, font = font } end,
+  },
+}
+cardFont, tpFont, uiFade = "card", "tp", 102
+--RUNTIMES--
+local D = QM.Debrief
+check(D ~= nil and type(__qm_debrief_draw) == "function", "loaded")
+__qm_debrief_draw("won")
+check(#printed == 0, "nothing without handlers")
+check(#QM.Events.handlers == 0, "no listeners until a mod adds a handler")
+local asked = 0
+local seen
+D.add("a", function(r) asked = asked + 1 seen = r return "HEARTS AND MINDS: STEADY" end)
+D.add("b", function(r) return { "ROE: 0 CIVILIANS HIT", 5, {}, "" } end)
+local bad = D.add("c", function() error("boom") end)
+D.add("d", function() return nil end)
+D.add("e", function() return { "4", "5" } end)
+check(#QM.Events.handlers == 3, "battle_won, battle_lost and battle_start once")
+local l = D.lines({ won = true })
+check(#l == 5 and l[1] == "HEARTS AND MINDS: STEADY" and l[3] == "5" and l[5] == "5", "in order, strings and numbers only")
+check(D.add("x", "not a function") == nil, "add needs a function")
+QM.Events.emit("battle_won", "advanced")
+asked = 0
+__qm_debrief_draw("won")
+check(asked == 1 and seen.won == true and seen.how == "advanced", "asked as the screen opens, with the result")
+check(#printed == 15, "three lines, each outlined: " .. #printed)
+check(printed[5].text == "HEARTS AND MINDS: STEADY" and printed[5].col[1] == 1 and math.abs(printed[5].col[4] - 0.4) < 1e-9, "white, in the game's fade")
+check(printed[1].col[1] == 0 and printed[1].font == "card" and printed[5].y == 86 and printed[10].y == 108, "outline, font, rows")
+check(font == "game", "the font put back")
+clock = 0.1
+__qm_debrief_draw("won")
+check(asked == 1, "not asked again while the screen stays open")
+clock = 2
+printed = {}
+D.remove(bad)
+QM.Events.emit("battle_lost", "squad_lost")
+__qm_debrief_draw("lost")
+check(asked == 2 and seen.won == false and seen.how == "squad_lost", "a new screen asks again")
+check(#printed == 20 and printed[5].y == 470 and printed[5].font == "tp", "four lines on the lost screen")
+check(D.remove(bad) == false, "removed once")
+done()
+"#,
+    );
+}
+
+/// Held launchers: drawn only in a frame with a hold point, at it, turned with the soldier, at
+/// the frame file's pixel density; which launcher by state and counters; the player's own shots;
+/// a faction's own launchers; a variant's hold points; the _over frame; nothing without one.
+#[test]
+fn held_launchers() {
+    run(
+        &["events_runtime.lua", "where_runtime.lua", "art_runtime.lua"],
+        r#"
+math.randomseed(3)
+local drawn = {}
+love = { math = { random = function() return math.random() end },
+  graphics = { draw = function(img, x, y, r, sx, sy, ox, oy)
+    drawn[#drawn + 1] = { img = img, x = x, y = y, r = r, sx = sx, sy = sy, ox = ox, oy = oy }
+  end } }
+local function img(name, w, h, k)
+  return setmetatable({ name = name, rw = w, rh = h, k = k }, { __index = {
+    getWidth = function(self) return self.rw * (self.k or 1) end,
+    getHeight = function(self) return self.rh * (self.k or 1) end } })
+end
+QM = { Sprites = { rawSize = function(i) return i.rw, i.rh end,
+  scaleOf = function(i) return i.k or 1, i.k or 1 end } }
+__qm_wrap = function(name, make) _G[name] = make(_G[name]) end
+zooking2 = function(dude) end
+zooking4 = function(dude) dude.fliegerfaust = -1 end
+allied_bazooka1, allied_bazooka2, allied_faustFired = img("b1", 80, 60), img("b2", 80, 60), img("ff", 80, 60)
+allied_bazooka, allied_bazookaFired, allied_idle = img("zook", 80, 60), img("zookF", 80, 60), img("idle", 80, 60)
+allied_bazooka1_over = img("b1 over", 80, 60)
+axis_bazooka1 = img("axis b1", 80, 60)
+local rpg, rpgFired, flieger, at4, red = img("rpg", 40, 10), img("rpg fired", 40, 10), img("flieger", 30, 8), img("at4", 50, 8), img("red faust", 30, 8)
+player = { gameType = 1, gainz = 1 }
+--RUNTIMES--
+local A = QM.Art
+local function near(a, b) return math.abs(a - b) < 1e-6 end
+local s = { tag = "allied", faction = "allied", spec = "rifle", x = 100, y = 200, rotation = 0, state = "bazooka1", qmArt = false }
+
+__qm_held(s, 0)
+check(#drawn == 0, "no launchers: nothing")
+A.launcher("faust", { image = rpg, fired = rpgFired, grip = { 10, 4 } })
+__qm_held(s, 0)
+check(#drawn == 0, "no hold point: the frame is drawn as it is")
+
+A.hold("allied", { bazooka1 = { 60, 50 }, bazooka2 = { 60, 50, 90 }, faustFired = false })
+drawn = {}
+__qm_held(s, 0)
+local d = drawn[1]
+check(d and d.img == rpg and near(d.x, 110) and near(d.y, 210) and near(d.r, 0), "at the hold point: " .. tostring(d and d.x) .. "," .. tostring(d and d.y))
+check(d and near(d.sx, 0.5) and near(d.ox, 10) and near(d.oy, 4), "at the frame's density, by its grip")
+check(drawn[2] and drawn[2].img == allied_bazooka1_over and near(drawn[2].ox, 40) and near(drawn[2].oy, 30), "then the _over frame")
+
+-- Turned with him; his shadow's launcher, with no _over.
+s.rotation = math.pi / 2
+drawn = {}
+__qm_held(s, 2)
+d = drawn[1]
+check(#drawn == 1 and near(d.x, 92) and near(d.y, 212) and near(d.r, math.pi / 2), "the shadow's, turned: " .. d.x .. "," .. d.y)
+s.rotation = 0
+
+-- The counters pick the launcher; one with no entry is the faust; kept after the shot.
+s.fliegerfaust = 1
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == rpg and s.qmFaust == "fliegerfaust", "no fliegerfaust entry: the faust's")
+A.launcher("fliegerfaust", { image = flieger })
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == flieger, "the fliegerfaust")
+s.state, s.fliegerfaust = "bazooka2", 0
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == flieger and near(drawn[1].r, math.rad(90)), "kept after the shot, turned by the hold's turn")
+s.state = "idle"
+drawn = {}
+__qm_held(s, 0)
+check(#drawn == 0 and s.qmFaust == nil, "another state: none, and forgotten")
+s.state = "bazooka2"
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == rpgFired, "bazooka2 with no aim before: the faust, fired")
+
+-- The player's own shots: faustFired, held false here.
+s.state = "faustFired"
+zooking4(s)
+drawn = {}
+__qm_held(s, 0)
+check(s.qmFaust == "fliegerfaust" and #drawn == 0, "his own fliegerfaust; a false hold point draws nothing")
+A.hold("allied", { faustFired = { 60, 50 } })
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == flieger, "the fliegerfaust he fired")
+zooking2(s)
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == rpgFired, "the faust from loot, fired")
+
+-- The bazooka frames: the launcher round armed, else the bazooka; none of either, nothing.
+s.state, s.qmHeld = "bazooka", "red_army:at4_shot"
+A.hold("allied", { bazooka = { 50, 40 } })
+drawn = {}
+__qm_held(s, 0)
+check(#drawn == 0, "no bazooka or round entry: nothing")
+A.launcher("red_army:at4_shot", { image = at4 })
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == at4 and s.qmFaust == nil, "the round's launcher")
+
+-- A faction's own launchers, in its own soldiers' frames only.
+A.launcher("faust", { image = red, owner = "red_army" })
+A.hold("axis", { bazooka1 = { 40, 30 } }, "red_army")
+local g = { tag = "axis", faction = "axis", x = 0, y = 0, rotation = 0, state = "bazooka1" }
+drawn = {}
+__qm_held(g, 0)
+check(drawn[1].img == red, "the faction's own faust")
+s.state, s.qmHeld = "bazooka1", nil
+drawn = {}
+__qm_held(s, 0)
+check(drawn[1].img == rpg, "the other side's soldiers keep theirs")
+
+-- A variant: its own hold points, else its unit's (it shares his canvas). 2x art: the
+-- launcher is drawn at the frame file's density.
+local desertB1 = img("desert b1", 160, 120, 0.5)
+local art = A.variant("allied", "desert", { images = { bazooka1 = desertB1 }, hold = { bazooka1 = { 120, 100 } } })
+local v = { tag = "allied", faction = "allied", spec = "rifle", x = 100, y = 200, rotation = 0, state = "bazooka1", qmArt = art }
+drawn = {}
+__qm_held(v, 0)
+d = drawn[1]
+check(d and near(d.x, 110) and near(d.y, 210) and near(d.sx, 0.25), "2x art: the same spot, at its density")
+check(#drawn == 1, "the variant has no _over of its own")
+local art2 = A.variant("allied", "snow", { images = { idle = img("snow idle", 80, 60) } })
+v.qmArt = art2
+drawn = {}
+__qm_held(v, 0)
+check(drawn[1] and near(drawn[1].x, 110), "a variant without the frame: the unit's frame and hold point")
+done()
+"#,
+    );
+}
+
+/// A faction's [launchers] and hold points go to QM.Art as its own: its units', its variants'
+/// and its class looks'.
+#[test]
+fn faction_held_launchers() {
+    run(
+        &[
+            "events_runtime.lua",
+            "where_runtime.lua",
+            "art_runtime.lua",
+            "faction_runtime.lua",
+        ],
+        r#"
+love = { filesystem = { newFileData = function(bytes, name) return { name = name } end },
+  graphics = { newImage = function(fd) return { fd.name } end },
+  math = { random = function() return math.random() end } }
+--RUNTIMES--
+local p = os.tmpname()
+local f = io.open(p, "wb") f:write("png") f:close()
+local dir, file = p:match("^(.*)[/\\]([^/\\]+)$")
+local R = __qm_factions_runtime
+R.load_unit_art({ id = "red", root = dir, replaces = "allied",
+  launchers = { faust = { image = file, grip = { 3, 2 } }, ["red:at4_shot"] = { image = file, fired = file } },
+  holds = { allied = { bazooka1 = { 40, 30, 0 }, faustFired = false }, sarge = { bazooka1 = { 40, 30, 0 } } },
+  unit_art = { { unit = "base", tags = { "allied", "sarge" }, variants = { { id = "desert", frames = { idle = file }, hold = { bazooka1 = { 41, 30, 0 } } } } } },
+  class_looks = { medic = { idle = file } }, class_look_holds = { medic = { bazooka1 = { 39, 30, 0 } } } })
+os.remove(p)
+local A = QM.Art
+check(A.owned.red and A.owned.red.faust and A.owned.red.faust.grip.x == 3, "the faction's faust, with its grip")
+check(A.owned.red["red:at4_shot"] and A.launchers.faust == nil, "its round's launcher; none set for everyone")
+check(A.holds.allied._bazooka1.x == 40 and A.holds.allied._faustFired == false and A.holdOwner.allied == "red", "the unit's hold points, the faction's")
+check(A.holds["qmart:red:base:desert"]._bazooka1.x == 41 and A.holdOwner["qmart:red:base:desert"] == "red", "the variant's")
+check(A.holds["qmlook:red:medic"]._bazooka1.x == 39 and A.holdOwner["qmlook:red:medic"] == "red", "the class look's")
+check(R.summary({ launchers = { faust = {} } }):find("1 held launchers") ~= nil, "in the summary")
+done()
+"#,
+    );
+}
+
+#[test]
+fn structures() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "map_runtime.lua",
+            "structures_runtime.lua",
+        ],
+        r#"
+-- The game's code, as far as these checks need it.
+local roll = 55
+function randNbr(n) return roll end
+function distanceCheck(x1, y1, x2, y2) return math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) end
+function distanceCheck2(a, b) return distanceCheck(a.x, a.y, b.x, b.y) end
+function insideBunker2(x, y)
+  for _, g in ipairs(player.groundType) do
+    if g.radius == 0 and g.width ~= 0 and g.name == "concrete" and g.cover > 40 and x > g.x and x < g.x + g.width and y > g.y and y < g.y + g.length then return true end
+  end
+  return false
+end
+function insideBuilding2(x, y)
+  for _, g in ipairs(player.groundType) do
+    if g.radius == 0 and g.width ~= 0 and g.name == "wood" and g.width ~= 89 and x > g.x and x < g.x + g.width and y > g.y and y < g.y + g.length then return g.cheeseID end
+  end
+  return -1
+end
+-- los's building count: two switches between outside and inside block the line.
+function los(x1, x2, y1, y2)
+  local d = distanceCheck(x1, y1, x2, y2)
+  local n = math.floor(d / 10)
+  local inside = (insideBunker2(x1, y1) or insideBuilding2(x1, y1) > 0) and 1 or 0
+  local switches = 0
+  for i = 0, n do
+    local x, y = x1 + (x2 - x1) * i / math.max(n, 1), y1 + (y2 - y1) * i / math.max(n, 1)
+    local now = (insideBunker2(x, y) or insideBuilding2(x, y) > 0) and 1 or 0
+    if now ~= inside then switches = switches + 1 inside = now end
+    if switches >= 2 then return false end
+  end
+  return true
+end
+function los2(a, b) return los(a.x, b.x, a.y, b.y) end
+function los3(a, b) return los(a.x, b.x, a.y, b.y) end
+function oppositeOfCover(dude, shooter, cover)
+  if cover.midpoint < dude.x then return shooter.x < cover.midpoint end
+  return shooter.x > cover.midpoint
+end
+rolls = 0
+function savedByCover(dude, shooter)
+  rolls = rolls + 1
+  last_pen = shooter.penetration
+  for _, g in ipairs(player.groundType) do
+    if g.cover > 0 then
+      if g.radius ~= 0 then
+        if distanceCheck2(dude, g) < g.radius then return randNbr(100) < g.cover - shooter.penetration end
+      elseif g.width ~= 0 and dude.x > g.x and dude.x < g.x + g.width and dude.y > g.y and dude.y < g.y + g.length then
+        if g.midpoint ~= 0 then
+          if oppositeOfCover(dude, shooter, g) then return randNbr(100) < g.cover - shooter.penetration end
+        else
+          return randNbr(100) < g.cover - shooter.penetration
+        end
+      end
+    end
+  end
+  return false
+end
+function deleteRelatedCover(id)
+  for i = #player.groundType, 1, -1 do if player.groundType[i].cheeseID == id then table.remove(player.groundType, i) end end
+end
+function fortify(x, y)
+  for _, b in ipairs(player.buildings) do
+    if distanceCheck(b.x, b.y, x, y) < 200 then
+      b.fortified = 1
+      for _, g in ipairs(player.groundType) do if g.cheeseID == b.cheeseID then g.cover = 75 end end
+      return
+    end
+  end
+end
+function destruction(x, y, r)
+  for i = #player.buildings, 1, -1 do
+    local b = player.buildings[i]
+    if distanceCheck(b.x, b.y, x, y) < r then
+      deleteRelatedCover(b.cheeseID)
+      player.deco[#player.deco + 1] = { name = b.name .. "_destroyed", x = b.x, y = b.y, size = 10, rotation = b.rotation }
+      table.remove(player.buildings, i)
+    end
+  end
+end
+local function floor(id, x, y, w, l, name, cover) return { name = name or "wood", x = x, y = y, width = w, length = l, radius = 0, cover = cover or 50, midpoint = 0, cheeseID = id } end
+-- A church at 1000, 500 (its floor 700..1300 by 400..600), another turned a quarter at 3000, 500.
+player = { gameState = 1, buildings = {
+    { name = "church", x = 1000, y = 500, rotation = 0, cheeseID = 7, fortified = 0, fortifiable = "yes" },
+    { name = "church", x = 3000, y = 500, rotation = math.pi / 2, cheeseID = 8, fortified = 0 } },
+  placeables = { { name = "sandBags", x = 2000, y = 2000, size = 20, rotation = 0, cheeseID = 9 } },
+  deco = { { name = "ruins1", x = 5000, y = 500, size = 10, rotation = 0 } }, rocks = {},
+  groundType = { floor(7, 700, 400, 600, 200), floor(8, 2900, 200, 200, 600),
+    -- An area a save kept from a profile that is gone.
+    { name = "dirt", x = 0, y = 0, width = 10, length = 10, radius = 0, cover = 30, midpoint = 0, qmStructure = "gone" } } }
+local game = { los = los, los2 = los2, los3 = los3, savedByCover = savedByCover, fortify = fortify }
+--RUNTIMES--
+local S, E = QM.Structures, QM.Events
+
+-- No profile: nothing of the game's is wrapped, and the saved area of a gone profile goes.
+player.gameState = 0
+E.tick()
+for name, fn in pairs(game) do check(_G[name] == fn, name .. " untouched") end
+check(#player.groundType == 2, "the gone profile's area is taken out")
+player.gameState = 1
+E.tick()
+
+-- The church's profile, as structures.toml hands it over.
+QM.Data.apply("example_mod", { structures = {
+  church = {
+    floor_cover = { standing = 40, fortified = 70 },
+    zones = {
+      { kind = "wall", line = { { -300, -100 }, { -50, -100 } }, thickness = 10, name = "north west" },
+      { kind = "window", line = { { -50, -100 }, { 50, -100 } }, cover = 60, facing = "out" },
+      { kind = "wall", line = { { 50, -100 }, { 300, -100 } }, thickness = 10 },
+      { kind = "window", line = { { -50, 100 }, { 50, 100 } } },
+      { kind = "door", line = { { 100, 100 }, { 150, 100 } } },
+      { kind = "closed_door", line = { { -150, 100 }, { -100, 100 } } },
+      { cover = 70, resist = 20, box = { 200, 0, 260, 60 } },
+      { cover = 30, box = { -200, 0, -150, 50 }, when = "standing" },
+      { cover = 90, box = { -200, 0, -150, 50 }, when = "fortified" },
+      { cover = 20, circle = { 0, 0, 100 }, when = "destroyed" },
+    } },
+  sandBags = { zones = { { cover = 45, box = { -10, -10, 10, 10 } } } },
+  ruins1 = { zones = { { kind = "cover", cover = 40, box = { -60, -60, 60, 60 } } } },
+  ["example_mod:art/house.png"] = { zones = { { kind = "wall", box = { -5, -5, 5, 5 } } } },
+} })
+check(S.profile("church") ~= nil and S.owners.church == "example_mod", "loaded from the data")
+player.gameState = 0
+E.tick()
+check(los ~= game.los and los2 ~= game.los2 and los3 ~= game.los3 and savedByCover ~= game.savedByCover, "wrapped once profiles need it")
+local changes = S.changed()
+check(changes >= 1, "rebuilt")
+
+-- Sight: the wall blocks, the window doesn't, and through both windows the building no longer
+-- counts as solid (its floor is out of the game's count).
+check(los(800, 800, 300, 450) == false, "blocked by the north west wall")
+check(los(1000, 1000, 300, 450) == true, "through the north window")
+check(game.los(1000, 1000, 300, 700) == false, "the game alone: two switches")
+check(los(1000, 1000, 300, 700) == true, "through both windows")
+check(los(875, 875, 300, 700) == false, "through the north window and the closed door: blocked")
+check(los(1125, 1125, 300, 700) == false, "the north wall blocks before the door")
+check(los(800, 800, 400, 450) == true, "a soldier at the wall sees past it")
+check(player.groundType[1].name == "dirt", "the floor is the game's again after the call")
+for _, g in ipairs(player.groundType) do check(g.name == "wood" or g.name == "dirt", "floors given back: " .. tostring(g.name)) end
+check(los2({ x = 3000, y = 300 }, { x = 3200, y = 300 }) == false, "the turned church's wall")
+check(los2({ x = 3000, y = 900 }, { x = 3200, y = 900 }) == true, "past the turned church")
+for _, g in ipairs(player.groundType) do check(g.name == "wood" or g.name == "dirt", "floors given back after a nested call: " .. tostring(g.name)) end
+
+-- Movement is only answered.
+check(S.crosses(1000, 300, 1000, 450, "move") ~= nil, "a window stops movement")
+local w, hx, hy = S.crosses(1125, 650, 1125, 550, "move")
+check(w == nil, "through the door")
+local wall, x, y = S.crosses(800, 300, 800, 450, "sight")
+check(wall and wall.name == "north west" and math.abs(y - 395) < 0.01, "where the line meets the wall: " .. tostring(y))
+
+-- Cover: the profile's areas ahead of the floor, in zone order, tied to the church.
+local first = player.groundType[1]
+check(first.qmStructure == "church" and first.cover == 60 and first.cheeseID == 7, "the window's cover first")
+local fl
+for _, g in ipairs(player.groundType) do if g.cheeseID == 7 and g.name == "wood" then fl = g end end
+check(fl and fl.cover == 40, "floor_cover standing: " .. tostring(fl and fl.cover))
+
+-- The roll: a shooter outside is held off by the window's cover, one inside isn't.
+local dude = { x = 1000, y = 402 }
+check(savedByCover(dude, { x = 1000, y = 100, penetration = 0 }) == true, "covered from outside")
+check(savedByCover(dude, { x = 1000, y = 550, penetration = 0 }) == false, "not from inside (the floor's 40 decides)")
+check(first.cover == 60, "the window's cover put back")
+-- Resist: penetration 20 would leave 50; resist 20 makes it 70.
+local shooter = { x = 900, y = 530, penetration = 20 }
+local n = rolls
+check(savedByCover({ x = 1230, y = 530 }, shooter) == true, "resist keeps the cover")
+check(rolls == n + 1 and shooter.penetration == 20, "the game's roll ran and penetration is back")
+-- Resist takes penetration down to none, no further.
+savedByCover({ x = 1230, y = 530 }, { x = 900, y = 530, penetration = 5 })
+check(last_pen == 0, "penetration 5 less resist 20 is 0: " .. tostring(last_pen))
+
+-- A resized placeable and a ruin.
+local sb = S.zones({ key = "sandBags" })[1]
+check(sb and sb.minx == 1980 and sb.maxx == 2020, "sandbags at size 20: " .. tostring(sb and sb.minx))
+check(#S.at(5000, 500) == 1 and S.at(5000, 500)[1].key == "ruins1", "the ruin's cover")
+
+-- Fortified: the game raises the floors to 75, the profile says 70, and the fortified zones hold.
+fortify(1000, 500)
+S.refresh()
+check(fl.cover == 70, "floor_cover fortified: " .. tostring(fl.cover))
+local covers = {}
+for _, z in ipairs(S.at(825, 525)) do covers[#covers + 1] = z.cover end
+check(#covers == 1 and covers[1] == 90, "the fortified zone: " .. table.concat(covers, ","))
+
+-- Destroyed: the wreck takes the destroyed zones.
+destruction(1000, 500, 50)
+S.refresh()
+local wreck = S.zones({ key = "church" })
+local found = false
+for _, z in ipairs(wreck) do
+  if z.state == "destroyed" then found = z.cover == 20 and z.list == "deco" end
+  check(z.object.name ~= "church" or z.object.x ~= 1000, "nothing left of the standing church")
+end
+check(found, "the wreck's rubble cover")
+
+-- A variant image picks its own profile.
+player.buildings[#player.buildings + 1] = { name = "smallHouse", x = 7000, y = 500, rotation = 0, cheeseID = 11, qmArt = "qmmap:example_mod:art/house.png" }
+S.rebuild()
+check(#S.zones({ key = "example_mod:art/house.png" }) == 1, "the variant's profile")
+check(S.changed() > changes, "the count goes up")
+
+-- A window and a door drawn over a whole wall are gaps in it, each for what it lets through.
+S.define("ruins1", { zones = {
+  { kind = "wall", line = { { -100, 0 }, { 100, 0 } }, thickness = 10 },
+  { kind = "window", line = { { -20, 0 }, { 20, 0 } }, thickness = 12 },
+  { kind = "door", line = { { 40, 0 }, { 60, 0 } }, thickness = 12 },
+} }, "example_mod")
+S.rebuild()
+check(S.crosses(5000, 400, 5000, 600, "sight") == nil, "sight through the window in the wall")
+check(S.crosses(5000, 400, 5000, 600, "move") ~= nil, "the window in the wall still stops movement")
+check(S.crosses(5050, 400, 5050, 600, "move") == nil, "through the door in the wall")
+local solid = S.crosses(5080, 400, 5080, 600, "sight")
+check(solid and solid.kind == "wall", "the wall beside them blocks")
+check(S.crosses(5000, 400, 5050, 600, "sight") ~= nil, "a slant that crosses the wall past the window is blocked")
+
+-- All profiles gone: the areas go and the floors keep the game's values.
+for k in pairs(S.profiles) do S.define(k, nil) end
+S.fresh()
+for _, g in ipairs(player.groundType) do check(g.qmStructure == nil, "no areas left") end
+check(los(1000, 1000, 300, 700) == game.los(1000, 1000, 300, 700), "the game's sight again")
 done()
 "#,
     );

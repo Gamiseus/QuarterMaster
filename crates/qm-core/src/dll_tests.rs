@@ -1294,3 +1294,22 @@ fn record_diagnostics_keeps_the_trace_and_the_hook_callers() {
     r.qm.record_diagnostics("").unwrap();
     assert!(r.saved_report().globals_trace.is_empty());
 }
+
+#[test]
+fn cli_args_read_mod_dir_and_vanilla() {
+    let read = |args: &[&str]| {
+        QuarterMaster::read_cli_args(args.iter().map(|a| a.to_string()), PathBuf::from("Mods"))
+    };
+    assert_eq!(read(&[]), (PathBuf::from("Mods"), false));
+    assert_eq!(
+        read(&["--mod-dir", "X", "--vanilla"]),
+        (PathBuf::from("X"), true)
+    );
+    assert_eq!(
+        read(&["--disable-console", "--mod-dir=Y"]),
+        (PathBuf::from("Y"), false)
+    );
+    // No value keeps the default; `--` ends the options.
+    assert_eq!(read(&["--mod-dir"]), (PathBuf::from("Mods"), false));
+    assert_eq!(read(&["--", "--vanilla"]), (PathBuf::from("Mods"), false));
+}

@@ -1473,12 +1473,31 @@ fn layer_patches_with(
     }
 
     // Ordnance: the hooks QM.Ordnance and QM.Explosions need, when a mod asks for them.
+    // qm.toml's [[ordnance]] (feature ordnance_tables) needs them too.
+    // A commander ability's heal or reinforcements on a clicked spot take the click hook too.
     let faction_ordnance = active.iter().any(|lf| {
         !lf.faction.ordnance.is_empty()
             || !lf.faction.explosions.is_empty()
             || !lf.faction.skills.is_empty()
+            || lf
+                .faction
+                .abilities
+                .values()
+                .any(|a| a.heal.is_some() || a.reinforce.is_some())
+    }) || raw.mods.iter().any(|m| {
+        m.features.contains(crate::patch::ordnance::TABLES_FEATURE)
+            || m.features
+                .contains(qm_schema::faction::vanilla::ABILITY_KINDS_FEATURE)
     });
-    for p in crate::patch::ordnance::build_ordnance_patches(&raw.mods, faction_ordnance) {
+    let ordnance = crate::patch::ordnance::build_ordnance_patches(&raw.mods, faction_ordnance);
+    // A faction or a skill can give an image a new picture that the menus also draw as another
+    // thing's icon: those menus then ask for the game's picture or the mod's `menu_` image.
+    let menu_icons = if active.is_empty() && ordnance.is_empty() {
+        Vec::new()
+    } else {
+        crate::patch::ordnance::build_menu_icon_patches()
+    };
+    for p in ordnance.into_iter().chain(menu_icons) {
         out.push((
             p,
             crate::patch::menu::MENU_PATCH_PRIORITY,
@@ -1486,14 +1505,67 @@ fn layer_patches_with(
             HashMap::new(),
         ));
     }
+    // A buff's wall_pass_bonus goes through the same wall hook.
     let faction_walls = active
         .iter()
-        .any(|lf| lf.faction.ordnance.iter().any(|o| o.wall_pass.is_some()));
+        .any(|lf| lf.faction.ordnance.iter().any(|o| o.wall_pass.is_some()))
+        || crate::patch::buffs::wanted(&raw.mods, &active, "wall_pass_bonus");
     for p in crate::patch::ordnance::build_wall_patches(&raw.mods, faction_walls) {
         out.push((
             p,
             crate::patch::menu::MENU_PATCH_PRIORITY,
             PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+    let faction_vehicle_damage = active.iter().any(|lf| {
+        lf.faction
+            .ordnance
+            .iter()
+            .any(|o| o.vehicle_damage.is_some())
+    });
+    for p in crate::patch::ordnance::build_vehicle_damage_patches(&raw.mods, faction_vehicle_damage)
+    {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+    let faction_guided = active.iter().any(|lf| {
+        lf.faction
+            .ordnance
+            .iter()
+            .any(|o| o.guided.is_some() || o.kind == "loiter")
+    });
+    for p in crate::patch::ordnance::build_guided_patches(&raw.mods, faction_guided) {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+    let faction_air = active
+        .iter()
+        .any(|lf| lf.faction.ordnance.iter().any(|o| o.kind == "lands"));
+    for p in crate::patch::ordnance::build_air_patches(&raw.mods, faction_air) {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/ordnance"),
+            HashMap::new(),
+        ));
+    }
+
+    // Civilians: the drawing hook, for a mod that asks or a faction's [[civilians]].
+    let faction_civilians = active.iter().any(|lf| !lf.faction.civilians.is_empty());
+    for p in crate::patch::civilians::build_civilian_patches(&raw.mods, faction_civilians) {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/civilians"),
             HashMap::new(),
         ));
     }
@@ -1508,12 +1580,92 @@ fn layer_patches_with(
         ));
     }
 
+    // Buff numbers: a plate stops a bullet in soldierHit.
+    for p in crate::patch::buffs::build_buff_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/buffs"),
+            HashMap::new(),
+        ));
+    }
+
+    // A condition's darkness: the night sky drawn at its strength.
+    for p in crate::patch::darkness::build_darkness_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/darkness"),
+            HashMap::new(),
+        ));
+    }
+
+    // Unit art: a soldier's frames and corpse go through QM.Art.
+    for p in crate::patch::art::build_art_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/art"),
+            HashMap::new(),
+        ));
+    }
+
     // Vehicles: the glancing-blow check goes through QM.Vehicles.
     for p in crate::patch::vehicles::build_vehicle_patches(&raw.mods, &active) {
         out.push((
             p,
             crate::patch::faction::FACTION_PATCH_PRIORITY,
             PathBuf::from("qm/vehicles"),
+            HashMap::new(),
+        ));
+    }
+
+    // Placed objects: map objects are drawn through QM.Map.
+    for p in crate::patch::map::build_map_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/map"),
+            HashMap::new(),
+        ));
+    }
+
+    // Objectives: the battle's XP goes through QM.Objectives before it is added.
+    for p in crate::patch::objectives::build_objective_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/objectives"),
+            HashMap::new(),
+        ));
+    }
+
+    // Debrief lines: the screens after a battle draw what QM.Debrief's handlers return.
+    for p in crate::patch::debrief::build_debrief_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/debrief"),
+            HashMap::new(),
+        ));
+    }
+
+    // Wave tables: Classic's wave asks QM.Waves what of the game's own is left out.
+    for p in crate::patch::waves::build_wave_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/waves"),
+            HashMap::new(),
+        ));
+    }
+
+    // Campaign maps: the beach's and the Roer's checks go through QM.Campaign.
+    for p in crate::patch::campaign::build_campaign_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/campaign"),
             HashMap::new(),
         ));
     }

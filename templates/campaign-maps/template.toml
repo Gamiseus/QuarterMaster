@@ -1,0 +1,12 @@
+name = "Campaign maps"
+page = "Campaign maps and waves"
+order = 2
+section = "Campaign maps: `[campaign]`"
+summary = "Which of the game's map builders makes each Campaign battle, without Lua: the first battle in a ruined town with no landing, towns and ruins for some sectors, no snow, and a sector's ground as sand."
+open = "qm.toml"
+aliases = ["campaign-map-builders", "map-builders"]
+try_next = ["Draw the ground in art/ (any size: each image is shown at the size of the game's ground patch it stands in for).", "Let the Ardennes snow again: snow = true on its entry.", "Give the beach a later step: where = { steps = [40, 40] }, builder = \"beach\" (no landing there)."]
+[[examples]]
+section = "Campaign maps: `[campaign]`"
+block = 1
+file = "qm.toml"

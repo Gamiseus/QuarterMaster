@@ -362,15 +362,9 @@ impl ModManifest {
 
         if self.id.trim().is_empty() {
             diags.push(ManifestDiagnostic::error("Mod `id` cannot be empty."));
-        } else if !self
-            .id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
-        {
-            diags.push(ManifestDiagnostic::warning(format!(
-                "Mod `id` '{}' should only contain lowercase ASCII letters, digits, '_', or '-'.",
-                self.id
-            )));
+        } else if let Some(problem) = unlisted_mod_id(&self.id) {
+            // Installed mods with such ids still load; only publishing refuses them.
+            diags.push(ManifestDiagnostic::warning(problem));
         }
 
         if self.name.trim().is_empty() {
@@ -504,6 +498,26 @@ pub struct ReleaseModEntry {
 }
 
 /// Generates the official JSON Schema for `mod.json` v1.
+/// Whether the site's mod list takes `id`: 1 to 64 lowercase letters, digits, `_` or `-`
+/// (the id becomes a folder of the site and a key of the mod index).
+pub fn plain_mod_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Why the site's mod list would not list a mod with `id`, or None when it would.
+pub fn unlisted_mod_id(id: &str) -> Option<String> {
+    (!plain_mod_id(id)).then(|| {
+        format!(
+            "Mod `id` '{}' cannot be listed on the site's mod list: use 1 to 64 lowercase letters, digits, '_' or '-' (such as 'example_mod').",
+            id.escape_default()
+        )
+    })
+}
+
 pub fn generate_mod_json_schema() -> serde_json::Value {
     serde_json::json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -521,7 +535,8 @@ pub fn generate_mod_json_schema() -> serde_json::Value {
             "id": {
                 "type": "string",
                 "pattern": "^[a-z0-9_-]+$",
-                "description": "Unique lowercase identifier for the mod (e.g. 'example_mod')."
+                "maxLength": 64,
+                "description": "Unique lowercase identifier for the mod (e.g. 'example_mod'): 1 to 64 lowercase letters, digits, '_' or '-'. The site's mod list takes no other id."
             },
             "name": {
                 "type": "string",
@@ -580,7 +595,7 @@ pub fn generate_mod_json_schema() -> serde_json::Value {
             },
             "save_content": {
                 "type": "object",
-                "description": "What this mod adds that a save can hold, so the save still loads when the mod is off. See the modding wiki, Part 1, Saves and your mod: https://gamiseus.github.io/wiki/",
+                "description": "What this mod adds that a save can hold, so the save still loads when the mod is off. See the modding wiki's What a mod is page: https://gamiseus.github.io/wiki/what-a-mod-is/",
                 "properties": {
                     "weapons": {
                         "type": "object",
@@ -592,7 +607,7 @@ pub fn generate_mod_json_schema() -> serde_json::Value {
             "overrides": {
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "Launcher check findings the author checked and silences, as '<check>:<name>' or '<check>:*', e.g. 'redefined_global:loadModSettings'. Not the qm.toml overrides. See the modding wiki, Part 7: https://gamiseus.github.io/wiki/"
+                "description": "Launcher check findings the author checked and silences, as '<check>:<name>' or '<check>:*', e.g. 'redefined_global:loadModSettings'. Not the qm.toml overrides. See the modding wiki's Working with other mods page: https://gamiseus.github.io/wiki/working-with-other-mods/"
             },
             "relationships": {
                 "type": "object",
@@ -637,7 +652,50 @@ pub fn generate_qm_toml_schema() -> serde_json::Value {
     let mut schema = qm_toml_schema_long_form();
     move_shared_keys_into_patch_tables(&mut schema);
     add_short_patch_lists(&mut schema);
+    add_ordnance_tables(&mut schema);
     schema
+}
+
+/// `[[ordnance]]`, `[[explosions]]` and `[[waves]]` take the faction file's entries: the
+/// definitions come from `faction.schema.json`, so the two files never differ.
+fn add_ordnance_tables(schema: &mut serde_json::Value) {
+    let Ok(faction) =
+        serde_json::from_str::<serde_json::Value>(crate::faction::FACTION_JSON_SCHEMA)
+    else {
+        return;
+    };
+    if let (Some(from), Some(to)) = (
+        faction.get("definitions").and_then(|d| d.as_object()),
+        schema
+            .get_mut("definitions")
+            .and_then(|d| d.as_object_mut()),
+    ) {
+        for (name, def) in from {
+            to.entry(name.clone()).or_insert_with(|| def.clone());
+        }
+    }
+    if let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
+        props.insert("explosions".into(), serde_json::json!({
+            "type": "array",
+            "description": "Explosions on the game's own, with numbers changed, for any mod: \"<mod id>:<id>\" in Lua. An [[ordnance]] entry names one by its id. Needs \"ordnance_tables\" in qm_features. See the modding wiki's Ordnance page: https://gamiseus.github.io/wiki/ordnance/",
+            "items": { "$ref": "#/definitions/explosion" }
+        }));
+        props.insert("ordnance".into(), serde_json::json!({
+            "type": "array",
+            "description": "Ordnance for any mod: grenades, rifle grenades, mortars, artillery, air strikes, supply drops, drones and aircraft that land, with their explosions, on a class skill or in place of the game's own (replaces, for both sides unless sides is set). Files are relative to the mod folder; \"<mod id>:<id>\" in Lua. A reskin of a game grenade is a faction's: in qm.toml, replace its images in assets/. Needs \"ordnance_tables\" in qm_features. See the modding wiki's Ordnance page: https://gamiseus.github.io/wiki/ordnance/",
+            "items": { "$ref": "#/definitions/ordnance" }
+        }));
+        props.insert("waves".into(), serde_json::json!({
+            "type": "array",
+            "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in their place (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
+            "items": { "$ref": "#/definitions/wave" }
+        }));
+        props.insert("civilians".into(), serde_json::json!({
+            "type": "array",
+            "description": "People of neither side on the battle map, for any mod: groups by count and Campaign battle (where), starting in and around the map's buildings, each drawn with one of its looks (a folder of frames). They wander, run from gunfire and blasts, and can be hit by stray shots and explosions; killing one can cost the shooter experience (penalty), and some can be enemy fighters in hiding (hidden). Files are relative to the mod folder. Needs \"civilians\" in qm_features. See the modding wiki's Civilians page: https://gamiseus.github.io/wiki/civilians/",
+            "items": { "$ref": "#/definitions/civilians" }
+        }));
+    }
 }
 
 /// The keys every patch type shares (`priority`, `before`, `after`, `on_failure`) go in the
@@ -741,6 +799,222 @@ fn add_short_patch_lists(schema: &mut serde_json::Value) {
     }
 }
 
+/// A condition's bc_mods table: each of the game's battle-condition numbers by name, from the
+/// catalogue the checks use, so the two never differ.
+fn condition_bc_mods_schema() -> serde_json::Value {
+    let mut props = serde_json::Map::new();
+    for (name, _, flag, what) in crate::faction::vanilla::BC_MODS {
+        let v = if *flag {
+            serde_json::json!({ "enum": [0, 1], "description": format!("{what} 1 or 0.") })
+        } else {
+            serde_json::json!({ "type": "number", "description": what })
+        };
+        props.insert((*name).to_string(), v);
+    }
+    serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The game's battle-condition numbers, added to the game's while the condition holds (a flag is set to 1 or 0). Needs \"condition_keys\" in qm_features.",
+        "properties": props
+    })
+}
+
+/// A `place` list (on a condition, an ability, `[map]`): its objects from the catalogue the
+/// checks use, so the two never differ.
+fn place_schema(on: &str) -> serde_json::Value {
+    let objects: Vec<&str> = crate::faction::vanilla::GAME_OBJECTS
+        .iter()
+        .map(|o| o.name)
+        .collect();
+    let at: Vec<&str> = crate::faction::vanilla::PLACE_AT
+        .iter()
+        .copied()
+        .filter(|a| *a != "click" || on == "ability")
+        .collect();
+    let mut props = serde_json::json!({
+        "object": { "enum": objects, "description": "One of the game's map objects, built as the game builds it, cover and all (prop, a crate without the mod, when only an image is given)." },
+        "image": { "type": "string", "description": "A new image for it: an image file in the mod (or the name of an image in the game). The object keeps the game's image in the save, so a save opened without the mod shows the game's." },
+        "destroyed": { "type": "string", "description": "The image it leaves when it is destroyed, as image. Only for standing objects (placeables)." },
+        "count": { "type": "integer", "minimum": 1, "description": "How many (1)." },
+        "at": { "oneOf": [ { "enum": at }, { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } ], "description": "Where they go: a place, or [x, y] on the map." },
+        "spread": { "type": "number", "minimum": 0, "description": "How far from the place they are scattered (150 for more than one, else 0)." },
+        "line": { "type": "boolean", "description": "One under another, gap apart, instead of scattered." },
+        "gap": { "type": "number", "exclusiveMinimum": 0, "description": "The distance between objects in a line (the object's length)." },
+        "cover": { "oneOf": [ { "const": false }, { "type": "number", "minimum": 0, "maximum": 100 }, { "type": "object", "additionalProperties": false, "properties": { "shape": { "enum": ["sides", "box", "round"] }, "value": { "type": "number", "minimum": 0, "maximum": 100 }, "width": { "type": "number", "minimum": 0 }, "length": { "type": "number", "minimum": 0 }, "radius": { "type": "number", "minimum": 0 }, "gap": { "type": "number", "minimum": 0 } } } ], "description": "Its cover: its value (0 to 100), false for none, or { shape, value, width, length, radius, gap }." },
+        "aura": { "type": "object", "additionalProperties": false, "required": ["buff"], "properties": { "buff": { "type": ["string", "object"] }, "radius": { "type": "number", "exclusiveMinimum": 0 }, "targets": { "enum": ["allies", "enemies", "all"] } }, "description": "A buff held by the soldiers near it while it stands: { buff, radius (150), targets (allies) }." },
+        "size": { "type": "number", "exclusiveMinimum": 0, "description": "Its size, as the game's (10: the image's own)." },
+        "rotation": { "type": "number", "description": "Degrees." },
+        "side": { "enum": ["allied", "axis"], "description": "Whose it is, for its aura (allied)." }
+    });
+    if on == "map" {
+        if let Some(p) = props.as_object_mut() {
+            p.insert(
+                "where".into(),
+                serde_json::json!({ "type": "object", "description": "Where in the Campaign it is put down: steps, sectors, not_in." }),
+            );
+        }
+    }
+    serde_json::json!({
+        "type": "array",
+        "description": "Objects put on the map. Needs \"placed_objects\" in qm_features.",
+        "items": { "type": "object", "additionalProperties": false, "properties": props }
+    })
+}
+
+/// `[map_types.<id>]`: the buildings, layouts, roads, backgrounds and builders the checks use.
+fn map_types_schema() -> serde_json::Value {
+    use crate::faction::maps;
+    let buildings: Vec<&str> = maps::MAP_BUILDINGS.iter().map(|b| b.0).collect();
+    let builders: Vec<&str> = crate::faction::vanilla::MAP_BUILDERS
+        .iter()
+        .map(|b| b.0)
+        .collect();
+    let count = |d: &str| serde_json::json!({ "type": "integer", "minimum": 0, "description": d });
+    let x = |d: &str| serde_json::json!({ "type": "integer", "minimum": 0, "description": d });
+    let mut objects = place_schema("map");
+    if let Some(props) = objects
+        .pointer_mut("/items/properties")
+        .and_then(|p| p.as_object_mut())
+    {
+        for k in ["at", "spread", "line", "where"] {
+            props.remove(k);
+        }
+    }
+    if let Some(o) = objects.as_object_mut() {
+        o.insert(
+            "description".into(),
+            serde_json::json!("Objects scattered over the map where it is clear, as [map] place entries without at, spread, line or where."),
+        );
+    }
+    serde_json::json!({
+        "type": "object",
+        "description": "Kinds of battle map built from the game's own pieces, for any mod: ground spots and mud, roads, buildings in a layout (scatter, rows or blocks of streets), rooftops that hold the high ground, trees, rocks, hedges and objects. A Campaign map names one as its builder ([campaign] maps, builder = \"<key>\"); [map] types draws one for Classic. The same seed builds the same map. Needs \"map_types\" in qm_features. See the modding wiki's Map types page: https://gamiseus.github.io/wiki/map-types/",
+        "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "name": { "type": "string", "description": "Its name in the Mod Engine and messages." },
+                "length": { "type": "integer", "minimum": maps::MAP_LENGTH_RANGE.0, "maximum": maps::MAP_LENGTH_RANGE.1, "description": "The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier still stretches it." },
+                "start": { "enum": builders, "description": "One of the game's map builders run first (its river, beach or trenches)." },
+                "background": { "enum": maps::MAP_BACKGROUNDS, "description": "One of the game's backgrounds; the battle's own unless set. A new one is sprites.bg." },
+                "snow": { "type": "boolean", "description": "Snow on the ground or not; the battle's own unless set." },
+                "sprites": { "type": "object", "description": "Images held while this is the map: a game image's name = a file in the mod, or { file, size, scale, like, offset, rotate, flip, draw_size }." },
+                "ground": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "spots": count("Patches of the game's ground images (50)."),
+                        "mud": count("Mud patches."),
+                        "leaves": count("Fallen leaves."),
+                        "flowers": count("Flowers."),
+                        "plants": count("Plants.")
+                    }
+                },
+                "roads": {
+                    "type": "array",
+                    "description": "Roads top to bottom, as the game's, at random x between from and to; with along, roads along the map from from to to.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "kind": { "enum": maps::MAP_ROADS, "description": "dirt (the default) or cobble." },
+                            "count": { "type": "integer", "minimum": 0, "maximum": 20, "description": "How many (1); at least 300 apart." },
+                            "from": x("The leftmost x (700; along: 0)."),
+                            "to": x("The rightmost x (the length less 300; along: the length)."),
+                            "along": { "type": "boolean", "description": "A road along the map, left to right, where it crosses the roads down it (false)." },
+                            "rows": { "type": "array", "items": { "type": "integer", "minimum": 80, "maximum": 640 }, "description": "along: the y of each road; at random 200 apart unless set." }
+                        }
+                    }
+                },
+                "buildings": {
+                    "type": "array",
+                    "description": "Buildings of one kind (or a few, mixed) each, laid out between from and to, each with the game's floors, cover and roof. A building whose structure profile has doors is turned so a door faces a street, or an alley between it and the next building.",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["object"],
+                        "properties": {
+                            "object": { "oneOf": [{ "enum": buildings }, { "type": "array", "minItems": 1, "items": { "enum": buildings } }], "description": "A building, or a list of them: one is picked for each place. In blocks, the largest sets the grid, each building in the middle of its place and set toward the street." },
+                            "count": { "type": "integer", "minimum": 1, "description": "How many (1)." },
+                            "layout": { "enum": maps::MAP_LAYOUTS, "description": "scatter (anywhere clear, the default), rows (lines across the map at rows' y) or blocks (a grid with a street between columns)." },
+                            "from": x("The leftmost x (700)."),
+                            "to": x("The rightmost x (the length less 300)."),
+                            "gap": { "type": "integer", "minimum": 0, "description": "Space kept between buildings (60). Roads keep at most 60 clear." },
+                            "rows": { "type": "array", "items": { "type": "integer" }, "description": "rows: the y of each row (180 and 540); blocks: the y of each row of blocks (as many as fit)." },
+                            "street": { "enum": ["dirt", "cobble", "none"], "description": "blocks: the road between columns (cobble)." },
+                            "street_width": { "type": "integer", "minimum": 0, "description": "blocks: the space between columns (160, or 80 with no street); at least 120 with a street." },
+                            "cross_streets": { "type": "boolean", "description": "blocks: streets along the map between the rows of blocks too, crossing those down it (false)." },
+                            "section": { "type": "integer", "minimum": 1, "description": "blocks: how many columns stand side by side, gap apart, before a street (1)." },
+                            "vacant": { "type": "integer", "minimum": 0, "maximum": 100, "description": "The chance in 100 that a building's place is left an empty lot (0)." }
+                        }
+                    }
+                },
+                "rooftops": {
+                    "type": "object",
+                    "description": "A spot on buildings with a roof where whoever stands holds the high ground: an object there (sandbags unless an image or object is given) with an aura of the game's highGround buff.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "chance": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Each building with a roof has one at this chance in 100 (50)." },
+                        "on": { "type": "array", "items": { "enum": buildings }, "description": "Only these buildings." },
+                        "object": { "type": "string", "description": "One of the game's map objects (not a building)." },
+                        "image": { "type": "string", "description": "An image for it: a file in the mod or a game image's name." },
+                        "size": { "type": "number", "exclusiveMinimum": 0 },
+                        "rotation": { "type": "number", "description": "Degrees." },
+                        "cover": { "description": "Its cover, as a place entry's." },
+                        "buff": { "oneOf": [ { "type": "string" }, { "const": false } ], "description": "The buff held there (highGround), or false for none." },
+                        "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How near a soldier holds it (80)." }
+                    }
+                },
+                "trees": count("Trees (the game's, by the map's ground)."),
+                "rocks": count("Rocks."),
+                "hedges": count("Hedges: lines of trees and rocks."),
+                "objects": objects
+            }
+        }
+    })
+}
+
+/// A condition's `objective`: the kinds and places the checks use.
+fn objective_schema() -> serde_json::Value {
+    let at = crate::faction::vanilla::OBJECTIVE_AT;
+    let named = serde_json::json!({ "enum": at });
+    let point = serde_json::json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
+    let mut object = place_schema("condition")
+        .get("items")
+        .cloned()
+        .unwrap_or_default();
+    if let Some(props) = object.get_mut("properties").and_then(|p| p.as_object_mut()) {
+        props.insert("at".into(), serde_json::json!({ "oneOf": [ { "enum": at }, { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } ], "description": "Where the object goes: a place (front unless set), or [x, y] on the map." }));
+        props.insert(
+            "count".into(),
+            serde_json::json!({ "const": 1, "description": "A target is one object." }),
+        );
+    }
+    serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "description": "What the squad has to do in the battle: the battle's XP is multiplied by reward (2) when it is met and by fail (0) when it is not. Needs \"objectives\" in qm_features.",
+        "properties": {
+            "kind": { "enum": crate::faction::vanilla::OBJECTIVE_KINDS, "description": "reach (a soldier of the squad within the radius of the target), hold (the squad there with no enemy, for seconds in all), destroy (the target object destroyed), timer (the battle won within minutes), carry (the game's supply crate, laid at from, brought to the target or, with none, to the end of the map), escort (a soldier or vehicle that starts at from and goes to the target; failed if it dies), clear (no enemy within the radius for seconds on end)." },
+            "target": { "oneOf": [ named.clone(), point.clone(), object ], "description": "Where: a place, [x, y] on the map, or one object put down there (a place entry), which marks it, and which destroy destroys." },
+            "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How near the target counts (150)." },
+            "minutes": { "type": "number", "exclusiveMinimum": 0, "description": "The time it has from the start of the battle: failed when they run out. A timer's time to win in." },
+            "seconds": { "type": "number", "exclusiveMinimum": 0, "description": "hold: how long the spot is held, in all; clear: how long it stays clear, on end." },
+            "reward": { "type": "number", "minimum": 0, "description": "The battle's XP is multiplied by this when it is met (2)." },
+            "fail": { "type": "number", "minimum": 0, "description": "The battle's XP is multiplied by this when it is not (0)." },
+            "text": { "type": "string", "description": "A line on screen as the battle starts." },
+            "met_text": { "type": "string", "description": "The line on screen when it is met (\"Objective met: \" and the condition's title)." },
+            "failed_text": { "type": "string", "description": "The line on screen when it is failed (\"Objective failed: \" and the condition's title)." },
+            "from": { "oneOf": [ named, point ], "description": "carry: where the crate lies; escort: where the escort starts (start)." },
+            "unit": { "type": "string", "description": "escort: the escorted soldier's unit (base)." },
+            "vehicle": { "type": "string", "description": "escort: a vehicle tag, escorted instead of a soldier." },
+            "name": { "type": "string", "description": "escort: the escorted soldier's name." }
+        }
+    })
+}
+
 fn qm_toml_schema_long_form() -> serde_json::Value {
     serde_json::json!({
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -751,7 +1025,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
         "definitions": {
             "rung": {
                 "type": "object",
-                "description": "A place on another patch's code (within) or in the whole file. See the modding wiki, Part 7: https://gamiseus.github.io/wiki/",
+                "description": "A place on another patch's code (within) or in the whole file. See the modding wiki's Working with other mods page: https://gamiseus.github.io/wiki/working-with-other-mods/",
                 "properties": {
                     "within": { "type": "string", "description": "The other patch, as \"mod_id:patch_id\"." },
                     "edge": { "type": "string", "enum": ["start", "end"] },
@@ -857,7 +1131,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "publish": {
                 "type": "object",
-                "description": "Lists the mod on the QuarterMaster site and in the launcher's Browse tab. The game ignores this table. See the modding wiki, Part 11: https://gamiseus.github.io/wiki/",
+                "description": "Lists the mod on the QuarterMaster site and in the launcher's Browse tab. The game ignores this table. See the modding wiki's Packaging and publishing page: https://gamiseus.github.io/wiki/packaging-and-publishing/",
                 "required": ["repository"],
                 "properties": {
                     "repository": { "type": "string", "description": "The GitHub repository that publishes the mod, as \"owner/name\"." },
@@ -873,21 +1147,24 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "buffs": {
                 "type": "object",
-                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus). Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist and bleed_resist 0 to 1; wall_pass_bonus -100 to 100, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
                         "like": { "type": "string" },
                         "name": { "type": "string" },
                         "time": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "lasting" }] },
-                        "stack": { "type": "boolean" }
+                        "stack": { "type": "boolean" },
+                        "aura": { "type": "object", "description": "{ radius, targets, self }: the holder gives the buff to the soldiers within radius." },
+                        "held_by": { "type": "object", "description": "{ classes, units, ranks, vehicles, side }: who holds the buff." },
+                        "drain": { "$ref": "#/definitions/cost", "description": "Taken each second while a soldier holds it, from his resources: { <resource> = amount }. Short, the buff comes off. Needs \"resources\" in qm_features." }
                     },
                     "additionalProperties": { "type": "number" }
                 }
             },
             "conditions": {
                 "type": "object",
-                "description": "Battle conditions drawn for a Campaign battle, for any mod: a game condition by its name (its title in lower case with underscores: rainy_day, barrage, replacements ...) changes it; any other key is a new condition, \"<mod id>:<key>\" in Lua. title, text, icon (an image's name in the game), weight (1 for a game condition), remove, like (game conditions whose effects it has: names or numbers), buffs (allied, axis or both -> a buff held while it holds), vehicle_swap (tag -> another, \"none\" or weights), loot ([{ item, count, at }]) and ordnance ([{ id, count, at }]) as the battle starts; at is start, front, enemy or anywhere. Needs \"conditions\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Battle conditions drawn for a Campaign battle, for any mod: a game condition by its name (its title in lower case with underscores: rainy_day, barrage, replacements ...) changes it; any other key is a new condition, \"<mod id>:<key>\" in Lua. title, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), weight (1 for a game condition), remove, like (game conditions whose effects it has: names or numbers), buffs (allied, axis or both -> a buff held while it holds), vehicle_swap (tag -> another, \"none\" or weights), sprites (game image -> an image file in the mod, or { file, size or scale or like, offset, rotate, flip, draw_size }, shown while it holds, at the size of the image it stands in for unless a size is given; needs \"condition_sprites\" in qm_features), where (Campaign steps, sectors with \"always\" or a weight there, and not_in; needs \"campaign_where\" in qm_features), loot ([{ item, count, at }]) and ordnance ([{ id, count, at }]) as the battle starts, or through the battle with every, first, times and by (needs \"condition_call_ins\" in qm_features); at is start, front, enemy, anywhere, squad or line. bc_mods (the game's battle-condition numbers by name, such as allies_speed or night, added while it holds), darkness (0 for day to 1 for the game's full night) and blocks (call-ins refused while it holds: a list for the Allies, or allied, axis or both -> artillery, airstrike, spotter, supply, armour) need \"condition_keys\" in qm_features. place ([{ object, count, at, ... }]: objects put on the map as the battle starts) needs \"placed_objects\" in qm_features. objective ({ kind, target, radius, minutes, seconds, reward, fail, text, ... }: what the squad has to do, for the battle's XP times reward, or times fail when it is not done) needs \"objectives\" in qm_features. not_with: conditions never drawn on the same card (the game's by name, this file's by key, another mod's as <mod id>:<key>). Needs \"conditions\" in qm_features. See the modding wiki's Battle conditions page: https://gamiseus.github.io/wiki/battle-conditions/",
                 "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
                 "additionalProperties": {
                     "type": "object",
@@ -902,13 +1179,22 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "buffs": { "type": "object", "propertyNames": { "enum": ["allied", "axis", "both"] }, "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object" }] } },
                         "vehicle_swap": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] } },
                         "loot": { "type": "array", "items": { "type": "object", "required": ["item"], "additionalProperties": false, "properties": { "item": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"] } } } },
-                        "ordnance": { "type": "array", "items": { "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"] } } } }
+                        "ordnance": { "type": "array", "items": { "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere", "squad", "line"], "description": "Where: enemy (the default), front, start, anywhere, squad (around a soldier of the side fired on) or line (along the front line)." }, "every": { "oneOf": [{ "type": "number", "minimum": 5 }, { "type": "array", "items": { "type": "number", "minimum": 5 }, "minItems": 2, "maxItems": 2 }], "description": "Seconds between call-ins, or [min, max]: it comes again and again through the battle. Needs \"condition_call_ins\" in qm_features." }, "first": { "type": "number", "minimum": 0, "description": "Seconds before the first call-in (one wait of every unless set)." }, "times": { "type": "integer", "minimum": 1, "description": "How many times it comes at most (all battle long unless set)." }, "by": { "enum": ["allied", "axis"], "description": "Whose it is: allied (the player's, the default) or axis (the enemy's: the Stuka and Ju 52 fly it)." } } } },
+                        "where": { "type": "object", "additionalProperties": false, "description": "Where in the Campaign: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign it has no effect. Needs \"campaign_where\" in qm_features.", "properties": { "steps": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[from, to], both included." }, "sectors": { "oneOf": [{ "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } }, { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$" }, "additionalProperties": { "oneOf": [{ "const": "always" }, { "type": "number", "minimum": 0 }] } }] }, "not_in": { "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } } } },
+                        "bc_mods": condition_bc_mods_schema(),
+                        "place": place_schema("condition"),
+                        "objective": objective_schema(),
+                        "not_with": { "type": "array", "items": { "type": "string" }, "description": "Conditions never drawn on the same card as this one: the game's by name (rainy_day), this file's by key, another mod's as <mod id>:<key>." },
+                        "darkness": {"type": "number", "minimum": 0, "maximum": 1, "description": "The battle drawn dark: 0 is day, 1 as the game's night. Drawing only; bc_mods night = 1 brings the night's sight and other rules. Needs \"condition_keys\" in qm_features."},
+                        "blocks": {"description": "Call-ins refused while the condition holds: a list (the Allies'), or allied, axis and both lists. Needs \"condition_keys\" in qm_features.", "oneOf": [{"type": "array", "items": {"enum": ["artillery", "airstrike", "spotter", "supply", "armour"]}}, {"type": "object", "additionalProperties": false, "properties": {"allied": {"type": "array", "items": {"enum": ["artillery", "airstrike", "spotter", "supply", "armour"]}}, "axis": {"type": "array", "items": {"enum": ["artillery", "airstrike", "spotter", "supply", "armour"]}}, "both": {"type": "array", "items": {"enum": ["artillery", "airstrike", "spotter", "supply", "armour"]}}}}]},
+                        "sprites": { "type": "object", "description": "Game image -> the image shown in its place while the condition holds: an image file in the mod, or a table with the file, its size and where it sits. Needs \"condition_sprites\" in qm_features.", "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }, "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object", "required": ["file"], "additionalProperties": false, "properties": { "file": { "type": "string" }, "size": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "[width, height] in the game's pixels." }, "scale": { "type": "number", "exclusiveMinimum": 0, "description": "A fraction of the file's own pixel size." }, "like": { "type": "string", "description": "Another image global: shown at the size that one is shown at." }, "offset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels to move the image, right and down, inside the place the game draws it." }, "rotate": { "type": "number", "description": "Degrees to turn the image about its middle, clockwise." }, "flip": { "type": "string", "enum": ["x", "y", "xy"], "description": "Mirror the image about its middle: x left-right, y up-down, xy both." }, "draw_size": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "[width, height] game pixels to draw the picture at inside its place, while the game's code still sees the original's size." } } }] } }
                     }
                 }
             },
+            "campaign": { "$ref": "#/definitions/campaign", "description": "The Campaign's maps, for any mod: snow (false: no map snows; true: every map may), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/" },
             "abilities": {
                 "type": "object",
-                "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike or drop ordnance id called in on a clicked spot; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time added per rarity tier). Needs \"abilities\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike, drop or drone ordnance id called in on a clicked spot, or a guided round fired in at it from the side's edge of the screen; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time, reveal, heal added per rarity tier). reveal (seconds every enemy is marked), heal ({ amount, radius, at }), reinforce ({ soldiers = [{ unit, class, count }], at }) and uses (a battle) need \"ability_kinds\" in qm_features; an ability's effects all happen. place ([{ object, count, at, ... }]: objects put on the map, at the clicked spot unless at says otherwise) needs \"placed_objects\" in qm_features. Needs \"abilities\" in qm_features. See the modding wiki's Commander abilities page: https://gamiseus.github.io/wiki/commander-abilities/",
                 "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
                 "additionalProperties": {
                     "type": "object",
@@ -927,17 +1213,23 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "time": { "type": "number", "minimum": 0 },
                         "sound": { "type": "string" },
                         "announce": { "type": "string" },
+                        "reveal": {"type": "number", "exclusiveMinimum": 0, "maximum": 600, "description": "Seconds every enemy soldier and vehicle is marked, stealth and camo taken off, as the spotter plane does (30 to 50). Needs \"ability_kinds\" in qm_features."},
+                        "heal": {"type": "object", "additionalProperties": false, "description": "The player's soldiers healed around a spot: to their most health, or by amount. One healed above 10 gets up; one still down stops bleeding. Needs \"ability_kinds\" in qm_features.", "properties": {"amount": {"oneOf": [{"enum": ["full"]}, {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}], "description": "\"full\" (the default) or health points."}, "radius": {"type": "number", "exclusiveMinimum": 0, "description": "How far from the spot (150)."}, "at": {"enum": ["click", "all", "start", "front", "squad", "line"], "description": "click (the default: the spot the player clicks), all (every soldier of the side), or a place."}}},
+                        "reinforce": {"type": "object", "additionalProperties": false, "required": ["soldiers"], "description": "Soldiers of the player's side sent in, led by the AI: 40 at most. Needs \"ability_kinds\" in qm_features.", "properties": {"soldiers": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "properties": {"unit": {"enum": ["base", "sarge", "para", "french", "grunt"], "description": "Their unit (base)."}, "class": {"enum": ["rifle", "light", "gunner", "medic", "comms", "officer", "engy", "scout", "sniper", "commando", "sapper", "intel"], "description": "Their class, with its weapon (none: a rifleman's random gun)."}, "count": {"type": "integer", "minimum": 1, "maximum": 20, "description": "How many (1)."}}}}, "at": {"enum": ["start", "front", "squad", "line", "click"], "description": "Where they come: start (the default, then they walk to the front), front, squad, line, or click."}}},
+                        "uses": {"type": "integer", "minimum": 1, "maximum": 99, "description": "How many times it can be used in a battle. Needs \"ability_kinds\" in qm_features."},
+                        "place": place_schema("ability"),
                         "per_rarity": {
                             "type": "object",
-                            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time"] },
+                            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time", "reveal", "heal"] },
                             "additionalProperties": { "type": "number" }
-                        }
+                        },
+                        "cost": { "$ref": "#/definitions/cost", "description": "What using it costs, from the commander's resources (scope = \"commander\"): { <resource> = amount }. Short, it is refused. Needs \"resources\" in qm_features." }
                     }
                 }
             },
             "perks": {
                 "type": "object",
-                "description": "Perks a promoted soldier can draw, for any mod: a game perk by its name (slugger, collector, recon, inglorious_basterd, avenger, mentor, supply_enthusiast, golden_boy, mud_for_blood, liaison_officer, combat_pioneer, psyko, village_burner, shell_shocked, line_backer, oathkeeper, no_mercy, raider, unshaken, eye_for_an_eye, gunfighter) changes it; any other key is a new perk, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game), buff (held while he has the perk), weight (1 for a game perk), classes, and remove (a game perk is never drawn). Needs \"perks\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Perks a promoted soldier can draw, for any mod: a game perk by its name (slugger, collector, recon, inglorious_basterd, avenger, mentor, supply_enthusiast, golden_boy, mud_for_blood, liaison_officer, combat_pioneer, psyko, village_burner, shell_shocked, line_backer, oathkeeper, no_mercy, raider, unshaken, eye_for_an_eye, gunfighter) changes it; any other key is a new perk, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), buff (held while he has the perk), weight (1 for a game perk), classes, and remove (a game perk is never drawn). Needs \"perks\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
                 "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
                 "additionalProperties": {
                     "type": "object",
@@ -953,9 +1245,32 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                     }
                 }
             },
+            "map": {
+                "type": "object",
+                "description": "The battle map, for any mod: place puts objects down at the start of every battle (each entry with a where block of its own if it should be only in some of the Campaign; needs \"placed_objects\" in qm_features), and types draws Classic's map from map types by weight (needs \"map_types\"). See the modding wiki's Map objects page: https://gamiseus.github.io/wiki/map-objects/",
+                "additionalProperties": false,
+                "properties": {
+                    "place": place_schema("map"),
+                    "types": {
+                        "type": "array",
+                        "description": "Classic's maps: a map type by weight in place of the game's open field. type is a key of [map_types], \"<mod id>:<key>\" for another mod's, or \"game\" for the game's own field.",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["type"],
+                            "properties": {
+                                "type": { "type": "string" },
+                                "weight": { "type": "number", "minimum": 0, "description": "Its chance against the others (1)." }
+                            }
+                        }
+                    }
+                }
+            },
+            "map_types": map_types_schema(),
+            "resources": crate::faction::resources::resources_schema("Amounts kept for each soldier or for the commander, for any mod: a battery, stamina, command points. Skills and weapons (QM.Skills, QM.Weapons) and abilities cost them (cost), buffs drain them (drain); short, the skill or ability is refused, the gun does not fire and the buff comes off. \"<mod id>:<key>\" in Lua, and the key alone when no other resource has it. Needs \"resources\" in qm_features. See the modding wiki's Resources page: https://gamiseus.github.io/wiki/resources/"),
             "vehicles": {
                 "type": "object",
-                "description": "Game vehicles' numbers and behaviour for any mod, by vehicle tag, or all, allied, axis for every vehicle or a side's (a tag's own setting wins): stats (a number, or [min, max] rolled as it spawns), scale (multipliers), deflect and deflect_behind (percent of direct anti-tank hits that glance off), swap (another vehicle, \"none\", or { tag = weight }) and call_signs. Needs \"vehicles\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Game vehicles' numbers and behaviour for any mod, by vehicle tag, or all, allied, axis for every vehicle or a side's (a tag's own setting wins): stats (a number, or [min, max] rolled as it spawns), scale (multipliers), deflect and deflect_behind (percent of direct anti-tank hits that glance off), swap (another vehicle, \"none\", or { tag = weight }), call_signs, wreck (an image file in the mod: the wreck the vehicle leaves, its own even where the game leaves another vehicle's; needs \"vehicle_wrecks\" in qm_features), overlays (images drawn on the vehicle over the game's own, following its body, its turret or its target; needs \"vehicle_overlays\" in qm_features), fires with muzzle (an ordnance id its main gun's shots leave as, guided or not; needs \"vehicle_shots\" in qm_features), turrets (turrets on its body, its turret or each other that travel with what they sit on, turn to targets and fire; needs \"vehicle_turrets\" in qm_features), and dismounts (soldiers of a unit who ride in it and get out at the front as it meets the enemy, as the game's trucks drop theirs). Needs \"vehicles\" in qm_features. See the modding wiki's Vehicle numbers page: https://gamiseus.github.io/wiki/vehicle-numbers/",
                 "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
                 "additionalProperties": {
                     "type": "object",
@@ -963,24 +1278,86 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                     "properties": {
                         "stats": {
                             "type": "object",
-                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher"] },
+                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher", "small_arms_kill", "crew_hit"] },
                             "additionalProperties": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "array", "items": { "type": "number", "minimum": 0 }, "minItems": 2, "maxItems": 2 }] }
                         },
                         "scale": {
                             "type": "object",
-                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher"] },
+                            "propertyNames": { "enum": ["health", "max_health", "armor", "speed", "pivot_speed", "turret_speed", "turret_fov", "vehicle_fov", "detect_range", "skill", "morale", "max_morale", "reload_time", "at_dam", "cannon_ammo", "coax_damage", "coax_max_burst", "coax_max_burst_timer", "coax_current_ammo", "coax_max_ammo", "second_turret_damage", "second_turret_max_burst", "rockets", "max_rockets", "rockets_rof", "operational_timer", "no_fire_timer", "max_passengers", "smoke", "extinguisher", "small_arms_kill", "crew_hit"] },
                             "additionalProperties": { "type": "number", "minimum": 0 }
                         },
                         "deflect": { "type": "number", "minimum": 0, "maximum": 100 },
                         "deflect_behind": { "type": "number", "minimum": 0, "maximum": 100 },
                         "swap": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] },
+                        "wreck": { "type": "string", "description": "An image file in the mod, such as vehicles/m20/wreck.png: the wreck this vehicle leaves, shown in the box of the game's wreck for it. One vehicle's tag, not all, allied or axis. Needs \"vehicle_wrecks\" in qm_features." },
+                        "overlays": {
+                            "type": "array",
+                            "description": "Images drawn on the vehicle over the game's own: a hatch, a weapon station that turns to its target, a rotor. The most specific entry that sets overlays gives the vehicle all of its own; [] takes them away. Needs \"vehicle_overlays\" in qm_features.",
+                            "items": {
+                                "type": "object",
+                                "required": ["file"],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "file": { "type": "string", "description": "An image file in the mod." },
+                                    "size": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "[width, height] in game pixels (the file's own size)." },
+                                    "offset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from the middle of the vehicle's image, right and down as the image lies in its file: where the overlay sits. It turns with what the overlay follows." },
+                                    "pivot": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from the middle of the overlay: the point it turns about, which sits at offset (its middle)." },
+                                    "spin": { "type": "number", "description": "Degrees a second it turns on its own, clockwise (a rotor)." },
+                                    "follows": { "enum": ["body", "turret", "target"], "description": "What it turns with: body (the default), turret, or target (it turns by itself towards what the vehicle shoots at, else the nearest enemy within range)." },
+                                    "layer": { "enum": ["above_body", "above_turret", "top"], "description": "Where it is drawn: over the body (the default), over the turret, or over every vehicle." },
+                                    "when": { "enum": ["always", "moving", "stopped", "firing", "manned", "unmanned"], "description": "When it shows (always): moving, stopped, firing, or manned and unmanned (while the vehicle's gunner is in, or out)." },
+                                    "gun": { "enum": ["any", "main", "coax"], "description": "firing: which gun's shots (any)." },
+                                    "flash": { "type": "number", "exclusiveMinimum": 0, "description": "firing: the seconds it shows after each shot (0.15)." },
+                                    "range": { "type": "number", "exclusiveMinimum": 0, "description": "target: how near an enemy it turns to, in game pixels (600)." },
+                                    "turn_rate": { "type": "number", "exclusiveMinimum": 0, "description": "target: degrees a second it turns (180)." }
+                                }
+                            }
+                        },
+                        "fires": { "type": "string", "description": "An ordnance id (a thrown, rifle or launcher one): the main gun's shots leave as it from the muzzle, at the gun's target, guided or not; the game's hit roll is left to the round. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's; \"\" is the game's gun again. The most specific entry that sets fires wins. Needs \"vehicle_shots\" in qm_features." },
+                        "muzzle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from the middle of the vehicle's image, right and down as the image lies in its file (its front is the bottom edge): where fires leaves the gun ([0, 0]). It turns with the turret." },
+                        "turrets": {
+                            "type": "array",
+                            "description": "Turrets on the vehicle: each sits on the body, on the game's turret or on another turret, travels with it, and may turn to its own target and fire a gun. The most specific entry that sets turrets gives the vehicle all of its own; [] takes them away. Needs \"vehicle_turrets\" in qm_features.",
+                            "items": {
+                                "type": "object",
+                                "required": ["id"],
+                                "additionalProperties": false,
+                                "properties": {
+                                    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "description": "Its name among the vehicle's turrets, which a child's parent names. Not body or turret." },
+                                    "parent": { "type": "string", "description": "What it sits on and travels with: body (the default), turret (the game's turret), or another turret's id. Turrets sit on turrets to any depth." },
+                                    "file": { "type": "string", "description": "An image file in the mod. None: a mount with no picture, for the turrets on it or a gun." },
+                                    "size": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "[width, height] in game pixels (the file's own size)." },
+                                    "offset": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from its parent's pivot, right and down as the parent's image lies in its file (its front is the bottom edge): where its own pivot sits. The body's and the game turret's pivot is the middle of the vehicle." },
+                                    "pivot": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from the middle of its image: the point it turns about." },
+                                    "facing": { "type": "number", "description": "Degrees from its parent's front it rests at, clockwise (0)." },
+                                    "aims": { "enum": ["parent", "target"], "description": "parent (the default): it points as its parent does. target: it turns by itself to its own target." },
+                                    "arc": { "type": "array", "items": { "type": "number", "minimum": -360, "maximum": 360 }, "minItems": 2, "maxItems": 2, "description": "aims = target: [from, to] degrees from where it rests that it may turn within, clockwise (all the way round)." },
+                                    "turn_rate": { "type": "number", "exclusiveMinimum": 0, "description": "aims = target: degrees a second it turns (120)." },
+                                    "range": { "type": "number", "exclusiveMinimum": 0, "description": "How near an enemy it takes as a target, in game pixels: its parent turret's unless set (600 on the body or the game's turret)." },
+                                    "targets": { "enum": ["any", "soldiers", "vehicles"], "description": "What it takes as a target: its parent turret's unless set (any on the body or the game's turret)." },
+                                    "layer": { "enum": ["above_body", "above_turret", "top"], "description": "Where it is drawn: its parent's layer unless set (over the body for one on the body, over the turret for one on the game's turret). A parent is drawn before what sits on it." },
+                                    "when": { "enum": ["always", "manned", "unmanned"], "description": "When its image shows: always (the default), manned or unmanned (while the vehicle's gunner is in, or out), such as a crewman in a hatch. Its gun fires only while the gunner is in either way." },
+                                    "gun": { "type": "object", "additionalProperties": false, "description": "A gun on it, fired at its target while the vehicle's gunner is in: an ordnance (fires), else a machine gun rolled as the game rolls its own.", "properties": { "fires": { "type": "string", "description": "An ordnance id (a thrown, rifle or launcher one): each shot leaves as it from the muzzle. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's." }, "damage": { "type": "number", "exclusiveMinimum": 0, "description": "A machine gun's hit on a soldier, in percent of the game's (100)." }, "burst": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[min, max] rounds a burst ([3, 6]; with fires [1, 1])." }, "interval": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between rounds in a burst (0.12)." }, "reload": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between bursts (1.5; with fires 4)." }, "ammo": { "type": "integer", "minimum": 1, "description": "Rounds it carries (no limit)." }, "muzzle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from its pivot, as offset: where the rounds leave ([0, 0])." }, "cone": { "type": "number", "exclusiveMinimum": 0, "maximum": 180, "description": "Degrees its target must be within of where it points for it to fire (10)." }, "sound": { "type": "string", "description": "A game sound's name, or a new sound of the mod by its name: what each round sounds like (the game's machine-gun sounds)." } } }
+                                }
+                            }
+                        },
+                        "dismounts": {
+                            "type": "object",
+                            "required": ["unit"],
+                            "additionalProperties": false,
+                            "description": "Soldiers who ride in the vehicle and get out at the front, one at a time as it meets the enemy, as the game's trucks drop theirs. A vehicle that stops for infantry instead never drops them: the enemy's Panzer IV, StuG and Tiger, and its Sd.Kfz. 222, flak tank and Kubelwagen while their gun is manned.",
+                            "properties": {
+                                "unit": { "type": "string", "description": "Their unit. For an Allied vehicle: base, grunt, para or french (the soldiers the game makes for its AI). For an Axis one: base, officer, volks, ss, fj, feld, luft, jager, vg, crew or frie. For all, either side's." },
+                                "count": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }], "description": "How many ride in it as it comes: a number, or [min, max] drawn each time. Unset: as many as the game puts in it (none in a vehicle the game sends empty). The game's own call-ins that fill a truck after it comes keep their count." }
+                            }
+                        },
                         "call_signs": { "type": "array", "items": { "type": "string" } }
                     }
                 }
             },
             "strings": {
                 "type": "object",
-                "description": "Text the game draws, replaced where it is drawn: sector names, announcements, anything shown on screen, including text written into the game's code. \"OMAHA BEACH\" = \"KURSK\" replaces it wherever it appears in a text; { to = \"...\", whole = true } only a text that is exactly the key. Needs \"strings\" in qm_features. See the modding wiki, Part 2: https://gamiseus.github.io/wiki/",
+                "description": "Text the game draws, replaced where it is drawn: sector names, announcements, anything shown on screen, including text written into the game's code. \"OMAHA BEACH\" = \"KURSK\" replaces it wherever it appears in a text; { to = \"...\", whole = true } only a text that is exactly the key. Needs \"strings\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
                 "additionalProperties": {
                     "oneOf": [
                         { "type": "string" },
@@ -998,7 +1375,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "pools": {
                 "type": "object",
-                "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki, Part 3: https://gamiseus.github.io/wiki/",
+                "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki's Game data page: https://gamiseus.github.io/wiki/game-data/",
                 "propertyNames": { "enum": ["allied", "allied_sniper", "grunt", "para", "resistance", "smg", "axis", "axis_crew", "loot", "ammo_loot", "supply"] },
                 "additionalProperties": {
                     "type": "object",
@@ -1013,7 +1390,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "sprites": {
                 "type": "object",
-                "description": "The size an image is shown at, and where it sits, by the name of its global (e.g. top_m1), whatever the file's resolution. A replaced image takes the original's size without a rule. See the modding wiki, Part 2: https://gamiseus.github.io/wiki/",
+                "description": "The size an image is shown at, and where it sits, by the name of its global (e.g. top_m1), whatever the file's resolution. A replaced image takes the original's size without a rule. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
                 "additionalProperties": {
                     "type": "object",
                     "additionalProperties": false,
@@ -1033,6 +1410,10 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "like": {
                             "type": "string",
                             "description": "Show the image at the size another image global is shown at."
+                        },
+                        "new": {
+                            "type": "boolean",
+                            "description": "true for an image of the mod's that the game does not have; its name is not checked against the game's images."
                         },
                         "offset": {
                             "type": "array",
@@ -1056,6 +1437,27 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                             "minItems": 2,
                             "maxItems": 2,
                             "description": "Draw the picture at [width, height] game pixels inside its place, while the game's code still sees the original's size. Needs \"sprite_transforms\" in qm_features."
+                        },
+                        "variants": {
+                            "type": "array",
+                            "description": "Other images a map object drawn with this image may have, one picked by weight for each object as it first appears and kept in the save: file (a building: floor and roof), destroyed, weight, where. Needs \"map_variants\" in qm_features.",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                    "file": { "type": "string", "description": "An image file in the mod, drawn at the size of the game's image." },
+                                    "floor": { "type": "string", "description": "A building's floor: an image file in the mod." },
+                                    "roof": { "type": "string", "description": "A building's roof: an image file in the mod." },
+                                    "destroyed": { "type": "string", "description": "The image it leaves when a blast destroys it: an image file in the mod." },
+                                    "weight": { "type": "number", "minimum": 0, "description": "Its chance against the others (1)." },
+                                    "where": { "type": "object", "description": "Where in the Campaign it can be picked: steps, sectors, not_in." }
+                                }
+                            }
+                        },
+                        "weight": {
+                            "type": "number",
+                            "minimum": 0,
+                            "description": "The game's own image's chance against the variants (0: every object gets a variant). Needs \"map_variants\" in qm_features."
                         }
                     }
                 }
@@ -1244,6 +1646,32 @@ mod tests {
             generate_mod_json_schema()["properties"]["category"]["enum"],
             serde_json::json!(MOD_CATEGORIES)
         );
+    }
+
+    #[test]
+    fn an_id_the_site_cannot_list_is_a_warning() {
+        let with = |id: &str| {
+            ModManifest::from_json_str(&format!(
+                r#"{{"id": "{id}", "name": "M", "version": "1.0.0"}}"#
+            ))
+            .unwrap()
+            .validate()
+        };
+        assert!(with("example_mod-2").is_empty());
+        assert!(with(&"a".repeat(64)).is_empty());
+        for bad in ["exampleMod".to_string(), "a".repeat(65)] {
+            let d = with(&bad);
+            assert_eq!(d.len(), 1, "{bad}: {d:?}");
+            assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
+            assert!(
+                d[0].message.starts_with("Mod `id`")
+                    && d[0]
+                        .message
+                        .contains("cannot be listed on the site's mod list"),
+                "{}",
+                d[0].message
+            );
+        }
     }
 
     #[test]

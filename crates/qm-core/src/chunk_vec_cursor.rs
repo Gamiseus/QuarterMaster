@@ -7,7 +7,6 @@
         clippy::indexing_slicing
     )
 )]
-use itertools::Itertools;
 
 // Extension trait
 pub trait IntoCursor {
@@ -68,7 +67,7 @@ impl<'a> IntoCursor for &'a crop::Rope {
 
     fn into_cursor(self) -> Self::Cursor {
         ChunkVecCursor {
-            chunks: self.chunks().collect_vec(),
+            chunks: self.chunks().collect(),
             idx: 0,
             len: self.byte_len(),
             offset: 0,
@@ -81,7 +80,7 @@ impl<'a> IntoCursor for crop::RopeSlice<'a> {
 
     fn into_cursor(self) -> Self::Cursor {
         ChunkVecCursor {
-            chunks: self.chunks().collect_vec(),
+            chunks: self.chunks().collect(),
             idx: 0,
             len: self.byte_len(),
             offset: 0,

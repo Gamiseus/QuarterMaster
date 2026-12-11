@@ -84,9 +84,12 @@ function strip(p: ModProfile, id: string): void {
   for (const sep of p.separators ?? []) if (sep.insert_before_mod_id === id) sep.insert_before_mod_id = null;
 }
 
+/** The service's `JobKind::is_install`. */
+const INSTALL_KINDS: ReadonlySet<string> = new Set(["mod_import", "catalog_install", "mod_update_install", "workspace_sync", "modpack_import"]);
+
 function uninstall(id: string): null {
   ensureNotRunning();
-  if (jobs.some((j) => j.kind === "mod_import")) fail("conflict", "Wait for the install to finish.");
+  if (jobs.some((j) => INSTALL_KINDS.has(j.kind))) fail("conflict", "Wait for the install to finish.");
   const i = mods.findIndex((m) => m.id === id);
   if (i < 0) fail("not_found", `Mod '${id}' is not installed.`);
   mods.splice(i, 1);

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Tabs } from "bits-ui";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -13,22 +12,53 @@
   }
 
   let { value = $bindable(), tabs, content, class: className = "", fill = false }: Props = $props();
+
+  const uid = $props.id();
+  // Tab order reaches the selected tab, or the first while none is selected.
+  const focusIndex = $derived(Math.max(0, tabs.findIndex((tab) => tab.value === value)));
+
+  /** Arrow keys move along the list (wrapping), Home and End jump to the ends; the tab gets focus and opens. */
+  function onkeydown(e: KeyboardEvent, i: number) {
+    const last = tabs.length - 1;
+    const next =
+      e.key === "ArrowRight" ? (i === last ? 0 : i + 1)
+      : e.key === "ArrowLeft" ? (i === 0 ? last : i - 1)
+      : e.key === "Home" ? 0
+      : e.key === "End" ? last
+      : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    value = tabs[next].value;
+    ((e.currentTarget as HTMLElement).parentElement?.children[next] as HTMLElement | undefined)?.focus();
+  }
 </script>
 
-<Tabs.Root bind:value class={["qm-tabs", { "qm-tabs-fill": fill }, className]}>
-  <Tabs.List class="qm-tab-list">
-    {#each tabs as tab (tab.value)}
-      <Tabs.Trigger class="qm-tab" value={tab.value}>{tab.label}</Tabs.Trigger>
+<div class={["qm-tabs", { "qm-tabs-fill": fill }, className]}>
+  <div class="qm-tab-list" role="tablist" aria-orientation="horizontal">
+    {#each tabs as tab, i (tab.value)}
+      <button
+        type="button"
+        role="tab"
+        class="qm-tab"
+        id="{uid}-tab-{i}"
+        aria-selected={value === tab.value}
+        aria-controls="{uid}-panel-{i}"
+        tabindex={i === focusIndex ? 0 : -1}
+        onclick={() => (value = tab.value)}
+        onkeydown={(e) => onkeydown(e, i)}
+      >
+        {tab.label}
+      </button>
     {/each}
-  </Tabs.List>
-  {#each tabs as tab (tab.value)}
-    <Tabs.Content class="qm-tab-panel" value={tab.value}>
+  </div>
+  {#each tabs as tab, i (tab.value)}
+    <div class="qm-tab-panel" role="tabpanel" id="{uid}-panel-{i}" aria-labelledby="{uid}-tab-{i}" tabindex="0" hidden={value !== tab.value}>
       {#if value === tab.value}
         {@render content(tab.value)}
       {/if}
-    </Tabs.Content>
+    </div>
   {/each}
-</Tabs.Root>
+</div>
 
 <style>
   :global(.qm-tabs) {
@@ -42,8 +72,8 @@
     min-height: 0;
   }
 
-  /* Only the active panel: bits-ui hides the others with the hidden attribute, which display would override. */
-  :global(.qm-tabs-fill > .qm-tab-panel[data-state="active"]) {
+  /* Only the active panel: the others are hidden with the hidden attribute, which display would override. */
+  :global(.qm-tabs-fill > .qm-tab-panel:not([hidden])) {
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -74,7 +104,7 @@
     color: var(--qm-text);
   }
 
-  :global(.qm-tab[data-state="active"]) {
+  :global(.qm-tab[aria-selected="true"]) {
     border-bottom-color: var(--qm-accent);
     color: var(--qm-text);
   }

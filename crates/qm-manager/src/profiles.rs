@@ -175,7 +175,7 @@ pub const VANILLA_ID: &str = "vanilla";
 /// The built-in Vanilla profile: no mods, ever, always on the Vanilla save slot. Its definition
 /// comes from here, never from disk; only the timestamps of an existing file are kept.
 pub fn builtin_vanilla_profile(existing: Option<&ModProfile>) -> ModProfile {
-    let now = jiff::Zoned::now().to_string();
+    let now = qm_core::time::LocalTime::now().to_string();
     ModProfile {
         id: VANILLA_ID.to_string(),
         name: "Vanilla".to_string(),
@@ -223,8 +223,10 @@ pub fn builtin_vanilla_slot(existing: Option<&SaveProfile>) -> SaveProfile {
         tags: SaveTags::default(),
         locked_vanilla: true,
         builtin: true,
-        created_at: existing
-            .map_or_else(|| jiff::Zoned::now().to_string(), |s| s.created_at.clone()),
+        created_at: existing.map_or_else(
+            || qm_core::time::LocalTime::now().to_string(),
+            |s| s.created_at.clone(),
+        ),
         last_played_at: existing.and_then(|s| s.last_played_at.clone()),
         active_mods_fingerprint: HashMap::new(),
         backups: existing.map(|s| s.backups.clone()).unwrap_or_default(),
@@ -563,6 +565,43 @@ fn set_aside_builtin(file: &Path, why: &str) -> Result<(), String> {
     }
 }
 
+/// A profile id from `raw`: letters, digits, `_` and `-` kept and lowercased, anything else
+/// `_`, outer `_` trimmed.
+fn profile_id_from(raw: &str) -> String {
+    let id: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    id.to_lowercase().trim_matches('_').to_string()
+}
+
+/// Copies a slot's `active/` save files into the live save folder; with `remove_missing`, a
+/// live save file the slot does not have is removed.
+fn load_slot_into_live(
+    slot_active: &Path,
+    live_dir: &Path,
+    remove_missing: bool,
+) -> Result<(), String> {
+    for fname in SAVE_FILES {
+        let incoming = slot_active.join(fname);
+        let target_live = live_dir.join(fname);
+        if incoming.is_file() {
+            copy_whole(&incoming, &target_live)
+                .map_err(|e| format!("Failed to copy {}: {e}", incoming.display()))?;
+        } else if remove_missing && target_live.is_file() {
+            fs::remove_file(&target_live)
+                .map_err(|e| format!("Failed to remove {}: {e}", target_live.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies `src` to `dst` and checks that every byte arrived.
 fn copy_whole(src: &Path, dst: &Path) -> std::io::Result<()> {
     let copied = fs::copy(src, dst)?;
@@ -578,7 +617,7 @@ fn copy_whole(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// Writes `path` through a temp file of its own (`<name>.<pid>-<n>.tmp`): write, flush to
 /// disk, then rename over the old file. Two writers at once never share a temp file, so
 /// neither can fail on the other's rename or leave an interleaved file.
-fn write_unique_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write_unique_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     use std::io::Write as _;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -707,7 +746,7 @@ impl QuarterMasterPaths {
             } else {
                 (None, Vec::new(), None)
             };
-            let now = jiff::Zoned::now().to_string();
+            let now = qm_core::time::LocalTime::now().to_string();
             let default_prof = ModProfile {
                 id: "default".to_string(),
                 name: "Default Tactical Loadout".to_string(),
@@ -850,6 +889,12 @@ impl QuarterMasterPaths {
         Ok(renamed)
     }
 
+    /// True when `id` names a profile or its folder exists (NTFS folds case, so `Äpfel` and
+    /// `äpfel` share one folder).
+    fn profile_id_taken(&self, id: &str) -> bool {
+        self.get_profile(id).is_ok() || self.profiles_dir.join(id).exists()
+    }
+
     pub fn clone_profile(
         &self,
         source_id: &str,
@@ -857,8 +902,15 @@ impl QuarterMasterPaths {
         new_name: &str,
     ) -> Result<ModProfile, String> {
         let mut src = self.get_profile(source_id)?;
-        let now = jiff::Zoned::now().to_string();
-        src.id = new_id.to_string();
+        let new_id = profile_id_from(new_id);
+        if new_id.is_empty() {
+            return Err("Profile ID cannot be empty or invalid".to_string());
+        }
+        if self.profile_id_taken(&new_id) {
+            return Err(format!("Profile with ID '{new_id}' already exists"));
+        }
+        let now = qm_core::time::LocalTime::now().to_string();
+        src.id = new_id.clone();
         src.name = new_name.to_string();
         src.created_at = now.clone();
         src.updated_at = now;
@@ -870,7 +922,7 @@ impl QuarterMasterPaths {
             .profiles_dir
             .join(source_id)
             .join("saveModSettings.lua");
-        let dst_settings = self.profiles_dir.join(new_id).join("saveModSettings.lua");
+        let dst_settings = self.profiles_dir.join(&new_id).join("saveModSettings.lua");
         if src_settings.is_file() {
             let _ = fs::copy(&src_settings, &dst_settings);
         }
@@ -901,47 +953,31 @@ impl QuarterMasterPaths {
         }
 
         let prof_id = if let Some(cid) = custom_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            let sanitized: String = cid
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '_' || c == '-' {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let cleaned = sanitized.trim_matches('_');
+            let cleaned = profile_id_from(cid);
             if cleaned.is_empty() {
                 return Err("Profile ID cannot be empty or invalid".to_string());
             }
-            if self.get_profile(cleaned).is_ok() {
+            if self.profile_id_taken(&cleaned) {
                 return Err(format!("Profile with ID '{}' already exists", cleaned));
             }
-            cleaned.to_string()
+            cleaned
         } else {
-            let sanitized: String = trimmed_name
-                .chars()
-                .map(|c| {
-                    if c.is_alphanumeric() || c == '_' || c == '-' {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            let base = sanitized.trim_matches('_');
-            let base = if base.is_empty() { "profile" } else { base };
+            let sanitized = profile_id_from(trimmed_name);
+            let base = if sanitized.is_empty() {
+                "profile"
+            } else {
+                &sanitized
+            };
             let mut candidate = base.to_string();
             let mut counter = 2;
-            while self.get_profile(&candidate).is_ok() {
+            while self.profile_id_taken(&candidate) {
                 candidate = format!("{}_{}", base, counter);
                 counter += 1;
             }
             candidate
         };
 
-        let now = jiff::Zoned::now().to_string();
+        let now = qm_core::time::LocalTime::now().to_string();
         let save_id = linked_save_id
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
@@ -1085,7 +1121,7 @@ impl QuarterMasterPaths {
 
         let mut prof = self.get_profile(trimmed_id)?;
         prof.name = trimmed_name.to_string();
-        prof.updated_at = jiff::Zoned::now().to_string();
+        prof.updated_at = qm_core::time::LocalTime::now().to_string();
         self.save_profile(&prof)?;
         Ok(prof)
     }
@@ -1236,7 +1272,7 @@ impl QuarterMasterPaths {
                 },
                 locked_vanilla: false,
                 builtin: false,
-                created_at: jiff::Zoned::now().to_string(),
+                created_at: qm_core::time::LocalTime::now().to_string(),
                 last_played_at: None,
                 active_mods_fingerprint: HashMap::new(),
                 backups: Vec::new(),
@@ -1265,7 +1301,7 @@ impl QuarterMasterPaths {
         // The default profile links the `default` slot. It is made when the player has no slot
         // of their own: in a new data folder the built-in Vanilla slot may be written first.
         if !profiles.iter().any(|s| s.id != VANILLA_ID) {
-            let now = jiff::Zoned::now().to_string();
+            let now = qm_core::time::LocalTime::now().to_string();
             let default_save = SaveProfile {
                 id: "default".to_string(),
                 name: "Primary Campaign & Classic Save".to_string(),
@@ -1321,8 +1357,7 @@ impl QuarterMasterPaths {
             .map_err(|e| format!("Failed to create save backups dir: {e}"))?;
         let json = serde_json::to_string_pretty(sp)
             .map_err(|e| format!("Failed to serialize save_profile.json: {e}"))?;
-        fs::write(dir.join("save_profile.json"), json)
-            .map_err(|e| format!("Failed to write save_profile.json: {e}"))
+        write_unique_atomic(&dir.join("save_profile.json"), json.as_bytes())
     }
 
     /// The campaign save file the slot holds now: the live one for the active slot, else its copy.
@@ -1432,7 +1467,7 @@ impl QuarterMasterPaths {
             tags: SaveTags::default(),
             locked_vanilla: false,
             builtin: false,
-            created_at: jiff::Zoned::now().to_string(),
+            created_at: qm_core::time::LocalTime::now().to_string(),
             last_played_at: None,
             active_mods_fingerprint: HashMap::new(),
             backups: Vec::new(),
@@ -1451,7 +1486,7 @@ impl QuarterMasterPaths {
         let trash = self.saves_dir.join(".deleted");
         fs::create_dir_all(&trash)
             .map_err(|e| format!("Failed to create {}: {e}", trash.display()))?;
-        let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+        let stamp = qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S");
         let mut dest = trash.join(format!("{id}-{stamp}"));
         let mut n = 2;
         while dest.exists() {
@@ -1486,7 +1521,7 @@ impl QuarterMasterPaths {
     /// active slot the live save files are cleared too. The caller refuses this while the game runs.
     pub fn reset_save_profile(&self, id: &str) -> Result<SaveBackupEntry, String> {
         let sp = self.find_save_profile(id)?;
-        let backup = self.create_save_backup(&sp.id, "Before reset")?;
+        let backup = self.create_save_backup_strict(&sp.id, "Before reset")?;
         let active_dir = self.saves_dir.join(&sp.id).join("active");
         for fname in SAVE_FILES {
             let f = active_dir.join(fname);
@@ -1631,8 +1666,8 @@ impl QuarterMasterPaths {
             ));
         }
 
-        let now = jiff::Zoned::now();
-        let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S").to_string();
+        let now = qm_core::time::LocalTime::now();
+        let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S");
         // Two backups in the same second must not share (and overwrite) one snapshot dir;
         // `create_dir` claims the name atomically.
         let mut backup_id = format!("bak-{ts_slug}");
@@ -1785,7 +1820,7 @@ impl QuarterMasterPaths {
             .find(|s| s.id == src_save_id)
             .ok_or_else(|| format!("Source save slot '{}' not found", src_save_id))?;
 
-        let now = jiff::Zoned::now().to_string();
+        let now = qm_core::time::LocalTime::now().to_string();
         // A copy carries the source's history (its tags), but never the built-in flag or lock.
         let new_sp = SaveProfile {
             id: clean_id.clone(),
@@ -1804,19 +1839,22 @@ impl QuarterMasterPaths {
         let settings = self.load_settings();
         let src_active = self.saves_dir.join(src_save_id).join("active");
         let dst_active = self.saves_dir.join(&clean_id).join("active");
-        let _ = fs::create_dir_all(&dst_active);
+        fs::create_dir_all(&dst_active)
+            .map_err(|e| format!("Failed to create {}: {e}", dst_active.display()))?;
 
+        // The active slot's `active/` copy is synced only on switch or backup: the live file is newer.
+        let live_dir = settings
+            .save_dir_path
+            .as_ref()
+            .filter(|_| settings.active_save_profile_id == src_save_id);
         for fname in SAVE_FILES {
-            let candidate = src_active.join(fname);
-            if candidate.is_file() {
-                let _ = fs::copy(&candidate, dst_active.join(fname));
-            } else if settings.active_save_profile_id == src_save_id {
-                if let Some(ref live_dir) = settings.save_dir_path {
-                    let live_file = live_dir.join(fname);
-                    if live_file.is_file() {
-                        let _ = fs::copy(&live_file, dst_active.join(fname));
-                    }
-                }
+            let src = live_dir
+                .map(|d| d.join(fname))
+                .filter(|f| f.is_file())
+                .unwrap_or_else(|| src_active.join(fname));
+            if src.is_file() {
+                copy_whole(&src, &dst_active.join(fname))
+                    .map_err(|e| format!("Failed to copy {}: {e}", src.display()))?;
             }
         }
 
@@ -1860,10 +1898,23 @@ impl QuarterMasterPaths {
             backup_current,
         )?;
 
+        let from_save_id = settings.active_save_profile_id.clone();
         active_prof.linked_save_profile_id = target_save_id.to_string();
-        self.save_profile(&active_prof)?;
         settings.active_save_profile_id = target_save_id.to_string();
-        self.save_settings(&settings)?;
+        let recorded = self
+            .save_profile(&active_prof)
+            .and_then(|()| self.save_settings(&settings));
+        if let Err(e) = recorded {
+            // Settings still name the old slot: put its files back, or the next switch saves the new slot's files into it.
+            let _ = self.switch_save_profile_internal(
+                target_save_id,
+                &from_save_id,
+                &active_mods_map,
+                settings.save_dir_path.as_deref(),
+                false,
+            );
+            return Err(e);
+        }
         Ok(())
     }
 
@@ -1968,7 +2019,7 @@ impl QuarterMasterPaths {
                 tags: SaveTags::default(),
                 locked_vanilla: false,
                 builtin: false,
-                created_at: jiff::Zoned::now().to_string(),
+                created_at: qm_core::time::LocalTime::now().to_string(),
                 last_played_at: None,
                 active_mods_fingerprint: HashMap::new(),
                 backups: Vec::new(),
@@ -2125,7 +2176,8 @@ impl QuarterMasterPaths {
         let prev_mods_dir = prev_profile_dir.join("Mods");
         let prev_overwrite_dir = prev_profile_dir.join("overwrite");
         let _ = fs::create_dir_all(&prev_overwrite_dir);
-        capture_untracked_into_overwrite(&prev_mods_dir, &prev_overwrite_dir);
+        // Nothing is deleted here: what fails to copy stays and is captured before its delete.
+        let _ = capture_untracked_into_overwrite(&prev_mods_dir, &prev_overwrite_dir);
 
         let mut journal = StateJournal::load(&self.journal_file);
         journal.begin_transaction(
@@ -2150,7 +2202,7 @@ impl QuarterMasterPaths {
         let _ = fs::create_dir_all(&overwrite_dir);
         let profile_mods_dir = profile_dir.join("Mods");
         if profile_mods_dir.exists() {
-            capture_untracked_into_overwrite(&profile_mods_dir, &overwrite_dir);
+            capture_untracked_into_overwrite(&profile_mods_dir, &overwrite_dir)?;
             remove_junction_or_dir(&profile_mods_dir)?;
         }
         fs::create_dir_all(&profile_mods_dir)
@@ -2299,9 +2351,20 @@ impl QuarterMasterPaths {
             }
         }
 
+        let from_save_id = settings.active_save_profile_id.clone();
         settings.active_profile_id = profile.id.clone();
         settings.active_save_profile_id = profile.linked_save_profile_id.clone();
-        self.save_settings(&settings)?;
+        if let Err(e) = self.save_settings(&settings) {
+            // Settings still name the old slot: put its files back, as `activate_save_profile_with` does.
+            let _ = self.switch_save_profile_internal(
+                &profile.linked_save_profile_id,
+                &from_save_id,
+                &active_mods_map,
+                settings.save_dir_path.as_deref(),
+                false,
+            );
+            return Err(e.into());
+        }
         journal.commit_transaction(&self.journal_file)?;
         // The profile's own plan is staged again, so no test plan is left (D68).
         if !without_mods && trial.is_none() {
@@ -2362,35 +2425,38 @@ impl QuarterMasterPaths {
 
         // Save outgoing files back to `saves/<from_save_id>/active/`
         let from_active_dir = self.saves_dir.join(from_save_id).join("active");
-        let _ = fs::create_dir_all(&from_active_dir);
+        fs::create_dir_all(&from_active_dir)
+            .map_err(|e| format!("Failed to create {}: {e}", from_active_dir.display()))?;
         for fname in SAVE_FILES {
             let live_file = live_dir.join(fname);
             if live_file.is_file() {
-                let _ = fs::copy(&live_file, from_active_dir.join(fname));
+                copy_whole(&live_file, &from_active_dir.join(fname)).map_err(|e| {
+                    format!(
+                        "Could not keep the save {} in its slot, so the slots were not switched: {e}",
+                        live_file.display()
+                    )
+                })?;
             }
         }
 
         if backup_current && from_save_id != to_save_id {
-            let _ = self.create_save_backup(from_save_id, "Auto-backup before profile switch");
+            self.create_save_backup_strict(from_save_id, "Auto-backup before profile switch")?;
         }
 
         // Load incoming files from `saves/<to_save_id>/active/` into `%APPDATA%\mnb\`
         let to_active_dir = self.saves_dir.join(to_save_id).join("active");
         let _ = fs::create_dir_all(&to_active_dir);
-        for fname in SAVE_FILES {
-            let incoming = to_active_dir.join(fname);
-            let target_live = live_dir.join(fname);
-            if incoming.is_file() {
-                let _ = fs::copy(&incoming, &target_live);
-            } else if from_save_id != to_save_id && target_live.is_file() {
-                let _ = fs::remove_file(&target_live);
-            }
+        let remove_missing = from_save_id != to_save_id;
+        if let Err(e) = load_slot_into_live(&to_active_dir, live_dir, remove_missing) {
+            // The outgoing slot was saved above: put it back so the live folder matches the settings.
+            let _ = load_slot_into_live(&from_active_dir, live_dir, remove_missing);
+            return Err(e);
         }
 
         // Update save_profile.json fingerprint
         let mut save_profiles = self.list_save_profiles();
         if let Some(sp) = save_profiles.iter_mut().find(|s| s.id == to_save_id) {
-            sp.last_played_at = Some(jiff::Zoned::now().to_string());
+            sp.last_played_at = Some(qm_core::time::LocalTime::now().to_string());
             if !active_mods.is_empty() {
                 sp.active_mods_fingerprint = active_mods.clone();
             }
@@ -2440,7 +2506,7 @@ impl QuarterMasterPaths {
                 // A real directory: never delete it without a successful backup.
                 let bak_name = format!(
                     "pre-qm-mods-{}",
-                    jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+                    qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S")
                 );
                 let bak_dest = self.backups_dir.join(bak_name);
                 copy_directory_clean(&game_mods_dir, &bak_dest)?;
@@ -2474,7 +2540,7 @@ impl QuarterMasterPaths {
                 // A real directory: never delete it without a successful backup.
                 let bak_name = format!(
                     "unlinked-mods-{}",
-                    jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+                    qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S")
                 );
                 let bak_dest = self.backups_dir.join(bak_name);
                 copy_directory_clean(&game_mods_dir, &bak_dest)?;
@@ -2588,15 +2654,16 @@ pub fn create_dir_junction_or_copy(target: &Path, link: &Path) -> Result<(), Str
 
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         // mklink takes only backslashes; a path from QM_DATA_DIR may have forward slashes.
+        // Quoted by hand: cmd reads `&` or `^` in an unquoted path as its own syntax.
+        let quoted = |p: &Path| format!("\"{}\"", p.to_string_lossy().replace('/', "\\"));
         let status = crate::winproc::system_command("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link.to_string_lossy().replace('/', "\\"),
-                &abs_target.to_string_lossy().replace('/', "\\"),
-            ])
+            .raw_arg(format!(
+                "/C mklink /J {} {}",
+                quoted(link),
+                quoted(&abs_target)
+            ))
             .output();
         if let Ok(out) = status {
             if out.status.success() {
@@ -2857,9 +2924,23 @@ pub fn is_game_running() -> Option<u32> {
 /// junction could not be made) except for the files changed after that launch was staged, which
 /// the game wrote. Without that, a copy would come back from `overwrite/` over the mod's newer
 /// files at every later launch.
-fn capture_untracked_into_overwrite(profile_mods_dir: &Path, overwrite_dir: &Path) {
+fn capture_untracked_into_overwrite(
+    profile_mods_dir: &Path,
+    overwrite_dir: &Path,
+) -> Result<(), String> {
     let Ok(entries) = fs::read_dir(profile_mods_dir) else {
-        return;
+        return Ok(());
+    };
+    let copy = |src: &Path, dest: &Path| {
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        copy_whole(src, dest).map_err(|e| {
+            format!(
+                "Could not keep {} in overwrite/, so the profile's Mods folder was not rebuilt: {e}",
+                src.display()
+            )
+        })
     };
     // The mods the last launch placed, and when it finished placing them.
     let plan_file = profile_mods_dir.join("qm").join("load-order.json");
@@ -2894,23 +2975,24 @@ fn capture_untracked_into_overwrite(profile_mods_dir: &Path, overwrite_dir: &Pat
                     continue;
                 }
                 if let Ok(rel) = f.path().strip_prefix(&p) {
-                    let dest = overwrite_dir.join(name).join(rel);
-                    if let Some(parent) = dest.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    let _ = fs::copy(f.path(), &dest);
+                    copy(f.path(), &overwrite_dir.join(name).join(rel))?;
                 }
             }
             continue;
         }
         let dest = overwrite_dir.join(name);
         if p.is_file() {
-            let _ = fs::create_dir_all(overwrite_dir);
-            let _ = fs::copy(&p, &dest);
+            copy(&p, &dest)?;
         } else if p.is_dir() {
-            let _ = copy_directory_clean(&p, &dest);
+            copy_directory_clean(&p, &dest).map_err(|e| {
+                format!(
+                    "Could not keep {} in overwrite/, so the profile's Mods folder was not rebuilt: {e}",
+                    p.display()
+                )
+            })?;
         }
     }
+    Ok(())
 }
 
 /// Checks whether Steam Cloud `remotecache.vdf` for AppID `1391530` exists and may overwrite swapped saves (Section 5).
@@ -2959,7 +3041,7 @@ mod tests {
         fs::create_dir_all(mods.join("from_game")).unwrap();
         fs::write(mods.join("from_game").join("x.txt"), "x").unwrap();
 
-        capture_untracked_into_overwrite(&mods, &over);
+        capture_untracked_into_overwrite(&mods, &over).unwrap();
 
         assert!(over.join("from_game").join("x.txt").is_file());
         assert!(over.join("mod_a").join("saved.dat").is_file());
@@ -3734,6 +3816,218 @@ mod tests {
             fs::read_to_string(b.path.join("saveMNB3.lua")).unwrap(),
             "new"
         );
+    }
+
+    /// The active slot `a` plays `new A` live while its `active/` copy holds `old A`; slot `b`
+    /// holds `B`. Returns (live folder, a's active dir, b's id, b's active dir).
+    fn two_slots(
+        t: &tempfile::TempDir,
+        paths: &QuarterMasterPaths,
+    ) -> (PathBuf, PathBuf, String, PathBuf) {
+        let live = t.path().join("live");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("saveMNB3.lua"), "new A").unwrap();
+        let mut s = paths.load_settings();
+        s.save_dir_path = Some(live.clone());
+        paths.save_settings(&s).unwrap();
+        let a_active = paths
+            .saves_dir
+            .join(&s.active_save_profile_id)
+            .join("active");
+        fs::create_dir_all(&a_active).unwrap();
+        fs::write(a_active.join("saveMNB3.lua"), "old A").unwrap();
+        let b = paths.create_save_profile("Other").unwrap();
+        let b_active = paths.saves_dir.join(&b.id).join("active");
+        fs::write(b_active.join("saveMNB3.lua"), "B").unwrap();
+        (live, a_active, b.id, b_active)
+    }
+
+    /// Opens `file` so others may read (and with `delete`, delete) it but never write it.
+    #[cfg(windows)]
+    fn hold(file: &Path, delete: bool) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ: u32 = 1;
+        const SHARE_DELETE: u32 = 4;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(if delete {
+                SHARE_READ | SHARE_DELETE
+            } else {
+                SHARE_READ
+            })
+            .open(file)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_switch_whose_outgoing_save_cannot_be_kept_leaves_the_live_saves() {
+        let (t, paths) = paths_with_default();
+        let (live, a_active, b, b_active) = two_slots(&t, &paths);
+        let a = paths.load_settings().active_save_profile_id;
+        let lock = hold(&a_active.join("saveMNB3.lua"), true);
+        let err = paths.activate_save_profile_with(&b, false).unwrap_err();
+        drop(lock);
+        assert!(err.contains("saveMNB3.lua"), "{err}");
+        assert_eq!(
+            fs::read_to_string(live.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+        assert_eq!(
+            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
+            "old A"
+        );
+        assert_eq!(
+            fs::read_to_string(b_active.join("saveMNB3.lua")).unwrap(),
+            "B"
+        );
+        assert_eq!(paths.load_settings().active_save_profile_id, a);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_switch_that_cannot_record_itself_puts_the_old_slot_back() {
+        let (t, paths) = paths_with_default();
+        let (live, a_active, b, b_active) = two_slots(&t, &paths);
+        let a = paths.load_settings().active_save_profile_id;
+        // profile.json reads, but cannot be replaced after the files are swapped.
+        let lock = hold(
+            &paths.profiles_dir.join("default").join("profile.json"),
+            false,
+        );
+        assert!(paths.activate_save_profile_with(&b, false).is_err());
+        drop(lock);
+        assert_eq!(
+            fs::read_to_string(live.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+        assert_eq!(
+            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+        assert_eq!(
+            fs::read_to_string(b_active.join("saveMNB3.lua")).unwrap(),
+            "B"
+        );
+        assert_eq!(paths.load_settings().active_save_profile_id, a);
+        // The next switch then works and keeps both campaigns.
+        paths.activate_save_profile_with(&b, false).unwrap();
+        assert_eq!(fs::read_to_string(live.join("saveMNB3.lua")).unwrap(), "B");
+        assert_eq!(
+            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reset_whose_backup_misses_the_live_save_deletes_nothing() {
+        let (t, paths) = paths_with_default();
+        let (live, a_active, _, _) = two_slots(&t, &paths);
+        let a = paths.load_settings().active_save_profile_id;
+        let lock = hold(&a_active.join("saveMNB3.lua"), true);
+        assert!(paths.reset_save_profile(&a).is_err());
+        drop(lock);
+        assert_eq!(
+            fs::read_to_string(live.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+        assert_eq!(
+            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
+            "old A"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_clone_of_the_active_slot_takes_the_live_save_and_reports_a_failed_copy() {
+        let (t, paths) = paths_with_default();
+        let (live, a_active, _, _) = two_slots(&t, &paths);
+        let a = paths.load_settings().active_save_profile_id;
+        let c = paths.clone_save_profile(&a, "copy", "Copy").unwrap();
+        let c_file = paths
+            .saves_dir
+            .join(&c.id)
+            .join("active")
+            .join("saveMNB3.lua");
+        assert_eq!(fs::read_to_string(c_file).unwrap(), "new A");
+
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(live.join("saveMNB3.lua"))
+            .unwrap();
+        let err = paths.clone_save_profile(&a, "copy2", "Copy 2").unwrap_err();
+        drop(lock);
+        assert!(err.contains("saveMNB3.lua"), "{err}");
+        assert_eq!(
+            fs::read_to_string(live.join("saveMNB3.lua")).unwrap(),
+            "new A"
+        );
+        assert_eq!(
+            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
+            "old A"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mods_folder_whose_game_files_cannot_be_kept_is_not_deleted() {
+        let (_t, paths) = paths_with_default();
+        paths.activate_profile("default").unwrap();
+        let dir = paths.profiles_dir.join("default");
+        let written = dir.join("Mods").join("from_game").join("x.txt");
+        fs::create_dir_all(written.parent().unwrap()).unwrap();
+        fs::write(&written, "new").unwrap();
+        let kept = dir.join("overwrite").join("from_game").join("x.txt");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, "old").unwrap();
+        let lock = hold(&kept, false);
+        let err = paths.activate_profile("default").unwrap_err();
+        drop(lock);
+        assert!(err.contains("overwrite"), "{err}");
+        assert_eq!(fs::read_to_string(&written).unwrap(), "new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_made_for_a_path_with_cmd_characters() {
+        let t = tempdir().unwrap();
+        let target = t.path().join("mods&co").join("mod_a");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("qm.toml"), "x").unwrap();
+        let link = t.path().join("Mods^1").join("mod_a");
+        create_dir_junction_or_copy(&target, &link).unwrap();
+        assert!(is_reparse_point(&link), "fell back to a copy");
+        assert!(link.join("qm.toml").is_file());
+        remove_junction_or_dir(&link).unwrap();
+        assert!(target.join("qm.toml").is_file());
+    }
+
+    #[test]
+    fn profile_ids_never_share_a_folder() {
+        let (_t, paths) = paths_with_default();
+        let a = paths
+            .create_profile("\u{c4}pfel", None, None, None)
+            .unwrap();
+        let b = paths
+            .create_profile("\u{e4}pfel", None, None, None)
+            .unwrap();
+        assert_ne!(a.id, b.id);
+        assert_eq!(paths.get_profile(&a.id).unwrap().name, "\u{c4}pfel");
+        assert_eq!(paths.get_profile(&b.id).unwrap().name, "\u{e4}pfel");
+        let err = paths
+            .create_profile_with_id(Some("\u{c4}PFEL"), "X", None, None, None)
+            .unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        // A clone never replaces a profile, and its id is cleaned as a new one's is.
+        let err = paths.clone_profile("default", &a.id, "C").unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(paths.get_profile(&a.id).unwrap().name, "\u{c4}pfel");
+        assert!(paths.clone_profile("default", "..", "C").is_err());
+        let c = paths.clone_profile("default", "My Copy", "C").unwrap();
+        assert_eq!(c.id, "my_copy");
     }
 
     #[cfg(windows)]

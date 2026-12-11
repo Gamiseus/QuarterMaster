@@ -160,6 +160,8 @@ allied_idle = love.graphics.newImage("sprites/allied_idle.png")
 allied_aim = love.graphics.newImage("sprites/allied_aim.png")
 allied_fire = love.graphics.newImage("sprites/allied_fire.png")
 sarge_idle = love.graphics.newImage("sprites/sarge_idle.png")
+grunt_idle = love.graphics.newImage("sprites/grunt_idle.png")
+grunt_fire = love.graphics.newImage("sprites/grunt_fire.png")
 top_m1 = love.graphics.newImage("sprites/top_m1.png")
 side_m1 = love.graphics.newImage("sprites/side_m1.png")
 top_m3 = love.graphics.newImage("sprites/top_m3.png")
@@ -211,8 +213,42 @@ __qm_sprite_rules = function(id, rules)
 end
 
 player = { unlock = vanilla_unlock(), deployedTroops = {}, deployedVehicles = {} }
+-- A save from before the faction: its weapons were made by the game's own weaponCreator.
+local game_weapon_creator = weaponCreator
+local function old_save()
+  local function soldier(faction, tag)
+    local d = { faction = faction, weapon = {} }
+    game_weapon_creator(d.weapon, tag)
+    return d
+  end
+  return { unlock = vanilla_unlock(), deployedVehicles = {},
+    deployedTroops = { soldier("allied", "tommy"), soldier("axis", "tommy"), soldier("allied", "m1") },
+    cimetery = { soldier("allied", "tommy") } }
+end
+if scenario == "apply" then player = old_save() end
 updateProfile(player)
 run("factions.lua")
+
+if scenario == "apply" then
+  -- The save the game started with, and one read later, are brought up to date.
+  local function check_save(p, when)
+    eq(p.deployedTroops[1].weapon.tag, "ppsh41", when .. ": an Allied soldier's weapon takes the spawn_swap")
+    eq(p.deployedTroops[1].weapon.maxAmmo, 65, when .. ": made by the game's weaponCreator")
+    eq(p.deployedTroops[2].weapon.tag, "tommy", when .. ": a German soldier's weapon stays")
+    eq(p.deployedTroops[3].weapon.damage, 110, when .. ": a defined weapon takes the definition's numbers")
+    eq(p.deployedTroops[3].weapon.action, "bolt", when .. ": and its action")
+    eq(p.cimetery[1].weapon.tag, "ppsh41", when .. ": a stored soldier's weapon too")
+  end
+  check_save(player, "at start")
+  player = old_save()
+  QM.Events.emit("game_loaded", "saveMNB2.lua")
+  check_save(player, "a save read later")
+  eq(player.unlock.rifle[1], "svt40", "a save read later gets the faction's unlocks")
+  eq(player.qmFactionWeaponBases.pps43, "m3", "and what undoes the faction")
+  player.deployedTroops[3].weapon.ammo = 2
+  QM.Events.emit("game_loaded", "saveMNB2.lua")
+  eq(player.deployedTroops[3].weapon.ammo, 2, "a weapon already up to date is left alone")
+end
 
 if scenario == "pools" then
   local grunt, allied, smg = {}, {}, {}
@@ -294,6 +330,9 @@ eq(allied_idle.bytes, "units/base/idle.png", "base idle frame")
 eq(allied_aim.bytes, "units/base/aim.png", "base aim frame")
 eq(allied_fire.bytes, "vanilla:sprites/allied_fire.png", "missing frame stays vanilla")
 eq(sarge_idle.bytes, "units/base/idle.png", "sarge copies base")
+eq(grunt_idle.bytes, "units/base/idle.png", "a unit the faction leaves out wears its base art")
+eq(grunt_fire.bytes, "vanilla:sprites/grunt_fire.png", "a frame base lacks stays the game's")
+eq(__qm_factions_runtime.variant_of("allied", { tag = "grunt" }), "grunt", "hooks name the AI's riflemen")
 
 -- Weapons.
 eq(weaponText_m1, 'Mosin-Nagant "M91/30".\nBolt action.', "weapon text with quotes and newline")
@@ -504,5 +543,22 @@ check(__qm_is_sarge({ name = "Sarge" }), "and a Sarge from an older save")
 check(not __qm_is_sarge({ name = "Ivanov" }), "not anyone else")
 __qm_factions_runtime.load_ranks({ replaces = "axis", ranks = { soldier = {}, officer = {}, sarge = "Feldwebel" } })
 eq(__qm_sarge_title, "Starshina", "an Axis faction does not name the Sarge")
+
+-- A skill's icon file is marked as one, for QM.Skills to show it at the game's icon size.
+do
+  local R = __qm_factions_runtime
+  local image, skills = R.image, QM.Skills
+  local set = {}
+  R.image = function(root, rel) return new_image(rel) end
+  QM.Skills = { set = function(d) set[#set + 1] = d end }
+  R.load_skills({ id = "red_army", root = "", replaces = "allied", skills = {
+    { class = "rifle", slot = 2, name = "Two", icon = "icons/two.png" },
+    { class = "rifle", slot = 3, name = "Three" },
+  } })
+  eq(set[1] and set[1].icon, "qmf_red_army_skill_rifle_2", "the skill names its icon")
+  eq(set[1] and set[1].icon_file, true, "an icon file is marked")
+  eq(set[2] and set[2].icon_file, nil, "no icon, no mark")
+  R.image, QM.Skills = image, skills
+end
 
 if failures == 0 then print("HARNESS OK") else os.exit(1) end

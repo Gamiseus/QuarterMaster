@@ -1,6 +1,6 @@
 -- Runs QuarterMaster's grenade runtime outside the game, with the game's functions stubbed.
 -- Called by qm-core's grenade tests:
---   lua ordnance_harness.lua <events_runtime.lua> <skills_runtime.lua> <ordnance_runtime.lua> [<faction_runtime.lua>]
+--   lua ordnance_harness.lua <events_runtime.lua> <skills_runtime.lua> <ordnance_runtime.lua> [<faction_runtime.lua> <data_runtime.lua>]
 -- Prints FAIL lines and exits non-zero when a check fails.
 
 local failures = 0
@@ -605,6 +605,29 @@ if arg[4] then
   eq(fg and fg.speed, 450, "and its speed")
   local sp = G.launch({ x = 0, y = 0, rotation = 0 }, fg, 100, 0)
   eq(sp and sp.velocity, 450, "it flies at its speed")
+  -- qm.toml's [[ordnance]] and [[explosions]] (compiled by the loader) through QM.Data: a
+  -- replacement for both sides leaves the side a faction's own ordnance holds to it.
+  local realImage = G.image
+  G.image = function() return limonka end
+  dofile(arg[5])
+  QM.Data.apply("example_mod", { ordnance = { root = "mods/Example",
+    explosions = { { id = "example_mod:big", based_on = "frag", numbers = { fragRadius = 150 } } },
+    list = { { id = "example_mod:m67", sprite = "grenades/m67.png", explosion = "example_mod:big",
+      replaces = { frag = "both" }, skill_class = "light", skill_slot = 4, skill_icon = "icons/m67.png" } } } })
+  local m67 = G.byId["example_mod:m67"]
+  eq(m67 and m67.sprite, "qmf_example_mod_m67", "a qm.toml grenade's image has its own global")
+  eq(qmf_example_mod_m67, limonka, "loaded from the mod folder")
+  eq(G.swaps.allied, m67, "it stands in for the Allies' frag")
+  eq(G.swaps.axis, fg, "and leaves the Germans' to the faction's own")
+  eq(X.defs["example_mod:big"] and X.defs["example_mod:big"].fragRadius, 150, "its explosion is registered")
+  eq(G.skills["light:4"], m67, "it takes a fourth skill")
+  eq(G.skills["light:4"] and S.get("light", 4) and S.get("light", 4).icon, "qmf_example_mod_m67_icon", "with its icon")
+  eq(m67 and m67.source, "mod", "marked as a mod's")
+  eq(G.find("m67", "example_mod"), m67, "a short id finds the mod's own")
+  eq(G.find("example_mod:m67", "other_mod"), m67, "and a full id anyone's")
+  eq(G.find("m67", "other_mod"), nil, "but not another mod's by its short id")
+  eq(fg and fg.source, "faction", "and the faction's as the faction's")
+  G.image = realImage
   -- Side words: "both", and a side another mod's faction holds is left to it.
   R.factions.allied = { id = "us_army", name = "US Army", mod_id = "usarmy", replaces = "allied" }
   R.factions.axis = { id = "red_army", name = "Red Army", mod_id = "redarmy", replaces = "axis" }

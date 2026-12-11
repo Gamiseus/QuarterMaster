@@ -413,11 +413,11 @@ impl ModConfigSchema {
         // 1. Detect local helper predicates like:
         //    local function isHalloweenActive() return ... == "Halloween" end
         let mut helper_rules: HashMap<String, ShowIfRule> = HashMap::new();
-        let fn_re = regex_lite::Regex::new(
+        let fn_re = regex::Regex::new(
             r#"local\s+function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*([\s\S]*?)end"#,
         )
         .unwrap();
-        let eq_re = regex_lite::Regex::new(r#"==\s*"([^"]+)""#).unwrap();
+        let eq_re = regex::Regex::new(r#"==\s*"([^"]+)""#).unwrap();
 
         for cap in fn_re.captures_iter(raw) {
             let fn_name = &cap[1];
@@ -537,17 +537,14 @@ fn strip_lua_comments(raw: &str) -> String {
 }
 
 fn extract_string_field(block: &str, key: &str) -> Option<String> {
-    let pattern = format!(r#"\b{}\s*=\s*"([^"]*)""#, regex_lite::escape(key));
-    let re = regex_lite::Regex::new(&pattern).ok()?;
+    let pattern = format!(r#"\b{}\s*=\s*"([^"]*)""#, regex::escape(key));
+    let re = regex::Regex::new(&pattern).ok()?;
     re.captures(block).map(|c| c[1].to_string())
 }
 
 fn extract_number_field(block: &str, key: &str) -> Option<f64> {
-    let pattern = format!(
-        r#"\b{}\s*=\s*(-?[0-9]+(?:\.[0-9]+)?)"#,
-        regex_lite::escape(key)
-    );
-    let re = regex_lite::Regex::new(&pattern).ok()?;
+    let pattern = format!(r#"\b{}\s*=\s*(-?[0-9]+(?:\.[0-9]+)?)"#, regex::escape(key));
+    let re = regex::Regex::new(&pattern).ok()?;
     re.captures(block).and_then(|c| c[1].parse::<f64>().ok())
 }
 
@@ -558,8 +555,8 @@ fn extract_scalar_field(block: &str, key: &str) -> Option<ConfigValue> {
     if let Some(n) = extract_number_field(block, key) {
         return Some(ConfigValue::Number(n));
     }
-    let bool_pat = format!(r#"\b{}\s*=\s*(true|false)\b"#, regex_lite::escape(key));
-    if let Ok(re) = regex_lite::Regex::new(&bool_pat) {
+    let bool_pat = format!(r#"\b{}\s*=\s*(true|false)\b"#, regex::escape(key));
+    if let Ok(re) = regex::Regex::new(&bool_pat) {
         if let Some(cap) = re.captures(block) {
             return Some(ConfigValue::Bool(&cap[1] == "true"));
         }
@@ -569,8 +566,8 @@ fn extract_scalar_field(block: &str, key: &str) -> Option<ConfigValue> {
 
 /// Finds `key = { ... }` and returns the content inside the balanced `{ ... }`.
 fn extract_table_field(block: &str, key: &str) -> Option<String> {
-    let pattern = format!(r#"\b{}\s*=\s*\{{"#, regex_lite::escape(key));
-    let re = regex_lite::Regex::new(&pattern).ok()?;
+    let pattern = format!(r#"\b{}\s*=\s*\{{"#, regex::escape(key));
+    let re = regex::Regex::new(&pattern).ok()?;
     let m = re.find(block)?;
     let open_brace_pos = m.end() - 1;
     extract_balanced_braces(&block[open_brace_pos..])
@@ -631,8 +628,7 @@ fn parse_option_entry(
     helper_rules: &HashMap<String, ShowIfRule>,
 ) -> Option<ConfigOptionDef> {
     // Strip out `get = function(...) ... end` and `set = function(...) ... end` before field extraction
-    let fn_body_re =
-        regex_lite::Regex::new(r#"\b(get|set)\s*=\s*function\b[\s\S]*?\bend\b"#).unwrap();
+    let fn_body_re = regex::Regex::new(r#"\b(get|set)\s*=\s*function\b[\s\S]*?\bend\b"#).unwrap();
     let clean = fn_body_re.replace_all(entry, "").into_owned();
 
     let id = extract_string_field(&clean, "id")?;
@@ -689,7 +685,7 @@ fn parse_option_entry(
             }
         }
     } else {
-        let ident_re = regex_lite::Regex::new(r#"\bshowIf\s*=\s*([A-Za-z_][A-Za-z0-9_]*)"#).ok()?;
+        let ident_re = regex::Regex::new(r#"\bshowIf\s*=\s*([A-Za-z_][A-Za-z0-9_]*)"#).ok()?;
         if let Some(cap) = ident_re.captures(&clean) {
             if let Some(rule) = helper_rules.get(&cap[1]) {
                 show_if = Some(rule.clone());

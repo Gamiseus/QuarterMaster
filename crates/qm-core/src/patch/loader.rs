@@ -19,7 +19,6 @@ use crate::lenient::Lenient;
 use crate::patch::compat::Override;
 use crate::patch::plan::{self, ModMeta, RawLoad};
 use crate::patch::{Patch, PatchFile, Priority};
-use itertools::Itertools;
 use log::*;
 use qm_schema::{ModManifest, ParsedVersion};
 use walkdir::WalkDir;
@@ -299,9 +298,19 @@ local function __qm_shape_note(name)
   if msg and not covered then print(msg) end
 end
 
-local function __qm_sprite_inherit(old, new, name)
-  if not __qm_is_image(old) or not __qm_is_image(new) or old == new then return end
-  local ow, oh = old:getWidth(), old:getHeight()
+-- `fit`: an icon. One of another shape is drawn whole inside the original's box, at the largest
+-- size that keeps its own proportions, centred, instead of stretched to the box. `old` is the
+-- original image, or its size as { w, h } when the game has not loaded it yet.
+local function __qm_sprite_inherit(old, new, name, fit)
+  if not __qm_is_image(new) or old == new then return end
+  local ow, oh
+  if type(old) == "table" and type(old[1]) == "number" and type(old[2]) == "number" then
+    ow, oh = old[1], old[2]
+  elseif __qm_is_image(old) then
+    ow, oh = old:getWidth(), old:getHeight()
+  else
+    return
+  end
   local nw, nh = __qm_raw_size(new)
   if ow == nw and oh == nh then return end
   if __qm_sprite_set(new, ow, oh) then
@@ -309,7 +318,11 @@ local function __qm_sprite_inherit(old, new, name)
     -- A scaled copy rounds each side on its own; within a pixel of the original's shape at the
     -- original's size it is the same shape (Make debris cuts pieces like this).
     local same = math.abs(nw * oh / nh - ow) <= 1 or math.abs(nh * ow / nw - oh) <= 1
-    if (stretch > 1.02 or stretch < 0.98) and not same then
+    if fit and not same and nw > 0 and nh > 0 then
+      local k = math.min(ow / nw, oh / nh)
+      local fw, fh = nw * k, nh * k
+      __qm_sprite_place(new, { dx = (ow - fw) / 2, dy = (oh - fh) / 2, rot = 0, fx = 1, fy = 1, dw = fw, dh = fh })
+    elseif (stretch > 1.02 or stretch < 0.98) and not same then
       local key = tostring(name)
       __qm_shape_notes[key] = string.format("[QM] [WARN] '%s': the replacement is %dx%d and the original %dx%d, another shape. It is stretched to the original's box; line it up with a draw_size under [sprites] in qm.toml (the Mod Engine's Sprites view writes it), or give it a size.", key, nw, nh, ow, oh)
       if __qm_sprite_rules_applied then __qm_shape_note(key) end
@@ -317,6 +330,21 @@ local function __qm_sprite_inherit(old, new, name)
   end
 end
 _G.__qm_sprite_inherit = __qm_sprite_inherit
+
+-- The game's menus draw some class skill images as the icons of other things (MnB2's Vehicles
+-- button, its jeep and Stuart, mines, calls; the Trench pools; mouse-over cards). They ask here:
+-- a mod's own `menu_<name>` image, else the game's picture before any skill took the name
+-- (QM.Skills.gameIcon), else the image of that name.
+function __qm_menu_icon(name)
+  local own = rawget(_G, "menu_" .. tostring(name))
+  if own ~= nil then return own end
+  local S = rawget(_G, "QM") and _G.QM.Skills
+  if type(S) == "table" and type(S.gameIcon) == "function" then
+    local img = S.gameIcon(name)
+    if img ~= nil then return img end
+  end
+  return _G[name]
+end
 
 local __qm_raw_draw = love and love.graphics and love.graphics.draw or nil
 if __qm_raw_draw then
@@ -563,6 +591,25 @@ if orig_newImage then
   end
 end
 
+-- The pixel size of the game's own image `base` (its path without the extension, as the game
+-- spells it: "sprites/bgBrest"), from the PNG header, and its path; nil when the game has no
+-- such file. For images the game loads only later, such as the battle's ground.
+local function __qm_game_file_size(base)
+  local fs = love and love.filesystem
+  if type(base) ~= "string" or not (fs and fs.read) then return nil end
+  local path = base .. ".png"
+  local ok, data = pcall(fs.read, path, 24)
+  if not ok or type(data) ~= "string" or #data < 24 or data:sub(2, 4) ~= "PNG" then return nil end
+  local function u32(i)
+    local a, b, c, d = data:byte(i, i + 3)
+    return ((a * 256 + b) * 256 + c) * 256 + d
+  end
+  local w, h = u32(17), u32(21)
+  if w <= 0 or h <= 0 then return nil end
+  return w, h, path
+end
+_G.__qm_game_file_size = __qm_game_file_size
+
 local function __qm_build_vanilla_index()
   if __qm_indexed_vanilla then return end
   __qm_indexed_vanilla = true
@@ -781,6 +828,13 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
     if not orig_newImage then return false end
     local ok_img, img = pcall(orig_newImage, fd)
     if not ok_img or not img then return false end
+    -- A game file the game has not loaded yet (the battle's ground, loaded when a battle
+    -- starts): the replacement takes that file's size, and keeps it when the game loads it.
+    local later = nil
+    if not __qm_by_cat_stem[cat_l .. "/" .. stem_l] then
+      local gw, gh = __qm_game_file_size(tostring(category) .. "/" .. tostring(stem))
+      if gw then later = { gw, gh } end
+    end
     for _, var_name in ipairs(targets) do
       local old = rawget(_G, var_name)
       local old_info = old and __qm_obj_info[old] or nil
@@ -795,7 +849,7 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
         __qm_path_overrides[old_info.cat_stem] = { full_path = full_path, fname = fname }
       end
       -- A file of another resolution is shown at the size of the image it replaces.
-      __qm_sprite_inherit(old, img, var_name)
+      __qm_sprite_inherit((old == nil and later) or old, img, var_name)
       rawset(_G, var_name, img)
       __qm_var_lower[var_name:lower()] = var_name
       if source then
@@ -986,6 +1040,18 @@ _G.__qm_asset_override = function(name, new_value, full_path, source, fallback_s
   local old = rawget(_G, name)
   if old == nil and __qm_pool_key_map[name] then old = __qm_pool_key_map[name][1] end
   local info = old and __qm_obj_info[old] or nil
+  local later = nil
+  if not info and old == nil and fallback_slot and __qm_is_image(new_value) then
+    -- Not loaded yet, but a file of the game's (the battle's ground, loaded when a battle
+    -- starts): when the game loads it, it gets the faction's, at the game file's size.
+    local dir = tostring(fallback_slot):match("^(.*)/[^/]*$")
+    local base = dir and (dir .. "/" .. tostring(name)) or tostring(fallback_slot)
+    local gw, gh, gpath = __qm_game_file_size(base)
+    if gw then
+      later = { gw, gh }
+      info = { kind = "image", path = gpath:lower(), cat_stem = base:lower(), stem = tostring(name):lower() }
+    end
+  end
   if info then
     local fname = tostring(full_path):match("([^/]+)$") or "asset"
     local ov = { full_path = full_path, fname = fname, mode = info.mode }
@@ -993,7 +1059,7 @@ _G.__qm_asset_override = function(name, new_value, full_path, source, fallback_s
     if info.cat_stem then __qm_path_overrides[info.cat_stem] = ov end
     if new_value ~= nil then __qm_obj_info[new_value] = info end
   end
-  __qm_sprite_inherit(old, new_value, name)
+  __qm_sprite_inherit(later or old, new_value, name)
   local slot = (info and info.cat_stem) or fallback_slot
   if source and slot then __qm_asset_winners[slot] = source end
   return slot
@@ -1165,6 +1231,20 @@ _G.__qm_stamp_save = function(p)
         end
         if #keep > 0 then meta.fields[mod_id] = keep end
       end
+    end
+  end
+  -- Each mod's QM.Save data is a field of that mod's.
+  local qs = rawget(_G, "QM") and rawget(_G, "QM").Save
+  if type(qs) == "table" and type(qs.keys) == "function" then
+    for mod_id, key in pairs(qs.keys(p)) do
+      local list = meta.fields[mod_id]
+      if type(list) ~= "table" then
+        list = {}
+        meta.fields[mod_id] = list
+      end
+      local has = false
+      for _, f in ipairs(list) do if f == key then has = true end end
+      if not has then list[#list + 1] = key end
     end
   end
   meta.timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
@@ -1412,13 +1492,25 @@ end
 "#,
     include_str!("events_runtime.lua"),
     "\n",
+    include_str!("combat_events_runtime.lua"),
+    "\n",
+    include_str!("save_runtime.lua"),
+    "\n",
     include_str!("skill_blank.lua"),
     "\n",
     include_str!("skills_runtime.lua"),
     "\n",
     include_str!("ordnance_runtime.lua"),
     "\n",
+    include_str!("air_runtime.lua"),
+    "\n",
     include_str!("weapons_runtime.lua"),
+    "\n",
+    include_str!("where_runtime.lua"),
+    "\n",
+    include_str!("images_runtime.lua"),
+    "\n",
+    include_str!("art_runtime.lua"),
     "\n",
     include_str!("data_runtime.lua"),
     "\n",
@@ -1430,11 +1522,31 @@ end
     "\n",
     include_str!("vehicles_runtime.lua"),
     "\n",
+    include_str!("map_runtime.lua"),
+    "\n",
+    include_str!("structures_runtime.lua"),
+    "\n",
     include_str!("perks_runtime.lua"),
     "\n",
     include_str!("abilities_runtime.lua"),
     "\n",
     include_str!("conditions_runtime.lua"),
+    "\n",
+    include_str!("objectives_runtime.lua"),
+    "\n",
+    include_str!("waves_runtime.lua"),
+    "\n",
+    include_str!("civilians_runtime.lua"),
+    "\n",
+    include_str!("campaign_runtime.lua"),
+    "\n",
+    include_str!("maps_runtime.lua"),
+    "\n",
+    include_str!("ai_runtime.lua"),
+    "\n",
+    include_str!("resources_runtime.lua"),
+    "\n",
+    include_str!("debrief_runtime.lua"),
     "\n",
     include_str!("save_guard.lua")
 );
@@ -1583,10 +1695,8 @@ impl VanillaAssetIndex {
         let mut idx = Self::default();
         // Both patterns are constant and valid; a failure only leaves the index empty.
         let (Ok(path_re), Ok(global_re)) = (
-            regex_lite::Regex::new(
-                r#"["']([^"'\r\n]+)\.(?i:wav|mp3|ogg|png|jpg|jpeg|bmp|ttf|otf)["']"#,
-            ),
-            regex_lite::Regex::new(r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[^=]"),
+            regex::Regex::new(r#"["']([^"'\r\n]+)\.(?i:wav|mp3|ogg|png|jpg|jpeg|bmp|ttf|otf)["']"#),
+            regex::Regex::new(r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[^=]"),
         ) else {
             return idx;
         };
@@ -1678,6 +1788,9 @@ pub fn sprite_rules_lua(
             ));
             continue;
         }
+        if let Some(note) = qm_schema::faction::vanilla::undrawn_turret_note(name) {
+            warnings.push(format!("[sprites.{name}]: {note}"));
+        }
         let set = usize::from(rule.size.is_some())
             + usize::from(rule.scale.is_some())
             + usize::from(rule.like.is_some());
@@ -1685,6 +1798,10 @@ pub fn sprite_rules_lua(
             || rule.rotate.is_some()
             || rule.flip.is_some()
             || rule.draw_size.is_some();
+        if set == 0 && !placed && (!rule.variants.is_empty() || rule.weight.is_some()) {
+            // Variants alone: handed to QM.Map with the mod's data.
+            continue;
+        }
         if set > 1 || (set == 0 && !placed) {
             warnings.push(format!(
                 "[sprites.{name}] needs one of size, scale and like, or a place (offset, rotate, flip, draw_size); the rule is ignored"
@@ -1802,6 +1919,949 @@ pub fn build_sprite_rules_patch(
     (Some(patch), warnings)
 }
 
+/// A mod's `qm.toml` `[[explosions]]` and `[[ordnance]]`, checked and compiled as a faction's
+/// (`qm_schema::faction::check_mod_ordnance`), go to `QM.Data` as one `ordnance` table:
+/// `{ root, explosions, list }`, with `root` the folder its files are read from (a zipped mod's
+/// named files are taken out to `qm/zip_files/<stem>/` beside it). With an error, neither
+/// goes, and the messages are the mod's warnings.
+fn compile_mod_ordnance(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let explosions = data.remove("explosions");
+    let ordnance = data.remove("ordnance");
+    if explosions.is_none() && ordnance.is_none() {
+        return;
+    }
+    let Some(root) = mod_files_root(ctx, &ordnance_files(ordnance.as_ref())) else {
+        warnings.push(format!(
+            "{}: [[ordnance]] in qm.toml: the files it names could not be read; it is left out",
+            ctx.mod_id
+        ));
+        return;
+    };
+    let (out, diags) = qm_schema::faction::check_mod_ordnance(
+        ctx.mod_id,
+        &root,
+        explosions.as_ref(),
+        ordnance.as_ref(),
+    );
+    for d in diags {
+        if !matches!(d.severity, qm_schema::DiagnosticSeverity::Info) {
+            warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+        }
+    }
+    let Some(out) = out else {
+        warnings.push(format!(
+            "{}: qm.toml's [[ordnance]] and [[explosions]] have errors; they are left out",
+            ctx.mod_id
+        ));
+        return;
+    };
+    let mut json = serde_json::json!({
+        "root": dunce::simplified(&root).to_string_lossy().replace('\\', "/"),
+        "explosions": out.explosions,
+        "list": out.ordnance,
+    });
+    strip_nulls(&mut json);
+    match toml::Value::try_from(json) {
+        Ok(v) => {
+            data.insert("ordnance".into(), v);
+        }
+        Err(e) => warnings.push(format!(
+            "{}: [[ordnance]] in qm.toml could not be handed to the game ({e})",
+            ctx.mod_id
+        )),
+    }
+}
+
+/// The folder the named files of a mod are read from: the mod's own folder, or for a zip,
+/// the files taken out beside it.
+fn mod_files_root(ctx: &ModCtx, files: &[String]) -> Option<PathBuf> {
+    if ctx.base_path.is_dir() {
+        Some(ctx.base_path.to_path_buf())
+    } else {
+        extract_zip_files(ctx.base_path, files)
+    }
+}
+
+/// A `sprites` table's image file, as written: a path, or a table's `file`.
+fn sprite_file_of(v: &toml::Value) -> Option<String> {
+    match v {
+        toml::Value::String(s) => Some(s.replace('\\', "/")),
+        toml::Value::Table(t) => t
+            .get("file")
+            .and_then(|f| f.as_str())
+            .map(|s| s.replace('\\', "/")),
+        _ => None,
+    }
+}
+
+/// One `sprites` table's files made full paths under `root`; an image whose file isn't in the
+/// mod is left out, with a warning naming it by `label`.
+fn resolve_sprite_table(
+    ctx: &ModCtx,
+    root: Option<&std::path::Path>,
+    label: &str,
+    sprites: &mut toml::map::Map<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let names: Vec<String> = sprites.keys().cloned().collect();
+    for name in names {
+        let Some(rel) = sprites.get(&name).and_then(sprite_file_of) else {
+            continue;
+        };
+        let path = root
+            .map(|r| r.join(&rel))
+            .filter(|p| p.is_file() && is_plain_relative(&rel));
+        match path {
+            Some(p) => {
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                match sprites.get_mut(&name) {
+                    Some(toml::Value::Table(t)) => {
+                        t.insert("file".into(), toml::Value::String(full));
+                    }
+                    Some(v) => *v = toml::Value::String(full),
+                    None => {}
+                }
+            }
+            None => {
+                sprites.remove(&name);
+                warnings.push(format!(
+                    "{}: qm.toml: {label} sprites.{name}: there is no file {rel} in the mod; the game's image stays",
+                    ctx.mod_id
+                ));
+            }
+        }
+    }
+}
+
+/// `qm.toml`'s images while something holds, `[conditions.<id>] sprites`,
+/// `[[campaign.maps]] sprites` and `[map_types.<id>] sprites`: each file becomes its full path (a zipped mod's taken out beside
+/// it). An image whose file isn't in the mod is left out, with a warning.
+fn resolve_condition_sprites(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let mut files: Vec<String> = Vec::new();
+    if let Some(conditions) = data.get("conditions").and_then(|t| t.as_table()) {
+        files.extend(
+            conditions
+                .values()
+                .filter_map(|c| c.get("sprites").and_then(|s| s.as_table()))
+                .flat_map(|s| s.values().filter_map(sprite_file_of)),
+        );
+    }
+    if let Some(maps) = data
+        .get("campaign")
+        .and_then(|c| c.get("maps"))
+        .and_then(|m| m.as_array())
+    {
+        files.extend(
+            maps.iter()
+                .filter_map(|m| m.get("sprites").and_then(|s| s.as_table()))
+                .flat_map(|s| s.values().filter_map(sprite_file_of)),
+        );
+    }
+    if let Some(types) = data.get("map_types").and_then(|t| t.as_table()) {
+        files.extend(
+            types
+                .values()
+                .filter_map(|m| m.get("sprites").and_then(|s| s.as_table()))
+                .flat_map(|s| s.values().filter_map(sprite_file_of)),
+        );
+    }
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    if let Some(conditions) = data.get_mut("conditions").and_then(|t| t.as_table_mut()) {
+        for (key, entry) in conditions.iter_mut() {
+            if let Some(sprites) = entry.get_mut("sprites").and_then(|s| s.as_table_mut()) {
+                let label = format!("[conditions.{key}]");
+                resolve_sprite_table(ctx, root.as_deref(), &label, sprites, warnings);
+            }
+        }
+    }
+    if let Some(maps) = data
+        .get_mut("campaign")
+        .and_then(|c| c.get_mut("maps"))
+        .and_then(|m| m.as_array_mut())
+    {
+        for (i, entry) in maps.iter_mut().enumerate() {
+            if let Some(sprites) = entry.get_mut("sprites").and_then(|s| s.as_table_mut()) {
+                let label = format!("[campaign] maps[{i}]");
+                resolve_sprite_table(ctx, root.as_deref(), &label, sprites, warnings);
+            }
+        }
+    }
+    if let Some(types) = data.get_mut("map_types").and_then(|t| t.as_table_mut()) {
+        for (key, entry) in types.iter_mut() {
+            if let Some(sprites) = entry.get_mut("sprites").and_then(|s| s.as_table_mut()) {
+                let label = format!("[map_types.{key}]");
+                resolve_sprite_table(ctx, root.as_deref(), &label, sprites, warnings);
+            }
+        }
+    }
+}
+
+/// `qm.toml`'s `[map_types]`, checked: a type with an error is left out, with a warning (its
+/// files are made full paths afterwards, with the other images).
+fn resolve_map_types(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(raw) = data.get("map_types").cloned() else {
+        return;
+    };
+    let types: std::collections::BTreeMap<String, qm_schema::faction::maps::MapTypeDef> =
+        match raw.try_into() {
+            Ok(t) => t,
+            Err(e) => {
+                data.remove("map_types");
+                warnings.push(format!(
+                    "{}: qm.toml: [map_types] can't be read ({e}); the map types are left out",
+                    ctx.mod_id
+                ));
+                return;
+            }
+        };
+    let files: Vec<String> = types
+        .values()
+        .flat_map(qm_schema::faction::maps::map_type_files)
+        .collect();
+    let root = mod_files_root(ctx, &files);
+    let exists = |rel: &str| {
+        root.as_ref()
+            .is_some_and(|r| r.join(rel).is_file() && is_plain_relative(rel))
+    };
+    let Some(table) = data.get_mut("map_types").and_then(|t| t.as_table_mut()) else {
+        return;
+    };
+    for (key, t) in &types {
+        let mut diags = Vec::new();
+        let at = format!("[map_types.{key}]");
+        if qm_schema::faction::maps::check_map_type(&at, t, &exists, &mut diags) {
+            continue;
+        }
+        table.remove(key);
+        let why: Vec<String> = diags
+            .iter()
+            .filter(|d| d.severity == qm_schema::manifest::DiagnosticSeverity::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        warnings.push(format!(
+            "{}: qm.toml: {at} left out: {}",
+            ctx.mod_id,
+            why.join("; ")
+        ));
+    }
+}
+
+/// `qm.toml`'s `[resources]`, checked: a resource with an error is left out, with a warning.
+fn resolve_resources(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    use qm_schema::faction::resources::{check_resources, ResourceDef};
+    let Some(raw) = data.get("resources").cloned() else {
+        return;
+    };
+    let defs: std::collections::BTreeMap<String, ResourceDef> = match raw.try_into() {
+        Ok(t) => t,
+        Err(e) => {
+            data.remove("resources");
+            warnings.push(format!(
+                "{}: qm.toml: [resources] can't be read ({e}); the resources are left out",
+                ctx.mod_id
+            ));
+            return;
+        }
+    };
+    let mut diags = Vec::new();
+    let kept = check_resources("[resources]", &defs, &mut diags);
+    let Some(table) = data.get_mut("resources").and_then(|t| t.as_table_mut()) else {
+        return;
+    };
+    for key in defs.keys().filter(|k| !kept.contains_key(*k)) {
+        table.remove(key);
+        let at = format!("[resources].{key}");
+        let why: Vec<String> = diags
+            .iter()
+            .filter(|d| {
+                d.severity == qm_schema::manifest::DiagnosticSeverity::Error
+                    && d.message.starts_with(&at)
+            })
+            .map(|d| d.message.clone())
+            .collect();
+        warnings.push(format!(
+            "{}: qm.toml: [resources.{key}] left out: {}",
+            ctx.mod_id,
+            why.join("; ")
+        ));
+    }
+}
+
+/// The tables whose entries take an `icon`: an image's name in the game, or a file.
+const ICON_TABLES: [&str; 3] = ["perks", "abilities", "conditions"];
+
+/// `qm.toml`'s `[perks]`, `[abilities]` and `[conditions]` with an `icon` file: each becomes
+/// `icon_file`, the file's full path, which the game loads as the entry's image.
+fn resolve_data_icons(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let mut files = Vec::new();
+    for table in ICON_TABLES {
+        for entry in data
+            .get(table)
+            .and_then(|t| t.as_table())
+            .into_iter()
+            .flat_map(|t| t.values())
+        {
+            if let Some(icon) = entry
+                .get("icon")
+                .and_then(|v| v.as_str())
+                .filter(|i| qm_schema::faction::icon_is_file(i))
+            {
+                files.push(icon.replace('\\', "/"));
+            }
+        }
+    }
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    for table in ICON_TABLES {
+        let Some(t) = data.get_mut(table).and_then(|t| t.as_table_mut()) else {
+            continue;
+        };
+        for (key, entry) in t.iter_mut() {
+            let Some(e) = entry.as_table_mut() else {
+                continue;
+            };
+            let Some(icon) = e
+                .get("icon")
+                .and_then(|v| v.as_str())
+                .filter(|i| qm_schema::faction::icon_is_file(i))
+            else {
+                continue;
+            };
+            let rel = icon.replace('\\', "/");
+            e.remove("icon");
+            let path = root.as_ref().map(|r| r.join(&rel)).filter(|p| p.is_file());
+            match path {
+                Some(p) if is_plain_relative(&rel) => {
+                    let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                    e.insert("icon_file".into(), toml::Value::String(full));
+                }
+                _ => warnings.push(format!(
+                    "{}: qm.toml: [{table}.{key}] icon: there is no file {rel} in the mod; it shows a blank icon",
+                    ctx.mod_id
+                )),
+            }
+        }
+    }
+}
+
+/// `qm.toml`'s `[vehicles.<tag>] wreck`: the file becomes `wreck_file`, its full path (a
+/// zipped mod's taken out beside it), which `QM.Vehicles` loads as the vehicle's wreck. A
+/// wreck whose file isn't in the mod is left out, with a warning.
+fn resolve_vehicle_wrecks(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let files: Vec<String> = data
+        .get("vehicles")
+        .and_then(|t| t.as_table())
+        .into_iter()
+        .flat_map(|t| t.values())
+        .filter_map(|v| v.get("wreck").and_then(|w| w.as_str()))
+        .map(|w| w.replace('\\', "/"))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    let Some(vehicles) = data.get_mut("vehicles").and_then(|t| t.as_table_mut()) else {
+        return;
+    };
+    for (tag, entry) in vehicles.iter_mut() {
+        let Some(e) = entry.as_table_mut() else {
+            continue;
+        };
+        let Some(rel) = e
+            .get("wreck")
+            .and_then(|v| v.as_str())
+            .map(|w| w.replace('\\', "/"))
+        else {
+            continue;
+        };
+        e.remove("wreck");
+        let path = root
+            .as_ref()
+            .map(|r| r.join(&rel))
+            .filter(|p| p.is_file() && is_plain_relative(&rel));
+        match path {
+            Some(p) => {
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                e.insert("wreck_file".into(), toml::Value::String(full));
+            }
+            None => warnings.push(format!(
+                "{}: qm.toml: [vehicles.{tag}] wreck: there is no file {rel} in the mod; the game's wreck stays",
+                ctx.mod_id
+            )),
+        }
+    }
+}
+
+/// `qm.toml`'s `[vehicles.<tag>] overlays` and `turrets`: each one's `file` becomes
+/// `image_file`, its full path (a zipped mod's taken out beside it), which `QM.Vehicles` loads.
+/// An overlay whose file isn't in the mod is left out, with a warning; such a turret stays, a
+/// bare mount without a picture, so the turrets on it keep their place.
+fn resolve_vehicle_overlays(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let files: Vec<String> = data
+        .get("vehicles")
+        .and_then(|t| t.as_table())
+        .into_iter()
+        .flat_map(|t| t.values())
+        .flat_map(|v| {
+            ["overlays", "turrets"]
+                .into_iter()
+                .filter_map(move |k| v.get(k).and_then(|o| o.as_array()))
+        })
+        .flatten()
+        .filter_map(|o| o.get("file").and_then(|f| f.as_str()))
+        .map(|f| f.replace('\\', "/"))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    let Some(vehicles) = data.get_mut("vehicles").and_then(|t| t.as_table_mut()) else {
+        return;
+    };
+    let full_path = |rel: &str| {
+        root.as_ref()
+            .map(|r| r.join(rel))
+            .filter(|p| p.is_file() && is_plain_relative(rel))
+            .map(|p| dunce::simplified(&p).to_string_lossy().replace('\\', "/"))
+    };
+    for (tag, entry) in vehicles.iter_mut() {
+        if let Some(list) = entry.get_mut("turrets").and_then(|o| o.as_array_mut()) {
+            for t in list.iter_mut().filter_map(|t| t.as_table_mut()) {
+                let Some(rel) = t
+                    .remove("file")
+                    .and_then(|v| v.as_str().map(|f| f.replace('\\', "/")))
+                else {
+                    continue;
+                };
+                match full_path(&rel) {
+                    Some(full) => {
+                        t.insert("image_file".into(), toml::Value::String(full));
+                    }
+                    None => warnings.push(format!(
+                        "{}: qm.toml: [vehicles.{tag}] turrets: there is no file {rel} in the mod; that turret is drawn without a picture",
+                        ctx.mod_id
+                    )),
+                }
+            }
+        }
+        let Some(list) = entry.get_mut("overlays").and_then(|o| o.as_array_mut()) else {
+            continue;
+        };
+        list.retain_mut(|o| {
+            let Some(t) = o.as_table_mut() else {
+                return false;
+            };
+            let Some(rel) = t
+                .get("file")
+                .and_then(|v| v.as_str())
+                .map(|f| f.replace('\\', "/"))
+            else {
+                return false;
+            };
+            t.remove("file");
+            match full_path(&rel) {
+                Some(full) => {
+                    t.insert("image_file".into(), toml::Value::String(full));
+                    true
+                }
+                None => {
+                    warnings.push(format!(
+                        "{}: qm.toml: [vehicles.{tag}] overlays: there is no file {rel} in the mod; that overlay is left out",
+                        ctx.mod_id
+                    ));
+                    false
+                }
+            }
+        });
+    }
+}
+
+/// `qm.toml`'s `[[civilians]]`, checked as a faction's: each look's frames become `files`, the
+/// full paths of its images (a zipped mod's taken out beside it), which `QM.Civilians` loads.
+/// With an error the table is left out, with a warning.
+fn resolve_civilians(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(raw) = data.get("civilians").cloned() else {
+        return;
+    };
+    let list: Vec<qm_schema::faction::CiviliansDef> = match raw.try_into() {
+        Ok(l) => l,
+        Err(e) => {
+            data.remove("civilians");
+            warnings.push(format!(
+                "{}: qm.toml: [[civilians]] can't be read ({e}); the civilians are left out",
+                ctx.mod_id
+            ));
+            return;
+        }
+    };
+    let candidates = qm_schema::faction::civilians::civilian_files(&list);
+    let root = mod_files_root(ctx, &candidates);
+    let exists = |rel: &str| {
+        root.as_ref()
+            .is_some_and(|r| r.join(rel).is_file() && is_plain_relative(rel))
+    };
+    let mut diags = Vec::new();
+    let resolved =
+        qm_schema::faction::civilians::resolve_civilians("civilians", &list, &exists, &mut diags);
+    let Some(mut resolved) = resolved else {
+        data.remove("civilians");
+        let why: Vec<String> = diags
+            .iter()
+            .filter(|d| d.severity == qm_schema::manifest::DiagnosticSeverity::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        warnings.push(format!(
+            "{}: qm.toml: [[civilians]] left out: {}",
+            ctx.mod_id,
+            why.join("; ")
+        ));
+        return;
+    };
+    let full = |rel: &str| {
+        let p = root.as_ref().map(|r| r.join(rel)).unwrap_or_default();
+        dunce::simplified(&p).to_string_lossy().replace('\\', "/")
+    };
+    for c in resolved.iter_mut() {
+        for l in c.looks.iter_mut() {
+            for f in l.files.values_mut() {
+                *f = full(f);
+            }
+        }
+    }
+    let mut v = serde_json::to_value(&resolved).unwrap_or(serde_json::Value::Null);
+    strip_nulls(&mut v);
+    match toml::Value::try_from(v) {
+        Ok(t) => {
+            data.insert("civilians".into(), t);
+        }
+        Err(e) => {
+            data.remove("civilians");
+            warnings.push(format!(
+                "{}: qm.toml: [[civilians]] left out ({e})",
+                ctx.mod_id
+            ));
+        }
+    }
+}
+
+/// Every place entry in the data tables: `[map]`'s, each condition's and ability's, each
+/// condition's objective target that is an object, and each map type's objects and rooftops.
+fn place_entries_mut(
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+) -> Vec<(String, &mut toml::Table)> {
+    let mut out = Vec::new();
+    for (table, value) in data.iter_mut() {
+        if table == "map" {
+            if let Some(list) = value.get_mut("place").and_then(|p| p.as_array_mut()) {
+                for (i, e) in list.iter_mut().enumerate() {
+                    if let Some(e) = e.as_table_mut() {
+                        out.push((format!("[map] place[{i}]"), e));
+                    }
+                }
+            }
+        } else if table == "map_types" {
+            if let Some(t) = value.as_table_mut() {
+                for (key, entry) in t.iter_mut() {
+                    let Some(entry) = entry.as_table_mut() else {
+                        continue;
+                    };
+                    for (field, v) in entry.iter_mut() {
+                        if field == "objects" {
+                            for (i, e) in v.as_array_mut().into_iter().flatten().enumerate() {
+                                if let Some(e) = e.as_table_mut() {
+                                    out.push((format!("[map_types.{key}] objects[{i}]"), e));
+                                }
+                            }
+                        } else if field == "rooftops" {
+                            if let Some(e) = v.as_table_mut() {
+                                out.push((format!("[map_types.{key}] rooftops"), e));
+                            }
+                        }
+                    }
+                }
+            }
+        } else if table == "conditions" || table == "abilities" {
+            if let Some(t) = value.as_table_mut() {
+                for (key, entry) in t.iter_mut() {
+                    let Some(entry) = entry.as_table_mut() else {
+                        continue;
+                    };
+                    for (field, v) in entry.iter_mut() {
+                        if field == "place" {
+                            for (i, e) in v.as_array_mut().into_iter().flatten().enumerate() {
+                                if let Some(e) = e.as_table_mut() {
+                                    out.push((format!("[{table}.{key}] place[{i}]"), e));
+                                }
+                            }
+                        } else if field == "objective" {
+                            if let Some(e) = v.get_mut("target").and_then(|t| t.as_table_mut()) {
+                                out.push((format!("[{table}.{key}] objective.target"), e));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A `place` entry's `image` or `destroyed` that is a file (an image file's extension): it
+/// becomes `image_file` (`destroyed_file`), its full path, which QM.Map loads. One without an
+/// extension is the name of an image in the game and stays.
+fn resolve_place_images(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let is_file = |v: &str| {
+        let l = v.to_ascii_lowercase();
+        qm_schema::faction::vanilla::IMAGE_EXTS
+            .iter()
+            .any(|e| l.ends_with(&format!(".{e}")))
+    };
+    let mut files = Vec::new();
+    for (_, e) in place_entries_mut(data) {
+        for k in ["image", "destroyed"] {
+            if let Some(v) = e.get(k).and_then(|v| v.as_str()).filter(|v| is_file(v)) {
+                files.push(v.replace('\\', "/"));
+            }
+        }
+    }
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    for (label, e) in place_entries_mut(data) {
+        {
+            for k in ["image", "destroyed"] {
+                let Some(rel) = e
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .filter(|v| is_file(v))
+                    .map(|v| v.replace('\\', "/"))
+                else {
+                    continue;
+                };
+                e.remove(k);
+                let path = root
+                    .as_ref()
+                    .map(|r| r.join(&rel))
+                    .filter(|p| p.is_file() && is_plain_relative(&rel));
+                match path {
+                    Some(p) => {
+                        let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                        e.insert(format!("{k}_file"), toml::Value::String(full));
+                        // Its name in saves: the mod and the file, wherever the mod is installed.
+                        e.insert(
+                            format!("{k}_key"),
+                            toml::Value::String(format!("{}:{rel}", ctx.mod_id)),
+                        );
+                    }
+                    None => warnings.push(format!(
+                        "{}: qm.toml: {label}.{k}: there is no file {rel} in the mod; the game's image stays",
+                        ctx.mod_id
+                    )),
+                }
+            }
+        }
+    }
+}
+
+/// `[sprites.<name>] variants`: checked, each file made `<key>_file` (its full path) and
+/// `<key>_key` (its name in saves), and handed to QM.Map as `[map] variants.<name>`. A variant
+/// with a missing file is left out.
+fn resolve_sprite_variants(
+    ctx: &ModCtx,
+    sprites: &std::collections::BTreeMap<String, crate::patch::SpriteRule>,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let with: Vec<(&String, &crate::patch::SpriteRule)> = sprites
+        .iter()
+        .filter(|(_, r)| !r.variants.is_empty() || r.weight.is_some())
+        .collect();
+    if with.is_empty() {
+        return;
+    }
+    let files: Vec<String> = with
+        .iter()
+        .flat_map(|(_, r)| r.variants.iter())
+        .flat_map(|v| [&v.file, &v.floor, &v.roof, &v.destroyed])
+        .flatten()
+        .map(|f| f.replace('\\', "/"))
+        .collect();
+    let root = mod_files_root(ctx, &files);
+    let mut out = toml::map::Map::new();
+    for (name, rule) in with {
+        let label = format!("[sprites.{name}]");
+        let mut d = Vec::new();
+        let ok = qm_schema::faction::check_sprite_variants(
+            &label,
+            name,
+            &rule.variants,
+            rule.weight,
+            &mut d,
+        );
+        for x in &d {
+            warnings.push(format!("{}: qm.toml: {}", ctx.mod_id, x.message));
+        }
+        if !ok {
+            warnings.push(format!(
+                "{}: qm.toml: {label}: its variants are left out",
+                ctx.mod_id
+            ));
+            continue;
+        }
+        let mut list = Vec::new();
+        'variants: for (i, v) in rule.variants.iter().enumerate() {
+            let mut e = toml::map::Map::new();
+            for (k, f) in [
+                ("image", &v.file),
+                ("floor", &v.floor),
+                ("roof", &v.roof),
+                ("destroyed", &v.destroyed),
+            ] {
+                let Some(f) = f else { continue };
+                let rel = f.replace('\\', "/");
+                let path = root
+                    .as_ref()
+                    .map(|r| r.join(&rel))
+                    .filter(|p| p.is_file() && is_plain_relative(&rel));
+                let Some(p) = path else {
+                    warnings.push(format!(
+                        "{}: qm.toml: {label} variants[{i}]: there is no file {rel} in the mod; the variant is left out",
+                        ctx.mod_id
+                    ));
+                    continue 'variants;
+                };
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                e.insert(format!("{k}_file"), toml::Value::String(full));
+                e.insert(
+                    format!("{k}_key"),
+                    toml::Value::String(format!("{}:{rel}", ctx.mod_id)),
+                );
+            }
+            e.insert("weight".into(), toml::Value::Float(v.weight.unwrap_or(1.0)));
+            if let Some(w) = v
+                .r#where
+                .as_ref()
+                .and_then(|w| toml::Value::try_from(w).ok())
+            {
+                e.insert("where".into(), w);
+            }
+            list.push(toml::Value::Table(e));
+        }
+        let mut set = toml::map::Map::new();
+        set.insert("list".into(), toml::Value::Array(list));
+        if let Some(w) = rule.weight {
+            set.insert("weight".into(), toml::Value::Float(w));
+        }
+        out.insert(name.clone(), toml::Value::Table(set));
+    }
+    if out.is_empty() {
+        return;
+    }
+    let map = data
+        .entry("map".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::map::Map::new()));
+    if let Some(t) = map.as_table_mut() {
+        t.insert("variants".into(), toml::Value::Table(out));
+    }
+}
+
+/// JSON's nulls (unset keys) dropped, so the value fits TOML; Lua reads a missing key as nil.
+fn strip_nulls(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            map.retain(|_, x| !x.is_null());
+            map.values_mut().for_each(strip_nulls);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(strip_nulls),
+        _ => {}
+    }
+}
+
+/// The files `qm.toml`'s `[[ordnance]]` names: `sprite`, `plane` and `skill.icon`.
+fn ordnance_files(ordnance: Option<&toml::Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in ordnance.and_then(|o| o.as_array()).into_iter().flatten() {
+        for key in ["sprite", "plane", "wreck"] {
+            if let Some(s) = entry.get(key).and_then(|v| v.as_str()) {
+                out.push(s.replace('\\', "/"));
+            }
+        }
+        // An aircraft's overlays.
+        for o in entry
+            .get("overlays")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(s) = o.get("file").and_then(|v| v.as_str()) {
+                out.push(s.replace('\\', "/"));
+            }
+        }
+        if let Some(s) = entry
+            .get("skill")
+            .and_then(|s| s.get("icon"))
+            .and_then(|v| v.as_str())
+        {
+            out.push(s.replace('\\', "/"));
+        }
+    }
+    out
+}
+
+/// Takes the named files (relative to the mod's folder in the zip) out to
+/// `qm/zip_files/<stem>/` beside the zip, and gives that folder.
+fn extract_zip_files(zip_file: &Path, files: &[String]) -> Option<PathBuf> {
+    let mut zip = ZipArchive::new(fs::File::open(zip_file).ok()?).ok()?;
+    let names = zip_names(&mut zip);
+    let mod_root = zip_mod_root(&names).unwrap_or_default();
+    let out = zip_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("qm")
+        .join("zip_files")
+        .join(zip_folder_name(zip_file));
+    let zip_time = zip_time(zip_file);
+    let mut budget = ZIP_UNPACK_MAX;
+    for rel in files {
+        if !is_plain_relative(rel) {
+            continue;
+        }
+        let name = format!("{mod_root}{rel}");
+        let Ok(entry) = zip.by_name(&name) else {
+            continue;
+        };
+        let _ = unpack_entry(entry, &out.join(rel), zip_time, &mut budget);
+    }
+    let _ = fs::create_dir_all(&out);
+    Some(out)
+}
+
+/// Whether `name` stays inside the folder it is joined onto: plain names only, since a drive,
+/// root, `.` or `..` part would lead out of it (an absolute name replaces the folder on join).
+pub(crate) fn is_plain_relative(name: &str) -> bool {
+    Path::new(name)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// The folder a zip's files are unpacked to: its stem, or `zip_mod` when the stem is not one
+/// plain name (`...zip` has the stem `..`; Windows drops a name's trailing dots and spaces).
+pub(crate) fn zip_folder_name(zip_file: &Path) -> String {
+    zip_file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| {
+            !s.ends_with(['.', ' '])
+                && is_plain_relative(s)
+                && Path::new(s).components().count() == 1
+        })
+        .unwrap_or("zip_mod")
+        .to_string()
+}
+
+/// Most bytes one zip mod unpacks on one load, as much as a mod archive may hold.
+pub(crate) const ZIP_UNPACK_MAX: u64 = 512 * 1024 * 1024;
+
+/// Larger patch, source and config files in a zip are not read.
+const ZIP_TEXT_MAX: u64 = 16 * 1024 * 1024;
+
+/// A zip entry's text, refused past `ZIP_TEXT_MAX` so a packed bomb cannot fill memory.
+fn read_zip_text(entry: impl Read) -> std::io::Result<String> {
+    let mut text = String::new();
+    entry.take(ZIP_TEXT_MAX + 1).read_to_string(&mut text)?;
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > ZIP_TEXT_MAX {
+        return Err(std::io::Error::other("the file is larger than 16 MiB"));
+    }
+    Ok(text)
+}
+
+/// When a zip was last changed: its modified or created time, whichever is later, so an older
+/// zip copied over a newer one still counts as new.
+pub(crate) fn zip_time(zip_file: &Path) -> Option<std::time::SystemTime> {
+    let meta = fs::metadata(zip_file).ok()?;
+    meta.modified().ok().max(meta.created().ok())
+}
+
+/// Unpacks `entry` to `path` (through `<path>.part`, so a failed read keeps the old copy),
+/// counting its size against `budget`. Skipped when the file there has the entry's size and
+/// was written after the zip changed (`zip_time`), so unchanged zips are not inflated again.
+pub(crate) fn unpack_entry(
+    mut entry: zip::read::ZipFile<'_, fs::File>,
+    path: &Path,
+    zip_time: Option<std::time::SystemTime>,
+    budget: &mut u64,
+) -> std::io::Result<()> {
+    let over = || std::io::Error::other("the zip unpacks to more than 512 MiB");
+    let size = entry.size();
+    if let (Some(zip_time), Ok(meta)) = (zip_time, fs::metadata(path)) {
+        if meta.is_file() && meta.len() == size && meta.modified().is_ok_and(|t| t > zip_time) {
+            *budget = budget.checked_sub(size).ok_or_else(over)?;
+            return Ok(());
+        }
+    }
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let mut part = path.to_path_buf();
+    part.add_extension("part");
+    let copied = fs::File::create(&part)
+        .and_then(|mut f| std::io::copy(&mut (&mut entry).take(*budget + 1), &mut f));
+    let result = match copied {
+        Ok(n) if n <= *budget => {
+            *budget -= n;
+            fs::rename(&part, path)
+        }
+        Ok(_) => Err(over()),
+        Err(e) => Err(e),
+    };
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
 /// Synthesizes the patch that hands a mod's `qm.toml` data tables (`[pools]`, ...) to
 /// `QM.Data.apply`, at the place the asset patches run. None when there are none.
 pub fn build_data_patch(
@@ -1856,6 +2916,89 @@ pub fn build_data_patch(
         disabled: false,
         qm: Default::default(),
     }))
+}
+
+/// A file at the mod's root, read: a folder's file, or a zip's at its mod root.
+fn read_mod_root_file(base_path: &Path, file: &str) -> Option<String> {
+    if base_path.is_dir() {
+        return fs::read_to_string(base_path.join(file)).ok();
+    }
+    if !base_path.extension().is_some_and(|e| e == "zip") {
+        return None;
+    }
+    let mut zip = ZipArchive::new(fs::File::open(base_path).ok()?).ok()?;
+    let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+    let name = names.get(zip_root_entry(&names, file)?)?.clone();
+    let text = read_zip_text(zip.by_name(&name).ok()?).ok();
+    text
+}
+
+/// A mod's `structures.toml`, checked, as the patch that hands it to `QM.Data` as
+/// `{ structures = ... }` (`QM.Structures` loads it). A profile with an error is left out with a
+/// warning; a key that is a file of the mod becomes `<mod id>:<file>`, the key its image is
+/// saved under. None when the mod has no such file or nothing in it is kept.
+fn load_mod_structures(ctx: &ModCtx, warnings: &mut Vec<String>) -> Option<Patch> {
+    use qm_schema::structures::{is_file_key, is_other_mod_key, read_structures, STRUCTURES_FILE};
+    let text = read_mod_root_file(ctx.base_path, STRUCTURES_FILE)?;
+    let (kept, diags) = read_structures(&text);
+    for d in &diags {
+        warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+    }
+    let own = |k: &str| is_file_key(k) && !is_other_mod_key(k);
+    let files: Vec<String> = kept
+        .keys()
+        .filter(|k| own(k))
+        .map(|k| k.replace('\\', "/"))
+        .collect();
+    let root = if files.is_empty() {
+        None
+    } else {
+        mod_files_root(ctx, &files)
+    };
+    let mut out = serde_json::Map::new();
+    for (key, def) in kept {
+        let key = if own(&key) {
+            let rel = key.replace('\\', "/");
+            let there =
+                is_plain_relative(&rel) && root.as_ref().is_some_and(|r| r.join(&rel).is_file());
+            if !there {
+                warnings.push(format!(
+                    "{}: {STRUCTURES_FILE}: [{key}]: there is no file {rel} in the mod; left out",
+                    ctx.mod_id
+                ));
+                continue;
+            }
+            format!("{}:{rel}", ctx.mod_id)
+        } else {
+            key
+        };
+        let Ok(mut v) = serde_json::to_value(&def) else {
+            continue;
+        };
+        strip_nulls(&mut v);
+        out.insert(key, v);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    let value = match toml::Value::try_from(serde_json::Value::Object(out)) {
+        Ok(v) => v,
+        Err(e) => {
+            warnings.push(format!("{}: {STRUCTURES_FILE} left out ({e})", ctx.mod_id));
+            return None;
+        }
+    };
+    let data = std::collections::BTreeMap::from([("structures".to_string(), value)]);
+    let mut patch = build_data_patch(ctx.mod_id, &data, 0)?;
+    if let Patch::Pattern(p) = &mut patch {
+        p.id = Some(format!(
+            "{}_structures",
+            ctx.mod_id.replace(['\r', '\n'], " ")
+        ));
+        p.name = Some("Structures (structures.toml)".to_string());
+        p.description = Some("Hands structures.toml to the game.".to_string());
+    }
+    Some(patch)
 }
 
 /// Synthesizes a `Patch::Pattern` that auto-loads all discovered assets in `<mod_id>` immediately before `setOptionVolume()`.
@@ -2141,16 +3284,14 @@ fn discover_zip_assets(zip_file: &Path) -> Result<(PathBuf, Vec<DiscoveredAsset>
         return Ok((zip_file.to_path_buf(), Vec::new()));
     };
 
-    let zip_stem = zip_file
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("zip_mod");
     let extract_root = zip_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("qm")
         .join("zip_assets")
-        .join(zip_stem);
+        .join(zip_folder_name(zip_file));
+    let zip_time = zip_time(zip_file);
+    let mut budget = ZIP_UNPACK_MAX;
 
     let mut discovered = Vec::new();
     for name in &names {
@@ -2161,17 +3302,12 @@ fn discover_zip_assets(zip_file: &Path) -> Result<(PathBuf, Vec<DiscoveredAsset>
             continue;
         };
         if let Some(asset) = classify_asset_relative_path(rel) {
-            if let Ok(mut entry) = zip.by_name(name) {
+            if !is_plain_relative(&asset.rel_path) {
+                continue;
+            }
+            if let Ok(entry) = zip.by_name(name) {
                 let out_path = extract_root.join(&asset.rel_path);
-                if let Some(p) = out_path.parent() {
-                    let _ = fs::create_dir_all(p);
-                }
-                let mut buf = Vec::new();
-                if entry.read_to_end(&mut buf).is_ok() {
-                    // Written only when it differs from the copy of the last launch.
-                    if fs::read(&out_path).ok().as_deref() != Some(buf.as_slice()) {
-                        let _ = fs::write(&out_path, &buf);
-                    }
+                if unpack_entry(entry, &out_path, zip_time, &mut budget).is_ok() {
                     discovered.push(asset);
                 }
             }
@@ -2201,14 +3337,14 @@ pub fn dir_patch_files(mod_dir: &Path) -> Vec<PathBuf> {
     for dir_name in &["qm"] {
         let dir_path = mod_dir.join(dir_name);
         if dir_path.is_dir() {
-            let mut subfiles = WalkDir::new(&dir_path)
+            let mut subfiles: Vec<_> = WalkDir::new(&dir_path)
                 .into_iter()
                 .filter_map(|x| x.ok())
                 .map(|x| x.path().to_path_buf())
                 .filter(|x| x.is_file())
                 .filter(|x| x.extension().is_some_and(|x| x == "toml"))
-                .sorted_by(|a, b| filename_cmp(a, b))
-                .collect_vec();
+                .collect();
+            subfiles.sort_by(|a, b| filename_cmp(a, b));
             toml_files.append(&mut subfiles);
             break;
         }
@@ -2223,6 +3359,7 @@ pub fn resolve_mod_dir_root(dir: &Path) -> PathBuf {
     if !dir_patch_files(dir).is_empty()
         || dir.join("mod.json").is_file()
         || qm_schema::faction::has_faction_file(dir)
+        || dir.join(qm_schema::structures::STRUCTURES_FILE).is_file()
         || !discover_dir_assets(dir).is_empty()
         || dir.join("config.toml").is_file()
         || dir.join("config.lua").is_file()
@@ -2242,6 +3379,7 @@ pub fn resolve_mod_dir_root(dir: &Path) -> PathBuf {
                 if !dir_patch_files(&sub).is_empty()
                     || sub.join("mod.json").is_file()
                     || qm_schema::faction::has_faction_file(&sub)
+                    || sub.join(qm_schema::structures::STRUCTURES_FILE).is_file()
                     || !discover_dir_assets(&sub).is_empty()
                     || sub.join("config.toml").is_file()
                     || sub.join("config.lua").is_file()
@@ -2434,12 +3572,11 @@ fn zip_patches(
     let mut source_paths: HashSet<String> = HashSet::new();
 
     for toml_path in &toml_paths {
-        let mut file = zip
+        let file = zip
             .by_name(toml_path)
             .with_context(|| format!("Failed to read {} from zip {:?}", toml_path, zip_file))?;
 
-        let mut content = String::new();
-        file.read_to_string(&mut content).with_context(|| {
+        let content = read_zip_text(file).with_context(|| {
             format!(
                 "Failed to read contents of {} from zip {:?}",
                 toml_path, zip_file
@@ -2476,9 +3613,8 @@ fn zip_patches(
     // Second pass: read all referenced source files from zip
     let mut file_contents: HashMap<String, String> = HashMap::new();
     for source_path in &source_paths {
-        if let Ok(mut file) = zip.by_name(source_path) {
-            let mut content = String::new();
-            file.read_to_string(&mut content).with_context(|| {
+        if let Ok(file) = zip.by_name(source_path) {
+            let content = read_zip_text(file).with_context(|| {
                 format!(
                     "Failed to read source {} from zip {:?}",
                     source_path, zip_file
@@ -2749,7 +3885,7 @@ fn read_mods_with(
         info!("No blacklist.txt in Mods/qm.");
     }
 
-    let mod_contents = fs::read_dir(mod_dir)
+    let mut mod_contents: Vec<_> = fs::read_dir(mod_dir)
         .with_context(|| format!("Failed to read from mod directory within {mod_dir:?}"))?
         .filter_map(|x| x.ok())
         .map(|x| x.path())
@@ -2762,7 +3898,8 @@ fn read_mods_with(
             }
             !blacklisted
         })
-        .collect_vec();
+        .collect();
+    mod_contents.sort_by(|a, b| filename_cmp(a, b));
 
     // Collect directory patches (read TOMLs into IntermediatePatch) and discovered assets
     let dir_results: Vec<ModRead> = mod_contents
@@ -2783,7 +3920,6 @@ fn read_mods_with(
             }
             !ignore_file.is_file()
         })
-        .sorted_by(|a, b| filename_cmp(a, b))
         .map(|x| {
             let effective_dir = resolve_mod_dir_root(x);
             let files = get_dir_patches(&effective_dir).map(|(_, ips)| {
@@ -2816,7 +3952,6 @@ fn read_mods_with(
         .iter()
         .filter(|x| x.is_file())
         .filter(|x| x.extension().is_some_and(|ext| ext == "zip"))
-        .sorted_by(|a, b| filename_cmp(a, b))
         .map(|x| {
             let (manifest, patches) = get_zip_patches(x);
             let files = patches.and_then(|(_, ips)| {
@@ -2929,7 +4064,16 @@ fn read_mods_with(
             false
         };
 
-        if ips.is_empty() && discovered_assets.is_empty() && faction_root.is_none() && !has_config {
+        // A mod may be nothing but mod.json and structures.toml.
+        let has_structures =
+            read_mod_root_file(&base_path, qm_schema::structures::STRUCTURES_FILE).is_some();
+
+        if ips.is_empty()
+            && discovered_assets.is_empty()
+            && faction_root.is_none()
+            && !has_config
+            && !has_structures
+        {
             continue;
         }
 
@@ -3188,6 +4332,25 @@ fn load_mod(
 
     let config = load_mod_config(ctx.base_path, ctx.mod_id, mod_base_priority);
 
+    // structures.toml: any kind of mod can carry one, beside or without qm.toml.
+    if let Some(patch) = load_mod_structures(ctx, &mut warnings) {
+        let path = ctx
+            .base_path
+            .strip_prefix(ctx.mod_dir)
+            .unwrap_or(ctx.base_path)
+            .join(qm_schema::structures::STRUCTURES_FILE);
+        patches.push(plan::RawPatch {
+            patch,
+            base_priority: mod_base_priority,
+            explicit_priority: None,
+            path,
+            vars: HashMap::new(),
+            mod_ix: 0,
+            source: qm_schema::structures::STRUCTURES_FILE.to_string(),
+            ordinal: 0,
+        });
+    }
+
     if let Some(mut auto_patch) =
         build_auto_asset_patch(ctx.mod_id, asset_root, discovered_assets, mod_base_priority)
     {
@@ -3240,6 +4403,23 @@ fn load_mod(
                 sprite_files += 1;
             }
         }
+
+        // [[explosions]] and [[ordnance]] are compiled as a faction's, with their files.
+        compile_mod_ordnance(ctx, &mut patch_file.data, &mut warnings);
+        resolve_data_icons(ctx, &mut patch_file.data, &mut warnings);
+        resolve_map_types(ctx, &mut patch_file.data, &mut warnings);
+        resolve_resources(ctx, &mut patch_file.data, &mut warnings);
+        resolve_condition_sprites(ctx, &mut patch_file.data, &mut warnings);
+        resolve_vehicle_wrecks(ctx, &mut patch_file.data, &mut warnings);
+        resolve_vehicle_overlays(ctx, &mut patch_file.data, &mut warnings);
+        resolve_place_images(ctx, &mut patch_file.data, &mut warnings);
+        resolve_civilians(ctx, &mut patch_file.data, &mut warnings);
+        resolve_sprite_variants(
+            ctx,
+            &patch_file.sprites,
+            &mut patch_file.data,
+            &mut warnings,
+        );
 
         // The data tables ([pools], ...) become one more patch of this file.
         if let Some(patch) = build_data_patch(ctx.mod_id, &patch_file.data, data_files) {
@@ -3449,12 +4629,11 @@ fn load_mod_config(
                 let patch_name = zip_root_entry(&names, "qm.toml");
                 // Try config.toml first
                 for i in 0..zip.len() {
-                    if let Ok(mut entry) = zip.by_index(i) {
+                    if let Ok(entry) = zip.by_index(i) {
                         if config_name
                             .is_some_and(|c| names.get(c).is_some_and(|n| n == entry.name()))
                         {
-                            let mut buf = String::new();
-                            if std::io::Read::read_to_string(&mut entry, &mut buf).is_ok() {
+                            if let Ok(buf) = read_zip_text(entry) {
                                 if let Ok(cfg) = qm_schema::ModConfigSchema::from_toml_str(&buf) {
                                     return Some(crate::patch::menu::LoadedModConfig {
                                         mod_id: mod_id.to_string(),
@@ -3468,12 +4647,11 @@ fn load_mod_config(
                 }
                 // Try qm.toml next
                 for i in 0..zip.len() {
-                    if let Ok(mut entry) = zip.by_index(i) {
+                    if let Ok(entry) = zip.by_index(i) {
                         if patch_name
                             .is_some_and(|c| names.get(c).is_some_and(|n| n == entry.name()))
                         {
-                            let mut buf = String::new();
-                            if std::io::Read::read_to_string(&mut entry, &mut buf).is_ok() {
+                            if let Ok(buf) = read_zip_text(entry) {
                                 if let Ok(cfg) = qm_schema::ModConfigSchema::from_toml_str(&buf) {
                                     if !cfg.options.is_empty()
                                         || !cfg.modes.is_empty()
@@ -3642,7 +4820,9 @@ pub fn var_collisions(raw_patches: &[LoadedPatch]) -> Vec<VarCollision> {
             },
             str::to_string,
         );
-        for (name, value) in vars.iter().sorted() {
+        let mut sorted_vars: Vec<_> = vars.iter().collect();
+        sorted_vars.sort();
+        for (name, value) in sorted_vars {
             let pair = (mod_id.clone(), value.clone());
             match seen.iter_mut().find(|c| &c.name == name) {
                 Some(c) => {
@@ -3728,15 +4908,15 @@ pub struct PatchTextProblem {
 /// parse error (with its place), or the keys it would ignore.
 pub fn check_patch_text(content: &str) -> Vec<PatchTextProblem> {
     let mut unknown: Vec<String> = Vec::new();
-    let parsed: std::result::Result<PatchFile, toml::de::Error> = serde_ignored::deserialize(
-        toml::Deserializer::new(content),
-        |key: serde_ignored::Path| {
-            let key = key.to_string();
-            if !is_key_for_other_tools(&key) {
-                unknown.push(key);
-            }
-        },
-    );
+    let parsed: std::result::Result<PatchFile, toml::de::Error> =
+        toml::Deserializer::parse(content).and_then(|de| {
+            serde_ignored::deserialize(de, |key: serde_ignored::Path| {
+                let key = key.to_string();
+                if !is_key_for_other_tools(&key) {
+                    unknown.push(key);
+                }
+            })
+        });
     match parsed {
         Err(e) => {
             let mut message = e.message().trim_end().to_string();
@@ -3803,7 +4983,8 @@ fn parse_patch_file(content: &str, file_identifier: &str, mod_dir: &Path) -> Res
     };
 
     let parsed: std::result::Result<PatchFile, toml::de::Error> =
-        serde_ignored::deserialize(toml::Deserializer::new(&content), ignored_key_callback);
+        toml::Deserializer::parse(&content)
+            .and_then(|de| serde_ignored::deserialize(de, ignored_key_callback));
     parsed.map_err(|e| {
         // The parser points at the second key only, which reads like a clash of patch ids.
         let hint = if e.message().contains("duplicate key") {
@@ -3897,10 +5078,11 @@ payload = "-- five"
     #[test]
     fn typed_lists_and_patches_entries_are_read_in_the_order_written() {
         let mut warned = Vec::new();
-        let parsed: PatchFile = serde_ignored::deserialize(toml::Deserializer::new(MIXED), |key| {
-            warned.push(key.to_string())
-        })
-        .unwrap();
+        let parsed: PatchFile =
+            serde_ignored::deserialize(toml::Deserializer::parse(MIXED).unwrap(), |key| {
+                warned.push(key.to_string())
+            })
+            .unwrap();
         assert!(warned.is_empty(), "no key is unknown: {warned:?}");
         let seen: Vec<(&str, Option<&str>, Option<&str>)> = parsed
             .patches
@@ -4217,6 +5399,110 @@ sources = ["inject.lua"]
 
         let (_, patches) = get_zip_patches(&zip).1.unwrap();
         assert!(patches.is_empty());
+    }
+
+    /// Every file under `dir`, but the zips.
+    fn unpacked_files(dir: &Path) -> Vec<PathBuf> {
+        walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file() && e.path().extension().is_none_or(|x| x != "zip"))
+            .map(|e| e.path().to_path_buf())
+            .collect()
+    }
+
+    #[test]
+    fn zip_names_never_lead_out_of_the_unpack_folders() {
+        let temp = TempDir::new().unwrap();
+        let mods = temp.path().join("Mods");
+        fs::create_dir_all(mods.join("qm")).unwrap();
+        let config = mods.join("qm/launch-config.json");
+        fs::write(&config, "owner").unwrap();
+
+        // An absolute entry name, named as a file: joined onto the folder it replaces it.
+        let victim = temp.path().join("victim.txt");
+        let abs = victim.to_string_lossy().replace('\\', "/");
+        let zip = make_zip(
+            &temp,
+            "Mods/Abs.zip",
+            &[("qm.toml", PATCH_TOML), (abs.as_str(), "planted")],
+        );
+        let out = extract_zip_files(&zip, &[abs.clone(), "../victim.txt".into()]).unwrap();
+        assert!(out.ends_with("qm/zip_files/Abs"));
+        assert!(!victim.exists());
+
+        // `...zip` has the stem `..`: its folders would be `Mods/qm` itself.
+        let dots = make_zip(
+            &temp,
+            "Mods/...zip",
+            &[
+                ("qm.toml", PATCH_TOML),
+                ("faction.toml", ""),
+                ("launch-config.json", "planted"),
+                ("assets/sounds/x.wav", "RIFF"),
+            ],
+        );
+        let out = extract_zip_files(&dots, &["launch-config.json".into()]).unwrap();
+        assert!(out.ends_with("qm/zip_files/zip_mod"));
+        let (assets, _) = discover_zip_assets(&dots).unwrap();
+        assert!(assets.ends_with("qm/zip_assets/zip_mod"));
+        let faction = crate::patch::faction::extract_zip_faction(&dots).unwrap();
+        assert!(faction.ends_with("qm/zip_factions/zip_mod"));
+        assert_eq!(fs::read_to_string(&config).unwrap(), "owner");
+
+        let qm = mods.join("qm");
+        for f in unpacked_files(temp.path()) {
+            assert!(
+                f == config
+                    || ["zip_files", "zip_assets", "zip_factions"]
+                        .iter()
+                        .any(|d| f.starts_with(qm.join(d))),
+                "written outside the unpack folders: {}",
+                f.display()
+            );
+        }
+    }
+
+    #[test]
+    fn unchanged_zip_assets_are_not_unpacked_again() {
+        let temp = TempDir::new().unwrap();
+        let files = |wav: &'static str| {
+            [
+                ("Pack/qm.toml", PATCH_TOML),
+                ("Pack/assets/sounds/x.wav", wav),
+            ]
+        };
+        let zip = make_zip(&temp, "Pack.zip", &files("RIFF_A"));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let (root, _) = discover_zip_assets(&zip).unwrap();
+        let wav = root.join("assets/sounds/x.wav");
+        let written = fs::metadata(&wav).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let (_, assets) = discover_zip_assets(&zip).unwrap();
+        assert_eq!(assets.len(), 1, "a skipped file is still an asset");
+        assert_eq!(fs::metadata(&wav).unwrap().modified().unwrap(), written);
+
+        // A newer zip with a file of the same size is unpacked again.
+        make_zip(&temp, "Pack.zip", &files("RIFF_B"));
+        discover_zip_assets(&zip).unwrap();
+        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF_B");
+    }
+
+    #[test]
+    fn zip_reads_stop_at_their_limits() {
+        assert!(read_zip_text(std::io::repeat(b'-')).is_err());
+
+        let temp = TempDir::new().unwrap();
+        let zip = make_zip(&temp, "Big.zip", &[("x.wav", "RIFF_A")]);
+        let mut archive = ZipArchive::new(fs::File::open(&zip).unwrap()).unwrap();
+        let out = temp.path().join("out/x.wav");
+        let mut budget = 3;
+        let entry = archive.by_name("x.wav").unwrap();
+        assert!(unpack_entry(entry, &out, None, &mut budget).is_err());
+        assert!(
+            unpacked_files(temp.path()).is_empty(),
+            "no file and no .part left"
+        );
     }
 
     #[test]
@@ -4545,10 +5831,11 @@ version = "1.0.0"
     fn the_publish_table_is_not_reported_as_an_unknown_key() {
         let raw = "[manifest]\nversion = \"1.0.0\"\ntypo = 1\n\n[publish]\nrepository = \"a/b\"\n";
         let mut unknown = Vec::new();
-        let _: PatchFile = serde_ignored::deserialize(toml::Deserializer::new(raw), |k| {
-            unknown.push(k.to_string())
-        })
-        .unwrap();
+        let _: PatchFile =
+            serde_ignored::deserialize(toml::Deserializer::parse(raw).unwrap(), |k| {
+                unknown.push(k.to_string())
+            })
+            .unwrap();
         unknown.retain(|k| !is_key_for_other_tools(k));
         assert_eq!(unknown, ["manifest.typo"]);
     }

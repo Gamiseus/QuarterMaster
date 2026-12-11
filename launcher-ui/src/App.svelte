@@ -21,7 +21,6 @@
   import ReportIssueDialog from "./components/ReportIssueDialog.svelte";
   import { setup } from "./lib/stores/setup.svelte";
   import DiagnosticsScreen from "./screens/diagnostics/DiagnosticsScreen.svelte";
-  import ModEngineScreen from "./screens/modengine/ModEngineScreen.svelte";
   import UnsavedDialog from "./screens/modengine/UnsavedDialog.svelte";
   import ModsScreen from "./screens/mods/ModsScreen.svelte";
   import SavesScreen from "./screens/saves/SavesScreen.svelte";
@@ -33,7 +32,7 @@
     diagnostics: DiagnosticsScreen,
     settings: SettingsScreen,
   };
-  const Current = $derived(app.mode === "engine" ? ModEngineScreen : screens[app.page]);
+  const Current = $derived(screens[app.page]);
 
   $effect(() => {
     const disconnect = connectStores();
@@ -100,7 +99,14 @@
       <main>
         <BlockingBanner />
         <GameRunningBanner />
-        <Current />
+        {#if app.mode === "engine"}
+          <!-- Loaded on first use, so the editor (CodeMirror) is not part of the startup bundle. -->
+          {#await import("./screens/modengine/ModEngineScreen.svelte") then { default: ModEngineScreen }}
+            <ModEngineScreen />
+          {/await}
+        {:else}
+          <Current />
+        {/if}
       </main>
     </div>
     <PreLaunchDialog />

@@ -1,0 +1,12 @@
+name = "Vehicle guns"
+page = "Vehicle turrets, overlays and guns"
+order = 3
+section = "Fires: ordnance from a vehicle's gun"
+summary = "Vehicle guns that fire the mod's own rounds without Lua: the Allied M5 anti-tank gun fires a guided missile that comes down on top of its target, and the German Pak 38 an unguided rocket."
+open = "qm.toml"
+aliases = ["vehicle-guns", "fires", "atgm", "guided-guns", "vehicle-fires"]
+try_next = ["Draw the rounds in ordnance/ from above, nose up.", "Give every Allied vehicle the missile: fires on [vehicles.allied], and fires = \"\" on a vehicle that keeps the game's gun.", "Make the missile hunt soldiers too: targets = \"both\" in its guided.", "Fire another mod's round: fires = \"<mod id>:<id>\"."]
+[[examples]]
+section = "Fires: ordnance from a vehicle's gun"
+block = 1
+file = "qm.toml"

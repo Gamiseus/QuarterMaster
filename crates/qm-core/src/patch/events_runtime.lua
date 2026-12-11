@@ -3,6 +3,7 @@
 --   QM.Events.on(name, handler[, owner]) -> id     runs handler(...) when the event happens
 --   QM.Events.off(id)                              stops it
 --   QM.Events.emit(name, ...)                      sends an event (a mod's own: "<mod_id>:<name>")
+--   QM.Events.after(seconds, fn[, owner]) -> id    runs fn() once, seconds of battle from now
 -- Built-in events, found by watching the game once a frame:
 --   battle_start, battle_end    a battle (or mission) begins, and ends back in the menus
 --   wave_start(wave)            a new wave in a wave mode (classic and the like)
@@ -13,7 +14,7 @@
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Events then
-    local E = { handlers = {}, nextId = 0, MAX_FAILURES = 3 }
+    local E = { handlers = {}, timers = {}, nextId = 0, MAX_FAILURES = 3 }
     _G.QM.Events = E
 
     -- Who a handler belongs to, for the log: the owner given, else where it was written.
@@ -50,7 +51,46 @@ do
           return true
         end
       end
+      for i = #E.timers, 1, -1 do
+        if E.timers[i].id == id then
+          table.remove(E.timers, i)
+          return true
+        end
+      end
       return false
+    end
+
+    -- The battle's clock: the game's mission time, a second at a time, stopped while paused.
+    local function clock()
+      local p = rawget(_G, "player")
+      return type(p) == "table" and tonumber(p.missionTime) or 0
+    end
+
+    -- fn once the battle has gone on `seconds` more; dropped when the battle ends.
+    function E.after(seconds, fn, owner)
+      if type(fn) ~= "function" then
+        print("[QM][Events] after() needs a number of seconds and a function")
+        return nil
+      end
+      E.nextId = E.nextId + 1
+      E.timers[#E.timers + 1] = { id = E.nextId, due = clock() + math.max(0, tonumber(seconds) or 0), fn = fn,
+        owner = type(owner) == "string" and owner or ownerOf(fn) }
+      return E.nextId
+    end
+
+    local function run_timers()
+      if #E.timers == 0 then return end
+      local now, due = clock(), {}
+      for i = #E.timers, 1, -1 do
+        if E.timers[i].due <= now then
+          due[#due + 1] = E.timers[i]
+          table.remove(E.timers, i)
+        end
+      end
+      for i = #due, 1, -1 do
+        local ok, err = pcall(due[i].fn)
+        if not ok then print("[QM][Events] after: " .. due[i].owner .. " failed: " .. tostring(err)) end
+      end
     end
 
     function E.emit(name, ...)
@@ -103,10 +143,12 @@ do
           E.emit("battle_start")
         elseif was == 0 then
           E.lastWave = nil
+          E.timers = {}
           E.emit("battle_end")
         end
       end
       if state == 0 then
+        run_timers()
         local wave = tonumber(p.currentWave)
         if wave and E.lastWave and wave > E.lastWave then
           E.lastWave = wave

@@ -1,5 +1,5 @@
 name = "Your own Lua files"
-part = 5
+page = "Adding your own Lua files"
 order = 1
 section = "Module patches"
 summary = "Your own Lua file, loaded with the game, called every frame and wrapping a game function, and a file of functions added to a game file."

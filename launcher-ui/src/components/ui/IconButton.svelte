@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Component } from "svelte";
   import type { HTMLButtonAttributes } from "svelte/elements";
-  import { mergeProps } from "svelte-toolbelt";
+  import { mergeProps } from "./merge-props";
   import Tooltip from "./Tooltip.svelte";
 
   interface Props extends HTMLButtonAttributes {

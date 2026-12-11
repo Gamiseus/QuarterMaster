@@ -5,7 +5,7 @@
 # Thompson's place wherever the game hands one out. The item pools change what the dead drop
 # and what supply crates hold. The art and the sound are placeholders.
 # Change first: the names, the art in weapons/, then the stats.
-# Wiki: https://gamiseus.github.io/wiki/faction-mods/#weapons-weapons
+# Wiki: https://gamiseus.github.io/wiki/faction-vehicles-and-weapons/#weapons-weapons
 
 schema = 1
 id = "example_army"

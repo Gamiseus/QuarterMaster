@@ -1,8 +1,8 @@
 name = "Grenades"
-part = 5
+page = "Ordnance"
 order = 3
 section = "Ordnance: `QM.Ordnance`"
-summary = "A grenade and a rifle grenade with their own sprites and explosions, on class skills, the rifle grenade also in place of the Axis's."
+summary = "A grenade and a rifle grenade with their own sprites and explosions, each on a class skill; the Axis also fire the rifle grenade in place of their own."
 open = "grenade.lua"
 aliases = ["rifle-grenade"]
 try_next = ["Draw the grenades in assets/sprites/ (40 by 40 for the grenade, as the frag; 20 by 20, fins up, for the rifle grenade).", "Make the grenade a new skill: skill = { class = \"light\", slot = 4 }.", "Mortars, barrages, air strikes and drops work the same way (template fire-support)."]

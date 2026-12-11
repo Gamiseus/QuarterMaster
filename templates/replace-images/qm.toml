@@ -12,12 +12,15 @@
 version = "1.0.0"
 
 [sprites.example_badge]
+new = true                 # a new image, not one of the game's
 scale = 0.25               # a quarter of its own pixels: a 400x400 file shows at 100x100
 
 [sprites.top_example_smg]
+new = true
 like = "top_m3"            # the size another image is shown at
 
 [sprites.side_example_smg]
+new = true
 size = [150, 100]          # an exact size, in the game's pixels
 
 [sprites.allied_fire]

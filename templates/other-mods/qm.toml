@@ -1,13 +1,13 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: working with other mods.
-# require asks for the bottom of the stack at its line. use_helper needs add_helper and
-# other_mod:load_module, so it is skipped when either did not apply (other_mod isn't installed:
-# that name only gives a warning); after_helper runs after add_helper. An anchor puts
+# The require patch asks for the bottom of the stack at its line. use_helper needs add_helper and
+# other_mod:load_module, so it is skipped when either did not apply (with other_mod not installed,
+# naming it only gives a warning); after_helper runs after add_helper. An anchor puts
 # after_other after other_mod's block once mod.json requires other_mod; until then its own
-# pattern is used. new_profile_extra runs as separate edits, so other mods still find its lines.
-# mod.json names the QuarterMaster and the features the mod needs.
+# pattern is used. new_profile_extra is applied as separate edits, so other mods still find its lines.
+# mod.json names the QuarterMaster version (min_qm) and the features (qm_features) the mod needs.
 # Change first: the ids in requires, after and within.
-# Wiki: https://gamiseus.github.io/wiki/working-with-other-mods/#part-7-working-with-other-mods
+# Wiki: https://gamiseus.github.io/wiki/working-with-other-mods/#working-with-other-mods
 
 [manifest]
 version = "1.0.0"

@@ -116,8 +116,89 @@ export function solidOf(img: CanvasImageSource, width: number, height: number): 
   return (x, y) => x >= 0 && y >= 0 && x < width && y < height && data[(y * width + x) * 4 + 3] > 32;
 }
 
-/** Each planned piece cut out of the image, as a PNG data URL. A piece turns at random, as debris lies. */
-export function cutPieces(img: CanvasImageSource, plans: PiecePlan[]): string[] {
+/** How a piece is finished to look like the game's debris. */
+export interface Finish {
+  /** Darker, with a brown scorch toward the middle. */
+  burnt: boolean;
+  /** A dark outline this many pixels wide (0 to 3; 0 for none), inside the piece's edge. */
+  ink: number;
+}
+
+/** RGBA pixels, as an ImageData has them. */
+export interface Pixels {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+/** The game's debris: near-black ink and a burnt brown, as its pieces are drawn. */
+export const INK: [number, number, number] = [0x11, 0x10, 0x0e];
+export const SCORCH: [number, number, number] = [0x5e, 0x30, 0x16];
+/** A burnt piece keeps this share of its colour, before the scorch. */
+export const BURNT_DARKEN = 0.6;
+/** The scorch's strength in the middle of a piece, fading to none at its edge. */
+export const SCORCH_STRENGTH = 0.4;
+
+/** A pixel counts as part of the piece above alpha 32, as solidOf has it. */
+const SOLID = 32;
+
+/**
+ * A cut piece finished in place: burnt (each colour darkened, then tinted toward the scorch
+ * brown by up to SCORCH_STRENGTH in the middle, fading out toward the edge), then inked (each
+ * pixel of the piece within `ink` pixels of a see-through one or the image's edge turns the ink
+ * colour, fully opaque). See-through pixels stay as they are.
+ */
+export function finishPiece(p: Pixels, finish: Finish): void {
+  const { data, width: w, height: h } = p;
+  const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && data[(y * w + x) * 4 + 3] > SOLID;
+  if (finish.burnt) {
+    const cx = (w - 1) / 2;
+    const cy = (h - 1) / 2;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        if (data[i + 3] === 0) continue;
+        const dx = cx > 0 ? (x - cx) / (cx + 0.5) : 0;
+        const dy = cy > 0 ? (y - cy) / (cy + 0.5) : 0;
+        const t = SCORCH_STRENGTH * Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy));
+        for (let c = 0; c < 3; c++) {
+          data[i + c] = Math.round(data[i + c] * BURNT_DARKEN * (1 - t) + SCORCH[c] * t);
+        }
+      }
+    }
+  }
+  const r = Math.max(0, Math.min(3, Math.round(finish.ink)));
+  if (r > 0) {
+    // Which pixels are edge, all decided before any is inked.
+    const edge: number[] = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!solid(x, y)) continue;
+        let near = false;
+        for (let oy = -r; oy <= r && !near; oy++) {
+          for (let ox = -r; ox <= r && !near; ox++) {
+            if (ox * ox + oy * oy > r * r) continue;
+            if (!solid(x + ox, y + oy)) near = true;
+          }
+        }
+        if (near) edge.push(y * w + x);
+      }
+    }
+    for (const k of edge) {
+      const i = k * 4;
+      data[i] = INK[0];
+      data[i + 1] = INK[1];
+      data[i + 2] = INK[2];
+      data[i + 3] = 255;
+    }
+  }
+}
+
+/**
+ * Each planned piece cut out of the image, as a PNG data URL, finished as `finish` says (cut
+ * clean without it). A piece turns at random, as debris lies.
+ */
+export function cutPieces(img: CanvasImageSource, plans: PiecePlan[], finish?: Finish): string[] {
   return plans.map((p) => {
     const c = document.createElement("canvas");
     c.width = p.width;
@@ -129,6 +210,11 @@ export function cutPieces(img: CanvasImageSource, plans: PiecePlan[]): string[] 
     ctx.closePath();
     ctx.clip();
     ctx.drawImage(img, -(p.x - p.width / 2), -(p.y - p.height / 2));
+    if (finish && (finish.burnt || finish.ink > 0)) {
+      const px = ctx.getImageData(0, 0, p.width, p.height);
+      finishPiece(px, finish);
+      ctx.putImageData(px, 0, 0);
+    }
     return c.toDataURL("image/png");
   });
 }

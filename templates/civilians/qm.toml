@@ -1,0 +1,44 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: civilians, in qm.toml, no Lua.
+# Townspeople stand and wander in and around the map's buildings in every battle, and run from
+# gunfire and blasts. A missed shot that passes close to one may hit him, and explosions hurt
+# them as they hurt the game's animals; the soldier who kills one loses 10 experience. In the
+# Aachen battles a few more come, and one in four of those is an enemy fighter in hiding, who
+# shows himself as a Volkssturm soldier when one of yours comes near. In one battle in three it
+# is market day, and a crowd comes on top of the townspeople.
+# They are drawn as the game's soldiers are, only with fewer frames. The ones in civilians/ are
+# placeholders: idle, scared and dead, named and sized as a soldier's (idle is 100 by 100), seen
+# from above, facing the bottom of the image. The burning frames and burnt body are the
+# soldiers' own.
+# mod.json lists "civilians" for [[civilians]].
+# Change first: the looks (draw your own frames) and how many come.
+# Wiki: https://gamiseus.github.io/wiki/civilians/#civilians-civilians
+
+[manifest]
+version = "1.0.0"
+
+# Townspeople, in every battle.
+[[civilians]]
+count = [6, 10]                         # how many each battle
+spawn = "houses"                        # in and around the map's buildings
+looks = [
+  { id = "man", folder = "civilians/man", weight = 2 },
+  { id = "woman", folder = "civilians/woman" },
+]
+penalty = { xp = 10 }                   # taken from the soldier who kills one
+
+# In the Aachen battles, a few more; some of them fighters in hiding.
+[[civilians]]
+where = { sectors = ["aachen"] }
+count = 4
+looks = [{ id = "man", folder = "civilians/man" }]
+hidden = { unit = "volks", chance = 25, range = 200 }
+
+# Market day: a crowd in one battle in three, on top of the townspeople.
+[[civilians]]
+count = [6, 12]
+chance = 33
+looks = [
+  { id = "man", folder = "civilians/man" },
+  { id = "woman", folder = "civilians/woman", weight = 2 },
+]

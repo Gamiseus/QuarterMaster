@@ -1,26 +1,64 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: a faction's art and sound.
-# The rifleman (base) and the sergeant get frames of their own, the lines in voices/ replace the
-# game's Allied voices, [sprites] and [sounds] replace other game images and sounds, the
+# The rifleman (base) and the sergeant get frames of their own (the sergeant's drawn at their
+# own size), First Div is drawn as the sergeant, riflemen come in a desert look three times as often as the plain one and in a
+# winter one in the Ardennes, every medic wears a look of his own, the lines in voices/ replace the
+# game's Allied voices, the Panzerfaust is drawn over the empty-handed launcher frames,
+# [sprites] and [sounds] replace other game images and sounds, the
 # Sherman becomes the Example Tank, tougher and slower to reload, and jeeps are swapped for
 # Weasels or nothing; a late variant of the tank comes twice as often as the plain one. All of
 # it applies only while the faction is active.
 # Every image and sound here is a placeholder.
 # Change first: draw the frames and the tank, and record the voices.
-# Wiki: https://gamiseus.github.io/wiki/faction-mods/#unit-art-unitsunit
+# Wiki: https://gamiseus.github.io/wiki/faction-art-and-sound/#unit-art-unitsunit
 
 schema = 1
 id = "example_army"
 name = "Example Army"
 replaces = "allied"
 
+[launchers.faust]
+image = "launchers/faust.png"             # as he aims it, seen from above as the frames are
+fired = "launchers/faust_fired.png"       # after the shot (image unless set)
+grip = [16, 6]                            # the pixel of the image held at the hold point
+
 [units.base]
 folder = "units/base"
+weight = 1                                # the unit as itself, among its variants
+# bazooka1.png, bazooka2.png and faustFired.png are drawn empty-handed; the launcher goes here
+hold = { bazooka1 = [112, 96], bazooka2 = [112, 96], faustFired = [110, 97, 10] }
+
+[[units.base.variants]]
+id = "desert"
+weight = 3                                # three times as often as the plain one
+folder = "units/desert"                   # idle.png, aim.png ... as the unit's folder
+
+[[units.base.variants]]
+id = "winter"
+folder = "units/winter"
+where = { sectors = ["ardenne"] }         # only in that part of the Campaign
 
 [units.sarge]
 folder = "units/sarge"
 copy_from = "base"                                # frames the sergeant lacks use your base frames
 frames = { idle = "units/shared/idle_cap.png" }   # point single frames anywhere
+own_size = true                                   # each frame at its file's own size, centred
+
+# The units left out (para and the rest) wear the base art above; keep_game keeps one as the
+# game draws it.
+[units.french]
+keep_game = true                                  # the game's Free French, not your base art
+
+[units.grunt]
+copy_from = "sarge"                               # First Div drawn as your sergeant, as the game does
+
+[classes.medic]
+folder = "units/medic"                    # every medic, whatever his unit
+
+[classes.gunner]
+folder = "units/saw_gunner"
+units = ["base", "sarge"]                 # only these units' gunners (and the paratroopers, who wear
+                                          # base's art); the Free French gunners keep the game's look
 
 [voices]
 folder = "voices"                   # replaces lines in sounds/vo/allied (or vo/axis)
@@ -40,7 +78,7 @@ airStrike1 = "misc/plane.wav"
 reskin = "sherman"
 name = "Example Tank"                # shown in the vehicle tooltip
 body = "vehicles/tank/body.png"
-turret = "vehicles/tank/turret.png"
+turret = "vehicles/tank/turret.png"  # the m5, pak38, stug and other guns have none: draw theirs into body
 husk = "vehicles/tank/husk.png"      # the wreck
 debris = "vehicles/tank/debris"      # debris1.png, debris2.png ..., spread over the game's pieces
 call_signs = ["Old Faithful", "Lucky Seven"]
@@ -54,7 +92,7 @@ weight = 1                              # the vehicle as itself, among its varia
 [[vehicle_variants]]
 of = "sherman"                          # behaves as a Sherman
 id = "late_tank"
-weight = 2                              # twice as often as the plain one (weight 1 below)
+weight = 2                              # twice as often as the plain one (weight 1 above)
 name = "Example Tank (late)"
 body = "vehicles/tank_late/body.png"
 turret = "vehicles/tank_late/turret.png"
@@ -64,3 +102,7 @@ stats = { health = 260, reload_time = 7 }
 [[vehicles]]
 reskin = "jeep"
 swap = { weasel = 2, none = 1 }         # wherever the game sends a jeep: a Weasel, or nothing
+
+[[vehicles]]
+reskin = "deuce"
+stats = { small_arms_kill = 2, crew_hit = 40 }   # rifle fire wrecks 2 in 100, hits the crew 40 in 100

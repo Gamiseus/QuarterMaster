@@ -1,7 +1,7 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: faction code hooks.
 # hooks.lua runs while Example Army is active: once when the faction is applied, and for every
-# soldier and weapon the game makes.
+# soldier, weapon and vehicle the game makes.
 # Change first: the code in hooks.lua.
 # Wiki: https://gamiseus.github.io/wiki/faction-mods/#code-hooks
 

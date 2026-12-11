@@ -57,6 +57,28 @@ async reveal(kind: RevealKind) : Promise<Result<null, QmError>> {
 }
 },
 /**
+ * The Windows open dialog over the window; the picked paths, empty when cancelled.
+ */
+async pathsPick(req: PickRequest) : Promise<Result<string[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("paths_pick", { req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens an https link in the default browser; any other link is refused.
+ */
+async urlOpen(url: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("url_open", { url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * What an install by hand left in the game folder, if anything.
  */
 async manualInstallCheck() : Promise<Result<ManualInstall | null, QmError>> {
@@ -952,6 +974,14 @@ async saveCleanup(id: string, fields: string[]) : Promise<Result<SaveCleanup, Qm
     else return { status: "error", error: e  as any };
 }
 },
+async saveRemoveModData(id: string, modId: string) : Promise<Result<SaveCleanup, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_remove_mod_data", { id, modId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async saveLockSet(id: string, locked: boolean) : Promise<Result<SaveProfile, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("save_lock_set", { id, locked }) };
@@ -1137,6 +1167,14 @@ async fileView(source: string, path: string) : Promise<Result<FileView, QmError>
     else return { status: "error", error: e  as any };
 }
 },
+async modReadmeImage(id: string, path: string) : Promise<Result<string | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mod_readme_image", { id, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async modFiles(id: string) : Promise<Result<ModFileList, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("mod_files", { id }) };
@@ -1241,6 +1279,14 @@ async engineCopyToWorkspace(modId: string, version: string) : Promise<Result<str
     else return { status: "error", error: e  as any };
 }
 },
+async engineMapTypes(folder: string, seed: number) : Promise<Result<MapTypesView, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_types", { folder, seed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async engineSpriteShelves(folder: string) : Promise<Result<SpriteShelf[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_sprite_shelves", { folder }) };
@@ -1282,6 +1328,50 @@ async engineSpriteSave(folder: string, req: SpriteSaveRequest) : Promise<Result<
 }
 },
 /**
+ * The profiles of a workspace mod's structures.toml, and the game's buildings.
+ */
+async engineStructures(folder: string) : Promise<Result<StructuresList, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_structures", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The profile key of an image.
+ */
+async engineStructureKey(folder: string, sprite: SpriteRef) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_structure_key", { folder, sprite }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A structure to edit: its picture, the game's floors, its saved profile.
+ */
+async engineStructureOpen(folder: string, key: string) : Promise<Result<StructureOpened, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_structure_open", { folder, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves a profile into the mod's structures.toml, or takes it out.
+ */
+async engineStructureSave(folder: string, req: StructureSaveRequest) : Promise<Result<StructureSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_structure_save", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The game's debris pieces for a vehicle (their sizes), for the debris maker.
  */
 async engineDebrisInfo(tag: string) : Promise<Result<DebrisInfo, QmError>> {
@@ -1298,6 +1388,28 @@ async engineDebrisInfo(tag: string) : Promise<Result<DebrisInfo, QmError>> {
 async engineDebrisSave(folder: string, req: DebrisSaveRequest) : Promise<Result<DebrisSaved, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_debris_save", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The game's wreck for a vehicle (its image, size, body and turret), for the wreck maker.
+ */
+async engineWreckInfo(tag: string) : Promise<Result<WreckInfo, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_wreck_info", { tag }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes a wreck drawn in the launcher into a workspace mod.
+ */
+async engineWreckSave(folder: string, req: WreckSaveRequest) : Promise<Result<WreckSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_wreck_save", { folder, req }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3079,6 +3191,43 @@ installed_version: string | null;
  */
 folder: string }
 export type ManualSkipped = { folder: string; reason: string }
+/**
+ * One map type, planned for a seed.
+ */
+export type MapSketch = { key: string; name: string; length: number; background: string | null; start: string | null; snow: boolean | null; roads: MapSketchRoad[]; buildings: MapSketchBuilding[]; lots: MapSketchLot[]; 
+/**
+ * Where roads along the map cross roads down it.
+ */
+crossings: number; 
+/**
+ * Buildings asked for that did not fit with this seed.
+ */
+dropped: number; 
+/**
+ * The game's scatter, by count (capped as the game puts them down).
+ */
+trees: number; rocks: number; hedges: number; objects: number; notes: MapSketchNote[] }
+/**
+ * A building of the sketch: its middle, the size of its floors, and whether a rooftop is on it.
+ */
+export type MapSketchBuilding = { object: string; x: number; y: number; w: number; l: number; rooftop: boolean }
+/**
+ * An empty lot of the sketch: its middle and size.
+ */
+export type MapSketchLot = { x: number; y: number; w: number; l: number }
+/**
+ * A finding of the check on a map type.
+ */
+export type MapSketchNote = { error: boolean; message: string }
+/**
+ * A road of the sketch: its kind, its middle and its length; one down the map (the game's)
+ * is 720 long at y 360, one along the map runs left to right.
+ */
+export type MapSketchRoad = { kind: string; x: number; y: number; length: number; along: boolean }
+/**
+ * The mod's map types for a seed; `error` when `[map_types]` can't be read.
+ */
+export type MapTypesView = { seed: number; types: MapSketch[]; error: string | null }
 export type ModConfigSchema = { mod_id: string | null; name: string; options: ConfigOptionDef[]; modes: ConfigModeDef[]; pages: ConfigPageDef[]; keybinds: KeybindDef[] }
 export type ModDetail = { summary: ModSummary; manifest: ModManifest; readme_md: string | null; changelog_md: string | null; config_schema: ModConfigSchema | null; saved_config: Partial<{ [key in string]: ConfigValue }>; security_report: SecurityScanReport; integrity: IntegrityVerifyResult; 
 /**
@@ -3255,6 +3404,18 @@ load_before?: string[];
  * Virtual capability IDs satisfied by this mod.
  */
 provides?: string[] }
+/**
+ * One mod's `QM.Save` data in a save: the root entry `mod_save_<mod_id>`.
+ */
+export type ModSaveData = { mod_id: string; 
+/**
+ * The save's field that holds it, `mod_save_<mod_id>`.
+ */
+field: string; 
+/**
+ * Its keys, sorted.
+ */
+keys: string[] }
 export type ModSummary = { id: string; name: string; version: string; authors: string[]; category: string | null; enabled: boolean; patch_count: number; installed_versions: string[]; is_workspace_linked: boolean; has_config: boolean; load_priority: number; kind: ModKind; 
 /**
  * Set for a faction mod: who it is and which side it replaces.
@@ -3551,6 +3712,23 @@ stack?: StackHint | null;
  * or `"literal"`: one replacement. A profile fix or a compat mod can change it.
  */
 apply_as?: ApplyAs | null }
+export type PickFilter = { name: string; 
+/**
+ * Without the dot, e.g. `zip`.
+ */
+extensions: string[] }
+/**
+ * What the file picker offers.
+ */
+export type PickRequest = { 
+/**
+ * Pick folders instead of files.
+ */
+folders: boolean; multiple: boolean; 
+/**
+ * Files only: the one file type offered.
+ */
+filter: PickFilter | null }
 /**
  * A what-if change set for `simulation_preview`; nothing in it is saved.
  */
@@ -4082,7 +4260,11 @@ export type SaveSummary = { file_name: string; area_of_operations: string; germa
 /**
  * Ribbon ids from `ribs`, in the order they were earned (`sprites/rib<N>.png`).
  */
-ribbons: number[]; unlocked_classes: string[]; class_unlock_trees: Partial<{ [key in string]: string[] }>; active_battle_conditions: string[]; map_buildings_count: number; map_placeables_count: number; map_depth_px: number; fight_intensity_record: number; mod_options: Partial<{ [key in string]: number }>; qm_meta: SaveQmMeta | null; unknown_mod_keys: string[] }
+ribbons: number[]; unlocked_classes: string[]; class_unlock_trees: Partial<{ [key in string]: string[] }>; active_battle_conditions: string[]; map_buildings_count: number; map_placeables_count: number; map_depth_px: number; fight_intensity_record: number; mod_options: Partial<{ [key in string]: number }>; qm_meta: SaveQmMeta | null; unknown_mod_keys: string[]; 
+/**
+ * Each mod's own data (`QM.Save`, the save's `mod_save_<mod id>` entries), by mod id.
+ */
+mod_data?: ModSaveData[] }
 /**
  * Sticky facts about a save slot (docs/specs/save-tags.md): once set, nothing in the launcher
  * clears them, so removing mods cannot launder a modded save.
@@ -4530,6 +4712,124 @@ export type StagedTestPlan = {
  */
 label: string | null; staged_at: string }
 export type StartupStatus = { done: boolean; recovered: string | null; attached_pid: number | null }
+/**
+ * A profile of the mod's file, for the list.
+ */
+export type StructureEntry = { key: string; zones: number; 
+/**
+ * Why it cannot be read, when it can't.
+ */
+problem: string | null }
+/**
+ * One floor area the game lays for a building, from its middle: a box from (x, y) `width`
+ * by `length`, or a circle of `radius` round (x, y).
+ */
+export type StructureFloor = { name: string; x: number; y: number; width: number; length: number; radius: number; cover: number }
+/**
+ * A structure opened in the view.
+ */
+export type StructureOpened = { key: string; 
+/**
+ * building, game_image, mod_file or other_mod_file.
+ */
+what: string; 
+/**
+ * The picture the zones are drawn on; None when it could not be found.
+ */
+image: SpriteRef | null; width: number; height: number; 
+/**
+ * A building's fortified floor image, and the wreck it leaves.
+ */
+fortified_image: SpriteRef | null; destroyed_image: SpriteRef | null; 
+/**
+ * The wreck's own key (`church_destroyed`), which takes its own profile when it has one.
+ */
+destroyed_key: string | null; 
+/**
+ * The game's floors under a building.
+ */
+floors: StructureFloor[]; 
+/**
+ * The profile as saved, or empty.
+ */
+profile: StructureProfile; 
+/**
+ * The mod's file has a profile for it.
+ */
+saved: boolean; 
+/**
+ * Why the saved profile could not be read (Save then replaces it).
+ */
+problem: string | null; 
+/**
+ * What to know about the picture, in plain words.
+ */
+note: string | null }
+/**
+ * A profile as the view edits it.
+ */
+export type StructureProfile = { key: string; 
+/**
+ * A building's floors' cover while standing, and fortified; one value is written when
+ * they are the same.
+ */
+floor_standing: number | null; floor_fortified: number | null; zones: StructureZone[] }
+export type StructureSaveRequest = { key: string; 
+/**
+ * None takes the profile out of the file.
+ */
+profile: StructureProfile | null }
+export type StructureSaved = { 
+/**
+ * The profile's lines as they are now in the file; empty when it was taken out.
+ */
+written: string; message: string; warnings: string[]; feature_added: string | null; 
+/**
+ * The profile read back, its zones with their new places; None when taken out.
+ */
+profile: StructureProfile | null }
+/**
+ * One zone as the view edits it: its shape as points (a line's two ends, a box's two
+ * corners, a circle's middle, a polygon's corners), in the picture's frame.
+ */
+export type StructureZone = { name: string | null; 
+/**
+ * wall, window, door, closed_door, opening, cover; None is cover.
+ */
+kind: string | null; 
+/**
+ * line, box, circle or poly.
+ */
+shape: string; points: ([number, number])[]; 
+/**
+ * A circle's radius.
+ */
+radius: number | null; 
+/**
+ * A line's width.
+ */
+thickness: number | null; sight: boolean | null; move: boolean | null; cover: number | null; facing: string | null; resist: number | null; 
+/**
+ * The states it holds in; empty is standing and fortified.
+ */
+when: string[]; 
+/**
+ * Its place among the profile's zones in the file when it was read; None for a new one.
+ */
+origin: number | null }
+export type StructuresList = { 
+/**
+ * The mod has a `structures.toml`.
+ */
+exists: boolean; entries: StructureEntry[]; 
+/**
+ * The game's buildings (the base names of its `<name>_floor` images).
+ */
+buildings: string[]; 
+/**
+ * Why the file could not be read, when it couldn't.
+ */
+problem: string | null }
 export type StudioChangedRun = { start: number; end: number; mine: boolean }
 /**
  * A game file as the studio shows it.
@@ -4705,11 +5005,12 @@ text: string | null; size_bytes: number }
  */
 export type TemplateInfo = { id: string; name: string; 
 /**
- * The wiki part it belongs to (1 to 12).
+ * The place of its wiki page in [`WIKI_PAGES`] (1 for the first; 0 for a page not there),
+ * and the name of that page's group.
  */
-part: number; 
+part: number; part_title: string; 
 /**
- * Its place within the part.
+ * Its place on the page.
  */
 order: number; 
 /**
@@ -4927,6 +5228,50 @@ display?: number | null; fullscreen?: boolean | null;
  * "desktop" | "exclusive".
  */
 fullscreen_type?: string | null }
+export type WreckInfo = { 
+/**
+ * The vehicle's tag.
+ */
+tag: string; 
+/**
+ * The game's wreck image for it: its own `<tag>_husk` where the game loads one (the box a
+ * wreck of its own is shown in), else the one the game leaves.
+ */
+husk: SpriteItem; 
+/**
+ * The image the game leaves as its wreck (`greyHound_husk` for the m20).
+ */
+left: string; 
+/**
+ * The vehicle's body and turret, as the game draws them.
+ */
+body: SpriteItem | null; turret: SpriteItem | null; 
+/**
+ * Every vehicle that leaves a wreck.
+ */
+vehicles: string[] }
+export type WreckSaveRequest = { 
+/**
+ * The file, inside the mod: `vehicles/t34/wreck.png`.
+ */
+path: string; 
+/**
+ * The wreck, a PNG as base64 (a `data:image/png;base64,` URL is fine too).
+ */
+image: string; 
+/**
+ * The vehicle it is the wreck of, for the message.
+ */
+tag: string }
+export type WreckSaved = { 
+/**
+ * The file written, inside the mod.
+ */
+file: string; 
+/**
+ * How to use it, in plain words.
+ */
+message: string }
 
 /** tauri-specta globals **/
 

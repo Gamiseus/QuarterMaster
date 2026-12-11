@@ -7,19 +7,22 @@
         clippy::indexing_slicing
     )
 )]
-use regex_lite::{Captures, Regex};
+use regex::{Captures, Regex};
 use std::{collections::HashMap, sync::OnceLock};
 
 /// The interpolation regex, or `None` when it fails to build (interpolation is then off).
 fn var_regex() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| match Regex::new(r"\{\{(?:qm|quartermaster):(\w+)\}\}") {
-        Ok(re) => Some(re),
-        Err(e) => {
-            log::warn!("QuarterMaster: Variable interpolation is off: {e}");
-            None
-        }
-    })
+    // ASCII names only, as before the move from regex-lite (whose `\w` is ASCII).
+    RE.get_or_init(
+        || match Regex::new(r"\{\{(?:qm|quartermaster):([A-Za-z0-9_]+)\}\}") {
+            Ok(re) => Some(re),
+            Err(e) => {
+                log::warn!("QuarterMaster: Variable interpolation is off: {e}");
+                None
+            }
+        },
+    )
     .as_ref()
 }
 

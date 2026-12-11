@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Drones without Lua: a loitering munition that circles a clicked spot and dives on the nearest vehicle, a quadcopter on the radio operators' fourth skill that drops grenades, and the enemy's FPV drones over the squad all through a battle.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance_tables",
+    "loiter_ordnance",
+    "ordnance",
+    "abilities",
+    "conditions",
+    "condition_call_ins"
+  ]
+}

@@ -4,7 +4,7 @@
 # mod.json lists "ordnance", which also makes QuarterMaster add the hooks ordnance needs, and
 # "ordnance_replaces" for replaces.
 # Change first: the explosions' numbers, then who throws and fires what.
-# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#ordnance-qmordnance
+# Wiki: https://gamiseus.github.io/wiki/ordnance/#ordnance-qmordnance
 
 [manifest]
 version = "1.0.0"

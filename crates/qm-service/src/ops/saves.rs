@@ -11,6 +11,7 @@ use qm_schema::{compare_saves, SaveComparison, SaveSummary};
 const RESTORE_BACKUP_LABEL: &str = "Auto-backup before restore";
 const MSG_LOST_STAMP: &str = "The save file lost its modded stamp; it stays marked as modded.";
 const MSG_CLEANUP: &str = "The save was not cleaned up. It is unchanged.";
+const MSG_MOD_DATA: &str = "The mod's data was not removed. The save is unchanged.";
 const MSG_DELETE_ACTIVE: &str = "Switch to another slot before deleting this one.";
 const MSG_SWITCH_LOCKED: &str =
     "This save slot is locked as vanilla, and the active profile loads mods. Pick another slot, or unlock this one.";
@@ -98,6 +99,20 @@ impl Service {
         result
     }
 
+    /// Takes mod `mod_id`'s `QM.Save` data out of slot `id`'s save, enabled or not, with Clean
+    /// up's backup and checks. Refused while the game uses the slot.
+    pub fn save_remove_mod_data(&self, id: &str, mod_id: &str) -> QmResult<SaveCleanup> {
+        self.save_slot(id)?;
+        self.ensure_not_running_for(id)?;
+        let lua = self.lua_compiler().ok();
+        let result = self
+            .paths()
+            .remove_mod_data(id, mod_id, lua.as_deref())
+            .map_err(|m| QmError::new(ErrorKind::InvalidInput, MSG_MOD_DATA).with_details(m));
+        self.invalidate(Scope::Saves);
+        result
+    }
+
     /// Rename a slot; names are unique (ignoring case). The Vanilla slot keeps its name.
     pub fn save_rename(&self, id: &str, name: &str) -> QmResult<SaveProfile> {
         self.save_slot(id)?;
@@ -140,7 +155,7 @@ impl Service {
                 if p.linked_save_profile_id == id {
                     p.linked_save_profile_id = String::new();
                     if let Err(e) = self.save_profile(&p) {
-                        tracing::warn!(
+                        log::warn!(
                             "could not unlink profile {} from deleted slot {id}: {e}",
                             p.id
                         );

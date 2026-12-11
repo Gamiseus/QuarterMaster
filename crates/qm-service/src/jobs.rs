@@ -257,7 +257,7 @@ impl JobRunner {
             });
         }));
         if emitted.is_err() {
-            tracing::error!("event sink panicked while emitting JobFinished");
+            log::error!("event sink panicked while emitting JobFinished");
         }
         let mut st = lock(&inner.state);
         st.jobs.retain(|e| e.info.id != id);

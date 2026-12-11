@@ -1,0 +1,17 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "The Campaign's maps: which of the game's map builders makes the battle at each step, no snow, and the ground of one sector as sand.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "campaign_maps",
+    "campaign_where"
+  ]
+}

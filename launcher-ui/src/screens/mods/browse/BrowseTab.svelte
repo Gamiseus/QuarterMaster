@@ -1,10 +1,13 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { Button, Callout, EmptyState, Skeleton } from "../../../components/ui";
+  import { openExternal } from "../../../lib/external";
   import { formatTimestamp } from "../../../lib/saves/format";
   import { catalog } from "../../../lib/stores/catalog.svelte";
   import CatalogCard from "./CatalogCard.svelte";
   import CatalogFilters from "./CatalogFilters.svelte";
+
+  const LISTING_URL = "https://gamiseus.github.io/wiki/packaging-and-publishing/#listing-a-mod-in-the-launchers-browse-tab";
 
   // The catalog is fetched the first time Browse opens, not at startup.
   $effect(() => untrack(() => catalog.ensureLoaded()));
@@ -12,6 +15,10 @@
 
 <div class="browse">
   <p class="qm-muted intro">Mods published for Mud and Blood. Install adds a mod to your library. You switch mods on and off in the Installed tab.</p>
+  <p class="qm-muted intro">
+    Made a mod? It can be listed here too.
+    <button type="button" class="link" onclick={() => openExternal(LISTING_URL)}>How to list a mod</button>
+  </p>
   <CatalogFilters />
   {#if catalog.result.status === "loading"}
     <div class="grid" aria-busy="true" aria-label="Loading the catalog">
@@ -63,6 +70,16 @@
   .intro {
     margin: 0;
     font-size: var(--qm-text-13);
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--qm-accent-text);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .grid {

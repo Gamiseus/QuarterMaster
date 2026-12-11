@@ -15,7 +15,7 @@ use qm_core::patch::table::PatchTable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
-use toml_edit::{Array, ArrayOfTables, Document as DocumentMut, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
 /// How many match places `studio_matches` lists.
 const MAX_LISTED_MATCHES: usize = 20;

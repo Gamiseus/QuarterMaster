@@ -5,6 +5,8 @@ import { handlers as app } from "./handlers/app";
 import { handlers as diagnostics } from "./handlers/diagnostics";
 import { handlers as engine, writeFromOutside } from "./handlers/engine";
 import { handlers as sprites } from "./handlers/sprites";
+import { handlers as structures } from "./handlers/structures";
+import { handlers as maps } from "./handlers/maps";
 import { handlers as studio } from "./handlers/studio";
 import { handlers as templates } from "./handlers/templates";
 import { handlers as release } from "./handlers/release";
@@ -24,7 +26,7 @@ import { fail, log, restoreProfiles, state, type Handlers, type MockInit } from 
 export type { MockInit, MockLog } from "./state";
 
 const all = new Map<string, Handlers[string]>(
-  [app, settingsHandlers, setupHandlers, profiles, savesHandlers, mods, install, updates, diagnostics, extras, engine, studio, sprites, templates, release].flatMap((h) => Object.entries(h)),
+  [app, settingsHandlers, setupHandlers, profiles, savesHandlers, mods, install, updates, diagnostics, extras, engine, studio, sprites, structures, maps, templates, release].flatMap((h) => Object.entries(h)),
 );
 
 function handle(cmd: string, args: Record<string, unknown> | undefined): unknown {

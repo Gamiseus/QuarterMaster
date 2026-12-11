@@ -1,0 +1,12 @@
+name = "Structures"
+page = "Structures"
+order = 1
+section = "Structures: `structures.toml`"
+summary = "Walls with a window and a door in the game's church, its altar and pews, and broken walls in its ruins, without Lua: sight through the window and door only, cover at the window against shooters outside, and cover at the ruins' walls that blocks nothing."
+open = "structures.toml"
+aliases = ["structure", "buildings", "walls", "cover-zones"]
+try_next = ["Open structures.toml in the Mod Engine's Structures view and drag the walls onto the church's picture.", "Shut the door: sight = false on the east door.", "Stone that rifles don't go through: resist = 20 on the north wall.", "Ruins that only count once destroyed: when = \"destroyed\" on a zone of the church."]
+[[examples]]
+section = "Structures: `structures.toml`"
+block = 1
+file = "structures.toml"

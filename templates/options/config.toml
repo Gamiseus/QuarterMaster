@@ -1,7 +1,7 @@
 # Example Mod: options.
 # These rows appear in the game under Mod Operations > Mod Settings and on the mod's Options tab
-# in the launcher; their values are kept per profile. "Advanced" opens a page of the options whose
-# submenu names it, and "Extra Enemies" shows only while Difficulty is "Custom". options.lua reads
+# in the launcher; their values are kept per profile. "Advanced" opens a page of the options with
+# submenu = "advanced", and "Extra Enemies" shows only while Difficulty is "Custom". options.lua reads
 # them, and the button calls its ExampleMod.resetStats.
 # Change first: label, description and default.
 # Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#options

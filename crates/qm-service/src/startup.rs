@@ -37,7 +37,7 @@ impl Service {
                 match self.recover() {
                     Ok(summary) => recovered = summary,
                     Err(e) => {
-                        tracing::error!("startup recovery failed: {e}");
+                        log::error!("startup recovery failed: {e}");
                         self.inner.sink.emit(QmEvent::Recovered {
                             summary: format!("Recovery failed: {}", e.message),
                         });
@@ -53,7 +53,7 @@ impl Service {
                         });
                     }
                     Ok(None) => {}
-                    Err(e) => tracing::error!("launch settings migration failed: {e}"),
+                    Err(e) => log::error!("launch settings migration failed: {e}"),
                 }
                 // A test run's plan must not stay staged after the launcher closed (D68).
                 self.restage_left_trial();
@@ -76,7 +76,7 @@ impl Service {
         let watch = match self.start_watching() {
             Ok(h) => Some(h),
             Err(e) => {
-                tracing::error!("file watching could not start: {e}");
+                log::error!("file watching could not start: {e}");
                 None
             }
         };

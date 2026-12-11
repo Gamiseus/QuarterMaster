@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { open as openPicker } from "@tauri-apps/plugin-dialog";
+  import { call } from "../../lib/api";
+  import { commands } from "../../lib/bindings";
   import type { Snippet } from "svelte";
   import { Button } from "../../components/ui";
   import { toasts } from "../../lib/stores/toasts.svelte";
@@ -25,14 +26,16 @@
   let detecting = $state(false);
 
   async function browse() {
-    let picked: string | null;
+    let picked: string | undefined;
     try {
-      picked =
-        kind === "dir"
-          ? await openPicker({ directory: true })
-          : await openPicker({ filters: [{ name: "Mud and Blood", extensions: ["exe"] }] });
-    } catch (e) {
-      toasts.error("Could not open the file picker.", e instanceof Error ? e.message : String(e));
+      [picked] = await call(
+        commands.pathsPick({
+          folders: kind === "dir",
+          multiple: false,
+          filter: kind === "dir" ? null : { name: "Mud and Blood", extensions: ["exe"] },
+        }),
+      );
+    } catch {
       return;
     }
     if (picked) onchange(picked);

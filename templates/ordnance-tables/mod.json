@@ -1,0 +1,27 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Grenades, mortars, barrages, air strikes and supply drops for any mod, without Lua: a grenade in place of the frag and on a class skill, a rifle grenade, heavier fire support, a commander ability that calls in a barrage, and a battle condition that opens with one.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance_tables",
+    "ordnance",
+    "abilities",
+    "conditions",
+    "buffs",
+    "vehicles",
+    "icon_files",
+    "condition_sprites",
+    "campaign_where",
+    "condition_call_ins",
+    "ordnance_vehicle_damage",
+    "ability_kinds"
+  ]
+}

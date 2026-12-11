@@ -1,5 +1,5 @@
 name = "Replace sounds and music"
-part = 2
+page = "Replacing art and sound"
 order = 1
 section = "How a file finds what it replaces"
 summary = "Game sounds and music replaced by files of the same name, and sound pools made larger. No code."

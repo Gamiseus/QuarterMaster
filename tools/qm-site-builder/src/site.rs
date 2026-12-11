@@ -336,12 +336,25 @@ enum Here {
     All,
 }
 
-/// A page's `##` sections, each with its `###` sections nested under it.
-fn section_list(sections: &[Section]) -> String {
+/// A section's title without its page's label in front (`QM.Ordnance` for `Ordnance:
+/// QM.Ordnance` on Ordnance), for lists that already name the page.
+fn short_title<'a>(label: &str, title: &'a str) -> &'a str {
+    title
+        .strip_prefix(label)
+        .and_then(|t| t.strip_prefix(": "))
+        .unwrap_or(title)
+}
+
+/// A page's `##` sections, each with its `###` sections nested under it, titles shortened.
+fn section_list(label: &str, sections: &[Section]) -> String {
     let mut out = String::from("<ol class=\"secs\">");
     let (mut item_open, mut sub_open) = (false, false);
     for s in sections {
-        let link = format!("<a href=\"#{}\">{}</a>", esc(&s.id), esc(&s.title));
+        let link = format!(
+            "<a href=\"#{}\">{}</a>",
+            esc(&s.id),
+            esc(short_title(label, &s.title))
+        );
         if s.level == 2 {
             if sub_open {
                 out.push_str("</ol>");
@@ -375,9 +388,25 @@ fn section_list(sections: &[Section]) -> String {
     out
 }
 
-/// The wiki's sidebar. `w` is the path back to `wiki/` (`""` on its first page).
+/// The wiki's sidebar. `w` is the path back to `wiki/` (`""` on its first page). Each group
+/// folds away; only the group of the page being read starts open.
 fn wiki_side(input: &SiteInput, wiki: &Wiki, here: Here, w: &str) -> String {
     let mut items = String::new();
+    let mut in_group = false;
+    // The page that starts the group each page is in.
+    let mut starts = Vec::with_capacity(wiki.pages.len());
+    for (k, p) in wiki.pages.iter().enumerate() {
+        let prev = starts.last().copied();
+        starts.push(if p.group.is_some() {
+            Some(k)
+        } else {
+            prev.flatten()
+        });
+    }
+    let open_group = match here {
+        Here::Page(k) => starts[k],
+        Here::All => None,
+    };
     for (k, p) in wiki.pages.iter().enumerate() {
         let current = here == Here::Page(k);
         let href = match here {
@@ -395,10 +424,21 @@ fn wiki_side(input: &SiteInput, wiki: &Wiki, here: Here, w: &str) -> String {
             .map(|n| format!("<span class=\"num\">{n}</span>"))
             .unwrap_or_default();
         let secs = if current && k != 0 && !p.sections.is_empty() {
-            section_list(&p.sections)
+            section_list(&p.label, &p.sections)
         } else {
             String::new()
         };
+        if let Some(g) = &p.group {
+            if in_group {
+                items.push_str("</ol></details></li>");
+            }
+            items.push_str(&format!(
+                "<li class=\"grp\"><details{}><summary class=\"grp-name\">{}</summary><ol class=\"parts\">",
+                if open_group == Some(k) { " open" } else { "" },
+                esc(g)
+            ));
+            in_group = true;
+        }
         items.push_str(&format!(
             "<li><a href=\"{href}\"{cur}>{num}{label}</a>{secs}</li>",
             cur = if current {
@@ -407,6 +447,9 @@ fn wiki_side(input: &SiteInput, wiki: &Wiki, here: Here, w: &str) -> String {
                 ""
             }
         ));
+    }
+    if in_group {
+        items.push_str("</ol></details></li>");
     }
     items.push_str(&format!(
         "<li class=\"all\"><a href=\"{href}\"{cur}>All on one page</a></li>",
@@ -436,13 +479,24 @@ fn part_name(number: Option<u32>, label: &str) -> String {
     }
 }
 
-/// The list of parts under the wiki's first page, each with its sections.
+/// The list of parts under the wiki's first page, each with its sections, under the name of
+/// each group.
 fn wiki_contents(wiki: &Wiki) -> String {
-    let items: String = wiki
-        .pages
-        .iter()
-        .skip(1)
-        .map(|p| {
+    let mut lists = String::new();
+    let mut items = String::new();
+    let mut heading = String::new();
+    let flush = |heading: &str, items: &mut String, lists: &mut String| {
+        if !items.is_empty() {
+            lists.push_str(&format!("{heading}<ul class=\"contents\">{items}</ul>\n"));
+            items.clear();
+        }
+    };
+    for p in wiki.pages.iter().skip(1) {
+        if let Some(g) = &p.group {
+            flush(&heading, &mut items, &mut lists);
+            heading = format!("<h3 class=\"grp-head\">{}</h3>", esc(g));
+        }
+        items.push_str(&{
             let secs: Vec<String> = p
                 .sections
                 .iter()
@@ -452,7 +506,7 @@ fn wiki_contents(wiki: &Wiki) -> String {
                         "<a href=\"{}/#{}\">{}</a>",
                         p.slug,
                         esc(&s.id),
-                        esc(&s.title)
+                        esc(short_title(&p.label, &s.title))
                     )
                 })
                 .collect();
@@ -462,9 +516,10 @@ fn wiki_contents(wiki: &Wiki) -> String {
                 part_name(p.number, &p.label),
                 secs.join(" &middot; ")
             )
-        })
-        .collect();
-    format!("<h2 id=\"contents\">Contents</h2>\n<ul class=\"contents\">{items}</ul>\n<p><a href=\"{ALL_SLUG}/\">The whole wiki on one page</a>, for your browser's Find or for printing.</p>\n")
+        });
+    }
+    flush(&heading, &mut items, &mut lists);
+    format!("<h2 id=\"contents\">Contents</h2>\n{lists}<p><a href=\"{ALL_SLUG}/\">The whole wiki on one page</a>, for your browser's Find or for printing.</p>\n")
 }
 
 fn wiki_page(input: &SiteInput, wiki: &Wiki, k: usize) -> String {
@@ -500,7 +555,8 @@ fn wiki_page(input: &SiteInput, wiki: &Wiki, k: usize) -> String {
         )
     });
     let body = format!(
-        "<div class=\"docs\">\n{side}\n<article class=\"readme doc\">\n{html}{contents}<nav class=\"pager\" aria-label=\"Wiki pages\">{prev}{next}</nav>\n</article>\n</div>",
+        "<div class=\"docs\" data-wiki=\"{wiki_root}\">\n{side}\n<article class=\"readme doc\">\n{html}{contents}<nav class=\"pager\" aria-label=\"Wiki pages\">{prev}{next}</nav>\n</article>\n</div>",
+        wiki_root = if w.is_empty() { "./" } else { w },
         side = wiki_side(input, wiki, Here::Page(k), w),
         html = p.html,
         contents = if k == 0 {
@@ -654,6 +710,12 @@ pub fn write_site(input: &SiteInput, out: &Path, static_dir: Option<&Path>) -> s
             &format!("wiki/{ALL_SLUG}/index.html"),
             &wiki_all(input, wiki),
         )?;
+        // Each heading's page, for an address whose section has moved to another page.
+        write(
+            out,
+            "wiki/anchors.json",
+            &(serde_json::to_string(&wiki.anchor_pages()).map_err(std::io::Error::other)? + "\n"),
+        )?;
         // The author guide used to be its own page; its address still works.
         let guide = wiki
             .locate(PUBLISH_ANCHOR)
@@ -733,4 +795,26 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_titles_drop_the_page_label() {
+        let s = |title: &str| Section {
+            level: 2,
+            id: "x".into(),
+            title: title.into(),
+        };
+        let list = section_list(
+            "Ordnance",
+            &[s("Ordnance: QM.Ordnance"), s("Ordnance tables")],
+        );
+        assert!(
+            list.contains(">QM.Ordnance</a>") && list.contains(">Ordnance tables</a>"),
+            "{list}"
+        );
+    }
 }

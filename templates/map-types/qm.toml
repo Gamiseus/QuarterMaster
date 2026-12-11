@@ -1,0 +1,58 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: map types, in qm.toml, no Lua.
+# An old town: a row of houses along a dirt road on the way in, then blocks of city buildings
+# with cobbled streets between them, rooftops on half of them that hold the high ground, and
+# ruins at the far end. Classic fights on it one battle in two (the other is the game's own
+# field); the Campaign's Aachen battles are fought on it. A market town shows streets along the
+# map: a high street on the way in, then houses on a grid of streets both ways, with empty lots.
+# mod.json lists "map_types" for [map_types] and [map] types, and "campaign_maps" and
+# "campaign_where" for [campaign].
+# Change first: the buildings and their layout, then the length. The Mod Engine's Maps view
+# draws where a seed puts the roads, buildings and rooftops.
+# Wiki: https://gamiseus.github.io/wiki/map-types/#map-types-map_types
+
+[manifest]
+version = "1.0.0"
+
+[map_types.old_town]
+name = "Old town"
+length = 10000                          # the game's maps are 12600
+background = "bgCologne"
+ground = { spots = 60, mud = 6, leaves = 300 }
+roads = [{ kind = "dirt", count = 1, from = 900, to = 1500 }]
+buildings = [
+  { object = "smallHouse", count = 6, layout = "rows", from = 1800, to = 4400 },
+  { object = "germanBuilding", count = 8, layout = "blocks", from = 5000, to = 8800 },
+  { object = "ruins", count = 4, layout = "rows", from = 8900 },
+]
+rooftops = { chance = 50, on = ["germanBuilding"] }   # a sniper's spot on half of them
+trees = 40
+rocks = 20
+objects = [
+  { object = "car", count = 4 },
+  { object = "sandBags", count = 6 },
+]
+
+[map_types.market_town]
+length = 10000
+roads = [{ kind = "cobble", along = true, rows = [360], from = 0, to = 2200 }]
+buildings = [
+  # Two rows of houses, two to a block, with streets between them both ways:
+  # two small houses to every tiny one.
+  { object = ["smallHouse", "smallHouse", "tinyHouse"], count = 24, layout = "blocks", from = 2400, to = 7000, cross_streets = true, section = 2, vacant = 10 },
+  # The edge of town: a line of farms, about one plot in three left empty.
+  { object = "farmHouse", count = 4, layout = "rows", rows = [360], from = 7200, vacant = 30 },
+]
+objects = [
+  { object = "car", count = 8 },                       # some parked on the street
+  { object = "car", count = 3, on_roads = true },      # left where they stopped
+  { object = "crate", count = 10, on_roads = false },  # stacked in the yards
+]
+
+# Classic: the old town or the game's own field, one battle in two.
+[map]
+types = [{ type = "old_town" }, { type = "game" }]
+
+# The Campaign: every Aachen battle in the old town.
+[campaign]
+maps = [{ where = { sectors = ["aachen"] }, builder = "old_town" }]

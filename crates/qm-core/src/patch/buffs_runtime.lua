@@ -8,13 +8,25 @@
 --                           stack = false, <stat> = n, ... })
 --   QM.Buffs.give(soldier, name, { time = n })   a buff now (the game's own names work too)
 --   QM.Buffs.remove(soldier, name), QM.Buffs.has(soldier, name)
---   QM.Buffs.near(soldier, name, radius, "allies" | "enemies" | "all")  every soldier near him
+--   QM.Buffs.near(soldier, name, radius, "allies" | "enemies" | "squad" | "all")  every soldier near him
 --   QM.Buffs.class(class, name, side)            held by every soldier of a class
+-- Two keys on a buff decide who holds it and whom it reaches:
+--   held_by = { classes = {..}, units = {..}, ranks = {0..3, "recruit"}, vehicles = {..},
+--               side = "allied" | "axis" }       held while he matches every list given
+--   aura = { radius = n, targets = "allies" | "enemies" | "squad" | "all", self = false }
+--                                                whoever holds it gives it to those in range
 --   QM.Buffs.get(name), QM.Buffs.GAME, QM.Buffs.STATS
+--   QM.Buffs.total(soldier, number)              his buffs' number added up (QuarterMaster's too)
+--   QM.Buffs.plates(soldier) -> left, most       QM.Buffs.refill(soldier) fills them again
+-- QuarterMaster's own numbers (QM.Buffs.NUMBERS), which the game's code never reads, so
+-- QuarterMaster acts on them: plates stop a hit before its damage (one hook in soldierHit), and
+-- fill when the buff starts, at a battle's start and when the soldier takes an item;
+-- morale_resist takes a share off each morale loss (moraleHit); bleed_resist a share off the
+-- chance to bleed (ribNoBleed); wall_pass_bonus is added to his grenades' wall_pass.
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Buffs then
-    local B = { defs = {}, classes = {}, warned = {}, holders = {} }
+    local B = { defs = {}, classes = {}, warned = {}, holders = {}, auras = {}, held = {} }
     _G.QM.Buffs = B
 
     local function warn(msg)
@@ -29,6 +41,12 @@ do
       heal_bonus = "healBonus", hawk_eye = "hawkEye", head_shot = "headShot", flamer = "flamer",
       observing = "observing", stealth = "stealth", reaction_bonus = "reactionBonus",
       skill_bonus = "skillBonus", move_bonus = "moveBonus", extinguish_bonus = "extinguishBonus",
+    }
+
+    -- QuarterMaster's own buff numbers and the fields they take on a buff.
+    B.NUMBERS = {
+      plates = "qmPlates", morale_resist = "qmMoraleResist", bleed_resist = "qmBleedResist",
+      wall_pass_bonus = "qmWallPassBonus",
     }
 
     -- The game's buffs (urb_engine.lua buffer), what like copies: time, then numbers.
@@ -79,15 +97,70 @@ do
         end
       end
       for k, v in pairs(fields) do
-        if B.STATS[k] then
+        if B.STATS[k] or B.NUMBERS[k] then
           if type(v) == "number" then d.stats[k] = v else warn(name .. ": " .. k .. " is a number") end
-        elseif k ~= "like" and k ~= "name" and k ~= "time" and k ~= "stack" then
+          if B.NUMBERS[k] then B.numbers = true end
+        elseif k ~= "like" and k ~= "name" and k ~= "time" and k ~= "stack" and k ~= "aura" and k ~= "held_by"
+          and k ~= "drain" then
           warn(name .. ": " .. tostring(k) .. " is not a buff number; left out")
         end
       end
+      -- drain: { [resource] = n } taken each second while it is on (QM.Resources).
+      if fields.drain ~= nil then
+        local ok = type(fields.drain) == "table" and next(fields.drain) ~= nil
+        for r, n in pairs(type(fields.drain) == "table" and fields.drain or {}) do
+          if type(r) ~= "string" or type(n) ~= "number" or n <= 0 then ok = false end
+        end
+        if ok then
+          d.drain = fields.drain
+          B.drains = true
+        else
+          warn(name .. ": drain is { <resource> = amount a second }, each more than 0; left out")
+        end
+      end
+      d.aura = B.read_aura(name, fields.aura)
+      d.held_by = B.read_held_by(name, fields.held_by)
+      B.auras[name] = d.aura and d or nil
+      B.held[name] = d.held_by and d or nil
       B.defs[name] = d
       B.wrap()
       return d
+    end
+
+    B.TARGETS = { allies = true, enemies = true, squad = true, all = true }
+
+    function B.read_aura(name, a)
+      if a == nil then return nil end
+      if type(a) ~= "table" or type(a.radius) ~= "number" or a.radius <= 0 then
+        warn(name .. ": aura needs a radius more than 0; left out")
+        return nil
+      end
+      local who = a.targets or "allies"
+      if not B.TARGETS[who] then
+        warn(name .. ": aura targets " .. tostring(who) .. " is not allies, enemies, squad or all; allies")
+        who = "allies"
+      end
+      return { radius = a.radius, targets = who, self = a.self ~= false }
+    end
+
+    -- A list as a set; nil when it is not given or empty.
+    local function set(list)
+      if type(list) ~= "table" or next(list) == nil then return nil end
+      local out = {}
+      for _, v in pairs(list) do out[v] = true end
+      return out
+    end
+
+    function B.read_held_by(name, h)
+      if h == nil then return nil end
+      if type(h) ~= "table" then warn(name .. ": held_by is a table; left out") return nil end
+      local out = { classes = set(h.classes), units = set(h.units), ranks = set(h.ranks),
+        vehicles = set(h.vehicles), side = h.side }
+      if not (out.classes or out.units or out.ranks or out.vehicles or out.side) then
+        warn(name .. ": held_by names no one; left out")
+        return nil
+      end
+      return out
     end
 
     function B.get(name)
@@ -105,8 +178,29 @@ do
         stealth = 0, reactionBonus = 0, skillBonus = 0, moveBonus = 0, extinguishBonus = 0,
         defenseBonus = 0,
       }
-      for k, v in pairs(d.stats) do buff[B.STATS[k]] = v end
+      for k, v in pairs(d.stats) do buff[B.STATS[k] or B.NUMBERS[k]] = v end
       return buff
+    end
+
+    -- The buff a held buff or an aura names: a mod's, or one of the game's (held with the game's
+    -- own numbers, as long as it is wanted). The game puts some of its buffs on and takes them
+    -- off itself by name (high ground outside its circle, bipod when he moves, ...): a held copy
+    -- of one is named so the game leaves it alone.
+    B.HELD_LABEL = { highGround = "High ground", bipod = "Bipod", overwatch = "Overwatch", observe = "Observe",
+      flamer = "Flamer", ["head shot"] = "Head shot", stealth = "Stealth", camo = "Camo" }
+    B.game_held = {}
+    local function held_def(name)
+      local d = B.defs[name]
+      if d then return d end
+      local g = B.GAME[name]
+      if not g then return nil end
+      d = B.game_held[name]
+      if not d then
+        d = { id = name, label = B.HELD_LABEL[name] or name, time = "lasting", stats = {} }
+        for k, v in pairs(g) do if k ~= "time" then d.stats[k] = v end end
+        B.game_held[name] = d
+      end
+      return d
     end
 
     local function find(dude, name)
@@ -157,20 +251,34 @@ do
       end
     end
 
-    -- Soldiers within radius of a soldier: his side's ("allies", him too), the other side's
-    -- ("enemies"), or everyone ("all").
+    local function alive(s)
+      return (tonumber(s.health) or 0) > 10 and (s.dead or 0) == 0
+    end
+
+    -- Whether a soldier is within radius of a soldier or vehicle and one it reaches: its
+    -- side's ("allies"), the player's soldiers ("squad"), the other side's ("enemies") or
+    -- anyone's ("all"). QM.Buffs.near and auras both ask this.
+    local function reaches(src, s, radius, who)
+      local same = s.faction == src.faction
+      if who == "allies" then
+        if not same then return false end
+      elseif who == "squad" then
+        if not same or s.playerControlled ~= 1 then return false end
+      elseif who == "enemies" then
+        if same then return false end
+      end
+      local dx, dy = (s.x or 0) - (src.x or 0), (s.y or 0) - (src.y or 0)
+      return dx * dx + dy * dy <= radius * radius
+    end
+
+    -- Soldiers within radius of a soldier, him too when he is one it reaches.
     function B.near(dude, name, radius, who)
       who = who or "allies"
       local troops = _G.player and _G.player.deployedTroops or {}
       local n = 0
       for _, s in ipairs(troops) do
-        local alive = (tonumber(s.health) or 0) > 10 and (s.dead or 0) == 0
-        local same = s.faction == dude.faction
-        if alive and ((who == "all") or (who == "allies" and same) or (who == "enemies" and not same)) then
-          local dx, dy = (s.x or 0) - (dude.x or 0), (s.y or 0) - (dude.y or 0)
-          if dx * dx + dy * dy <= radius * radius then
-            if B.give(s, name) then n = n + 1 end
-          end
+        if alive(s) and reaches(dude, s, radius, who) then
+          if B.give(s, name) then n = n + 1 end
         end
       end
       return n
@@ -182,6 +290,29 @@ do
       B.wrap()
     end
 
+    -- Whether a soldier matches a buff's held_by: every list given, and its side.
+    local function holds(h, dude)
+      if h.side and dude.faction ~= h.side then return false end
+      local any = false
+      if h.classes then
+        if not h.classes[dude.spec] then return false end
+        any = true
+      end
+      if h.units then
+        local unit = dude.tag
+        if unit == nil or unit == dude.faction then unit = "base" end
+        if not h.units[unit] then return false end
+        any = true
+      end
+      if h.ranks then
+        if not h.ranks[dude.rank == nil and "recruit" or dude.rank] then return false end
+        any = true
+      end
+      -- side alone: every soldier of it; vehicles alone: none.
+      return any or (h.side ~= nil and h.vehicles == nil)
+    end
+
+    -- The buffs a soldier holds, by their ids.
     local function wanted(dude)
       local out = {}
       local c = dude.spec and B.classes[dude.spec]
@@ -189,11 +320,74 @@ do
       local W = _G.QM and _G.QM.Weapons
       local wb = W and W.of and W.of(dude.weapon)
       if wb and wb.buff then out[wb.buff] = true end
+      for name, d in pairs(B.held) do
+        if name == d.id and holds(d.held_by, dude) then out[name] = true end
+      end
       for _, fn in ipairs(B.holders) do
         local ok, err = pcall(fn, dude, out)
         if not ok then warn("a held buff failed: " .. tostring(err)) end
       end
-      return out
+      -- A buff named by its plain name is held under its id, so it stays on and is not made again.
+      local ids = {}
+      for name in pairs(out) do
+        local d = held_def(name)
+        if d then ids[d.id] = true end
+      end
+      return ids
+    end
+
+    -- Auras: every holder alive (soldiers, and vehicles not destroyed for held_by.vehicles)
+    -- gives the buff to those it reaches; self = false takes his own off him. wants holds each
+    -- soldier's buffs, as wanted gives them, by his place in the list.
+    local NONE = {}
+
+    local function spread(troops, wants)
+      local vehicles = _G.player and _G.player.deployedVehicles
+      for id, d in pairs(B.auras) do
+        if id == d.id then
+          local srcs = {}
+          for i, dude in ipairs(troops) do
+            local w = wants[i]
+            if w and w[id] and alive(dude) then
+              srcs[#srcs + 1] = dude
+              if not d.aura.self then w[id] = nil end
+            end
+          end
+          local h = d.held_by
+          if h and h.vehicles and type(vehicles) == "table" then
+            for _, v in ipairs(vehicles) do
+              if type(v) == "table" and (v.dead or 0) == 0 and h.vehicles[v.tag]
+                and (h.side == nil or h.side == v.faction) then
+                srcs[#srcs + 1] = v
+              end
+            end
+          end
+          if #srcs > 0 then
+            -- Those without it, in strips one radius wide across the map, so each holder
+            -- looks only at the strips beside his.
+            local r, who = d.aura.radius, d.aura.targets
+            local strips = {}
+            for i, s in ipairs(troops) do
+              local w = wants[i]
+              if w and not w[id] and alive(s) then
+                local k = math.floor((s.x or 0) / r)
+                local strip = strips[k]
+                if not strip then strip = {} strips[k] = strip end
+                strip[#strip + 1] = i
+              end
+            end
+            for _, src in ipairs(srcs) do
+              local k = math.floor((src.x or 0) / r)
+              for j = k - 1, k + 1 do
+                for _, i in ipairs(strips[j] or NONE) do
+                  local w, s = wants[i], troops[i]
+                  if not w[id] and s ~= src and reaches(src, s, r, who) then w[id] = true end
+                end
+              end
+            end
+          end
+        end
+      end
     end
 
     -- More held buffs: fn(soldier, out) sets out[buff name] = true for each one he holds
@@ -203,9 +397,13 @@ do
       B.wrap()
     end
 
-    function B.hold(dude)
+    function B.hold(dude, want)
       if type(dude) ~= "table" or type(dude.buff) ~= "table" then return end
-      local want = wanted(dude)
+      want = want or wanted(dude)
+      -- Buffs whose drain the soldier can't pay stay off (QM.Resources).
+      if type(dude.qmResOff) == "table" then
+        for id in pairs(dude.qmResOff) do want[id] = nil end
+      end
       for i = #dude.buff, 1, -1 do
         local b = dude.buff[i]
         if b.qmHeld then
@@ -214,7 +412,7 @@ do
       end
       for name, v in pairs(want) do
         if v == true then
-          local d = B.defs[name]
+          local d = held_def(name)
           if d then
             local b = make(d, "lasting")
             b.qmHeld = true
@@ -224,9 +422,103 @@ do
       end
     end
 
+    -- A soldier's buffs' number added up: one of the game's or of QuarterMaster's.
+    function B.total(dude, stat)
+      local field = B.NUMBERS[stat] or B.STATS[stat] or stat
+      local n = 0
+      if type(dude) == "table" and type(dude.buff) == "table" then
+        for _, b in ipairs(dude.buff) do n = n + (tonumber(b[field]) or 0) end
+      end
+      return n
+    end
+
+    local function share(dude, stat)
+      local r = B.total(dude, stat)
+      if r <= 0 then return 0 end
+      return r > 1 and 1 or r
+    end
+
+    -- Plates left and the most he can carry. A buff that raises the most comes with its plates;
+    -- one that ends takes away those he can no longer carry.
+    function B.plates(dude)
+      if type(dude) ~= "table" then return 0, 0 end
+      local most = math.floor(B.total(dude, "plates"))
+      local seen = tonumber(dude.qmPlatesMost) or 0
+      local left = tonumber(dude.qmPlatesLeft) or 0
+      if most > seen then left = left + (most - seen) end
+      if left > most then left = most end
+      if left < 0 then left = 0 end
+      dude.qmPlatesMost, dude.qmPlatesLeft = most, left
+      return left, most
+    end
+
+    function B.refill(dude)
+      local _, most = B.plates(dude)
+      if type(dude) == "table" then dude.qmPlatesLeft = most end
+      return most
+    end
+
+    -- soldierHit asks this before a bullet's damage: true when a plate stopped it.
+    _G.__qm_plate_stop = function(dude, shooter)
+      local left = B.plates(dude)
+      if left < 1 then return false end
+      dude.qmPlatesLeft = left - 1
+      local floaty = rawget(_G, "floatyText")
+      if type(floaty) == "function" then
+        pcall(floaty, dude, left - 1 == 0 and "plate stopped it, none left" or ("plate stopped it, " .. (left - 1) .. " left"))
+      end
+      local snd = rawget(_G, "vetSave")
+      if snd and snd.clone then
+        pcall(function()
+          local s = snd:clone()
+          s:setPitch((100 + math.random(15)) / 100)
+          s:play()
+        end)
+      end
+      return true
+    end
+
+    -- The game functions QuarterMaster's numbers work through, wrapped once a buff uses one.
+    function B.wrap_numbers()
+      if B.wrapped_numbers then return end
+      local morale, bleed, loot = rawget(_G, "moraleHit"), rawget(_G, "ribNoBleed"), rawget(_G, "applyLoot")
+      if type(morale) ~= "function" or type(bleed) ~= "function" or type(loot) ~= "function" then return end
+      B.wrapped_numbers = true
+      _G.moraleHit = function(dude, hit, ...)
+        if type(hit) == "number" and hit > 0 then hit = hit * (1 - share(dude, "morale_resist")) end
+        return morale(dude, hit, ...)
+      end
+      _G.ribNoBleed = function(soldier, ...)
+        local r = share(soldier, "bleed_resist")
+        if r > 0 and math.random() < r then return true end
+        return bleed(soldier, ...)
+      end
+      _G.applyLoot = function(dude, ...)
+        local r = loot(dude, ...)
+        B.refill(dude)
+        return r
+      end
+    end
+
+    -- Every deployed soldier's held buffs and the auras that reach him, put on and off. The
+    -- game adds up buffs once a second (buffUpdate), so this runs then, just before.
+    function B.hold_all()
+      local troops = _G.player and _G.player.deployedTroops
+      if type(troops) ~= "table" then return end
+      local wants = {}
+      for i, dude in ipairs(troops) do
+        if type(dude) == "table" then wants[i] = wanted(dude) end
+      end
+      if next(B.auras) then spread(troops, wants) end
+      for i, dude in ipairs(troops) do
+        if wants[i] then B.hold(dude, wants[i]) end
+      end
+    end
+
     -- buffer knows the mods' buffs, and buffUpdate puts held buffs on and off first.
     -- (The game's buffUpdate goes over the deployed soldiers; vehicles keep their own.)
     function B.wrap()
+      if B.numbers then B.wrap_numbers() end
       if not B.wrapped_buffer then
         local orig = rawget(_G, "buffer")
         if type(orig) == "function" then
@@ -243,10 +535,7 @@ do
         if type(orig) == "function" then
           B.wrapped_update = true
           _G.buffUpdate = function(...)
-            local troops = _G.player and _G.player.deployedTroops
-            if type(troops) == "table" then
-              for _, dude in ipairs(troops) do B.hold(dude) end
-            end
+            B.hold_all()
             return orig(...)
           end
         end
@@ -255,7 +544,27 @@ do
 
     -- A mod loaded before the game's buff functions: wrap them once a battle starts.
     if _G.QM.Events and type(_G.QM.Events.on) == "function" then
-      _G.QM.Events.on("battle_start", function() if next(B.defs) or next(B.classes) then B.wrap() end end, "qm:buffs")
+      _G.QM.Events.on("battle_start", function()
+        if next(B.defs) or next(B.classes) then B.wrap() end
+        -- Nothing holds them now: a removed mod's held and lasting buffs would stay on for good.
+        if not B.wrapped_update then
+          for _, dude in ipairs(_G.player and _G.player.deployedTroops or {}) do
+            local list = type(dude) == "table" and dude.buff
+            if type(list) == "table" then
+              for i = #list, 1, -1 do
+                local b = list[i]
+                if type(b) == "table" and b.qmBuff ~= nil and (b.qmHeld or not B.defs[b.qmBuff]) then
+                  table.remove(list, i)
+                end
+              end
+            end
+          end
+        end
+        -- Plates are full at a battle's start.
+        if B.numbers then
+          for _, dude in ipairs(_G.player and _G.player.deployedTroops or {}) do B.refill(dude) end
+        end
+      end, "qm:buffs")
     end
 
     -- From a mod's [buffs] in qm.toml: each named <mod id>:<name>, and its plain name too

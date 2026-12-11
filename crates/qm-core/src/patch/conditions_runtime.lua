@@ -10,13 +10,30 @@
 --   QM.Conditions.define(id, { title, text, icon = "<image>", weight = 1, like = { 4 },
 --     buffs = { allied = "<buff>", axis = "<buff>", both = ... }, vehicle_swap = { tag = to },
 --     loot = { { item = "loot_panzerFaust", count = 4, at = "start" } },
---     ordnance = { { id = "<ordnance id>", count = 2, at = "enemy" } }, on_start = function() end })
+--     ordnance = { { id = "<ordnance id>", count = 2, at = "enemy", every = 60 | { 50, 80 },
+--       first = 10, times = 5, by = "axis" } }, on_start = function() end,
+--     sprites = { cloud1 = <Image> | { image = <Image>, size = { w, h } | scale | like,
+--       offset, rotate, flip, draw_size } } })
+--   A condition's sprites are shown in place of the game's images while it holds, sized and
+--   placed as [sprites] does (at the size of the image they stand in for unless a size is given);
+--   with two on one image, the later of the three wins. bcReset puts the game's back.
+--   where = { steps, sectors, not_in } (QM.Where): in a Campaign it is drawn only there; a
+--   sector's weight replaces its own, and "always" draws it ahead of the rest.
 --   QM.Conditions.change("rainy_day" | 4, { title, text, icon, weight, remove = true, ... })
+--   QM.Conditions.get("rainy_day" | 4 | id) -> a copy of its keys as they stand, or nil
 --   QM.Conditions.drawn() -> the ids now drawn, QM.Conditions.holds(id), QM.Conditions.GAME
+--   Three more keys while it holds: bc_mods = { allies_speed = 10, night = 1, ... } adds to the
+--   game's battle-condition numbers (player.bcMod*, C.BC_MODS); darkness = 0..1 draws the
+--   battle dark (1 as the game's night); blocks = { "artillery", ... } (the Allies') or
+--   { allied = {..}, axis = {..}, both = {..} } refuses those call-ins (C.CALL_INS).
+--   place = { { object, count, at, ... } } puts objects on the map as the battle starts (QM.Map).
+--   objective = { kind, target, ... } is what the squad has to do in its battle (QM.Objectives).
+--   QM.Conditions.refuses(kind, side) says whether one is refused now.
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Conditions then
-    local C = { defs = {}, byNumber = {}, game = {}, order = {}, likes = {}, swapped = {} }
+    local C = { defs = {}, byNumber = {}, game = {}, order = {}, likes = {}, swapped = {},
+    }
     _G.QM.Conditions = C
 
     local function warn(msg)
@@ -71,11 +88,146 @@ do
     end
 
     local KEYS = { "title", "text", "icon", "icon_image", "weight", "remove", "buffs", "vehicle_swap",
-      "loot", "ordnance", "on_start" }
+      "loot", "ordnance", "on_start", "mod_id", "sprites", "where", "bc_mods", "darkness", "blocks", "place", "objective", "not_with" }
+
+    -- The game's battle-condition numbers a condition can add to: name -> { field, flag }.
+    C.BC_MODS = {
+      allies_speed = { "bcModAlliesSpeed", false },
+      axis_speed = { "bcModAxisSpeed", false },
+      allies_detect = { "bcModAlliesDetect", false },
+      axis_detect = { "bcModAxisDetect", false },
+      allies_jam = { "bcModAlliesJam", false },
+      axis_jam = { "bcModAxisJam", false },
+      allies_burst_length = { "bcModAlliesBurstLength", false },
+      axis_burst_length = { "bcModAxisBurstLength", false },
+      allies_surprised = { "bcModAlliesSurprised", false },
+      axis_surprised = { "bcModAxisSurprised", false },
+      allies_morale_regen = { "bcModAlliesMoraleRegen", false },
+      allies_morale_buff = { "bcModAlliesMoraleBuff", false },
+      allies_max_health = { "bcModAlliesMaxHealth", false },
+      axis_max_health = { "bcModAxisMaxHealth", false },
+      allies_hp_bonus = { "bcModAlliesHpBonus", false },
+      axis_skill = { "bcModAxisSkill", false },
+      axis_troop_bonus = { "bcModAxisTroopBonus", false },
+      allies_no_air = { "bcModAlliesNoAir", false },
+      axis_no_air = { "bcModAxisNoAir", false },
+      axis_air_repeat = { "bcModAxisAirRepeat", false },
+      axis_no_gear = { "bcModAxisNoGear", false },
+      allies_traverse = { "bcModAlliesTraverse", false },
+      axis_traverse = { "bcModAxisTraverse", false },
+      arty = { "bcModArty", false },
+      spawn_fj = { "bcModSpawnFJ", false },
+      spawn_jagers = { "bcModSpawnJagers", false },
+      spawn_haltrack_on_death = { "bcModSpawnHaltrackOnDeath", false },
+      gravy = { "bcModGravy", false },
+      partisan = { "bcModPartisan", false },
+      replacement = { "bcModReplacement", false },
+      field_increase = { "bcModfieldIncrease", false },
+      team_cap = { "bcModTeamCap", false },
+      time_cap = { "bcModTimeCap", false },
+      xp_gift = { "bcModXpGift", false },
+      extra_item = { "bcModExtraItem", false },
+      voluntold = { "bcModVoluntold", false },
+      master_sniper = { "bcModMasterSniper", false },
+      spear_tip = { "bcModSpearTip", false },
+      rear_gear = { "bcModRearGear", false },
+      pak88 = { "bcMod88", false },
+      pak40 = { "bcModPak40", false },
+      pak36 = { "bcModPak36", false },
+      jeep = { "bcModJeep", false },
+      stuart = { "bcModStuart", false },
+      mine = { "bcModMine", false },
+      uxo = { "bcModUXO", false },
+      fort = { "bcModFort", false },
+      flag_all_enemies = { "bcModFlagAllEnemies", false },
+      night = { "bcModNight", true },
+      rain = { "bcModRain", true },
+      dark_clouds = { "bcModDarkClouds", true },
+      blind = { "bcModBlind", true },
+      assault = { "bcModAssault", true },
+      last_stand = { "bcModLastStand", true },
+      brandies = { "bcModBrandies", true },
+      escort = { "bcModEscort", true },
+      link = { "bcModLink", true },
+      supply = { "bcModSupply", true },
+      titan = { "bcModTitan", true },
+      tiger_fight = { "bcModTigerFight", true },
+      tank_hunter = { "bcModTankHunter", true },
+      maverick = { "bcModMaverick", true },
+      standard = { "bcModStandard", true },
+      start_boys = { "bcModStartBoys", true },
+      start_gun_crate = { "bcModStartGunCrate", true },
+      wire_cutter = { "bcModWireCutter", true },
+    }
+
+    -- Call-ins a condition can refuse, and the game functions that bring each in, by side.
+    -- (The Allies' armour comes only from abilities, refused where the ability is used.)
+    C.CALL_INS = {
+      artillery = { allied = { "alliedArtyPrefire", "heavyMortars", "precisionStrike", "alliedSmokePrefire",
+        "alliedWPPrefire", "preAirBurst" }, axis = { "germanArtyPrefire" } },
+      airstrike = { allied = { "alliedStrafe", "alliedBomb", "b17Run", "p38Strike", "p47Strafe",
+        "alliedAirborneDrop", "alliedAirSup" }, axis = { "axisStrafe", "stukaStrafe", "axisFJDrop",
+        "axisPropaganda", "me262Strike" } },
+      spotter = { allied = { "alliedObserve" }, axis = { "axisObserve" } },
+      supply = { allied = { "alliedCargoDrop" }, axis = {} },
+      armour = { allied = {}, axis = { "radioProceedures" } },
+    }
+    -- The game's abilities that are call-ins, by kind.
+    C.ABILITY_KINDS = {
+      strategic_bombing = "airstrike", p38 = "airstrike", p47 = "airstrike", para_drop = "airstrike",
+      mortars = "artillery", precision_strike = "artillery", smoke_screen = "artillery",
+      wp_barrage = "artillery", airburst = "artillery", land_mattress = "artillery", howitzer = "artillery",
+      supply_drop = "supply", spotter_plane = "spotter",
+      sherman = "armour", greyhound = "armour", anti_tank_support = "armour", m10 = "armour",
+      meat_grinder = "armour", ht105 = "armour", churchill = "armour",
+    }
+    C.REFUSED = {
+      artillery = "Artillery cancelled due to battle conditions!!",
+      spotter = "Spotter plane cancelled due to battle conditions!!",
+      supply = "Supply drop cancelled due to battle conditions!!",
+      armour = "Armour cancelled due to battle conditions!!",
+    }
+
+    -- blocks as each side's list: a list is the Allies'; both goes to each.
+    local function sides_of(b, id)
+      if type(b) ~= "table" then return nil end
+      local out = {}
+      local function add(side, list)
+        if type(list) ~= "table" then return end
+        out[side] = out[side] or {}
+        for _, k in ipairs(list) do
+          if C.CALL_INS[k] then out[side][#out[side] + 1] = k
+          else warn(tostring(id) .. ": blocks " .. tostring(k) .. " is not artillery, airstrike, spotter, supply or armour") end
+        end
+      end
+      if b[1] ~= nil then add("allied", b) end
+      add("allied", b.allied)
+      add("axis", b.axis)
+      add("allied", b.both)
+      add("axis", b.both)
+      return out
+    end
 
     local function copy_keys(src, d)
       for _, k in ipairs(KEYS) do
         if src[k] ~= nil then d[k] = src[k] end
+      end
+      if src.blocks ~= nil then d.blocks = sides_of(src.blocks, d.id) C.any_blocks = true end
+      if type(src.place) == "table" then
+        local M = _G.QM and _G.QM.Map
+        d.place = M and M.prepare and M.prepare(src.place, d.id) or src.place
+      end
+      if src.bc_mods ~= nil then
+        local m = {}
+        for name, v in pairs(type(src.bc_mods) == "table" and src.bc_mods or {}) do
+          if C.BC_MODS[name] and type(v) == "number" then m[name] = v
+          else warn(tostring(d.id) .. ": bc_mods " .. tostring(name) .. " is not one of the game's numbers; left out") end
+        end
+        d.bc_mods = m
+      end
+      if src.darkness ~= nil then
+        local v = tonumber(src.darkness)
+        d.darkness = v and math.max(0, math.min(1, v)) or nil
       end
       if d.weight ~= nil then d.weight = tonumber(d.weight) end
       if src.like ~= nil then
@@ -115,6 +267,50 @@ do
       return n
     end
 
+    -- A copy of a condition's keys as they stand now: one of the game's with what mods changed,
+    -- or a mod's own. Tables are copied, so a mod can scale a value and change it back in.
+    local function copied(v, seen)
+      if type(v) ~= "table" then return v end
+      seen = seen or {}
+      if seen[v] then return seen[v] end
+      local out = {}
+      seen[v] = out
+      for k, x in pairs(v) do
+        if k ~= "__qm" then out[k] = copied(x, seen) end   -- QM.Where's compiled form
+      end
+      return out
+    end
+
+    function C.get(which)
+      local n = C.number(which)
+      if not n then return nil end
+      local d = C.byNumber[n] or C.game[n]
+      if d then return copied(d) end
+      if n >= 1 and n <= #C.GAME then return { id = C.GAME[n], number = n } end
+      return nil
+    end
+
+    -- A mod's icon file is shown at the size of the game's icon in its place (the first one's
+    -- for a new number), as a replacement is: an icon drawn at twice the resolution shows at
+    -- the game's size. The game's icons are kept as first seen, before any is replaced.
+    local game_icon, placed = {}, setmetatable({}, { __mode = "k" })
+    local function keep_game_icons(prefix, count)
+      for n = 1, count do
+        if game_icon[n] == nil then
+          local g = rawget(_G, prefix .. n)
+          if g ~= nil and not placed[g] then game_icon[n] = g end
+        end
+      end
+    end
+    local function sized(img, n, prefix)
+      placed[img] = true
+      local like = game_icon[n] or game_icon[1]
+      if like and type(_G.__qm_sprite_inherit) == "function" then
+        _G.__qm_sprite_inherit(like, img, prefix .. n, true)
+      end
+      return img
+    end
+
     local function image_of(d)
       if d.icon_image then return d.icon_image end
       local img = d.icon and rawget(_G, d.icon)
@@ -125,9 +321,11 @@ do
     -- Puts every condition where the game looks. The game loads its images in love.load,
     -- after mods' code first runs, so this runs again later.
     function C.apply()
+      keep_game_icons("cond", #C.GAME)
       for n, g in pairs(C.game) do
         if g.title then _G["conditionTitle_" .. n] = g.title end
         if g.text then _G["conditionText_" .. n] = g.text end
+        if g.icon_image then sized(g.icon_image, n, "cond") end
         local img = image_of(g)
         if img then _G["cond" .. n] = img end
       end
@@ -135,6 +333,7 @@ do
         local d = C.defs[id]
         _G["conditionTitle_" .. d.number] = d.title
         _G["conditionText_" .. d.number] = d.text or ""
+        if d.icon_image then sized(d.icon_image, d.number, "cond") end
         local img = image_of(d) or rawget(_G, "cond1")
         if img then _G["cond" .. d.number] = img end
         if not image_of(d) and d.icon and not d.warned then
@@ -181,7 +380,63 @@ do
     function C.draw()
       local picks, used = {}, {}
       local p = _G.player or {}
-      for i = 1, 3 do
+      local W = _G.QM and _G.QM.Where
+      local campaign = W and W.campaign()
+      -- The game's rules for a pick: no Violence of Action on the beach (Warm Meal), and Tip of
+      -- the Spear or Rear Echelon by how the Campaign stands.
+      local function rule(n)
+        if n == 1 and tonumber(p.gainz) == 1 then n = 10 end
+        if n == 69 or n == 70 then
+          n = ((tonumber(p.gainz) or 0) - (tonumber(p.dayz) or 0) >= 0) and 69 or 70
+        end
+        return n
+      end
+      -- Where it may be drawn: nil (not here), true, "always", or a weight here.
+      local function here(d)
+        if not campaign or not d or d.where == nil then return true end
+        return W.check(d.where)
+      end
+      -- Always drawn here, ahead of the rest: game conditions a mod changed, then new ones, in
+      -- the order they were made.
+      local always = {}
+      for n = 1, #C.GAME do
+        local d = C.game[n]
+        if d and not d.remove and here(d) == "always" then always[#always + 1] = n end
+      end
+      for _, id in ipairs(C.order) do
+        local d = C.defs[id]
+        if not d.remove and here(d) == "always" then always[#always + 1] = d.number end
+      end
+      for _, n in ipairs(always) do
+        if #picks >= 3 then break end
+        local m = rule(n)
+        if not used[m] then
+          used[m] = true
+          picks[#picks + 1] = m
+        end
+      end
+      -- Two conditions where either names the other in not_with are never on one card.
+      local function def_of(n)
+        if n >= 1 and n <= #C.GAME then return C.game[n] end
+        return C.byNumber[n]
+      end
+      local function names(d, other)
+        if type(d) ~= "table" or type(d.not_with) ~= "table" then return false end
+        for _, name in ipairs(d.not_with) do
+          name = tostring(name)
+          local m = C.number(name)
+          if not m and d.mod_id and not name:find(":", 1, true) then m = C.number(d.mod_id .. ":" .. name) end
+          if m == other then return true end
+        end
+        return false
+      end
+      local function clashes(n)
+        for _, m in ipairs(picks) do
+          if names(def_of(n), m) or names(def_of(m), n) then return true end
+        end
+        return false
+      end
+      for i = #picks + 1, 3 do
         -- A pick the game's rules turn into one already drawn is out for this card.
         local blocked = {}
         for _ = 1, 80 do
@@ -189,7 +444,9 @@ do
           local function add(n, d)
             local w = (d and d.weight) or 1
             if d and d.remove then w = 0 end
-            if w > 0 and not used[n] and not blocked[n] then pool[#pool + 1] = { n, w } total = total + w end
+            local h = here(d)
+            if h == nil or h == "always" then w = 0 elseif type(h) == "number" then w = h end
+            if w > 0 and not used[n] and not blocked[n] and not clashes(n) then pool[#pool + 1] = { n, w } total = total + w end
           end
           for n = 1, #C.GAME do add(n, C.game[n]) end
           for _, id in ipairs(C.order) do add(C.defs[id].number, C.defs[id]) end
@@ -201,10 +458,7 @@ do
             if r <= 0 then n = e[1] break end
           end
           local drawn = n
-          if n == 1 and tonumber(p.gainz) == 1 then n = 10 end
-          if n == 69 or n == 70 then
-            n = ((tonumber(p.gainz) or 0) - (tonumber(p.dayz) or 0) >= 0) and 69 or 70
-          end
+          n = rule(n)
           if not used[n] then
             used[n] = true
             picks[i] = n
@@ -216,25 +470,176 @@ do
       return picks
     end
 
-    -- Vehicle swaps while a condition holds; the ones before are put back at bcReset.
+    -- The drawn conditions, in a Campaign battle (the only one with conditions).
+    local function held()
+      local p = _G.player
+      if type(p) ~= "table" or p.gameType ~= 0 then return {} end
+      return C.drawn()
+    end
+
+    -- bc_mods: each number the drawn conditions add, added once. What is added is kept in the
+    -- save (player.qmBcAdded), so a battle started again or a save loaded adds nothing more,
+    -- and bcReset clears it with the game's numbers. A flag is set, not added. A number the game
+    -- uses up as the battle starts (a morale gift, guns on the map) is not given back.
+    function C.hold_numbers()
+      local p = _G.player
+      if type(p) ~= "table" then return end
+      local want, flags = {}, {}
+      for _, e in ipairs(held()) do
+        for name, v in pairs(e.def and e.def.bc_mods or {}) do
+          local m = C.BC_MODS[name]
+          if m then
+            if m[2] then flags[m[1]] = v else want[m[1]] = (want[m[1]] or 0) + v end
+          end
+        end
+      end
+      local added = type(p.qmBcAdded) == "table" and p.qmBcAdded or {}
+      for field, v in pairs(want) do
+        local d = v - (tonumber(added[field]) or 0)
+        if d ~= 0 then p[field] = (tonumber(p[field]) or 0) + d end
+      end
+      for field, v in pairs(flags) do
+        if added[field] == nil then p[field] = v end
+        want[field] = v
+      end
+      p.qmBcAdded = next(want) and want or nil
+    end
+
+    -- darkness: the darkest drawn condition's, or none.
+    function C.hold_darkness()
+      local dark = nil
+      for _, e in ipairs(held()) do
+        local v = e.def and tonumber(e.def.darkness)
+        if v then dark = math.max(dark or 0, v) end
+      end
+      C.darkness = dark
+    end
+
+    -- The game's night drawing asks these (a patch where it draws the night sky and where fires
+    -- light it): drawn when the game's night is on or a condition's darkness is above 0, at
+    -- the condition's strength.
+    _G.__qm_night = function(on)
+      local d = C.darkness
+      return on or (d ~= nil and d > 0)
+    end
+    _G.__qm_night_strength = function()
+      return C.darkness or 1
+    end
+
+    -- The drawn condition that refuses a call-in of kind for side ("allied" unless given).
+    function C.refuses(kind, side)
+      side = side or "allied"
+      for _, e in ipairs(held()) do
+        local b = e.def and e.def.blocks
+        for _, k in ipairs(b and b[side] or {}) do
+          if k == kind then return e end
+        end
+      end
+      return false
+    end
+
+    -- Tells the player a call-in was refused: once in a few seconds, unless he asked for it.
+    local told = {}
+    function C.refuse(kind, asked)
+      local now = (_G.love and love.timer and love.timer.getTime) and love.timer.getTime() or os.clock()
+      if not asked and told[kind] and now - told[kind] < 5 then return end
+      told[kind] = now
+      local text = kind == "airstrike" and rawget(_G, "noAirTxt") or C.REFUSED[kind]
+      if text and type(rawget(_G, "anounceStuff")) == "function" then pcall(anounceStuff, text) end
+      local snd = rawget(_G, "counterIntelBuff")
+      if snd and snd.clone then pcall(function() snd:clone():play() end) end
+    end
+
+    -- A player ability's call-in kind: the game's by name, a mod's by its ordnance or vehicle.
+    function C.ability_kind(n)
+      local A = _G.QM and _G.QM.Abilities
+      if not A or not n then return nil end
+      if A.GAME and A.GAME[n] then return C.ABILITY_KINDS[A.GAME[n]] end
+      local d = A.byNumber and A.byNumber[n]
+      if not d then return nil end
+      if d.vehicle then return "armour" end
+      local G = _G.QM and _G.QM.Ordnance
+      local g = d.ordnance and G and G.find and G.find(d.ordnance, d.mod_id)
+      return g and C.ORDNANCE_KINDS[g.kind] or nil
+    end
+    C.ORDNANCE_KINDS = { artillery = "artillery", mortar = "artillery", airstrike = "airstrike", drop = "supply",
+      loiter = "airstrike", lands = "airstrike" }
+
+    -- The game functions behind each call-in and the player's ability buttons, wrapped once a
+    -- condition blocks something.
+    function C.wrap_blocks()
+      if C.wrapped_blocks or not C.any_blocks then return end
+      if type(rawget(_G, "playerSkillClick")) ~= "function" then return end
+      C.wrapped_blocks = true
+      for kind, sides in pairs(C.CALL_INS) do
+        for side, names in pairs(sides) do
+          for _, name in ipairs(names) do
+            if type(rawget(_G, name)) == "function" then
+              wrap(name, function(orig) return function(...)
+                if C.refuses(kind, side) then C.refuse(kind) return nil end
+                return orig(...)
+              end end)
+            end
+          end
+        end
+      end
+      wrap("playerSkillClick", function(orig) return function(nbr, ...)
+        local p = _G.player
+        local s = p and p.landed == 1 and type(p.skill) == "table" and p.skill[nbr]
+        local kind = s and (tonumber(s.timer) or 0) <= 0 and C.ability_kind(tonumber(s.id))
+        if kind and C.refuses(kind, "allied") then
+          C.refuse(kind, true)
+          buttoned = 1
+          return
+        end
+        return orig(nbr, ...)
+      end end)
+    end
+
+    -- Vehicle swaps and images while a condition holds; what was there before is put back at
+    -- bcReset.
     function C.release()
       local V = _G.QM and _G.QM.Vehicles
       if V and V.swaps then
         for tag, before in pairs(C.swapped) do V.swaps[tag] = before or nil end
       end
       C.swapped = {}
+      local I = _G.QM and _G.QM.Images
+      if I then I.release("conditions") end
+      C.gen = (C.gen or 0) + 1
+      C.darkness = nil
+    end
+
+    -- The drawn conditions' images, through QM.Images (over a Campaign map's): with two on one
+    -- image, the later condition's.
+    local function hold_images()
+      local I = _G.QM and _G.QM.Images
+      if not I then return end
+      I.release("conditions")
+      for _, e in ipairs(C.drawn()) do
+        I.hold_all("conditions", I.LAYERS.conditions, e.def and e.def.sprites)
+      end
     end
 
     local function hold_swaps()
       local V = _G.QM and _G.QM.Vehicles
       if not V or not V.swap then return end
       for _, e in ipairs(C.drawn()) do
-        local d = C.byNumber[e.number]
+        local d = e.def
         for tag, to in pairs(d and d.vehicle_swap or {}) do
           if C.swapped[tag] == nil then C.swapped[tag] = V.swaps[tag] or false end
           V.swap(tag, to)
         end
       end
+    end
+
+    -- What the drawn conditions hold (swaps and images), again: the game sets its own effects
+    -- in affectBc as it draws them, and keeps them in a save, which ours are not.
+    function C.hold()
+      hold_swaps()
+      hold_images()
+      C.hold_numbers()
+      C.hold_darkness()
     end
 
     -- Held buffs: a drawn condition's buffs for each side.
@@ -249,6 +654,7 @@ do
     end
 
     function C.wrap()
+      C.wrap_blocks()
       if C.wrapped or type(rawget(_G, "setNewBc")) ~= "function" then return end
       C.wrapped = true
       wrap("setNewBc", function(orig) return function(...)
@@ -277,14 +683,16 @@ do
         wrap("affectBc", function(orig) return function(...)
           C.refresh()
           local r = orig(...)
-          hold_swaps()
+          C.hold()
           return r
         end end)
       end
       if type(rawget(_G, "bcReset")) == "function" then
         wrap("bcReset", function(orig) return function(...)
           C.release()
-          return orig(...)
+          local r = orig(...)
+          if type(_G.player) == "table" then player.qmBcAdded = nil player.qmLootLaid = nil end
+          return r
         end end)
       end
     end
@@ -303,11 +711,30 @@ do
       end
     end
 
-    -- Where a condition's loot lies and its ordnance lands, as the battle starts.
-    function C.place(at)
+    -- Where a condition's loot lies and its ordnance lands. by: whose it is ("allied", the
+    -- default, or "axis"); squad is around a soldier of the other side, the one fired on.
+    -- The battle map is 720 high; y stays 50..700, the band the game scatters its own props in.
+    function C.place(at, by)
       local p = _G.player or {}
       local finish = tonumber(p.endLine) or 3000
-      local y = 120 + random(780)
+      local y = 50 + random(650)
+      if at == "squad" then
+        local side = (by == "axis") and "allied" or "axis"
+        local list = {}
+        for _, d in ipairs(p.deployedTroops or {}) do
+          if d.faction == side and d.death ~= 1 and (tonumber(d.health) or 0) > 10 then list[#list + 1] = d end
+        end
+        if #list > 0 then
+          local d = list[random(#list)]
+          local sy = (tonumber(d.y) or 0) + random(160) - 80
+          return (tonumber(d.x) or 0) + random(160) - 80, math.max(50, math.min(700, sy))
+        end
+        at = "front"
+      end
+      if at == "line" then
+        local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or 600
+        return front + random(100) - 50, y
+      end
       if at == "front" then
         local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or 600
         return front + random(400) - 200, y
@@ -319,17 +746,55 @@ do
       return 100 + random(300), y
     end
 
+    -- Call-ins through the battle: every seconds (or a random wait from { min, max }), first
+    -- seconds before the first, at most times. They stop when the conditions are reset (C.gen
+    -- moves on) and when the battle ends.
+    C.gen = 0
+    local function wait(s)
+      if type(s) == "table" then
+        local a = tonumber(s[1]) or 60
+        local b = tonumber(s[2]) or a
+        local r = (_G.love and love.math and love.math.random) and love.math.random() or math.random()
+        return a + (b - a) * r
+      end
+      return tonumber(s) or 60
+    end
+    function C.repeating(g, o)
+      local G = _G.QM and _G.QM.Ordnance
+      if not G or not G.after then return end
+      if not G.queueInstalled and G.install then G.install() end
+      local gen, left = C.gen, tonumber(o.times)
+      local function fire()
+        if gen ~= C.gen then return end
+        for _ = 1, math.max(1, tonumber(o.count) or 1) do
+          local x, y = C.place(o.at or "enemy", o.by)
+          G.callIn(g, x, y, nil, o.by)
+        end
+        if left then
+          left = left - 1
+          if left <= 0 then return end
+        end
+        G.after(wait(o.every), fire)
+      end
+      G.after(o.first ~= nil and (tonumber(o.first) or 0) or wait(o.every), fire)
+    end
+
     -- The battle has started: each drawn condition's loot and call-ins, and condition_start.
+    -- Loot is laid once for a draw, as the game's start gun crate is: a mission retried after a
+    -- retreat keeps its conditions and the loot still on the map. The mark is in the save, and
+    -- bcReset clears it.
     function C.start()
       local p = _G.player
       if type(p) ~= "table" or p.gameType ~= 0 or type(p.bc) ~= "table" then return end
       C.refresh()
       local G = _G.QM and _G.QM.Ordnance
       local E = _G.QM and _G.QM.Events
+      local lay = not p.qmLootLaid
+      p.qmLootLaid = true
       for _, e in ipairs(C.drawn()) do
-        local d = C.byNumber[e.number]
+        local d = e.def
         if d then
-          for _, l in ipairs(d.loot or {}) do
+          for _, l in ipairs(lay and d.loot or {}) do
             for _ = 1, math.max(1, tonumber(l.count) or 1) do
               local x, y = C.place(l.at)
               if type(rawget(_G, "createLootByName")) == "function" then
@@ -340,15 +805,29 @@ do
             end
           end
           for _, o in ipairs(d.ordnance or {}) do
-            local g = G and G.byId and G.byId[o.id]
-            if g then
+            local g = G and G.find and G.find(o.id, d.mod_id)
+            if g and o.every ~= nil then
+              C.repeating(g, o)
+            elseif g then
               for _ = 1, math.max(1, tonumber(o.count) or 1) do
-                local x, y = C.place(o.at or "enemy")
-                G.callIn(g, x, y, nil)
+                local x, y = C.place(o.at or "enemy", o.by)
+                G.callIn(g, x, y, nil, o.by)
               end
             else
               warn(tostring(d.id) .. ": there is no ordnance " .. tostring(o.id))
             end
+          end
+          local M = _G.QM and _G.QM.Map
+          if type(d.place) == "table" and M and M.place_list then
+            local id = "condition:" .. tostring(e.id)
+            if #M.objects({ placed = id }) == 0 then M.place_list(d.place, { id = id, by = "allied", side = "allied" }) end
+          end
+          local O = _G.QM and _G.QM.Objectives
+          if type(d.objective) == "table" and O and O.begin then
+            local def = {}
+            for k, v in pairs(d.objective) do def[k] = v end
+            def.title = def.title or d.title
+            O.begin(def, tostring(e.id))
           end
           if type(d.on_start) == "function" then
             local ok, err = pcall(d.on_start)
@@ -385,11 +864,14 @@ do
       E.on("battle_start", function()
         if C.active then C.apply() C.wrap() end
         C.tidy()
-        if C.active then C.start() end
+        if C.active then C.hold() C.start() end
       end, "qm:conditions")
+      E.on("battle_end", function() C.gen = (C.gen or 0) + 1 end, "qm:conditions")
       E.on("game_loaded", function()
         if C.active then C.apply() end
         C.tidy()
+        -- A save's conditions: what another save's held goes back first.
+        if C.active then C.release() C.hold() end
       end, "qm:conditions")
     end
 
@@ -397,10 +879,32 @@ do
     -- is a new condition, <mod id>:<key>. Buffs written in place are
     -- <mod id>:condition_<key>_<side>.
     function C.load(mod_id, t)
-      for key, keys in pairs(t or {}) do
+      local order = {}
+      for key in pairs(t or {}) do order[#order + 1] = key end
+      table.sort(order, function(a, b) return tostring(a) < tostring(b) end)
+      for _, key in ipairs(order) do
+        local keys = t[key]
         if type(keys) == "table" then
           local k = {}
           for a, b in pairs(keys) do k[a] = b end
+          if _G.QM.Data and _G.QM.Data.icon then _G.QM.Data.icon(k) end
+          -- Images while it holds: the loader gave each file its full path.
+          if type(k.sprites) == "table" then
+            local sprites = {}
+            local D = _G.QM.Data
+            for name, s in pairs(k.sprites) do
+              local file = type(s) == "string" and s or (type(s) == "table" and s.file)
+              local img = type(file) == "string" and D and D.image and D.image(file)
+              if img then
+                local t = { image = img }
+                if type(s) == "table" then for a, b in pairs(s) do if a ~= "file" then t[a] = b end end end
+                sprites[name] = t
+              end
+            end
+            k.sprites = sprites
+          end
+          -- An ordnance id without a mod's name is this mod's own [[ordnance]] first.
+          k.mod_id = mod_id
           if type(k.buffs) == "table" then
             local B = _G.QM and _G.QM.Buffs
             local buffs = {}

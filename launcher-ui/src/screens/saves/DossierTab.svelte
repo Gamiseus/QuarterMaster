@@ -2,13 +2,16 @@
   import { EmptyState, KeyValueList, Section } from "../../components/ui";
   import type { SaveProfile, SaveSummary } from "../../lib/bindings";
   import { isEmptySave, modeSections, squadRows } from "../../lib/saves/dossier";
+  import ModDataSection from "./ModDataSection.svelte";
 
   interface Props {
     summary: SaveSummary;
     profile: SaveProfile;
+    /** Why the save cannot be changed now; null when it can. */
+    blocked?: string | null;
   }
 
-  let { summary, profile }: Props = $props();
+  let { summary, profile, blocked = null }: Props = $props();
 
   const sections = $derived(modeSections(summary));
   const squad = $derived(squadRows(summary));
@@ -42,6 +45,10 @@
       <p class="qm-muted none">No mods recorded for this slot.</p>
     {/if}
   </Section>
+
+  {#if summary.mod_data && summary.mod_data.length > 0}
+    <ModDataSection data={summary.mod_data} {profile} {blocked} />
+  {/if}
 </div>
 
 <style>

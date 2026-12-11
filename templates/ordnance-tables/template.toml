@@ -1,0 +1,40 @@
+name = "Ordnance in qm.toml"
+page = "Ordnance"
+order = 1
+section = "Ordnance: `[[ordnance]]` and `[[explosions]]`"
+summary = "Grenades, mortars, barrages, air strikes and supply drops for any mod, without Lua: a grenade in place of the frag and on a class skill, a rifle grenade, heavier fire support, commander abilities that call in a barrage, heal, reveal and send a rifle platoon, and battle conditions, one opening with a barrage."
+open = "qm.toml"
+aliases = ["qm-ordnance", "ordnance-data"]
+try_next = ["Draw the grenades in grenades/ (40 by 40 for the hand grenade, as the frag; 20 by 20 for the rifle grenade) and the icons in icons/ (46 by 46 for an ability, 76 by 76 for a condition).", "Only the Germans' frags: replaces = { frag = \"axis\" }.", "Give the medics a supply drop of their own: kind = \"drop\" with skill = { class = \"medic\", slot = 4 }.", "Draw the smoke and the moonlight in art/ and see them in a Campaign battle that draws BURNING TOWN or MOONLIGHT."]
+[[examples]]
+section = "Ordnance: `[[ordnance]]` and `[[explosions]]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Against vehicles"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Mortars, artillery and air support"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Commander abilities: `[abilities]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Battle conditions: `[conditions]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Battle conditions: `[conditions]`"
+block = 2
+file = "qm.toml"
+[[examples]]
+section = "Where in the Campaign: `where`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Reveal, heal, reinforcements and uses"
+block = 1
+file = "qm.toml"

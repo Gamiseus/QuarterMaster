@@ -3,11 +3,13 @@
 # The rifleman class gets a new name, description, start weapon, upgrade tiers, bonus and badge.
 # [[skills]] changes the class skills of a Campaign battle: the riflemen fire tungsten rounds and
 # charge as the light infantry do, gunners lose their incendiary rounds, snipers have head shots
-# from level 1, and medics can rally and inspire the soldiers around them at level 4. Every
-# rifleman holds a small skill bonus (a buff). A new perk joins the promotion draw, Avenger
-# leaves it and Slugger fears nothing. The icons in icons/ are placeholders.
+# from level 1, medics can rally and inspire the soldiers around them at level 4, and gunners
+# put on body armour at level 2. Every rifleman holds a small skill bonus (a buff). Paratroopers
+# hold a buff of their unit, a sergeant steadies the squad around him and Allies near a Sherman
+# take less damage (held_by and aura). A new perk joins the promotion draw, Avenger leaves it
+# and Slugger fears nothing. The icons in icons/ are placeholders.
 # Change first: the class's name and description, then which class and slot each skill is for.
-# Wiki: https://gamiseus.github.io/wiki/faction-mods/#classes-classesslot-allied-side
+# Wiki: https://gamiseus.github.io/wiki/classes-and-skills/#classes-classesslot-allied-side
 
 schema = 1
 id = "example_army"
@@ -19,7 +21,7 @@ name = "Rifleman"
 description = "Medium to long range with the M1."
 start_weapon = "m1"                        # given on promotion to this class
 unlocks = ["m1", "m3", "bar"]              # weapon upgrade tiers 1 to 3
-bonus = { speed = 0, skill = 5 }           # replaces the vanilla bonus for this class
+bonus = { speed = 0, skill = 5 }           # replaces the game's bonus for this class
 icon = "icons/rifle.png"                   # class badge
 buff = { skill_bonus = 5 }                 # held by every rifleman; a table is a buff of its own
 
@@ -68,10 +70,43 @@ buff = "inspired"
 buff_radius = 150                       # every Allied soldier within 150 of him
 unlock = 4
 
+[buffs.body_armour]
+name = "Body armour"
+time = "lasting"
+plates = 2                              # stops two bullets; filled again at a supply crate
+morale_resist = 0.25                    # a quarter less morale lost
+bleed_resist = 0.5                      # half the chance to bleed while down
+
+[[skills]]
+class = "gunner"
+slot = 4
+name = "Plates in"
+description = "body armour for the rest of the battle"
+buff = "body_armour"
+unlock = 2
+
+[buffs.jump_training]
+name = "Jump training"
+time = "lasting"
+pin_resist = 10
+held_by = { units = ["para"], side = "allied" }   # every Allied paratrooper
+
+[buffs.squad_leader]
+name = "Squad leader"
+pin_resist = 20
+aura = { radius = 200, targets = "squad", self = false }
+held_by = { ranks = [3] }                         # a sergeant steadies the squad around him
+
+[buffs.armour_cover]
+name = "Armour cover"
+damage_resist = 5
+aura = { radius = 150 }
+held_by = { vehicles = ["sherman"] }              # Allies near a Sherman
+
 [perks.party_member]
 name = "Party Member"
 text = "Holds the line under fire."
-icon = "icons/party.png"                # 46 by 46, as the game's
+icon = "icons/party.png"                # shown at the game's 46 by 46
 buff = { pin_resist = 30 }              # held while he has the perk
 weight = 2                              # twice as likely as a game perk
 classes = ["rifle", "gunner"]           # only riflemen and gunners draw it

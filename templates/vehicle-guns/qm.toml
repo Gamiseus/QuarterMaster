@@ -1,0 +1,42 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: vehicle guns that fire the mod's own rounds, in qm.toml, no Lua.
+# The Allied M5 anti-tank gun fires a guided missile that flies at its target and comes down
+# on top of it. The German Pak 38 fires an unguided rocket that flies flat. The round flies
+# from the muzzle towards the gun's target; whether it hits is up to the round, not the game's roll.
+# The images in ordnance/ are placeholders, drawn from above with the nose up.
+# mod.json lists "vehicles" for [vehicles], "vehicle_shots" for fires, "ordnance_tables" for
+# [[ordnance]], "guided_ordnance" for the guided missile, and "ordnance_speed" and
+# "ordnance_scatter" for those keys.
+# Change first: which guns fire what, and how hard the missile turns.
+# Wiki: https://gamiseus.github.io/wiki/vehicle-turrets-overlays-and-guns/#fires-ordnance-from-a-vehicles-gun
+
+[manifest]
+version = "1.0.0"
+
+# A guided anti-tank missile: it turns at most 90 degrees a second and dives on the top.
+[[ordnance]]
+id = "example_atgm"
+kind = "rifle"
+sprite = "ordnance/example_atgm.png"
+explosion = "rifle_grenade"
+speed = 350
+range = 1200
+guided = { turn_rate = 90, seek = 300, targets = "vehicles", top_attack = true }
+
+# An unguided rocket that flies flat and spreads with distance.
+[[ordnance]]
+id = "example_rocket"
+kind = "rifle"
+sprite = "ordnance/example_rocket.png"
+explosion = "rifle_grenade"
+speed = 500
+range = 900
+scatter = 0.08
+
+[vehicles.m5]
+fires = "example_atgm"
+muzzle = [0, 30]                        # 30 in front of the middle of the gun
+
+[vehicles.pak38]
+fires = "example_rocket"
+muzzle = [0, 25]

@@ -65,7 +65,7 @@ export interface MockLog {
 /** Set by e2e specs (via an init script) before the app loads to steer the mock backend. */
 export interface MockInit {
   firstRun?: boolean;
-  /** Answers for `plugin:dialog|open`, used in order; `null` is a cancelled dialog. */
+  /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
   restore?: "ok" | "integrity";
   /** github.com answers 429: the update report says `busy`. */
@@ -80,6 +80,8 @@ export interface MockInit {
   twoFactions?: boolean;
   /** The Ironman slot's save holds values from two mods no profile loads any more. */
   saveLeftover?: boolean;
+  /** The Main Campaign save holds QM.Save data of two mods, one of them in no profile. */
+  modSave?: boolean;
   /** The code checks flagged names, so a diagnostic test run has names to suggest. */
   traceSuggestions?: boolean;
   /** Starting health report: left modded with a foreign DLL, or a mismatched QuarterMaster DLL. */

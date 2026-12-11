@@ -23,6 +23,9 @@
   let count = $state(13);
   let roughness = $state(60);
   let seed = $state(1);
+  // As the game's debris: burnt and outlined.
+  let burnt = $state(true);
+  let ink = $state(1);
   let prefix = $state("");
   let pieces = $state<string[]>([]);
   let error = $state<string | null>(null);
@@ -82,6 +85,7 @@
     const n = Math.max(1, Math.min(40, Math.round(count)));
     const r = roughness / 100;
     const s = seed;
+    const finish = { burnt, ink };
     if (!img || !i || !open) {
       pieces = [];
       return;
@@ -89,7 +93,7 @@
     const source = { width: img.naturalWidth, height: img.naturalHeight };
     const sizes = pieceSizes(i.pieces, i.body ?? null, source, n);
     const plans = planPieces(sizes, source, r, s, solidOf(img, source.width, source.height));
-    pieces = cutPieces(img, plans);
+    pieces = cutPieces(img, plans, finish);
   });
 
   async function save() {
@@ -118,6 +122,22 @@
         <span>Jagged edges</span>
         <input type="range" min="0" max="100" bind:value={roughness} aria-label="How jagged the edges are" />
       </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={burnt} aria-label="Burnt" />
+        <span>Burnt</span>
+        <span class="qm-muted small">Darker, scorched toward the middle.</span>
+      </label>
+      <Select
+        label="Ink"
+        items={[
+          { value: 0, label: "None" },
+          { value: 1, label: "1 pixel" },
+          { value: 2, label: "2 pixels" },
+          { value: 3, label: "3 pixels" },
+        ]}
+        bind:value={ink}
+      />
+      <span class="qm-muted small">A dark outline, as the game's debris has.</span>
       <div class="row">
         <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title="Other spots and outlines.">Cut again</Button>
         <span class="qm-muted small">Cut {seed}</span>
@@ -161,6 +181,15 @@
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+  }
+  .check {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 0.5rem;
+  }
+  .check .small {
+    grid-column: 2;
   }
   .row {
     display: flex;

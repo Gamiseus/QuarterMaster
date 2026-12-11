@@ -7,9 +7,11 @@ use notify_debouncer_mini::{new_debouncer_opt, Config, DebounceEventResult, Debo
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
+/// How long after the watcher saw the launcher's own change its events still count as its echo.
+const ECHO: Duration = Duration::from_millis(600);
 const MAX_LINES_PER_BATCH: usize = 200;
 /// Larger jumps than this only stream their most recent part.
 const MAX_TAIL_BYTES: u64 = 256 * 1024;
@@ -31,6 +33,15 @@ pub enum Classified {
 /// Stops the watcher when dropped.
 pub struct WatchHandle {
     _debouncer: Debouncer<RecommendedWatcher>,
+}
+
+/// The launcher's own changes as the watcher last saw them (`Service::own_writes`), and when
+/// it saw them move: their events come back a batch or two later.
+#[derive(Default)]
+struct Own {
+    marks: (u64, u32, u32),
+    profiles_at: Option<Instant>,
+    mods_at: Option<Instant>,
 }
 
 /// Snapshot of the roots that classification compares against.
@@ -174,7 +185,7 @@ fn file_id(file: &std::fs::File) -> Option<FileId> {
     };
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the handle is owned by `file` and valid for this call; `info` is a valid out pointer.
-    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle() as isize), &mut info) }.ok()?;
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Some((u64::from(info.dwVolumeSerialNumber), index))
 }
@@ -246,7 +257,7 @@ impl Tail {
                     // Deleted: a recreated file is read from its start.
                     self.pos.remove(&key);
                 } else {
-                    tracing::warn!("cannot open log {}: {e}", path.display());
+                    log::warn!("cannot open log {}: {e}", path.display());
                 }
                 return Vec::new();
             }
@@ -254,7 +265,7 @@ impl Tail {
         let len = match file.metadata() {
             Ok(m) => m.len(),
             Err(e) => {
-                tracing::warn!("cannot stat log {}: {e}", path.display());
+                log::warn!("cannot stat log {}: {e}", path.display());
                 return Vec::new();
             }
         };
@@ -267,11 +278,11 @@ impl Tail {
         }
         let mut buf = Vec::new();
         if let Err(e) = file.seek(SeekFrom::Start(offset)) {
-            tracing::warn!("cannot seek log {}: {e}", path.display());
+            log::warn!("cannot seek log {}: {e}", path.display());
             return Vec::new();
         }
         if let Err(e) = file.take(len - offset).read_to_end(&mut buf) {
-            tracing::warn!("cannot read log {}: {e}", path.display());
+            log::warn!("cannot read log {}: {e}", path.display());
             return Vec::new();
         }
         // Only complete lines; a trailing partial line waits for the next batch.
@@ -338,7 +349,7 @@ impl Service {
         }
         if let Some(g) = rules.game_saves.as_ref() {
             if !g.is_dir() {
-                tracing::warn!(
+                log::warn!(
                     "save folder {} does not exist; not watching it",
                     g.display()
                 );
@@ -348,9 +359,15 @@ impl Service {
         }
 
         let svc = self.clone();
+        let mut own = Own {
+            marks: svc.own_writes(),
+            ..Own::default()
+        };
         let handler = move |res: DebounceEventResult| match res {
-            Ok(events) => svc.handle_batch(&rules, &mut tail, events.iter().map(|e| &e.path)),
-            Err(e) => tracing::warn!("file watcher error: {e}"),
+            Ok(events) => {
+                svc.handle_batch(&rules, &mut tail, &mut own, events.iter().map(|e| &e.path))
+            }
+            Err(e) => log::warn!("file watcher error: {e}"),
         };
         let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher>(
             Config::default()
@@ -370,11 +387,20 @@ impl Service {
         })
     }
 
+    /// The profile write count, the `Profiles` and the `Mods` generations: they move when the
+    /// launcher itself writes a profile (the count, before staging) and when it invalidates
+    /// that scope (after staging or an install).
+    fn own_writes(&self) -> (u64, u32, u32) {
+        let g = self.generations();
+        (self.profile_writes(), g.profiles, g.mods)
+    }
+
     /// Runs on the debouncer thread with no service locks held.
     fn handle_batch<'a>(
         &self,
         rules: &Rules,
         tail: &mut Tail,
+        own: &mut Own,
         paths: impl Iterator<Item = &'a PathBuf>,
     ) {
         let mut scopes: Vec<Scope> = Vec::new();
@@ -417,7 +443,7 @@ impl Service {
         let mut to_skip = total.map(|n| n.saturating_sub(MAX_LINES_PER_BATCH));
         for (i, dropped) in to_skip.iter().enumerate() {
             if *dropped > 0 {
-                tracing::debug!("log tail dropped {dropped} lines for source {i} this batch");
+                log::debug!("log tail dropped {dropped} lines for source {i} this batch");
             }
         }
         for (source, line) in lines {
@@ -433,9 +459,26 @@ impl Service {
                 .sink
                 .emit(QmEvent::WorkspaceChanged { folder, path });
         }
+        // The launcher's own change already invalidated its scope; these events are its echo.
+        // shortcut: a hand edit within about a second of a launcher change is skipped with it, until the next change.
+        let (now, at) = (self.own_writes(), Instant::now());
+        if (now.0, now.1) != (own.marks.0, own.marks.1) {
+            own.profiles_at = Some(at);
+        }
+        if now.2 != own.marks.2 {
+            own.mods_at = Some(at);
+        }
+        let echo = |seen: Option<Instant>| seen.is_some_and(|t| at.duration_since(t) < ECHO);
+        scopes.retain(|s| match s {
+            Scope::Profiles => !echo(own.profiles_at),
+            Scope::Mods => !echo(own.mods_at),
+            _ => true,
+        });
         for scope in scopes {
             self.invalidate(scope);
         }
+        // Read after this batch's own invalidations, so they do not count as the launcher's.
+        own.marks = self.own_writes();
     }
 }
 

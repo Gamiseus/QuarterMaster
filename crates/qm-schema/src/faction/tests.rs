@@ -364,7 +364,7 @@ mag_sprite = \"drumMag\"
 reskin = \"sten\"
 mag_sprite = \"noSuchMag\"
 [sprites]
-drumMag = \"misc/drum.png\"
+drumMag = {{ file = \"misc/drum.png\", new = true }}
 "
         ),
         dir.path(),
@@ -505,7 +505,12 @@ fn unit_rules() {
         &format!("{HEADER}[units.volks]\nfolder = \"u\"\n"),
         dir.path(),
     );
-    assert!(errors(&r)[0].contains("no \"volks\" unit"));
+    assert!(errors(&r)[0].contains("goes in [axis.units.volks]"));
+    let r = check_faction(
+        &format!("{HEADER}[units.ufo]\nfolder = \"u\"\n"),
+        dir.path(),
+    );
+    assert!(errors(&r)[0].contains("no \"ufo\" unit"));
     let r = check_faction(
         &format!("{HEADER}[units.base]\nframes = {{ jagerMove = \"u/idle.png\" }}\n"),
         dir.path(),
@@ -546,7 +551,9 @@ fn vehicle_names_and_voice_rules() {
         &format!("{HEADER}[[vehicles]]\nreskin = \"tiger\"\nbody = \"v/b.png\"\n"),
         dir.path(),
     );
-    assert!(errors(&r)[0].contains("belongs to the Germans"));
+    assert!(
+        errors(&r)[0].contains("belongs to the Germans, so its entry goes in [[axis.vehicles]]")
+    );
     let r = check_faction(
         &format!("{HEADER}[[vehicles]]\nreskin = \"ufo\"\n"),
         dir.path(),
@@ -568,6 +575,26 @@ fn vehicle_names_and_voice_rules() {
         dir.path(),
     );
     assert!(errors(&r)[0].contains("needs first names"));
+
+    // A unit's own names: grunt and para kept apart, french the french pool, others warned.
+    let r = check_faction(
+        &format!(
+            "{HEADER}[names]\nlast = [\"Ivanov\"]\nunits = {{ grunt = {{ last = [\"Hassan\"] }}, para = {{ first = [\"Ali\"], last = [\"Karim\"], format = \"full\" }}, french = {{ last = [\"Martin\"] }}, sarge = {{ last = [\"X\"] }} }}\n"
+        ),
+        dir.path(),
+    );
+    let names = r.faction.as_ref().unwrap().names.clone().unwrap();
+    assert_eq!(names.units["grunt"].last, vec!["Hassan"]);
+    assert_eq!(names.units["para"].first, vec!["Ali"]);
+    assert!(!names.units.contains_key("french") && !names.units.contains_key("sarge"));
+    assert_eq!(names.french.unwrap().last, vec!["Martin"]);
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|w| w.contains("names.units.sarge:")),
+        "{:?}",
+        r.diagnostics
+    );
 
     let r = check_faction(
         &format!("{HEADER}[voices]\nfolder = \"voices\"\ndirs = {{ axis = \"voices\" }}\n"),
@@ -598,6 +625,24 @@ fn frame_lists_match_the_game() {
         !axis.contains(&"jagerMove") && !axis.contains(&"analyze") && axis.contains(&"bazooka3")
     );
     assert!(vanilla::frames(Side::Axis, "volks").contains(&"jagerMove"));
+    // The units added in 2.4.0, from the game's own image loads.
+    assert_eq!(
+        vanilla::frames(Side::Allied, "grunt"),
+        vanilla::frames(Side::Allied, "sarge")
+    );
+    for v in ["ss", "fj", "feld", "luft", "frie"] {
+        assert_eq!(vanilla::frames(Side::Axis, v), axis, "{v}");
+    }
+    for v in ["jager", "vg", "crew"] {
+        assert_eq!(
+            vanilla::frames(Side::Axis, v),
+            vanilla::frames(Side::Axis, "volks"),
+            "{v}"
+        );
+    }
+    for v in vanilla::UNITS_2_4_0 {
+        assert!(vanilla::ALL_VARIANTS.contains(v), "{v}");
+    }
     // No duplicates in any list.
     for side in [Side::Allied, Side::Axis] {
         for (v, _) in vanilla::variants(side) {
@@ -659,7 +704,7 @@ fn json_schema_matches_vanilla_lists() {
 
     // Every frame passes the schema's frame pattern, and nothing else does.
     let pattern = defs["frame"]["pattern"].as_str().unwrap();
-    let re = regex_lite::Regex::new(pattern).unwrap();
+    let re = regex::Regex::new(pattern).unwrap();
     for f in vanilla::all_frames() {
         assert!(re.is_match(f), "{f} rejected by schema");
     }
@@ -854,6 +899,30 @@ fn grenades_and_explosions() {
         ("rifle", "rifleGrenadeExplosion")
     );
     assert!(rg.replaces.contains_key("rifle_grenade") && !rg.replaces.contains_key("frag"));
+    // A launcher's round: the faust's explosion unless set; a sprite, one at a time.
+    let launcher = format!(
+        "{HEADER}\n[[ordnance]]\nid = \"at4\"\nkind = \"launcher\"\nsprite = \"weapons/limonka.png\"\n\
+         skill = {{ class = \"engy\", slot = 1 }}\nspeed = 700\nscatter = 0.05\n"
+    );
+    let bad = format!("{launcher}\n[[ordnance]]\nid = \"bad\"\nkind = \"launcher\"\n");
+    let e = errors(&check_faction(&bad, dir.path()));
+    assert!(
+        e.iter()
+            .any(|m| m.contains("a launcher's round needs a sprite")),
+        "{e:?}"
+    );
+    let r = check_faction(&launcher, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let at4 = &r.faction.unwrap().ordnance[0];
+    assert_eq!(
+        (
+            at4.kind.as_str(),
+            at4.explosion.as_str(),
+            at4.speed,
+            at4.scatter.is_some()
+        ),
+        ("launcher", "faustExplosion", Some(700.0), true)
+    );
     let thrown = format!("{HEADER}\n[[ordnance]]\nid = \"t\"\nsprite = \"weapons/limonka.png\"\n");
     assert_eq!(
         check_faction(&thrown, dir.path()).faction.unwrap().ordnance[0].kind,
@@ -952,6 +1021,67 @@ fn grenades_and_explosions() {
         ("", 2, Some(4))
     );
     assert!(gs[2].replaces.contains_key("supply_drop"));
+    // The wait before a call-in and between its hits: a barrage's and an air strike's both, a
+    // drop's delay alone; a mortar's are left out, and a negative one is an error.
+    let timing = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"b\"
+kind = \"artillery\"
+delay = 2
+interval = 0.5
+
+         [[ordnance]]
+id = \"s\"
+kind = \"airstrike\"
+delay = 0
+interval = 0.25
+
+         [[ordnance]]
+id = \"d\"
+kind = \"drop\"
+delay = 4
+interval = 1
+
+         [[ordnance]]
+id = \"m\"
+kind = \"mortar\"
+delay = 3
+"
+    );
+    let r = check_faction(&timing, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w = warnings(&r);
+    assert!(
+        w.iter()
+            .any(|m| m.contains("ordnance[2] (d): interval is for a barrage or an air strike"))
+            && w.iter()
+                .any(|m| m
+                    .contains("ordnance[3] (m): delay is for a barrage, an air strike or a drop"))
+            && w.len() == 2,
+        "{w:?}"
+    );
+    let gs = r.faction.unwrap().ordnance;
+    assert_eq!(
+        gs.iter().map(|g| (g.delay, g.interval)).collect::<Vec<_>>(),
+        vec![
+            (Some(2.0), Some(0.5)),
+            (Some(0.0), Some(0.25)),
+            (Some(4.0), None),
+            (None, None)
+        ]
+    );
+    let negative = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"b\"
+kind = \"artillery\"
+interval = -1
+"
+    );
+    assert!(errors(&check_faction(&negative, dir.path()))
+        .iter()
+        .any(|m| m.contains("interval can't be negative")));
     let bad_air = format!(
         "{HEADER}\n[[ordnance]]\nid = \"d\"\nkind = \"drop\"\nexplosion = \"bomb\"\ncontents = [\"medkit\"]\nspread = 5\n\n\
          [[ordnance]]\nid = \"t\"\nsprite = \"weapons/limonka.png\"\nplane = \"weapons/limonka.png\"\ncontents = [\"loot_ration\"]\n\n\
@@ -1174,7 +1304,7 @@ fn sprite_sizes() {
     let e = errors(&check_faction(&bad, dir.path()));
     let has = |s: &str| e.iter().any(|m| m.contains(s));
     assert!(has("sprites.a: give one of size, scale and like"), "{e:?}");
-    assert!(has("sprites.b: needs a file, a size or a place"), "{e:?}");
+    assert!(has("sprites.b: needs a file, a size, a place"), "{e:?}");
     assert!(
         has("sprites.c: sizes and scales must be more than 0"),
         "{e:?}"
@@ -1606,6 +1736,19 @@ reveal_chance = 150
     let r = check_faction(&empty, dir.path());
     assert!(has(&warnings(&r), "intro: sets nothing"));
     assert!(r.faction.unwrap().intro.is_none());
+    // The war's years: one gives both, two the second for the game's 1945.
+    let r = check_faction(&format!("{HEADER}\n[intro]\nyears = [2016]\n"), dir.path());
+    assert_eq!(r.faction.unwrap().intro.unwrap().years, Some([2016, 2016]));
+    let r = check_faction(
+        &format!("{HEADER}\n[intro]\nyears = [2016, 2017]\n"),
+        dir.path(),
+    );
+    assert_eq!(r.faction.unwrap().intro.unwrap().years, Some([2016, 2017]));
+    let r = check_faction(
+        &format!("{HEADER}\n[intro]\nyears = [2016, 2017, 2018]\n"),
+        dir.path(),
+    );
+    assert!(has(&errors(&r), "intro.years: one or two years"));
     let class = format!(
         "{HEADER}
 [[weapons]]
@@ -2126,6 +2269,33 @@ body = \"v/tiger.png\"
 }
 
 #[test]
+fn an_entry_of_the_other_side_names_the_table_it_goes_in() {
+    let dir = mod_with(&[]);
+    let top = format!(
+        "{HEADER}[[vehicles]]\nreskin = \"panzer4\"\n[[vehicle_variants]]\nof = \"tiger\"\nid = \"x\"\n[units.officer]\ncopy_from = \"base\"\n"
+    );
+    let half = format!(
+        "{HEADER}[axis]\nname = \"x\"\nclasses = {{ rifle = {{ name = \"x\" }} }}\n[[axis.vehicles]]\nreskin = \"sherman\"\n[axis.units.sarge]\ncopy_from = \"base\"\n"
+    );
+    let axis = HEADER.replace("\"allied\"", "\"axis\"") + "[classes.rifle]\nname = \"x\"\n";
+    let e: Vec<String> = [top, half, axis]
+        .iter()
+        .flat_map(|t| errors(&check_faction(t, dir.path())))
+        .collect();
+    for want in [
+        "vehicles[0] (panzer4): \"panzer4\" belongs to the Germans, so its entry goes in [[axis.vehicles]] instead.",
+        "vehicle_variants[0] (x).of: \"tiger\" belongs to the Germans, so this variant goes in [[axis.vehicle_variants]] instead.",
+        "units.officer: \"officer\" is a unit of the Germans, so it goes in [axis.units.officer] instead.",
+        "axis.vehicles[0] (sherman): \"sherman\" belongs to the Allies, so its entry goes in [[vehicles]] instead.",
+        "axis.units.sarge: \"sarge\" is a unit of the Allies, so it goes in [units.sarge] instead.",
+        "axis.classes: only the Allied side has player classes, so they go in [classes] instead.",
+        "faction.toml: classes: only the Allied side has player classes, so they go in [allied.classes] instead.",
+    ] {
+        assert!(e.iter().any(|m| m.ends_with(want)), "{want}\n{e:#?}");
+    }
+}
+
+#[test]
 fn ordnance_side_words_and_speed() {
     let dir = mod_with(&["gear/g.png"]);
     let ok = format!(
@@ -2538,6 +2708,108 @@ swap = \"jeep\"
             .any(|m| m.contains("only one vehicle can be swapped")),
         "{msgs:?}"
     );
+
+    // A wreck: one vehicle's, an image, and one the game shows.
+    let table: BTreeMap<String, VehicleTweak> = toml::from_str(
+        "[m20]\nwreck = \"vehicles/m20.png\"\n[axis]\nwreck = \"w.png\"\n[goliath]\nwreck = \"g.png\"\n[jeep]\nwreck = \"jeep.txt\"\n",
+    )
+    .unwrap();
+    let (_, diags) = check_vehicles(&table);
+    let msgs: Vec<_> = diags.iter().map(|d| d.message.clone()).collect();
+    assert!(!msgs.iter().any(|m| m.contains("vehicles.m20")), "{msgs:?}");
+    for want in [
+        "vehicles.axis.wreck: a wreck is one vehicle's",
+        "vehicles.goliath.wreck: the game leaves no wreck",
+        "vehicles.jeep.wreck: \"jeep.txt\" is not an image",
+    ] {
+        assert!(msgs.iter().any(|m| m.contains(want)), "{want}: {msgs:?}");
+    }
+    assert_eq!(
+        vanilla::wreck_left("m20").as_deref(),
+        Some("greyHound_husk")
+    );
+    assert_eq!(vanilla::wreck_left("tiger").as_deref(), Some("tiger_husk"));
+}
+
+#[test]
+fn vehicle_dismounts() {
+    let dir = mod_with(&[]);
+    let ok = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"halfTrack\"
+dismounts = {{ unit = \"grunt\", count = [4, 6] }}
+
+[[vehicles]]
+reskin = \"deuce\"
+dismounts = {{ unit = \"para\" }}
+
+[[vehicle_variants]]
+of = \"halfTrack\"
+id = \"long\"
+dismounts = {{ unit = \"base\", count = 8 }}
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let d = f.vehicles[0].dismounts.as_ref().unwrap();
+    assert_eq!((d.unit.as_str(), d.count), ("grunt", Some([4, 6])));
+    assert_eq!(f.vehicles[1].dismounts.as_ref().unwrap().count, None);
+    let v = f.vehicle_variants[0].dismounts.as_ref().unwrap();
+    assert_eq!((v.unit.as_str(), v.count), ("base", Some([8, 8])));
+    let json = serde_json::to_value(&f.vehicles[0]).unwrap();
+    assert_eq!(
+        json["dismounts"],
+        serde_json::json!({ "unit": "grunt", "count": [4, 6] })
+    );
+
+    let bad = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"halfTrack\"
+dismounts = {{ unit = \"rifleman\" }}
+
+[[vehicles]]
+reskin = \"deuce\"
+dismounts = {{ unit = \"grunt\", count = [5, 2] }}
+
+[[vehicles]]
+reskin = \"jeep\"
+dismounts = {{ unit = \"grunt\", count = 30 }}
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    let wn = warnings(&r);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("\"rifleman\" is not a unit that rides") && m.contains("grunt")),
+        "{e:?}"
+    );
+    assert!(e.iter().any(|m| m.contains("dismounts.count")), "{e:?}");
+    assert!(wn.iter().any(|m| m.contains("more than 20")), "{wn:?}");
+
+    // qm.toml [vehicles]: by side, and either side's units for all.
+    let table: BTreeMap<String, VehicleTweak> = toml::from_str(
+        "[opel]\ndismounts = { unit = \"grunt\" }\n[sdkfz]\ndismounts = { unit = \"ss\", count = 3 }\n[all]\ndismounts = { unit = \"base\" }\n[deuce]\ndismounts = { unit = \"grunt\", count = 0 }\n",
+    )
+    .unwrap();
+    let (out, diags) = check_vehicles(&table);
+    let msgs: Vec<_> = diags.iter().map(|d| d.message.clone()).collect();
+    for want in [
+        "vehicles.opel.dismounts.unit: \"grunt\"",
+        "vehicles.deuce.dismounts.count",
+    ] {
+        assert!(msgs.iter().any(|m| m.contains(want)), "{want}: {msgs:?}");
+    }
+    assert!(
+        !msgs.iter().any(|m| m.contains("vehicles.sdkfz")),
+        "{msgs:?}"
+    );
+    assert!(!msgs.iter().any(|m| m.contains("vehicles.all")), "{msgs:?}");
+    assert!(out.contains_key("sdkfz"), "{out:?}");
 }
 
 #[test]
@@ -2586,6 +2858,68 @@ wall_immune = 1
         warnings(&r)
             .iter()
             .any(|m| m.contains("a artillery has none") || m.contains("artillery has none")),
+        "{:?}",
+        warnings(&r)
+    );
+}
+
+#[test]
+fn ordnance_vehicle_damage_keys() {
+    let ok = format!(
+        "{HEADER}
+[[vehicle_variants]]
+id = \"heavy\"
+of = \"sherman\"
+
+[[ordnance]]
+id = \"shell\"
+kind = \"artillery\"
+vehicle_damage = {{ armor_1 = 2, tiger = 0.5, heavy = 0, default = 1.5 }}
+"
+    );
+    let dir = mod_with(&[]);
+    let r = check_faction(&ok, dir.path());
+    let f = r.faction.as_ref();
+    let o = f.and_then(|f| f.ordnance.first());
+    let vd = o.and_then(|o| o.vehicle_damage.clone()).unwrap_or_default();
+    assert_eq!(
+        vd.get("tiger").copied().zip(vd.get("default").copied()),
+        Some((0.5, 1.5)),
+        "{:?} {:?}",
+        errors(&r),
+        vd
+    );
+    assert_eq!(vd.get("armor_1"), Some(&2.0));
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"shell\"
+kind = \"artillery\"
+vehicle_damage = {{ tiger = -1, \"armor_x\" = 1, \"Bad Tag\" = 1 }}
+
+[[ordnance]]
+id = \"crate\"
+kind = \"drop\"
+vehicle_damage = {{ default = 2 }}
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("vehicle_damage.tiger: a multiplier")),
+        "{e:?}"
+    );
+    assert!(
+        e.iter()
+            .any(|m| m.contains("vehicle_damage.armor_x: a key is") && m.contains("or default")),
+        "{e:?}"
+    );
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|m| m.contains("vehicle_damage is for what explodes")),
         "{:?}",
         warnings(&r)
     );
@@ -2730,12 +3064,133 @@ remove = true
     for want in [
         "abilities.a.ordnance",
         "abilities.b.vehicle",
-        "one of ordnance, vehicle or buff",
         "per_rarity.speed",
         "abilities.d: remove is for",
     ] {
         assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
     }
+}
+
+#[test]
+fn ability_kinds_are_checked() {
+    let abilities: BTreeMap<String, AbilityDef> = toml::from_str(
+        r#"
+[air_ambulance]
+name = "Air ambulance"
+heal = { radius = 200 }
+uses = 2
+[qrf]
+name = "QRF"
+reinforce = { soldiers = [{ unit = "grunt", class = "rifle", count = 6 }, { class = "medic" }], at = "squad" }
+reveal = 30
+vehicle = "sherman"
+per_rarity = { reveal = 5, heal = 10 }
+[spotter_plane]
+uses = 1
+[bad]
+name = "Bad"
+reveal = 0
+uses = 0
+heal = { amount = "most", radius = -1, at = "enemy" }
+reinforce = { soldiers = [{ unit = "ss", count = 30 }, { unit = "x", class = "pilot", count = 15 }], at = "anywhere" }
+[none]
+name = "None"
+reinforce = { soldiers = [] }
+"#,
+    )
+    .unwrap();
+    let mut diags = Vec::new();
+    let m = resolve_ability(
+        "abilities.air_ambulance",
+        "air_ambulance",
+        &abilities["air_ambulance"],
+        &mut diags,
+    )
+    .unwrap();
+    assert_eq!(m.uses, Some(2));
+    assert_eq!(m.heal.as_ref().unwrap().radius, Some(200.0));
+    let q = resolve_ability("abilities.qrf", "qrf", &abilities["qrf"], &mut diags).unwrap();
+    assert_eq!(q.reinforce.as_ref().unwrap().soldiers[0].count, Some(6));
+    assert_eq!(q.reveal, Some(30.0));
+    assert_eq!(q.vehicle.as_deref(), Some("sherman"));
+    let g = resolve_ability(
+        "abilities.spotter_plane",
+        "spotter_plane",
+        &abilities["spotter_plane"],
+        &mut diags,
+    )
+    .unwrap();
+    assert_eq!((g.game, g.uses), (Some(8), Some(1)));
+    assert!(diags.is_empty(), "{diags:?}");
+    assert!(resolve_ability("abilities.bad", "bad", &abilities["bad"], &mut diags).is_none());
+    assert!(resolve_ability("abilities.none", "none", &abilities["none"], &mut diags).is_none());
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "abilities.bad.reveal is seconds",
+        "abilities.bad.uses is from 1 to 99",
+        "abilities.bad.heal.amount is \"full\" or health points, not \"most\"",
+        "abilities.bad.heal.radius is a distance more than 0",
+        "abilities.bad.heal.at: one of click, all",
+        "abilities.bad.reinforce.at: one of start",
+        "abilities.bad.reinforce.soldiers[1].count is from 1 to 20",
+        "abilities.bad.reinforce.soldiers[1].unit: \"ss\" is an Axis unit",
+        "abilities.bad.reinforce.soldiers[2].unit: \"x\" is not a unit",
+        "abilities.bad.reinforce.soldiers[2].class: \"pilot\" is not a class",
+        "abilities.bad.reinforce sends 45 soldiers; 40 at most",
+        "abilities.none.reinforce.soldiers names no one",
+    ] {
+        assert!(text.iter().any(|t| t.contains(want)), "{want}: {text:?}");
+    }
+}
+
+#[test]
+fn conditions_not_with() {
+    let dir = mod_with(&[]);
+    let src = format!(
+        "{HEADER}
+[conditions.fog]
+title = \"FOG\"
+not_with = [\"rainy_day\", \"sun\", \"other_mod:wind\", \"nowhere\"]
+
+[conditions.sun]
+title = \"SUN\"
+"
+    );
+    let r = check_faction(&src, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w: Vec<String> = r.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(
+        w.iter()
+            .any(|m| m.contains("conditions.fog.not_with: \"nowhere\" is none of")),
+        "{w:?}"
+    );
+    assert!(!w.iter().any(|m| m.contains("\"sun\" is none of")), "{w:?}");
+    let f = r.faction.unwrap();
+    assert_eq!(
+        f.conditions["fog"].not_with,
+        [
+            "rainy_day",
+            "red_army:sun",
+            "other_mod:wind",
+            "red_army:nowhere"
+        ]
+    );
+    // qm.toml's: the same file's keys and the game's names are known.
+    let q: BTreeMap<String, ConditionDef> = toml::from_str(
+        "[a]
+title = \"A\"
+not_with = [\"b\", \"barrage\", \"x\"]
+[b]
+title = \"B\"
+",
+    )
+    .unwrap();
+    let d: Vec<String> = check_conditions(&q)
+        .iter()
+        .map(|d| d.message.clone())
+        .collect();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].contains("\"x\" is none of"), "{d:?}");
 }
 
 #[test]
@@ -2800,6 +3255,411 @@ ordnance = [{{ id = \"nope\" }}]
     }
 }
 
+/// The where block: steps, sectors by number or name (a list, or "always" and weights), not_in;
+/// errors name the sectors, and more than three always drawn in one sector is a warning.
+#[test]
+fn condition_call_ins() {
+    let dir = mod_with(&[]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"mortars\"
+kind = \"artillery\"
+
+[conditions.harassing_fire]
+title = \"HARASSING FIRE\"
+ordnance = [{{ id = \"mortars\", every = [40, 70], first = 20, times = 5, by = \"axis\", at = \"squad\" }}, {{ id = \"mortars\", every = 60, at = \"line\" }}]
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let json = serde_json::to_value(&f.conditions["harassing_fire"]).unwrap();
+    let o = &json["ordnance"][0];
+    assert_eq!(o["every"], serde_json::json!([40.0, 70.0]), "{json}");
+    assert_eq!(o["first"], 20.0);
+    assert_eq!(o["times"], 5);
+    assert_eq!(o["by"], "axis");
+    assert_eq!(o["at"], "squad");
+    assert_eq!(json["ordnance"][1]["every"], 60.0);
+    assert!(json["ordnance"][1].get("by").is_none(), "{json}");
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"mortars\"
+kind = \"artillery\"
+
+[conditions.x]
+title = \"X\"
+ordnance = [{{ id = \"mortars\", every = 2 }}, {{ id = \"mortars\", every = [30, 10] }}, {{ id = \"mortars\", every = 30, first = -1, times = 0, by = \"enemy\" }}, {{ id = \"mortars\", at = \"bunker\" }}]
+"
+    );
+    let e = errors(&check_faction(&bad, dir.path()));
+    for want in [
+        "ordnance[0].every: 5 seconds or more",
+        "ordnance[1].every: [min, max] with 5 <= min <= max",
+        "ordnance[2].first: seconds, 0 or more",
+        "ordnance[2].times: at least 1",
+        "ordnance[2].by: \"allied\"",
+        "ordnance[3].at: one of start, front, enemy, anywhere, squad, line",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+
+    let lone = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"mortars\"
+kind = \"artillery\"
+
+[conditions.x]
+title = \"X\"
+ordnance = [{{ id = \"mortars\", times = 3 }}]
+"
+    );
+    let w = warnings(&check_faction(&lone, dir.path()));
+    assert!(
+        w.iter()
+            .any(|m| m.contains("first and times go with every")),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn campaign_maps() {
+    let dir = mod_with(&["art/sand1.png"]);
+    let ok = format!(
+        "{HEADER}
+[campaign]
+snow = false
+
+[[campaign.maps]]
+where = {{ steps = [1, 1] }}
+builder = \"ruined\"
+
+[[campaign.maps]]
+where = {{ sectors = {{ 9 = 2, aachen = 1 }} }}
+builder = \"town\"
+weight = 2
+
+[[campaign.maps]]
+where = {{ sectors = [\"hurtgen_forest\"] }}
+snow = true
+sprites = {{ bg1 = \"art/sand1.png\" }}
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let c = r.faction.unwrap().campaign.unwrap();
+    assert_eq!(c.snow, Some(false));
+    assert_eq!(c.maps.len(), 3);
+    assert_eq!(c.maps[0].builder.as_deref(), Some("ruined"));
+    assert_eq!(c.maps[1].weight, Some(2.0));
+    assert_eq!(c.maps[2].snow, Some(true));
+    let json = serde_json::to_value(&c).unwrap();
+    assert!(
+        json["maps"][2]["sprites"]["bg1"]["file"]
+            .as_str()
+            .is_some_and(|f| f.ends_with("art/sand1.png")),
+        "{json}"
+    );
+
+    let bad = format!(
+        "{HEADER}
+[[campaign.maps]]
+builder = \"moon\"
+
+[[campaign.maps]]
+builder = \"town\"
+weight = -1
+
+[[campaign.maps]]
+sprites = {{ bg1 = \"art/gone.png\" }}
+"
+    );
+    // A faction sees no qm.toml: a name that is not the game's is taken as a map type's key.
+    let w = warnings(&check_faction(&bad, dir.path()));
+    assert!(
+        w.iter().any(|m| m
+            .contains("maps[0].builder: \"moon\" is not one of the game's map builders")
+            && m.contains("taken as a map type's key")),
+        "{w:?}"
+    );
+    let e = errors(&check_faction(&bad, dir.path()));
+    for want in ["maps[1].weight: 0 or more", "art/gone.png"] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+
+    let odd = format!(
+        "{HEADER}
+[[campaign.maps]]
+where = {{ sectors = {{ ardenne = \"always\" }} }}
+builder = \"town\"
+
+[[campaign.maps]]
+where = {{ sectors = {{ 13 = \"always\" }} }}
+builder = \"forest\"
+
+[[campaign.maps]]
+weight = 2
+
+[[campaign.maps]]
+where = {{ steps = [3, 4] }}
+"
+    );
+    let w = warnings(&check_faction(&odd, dir.path()));
+    for want in [
+        "entries 0, 1 are all \"always\" in sector 13 (ardenne); the last one is taken",
+        "maps[2]: weight picks between builders",
+        "maps[3]: gives no builder, snow or sprites",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+    // The Campaign is the Allied player's: an Axis faction's is warned about.
+    let axis = "schema = 1\nid = \"grey\"\nname = \"Grey\"\nreplaces = \"axis\"\n\n[campaign]\nsnow = false\n";
+    let w = warnings(&check_faction(axis, dir.path()));
+    assert!(
+        w.iter()
+            .any(|m| m.contains("the Campaign's maps are the Allied player's")),
+        "{w:?}"
+    );
+    // The mod's own map types (its qm.toml's [map_types]) are known by name.
+    std::fs::write(
+        dir.path().join("qm.toml"),
+        "[map_types.moon]\nname = \"Moon\"\n",
+    )
+    .unwrap();
+    let w = warnings(&check_faction(&bad, dir.path()));
+    assert!(!w.iter().any(|m| m.contains("\"moon\"")), "{w:?}");
+    std::fs::remove_file(dir.path().join("qm.toml")).unwrap();
+    // qm.toml's check: the same rules.
+    let def: CampaignDef = toml::from_str("[[maps]]\nbuilder = \"moon\"\n").unwrap();
+    assert!(check_campaign(&def, &[]).iter().any(|d| d
+        .message
+        .contains("\"moon\" is not one of the game's map builders")));
+}
+
+#[test]
+fn condition_where() {
+    let dir = mod_with(&[]);
+    let ok = format!(
+        "{HEADER}
+[conditions.car_bombs]
+title = \"CAR BOMBS\"
+where = {{ sectors = {{ 6 = \"always\", brest_fortress = 3.5 }} }}
+
+[conditions.night]
+title = \"NIGHT\"
+where = {{ steps = [5, 30], sectors = [3, \"st_lo\"], not_in = [\"vire\"] }}
+
+[conditions.k_rations]
+where = {{ not_in = [1] }}
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let w = f.conditions["car_bombs"].r#where.as_ref().unwrap();
+    assert_eq!(w.always(), vec![6]);
+    let json = serde_json::to_value(w).unwrap();
+    assert_eq!(json["sectors"]["6"], "always", "{json}");
+    assert_eq!(json["sectors"]["8"], 3.5, "{json}");
+    let n = f.conditions["night"].r#where.as_ref().unwrap();
+    assert_eq!(n.steps, Some([5, 30]));
+    assert_eq!(serde_json::to_value(n).unwrap()["sectors"]["4"], true);
+    assert_eq!(n.not_in, vec![5]);
+    assert_eq!(
+        f.conditions["k_rations"].r#where.as_ref().unwrap().not_in,
+        vec![1]
+    );
+
+    let bad = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ steps = [30, 5], sectors = {{ 20 = \"always\", paris = 1, 3 = \"often\", 4 = -1 }}, not_in = [0] }}
+"
+    );
+    let e = errors(&check_faction(&bad, dir.path()));
+    for want in [
+        "where.steps: [from, to]",
+        "where.sectors.20: 20 is not a Campaign sector",
+        "\"paris\" is not a Campaign sector",
+        "where.sectors.3: \"always\", or a weight",
+        "where.sectors.4: \"always\", or a weight",
+        "where.not_in: 0 is not a Campaign sector",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let clash = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ sectors = [6], not_in = [6] }}
+"
+    );
+    let e = errors(&check_faction(&clash, dir.path()));
+    assert!(
+        e.iter().any(|m| m.contains("sector 6 is in sectors too")),
+        "{e:?}"
+    );
+
+    // A range that misses every sector it names never holds.
+    let never = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ steps = [1, 4], sectors = [17] }}
+"
+    );
+    let w = warnings(&check_faction(&never, dir.path()));
+    assert!(w.iter().any(|m| m.contains("never holds")), "{w:?}");
+
+    // Four always in one sector, in qm.toml.
+    let q: BTreeMap<String, ConditionDef> = toml::from_str(
+        "[a]
+title = \"A\"
+where = { sectors = { 6 = \"always\" } }
+[b]
+title = \"B\"
+where = { sectors = { 6 = \"always\" } }
+[c]
+title = \"C\"
+where = { sectors = { 6 = \"always\" } }
+[d]
+title = \"D\"
+where = { sectors = { operation_luttich = \"always\" } }
+",
+    )
+    .unwrap();
+    let d = check_conditions(&q);
+    assert!(
+        d.iter().any(|x| x
+            .message
+            .contains("a, b, c, d are always drawn in sector 6 (operation_luttich)")),
+        "{d:?}"
+    );
+}
+
+/// A condition's images while it holds: files of the faction, sized and placed as [sprites]
+/// entries; a missing file leaves that image out, a bad entry is an error.
+#[test]
+fn condition_sprites() {
+    let dir = mod_with(&["art/smoke.png", "art/dark.png"]);
+    let ok = format!(
+        "{HEADER}
+[conditions.oil_fires]
+title = \"OIL FIRES\"
+sprites = {{ cloud1 = \"art/smoke.png\", cloud2 = {{ file = \"art/smoke.png\", scale = 2, offset = [0, -10] }} }}
+
+[conditions.heavy_clouds]
+sprites = {{ ground = {{ file = \"art/dark.png\", like = \"cloud1\" }} }}
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let f = r.faction.unwrap();
+    let s = &f.conditions["oil_fires"].sprites;
+    assert_eq!(s["cloud1"].file, "art/smoke.png");
+    assert_eq!(s["cloud1"].rule, ResolvedSpriteSize::default());
+    assert_eq!(
+        (s["cloud2"].rule.scale, s["cloud2"].rule.offset),
+        (Some(2.0), Some([0.0, -10.0]))
+    );
+    let g = &f.conditions["heavy_clouds"];
+    assert_eq!(g.game, Some(13));
+    assert_eq!(g.sprites["ground"].rule.like.as_deref(), Some("cloud1"));
+    let json = serde_json::to_value(g).unwrap();
+    assert_eq!(json["sprites"]["ground"]["like"], "cloud1", "{json}");
+    assert_eq!(json["sprites"]["ground"]["file"], "art/dark.png", "{json}");
+
+    let bad = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+sprites = {{ \"not a name\" = \"art/smoke.png\", cloud1 = {{ scale = 2 }}, cloud2 = {{ file = \"art/smoke.png\", scale = 2, like = \"cloud1\" }}, cloud3 = {{ file = \"art/smoke.png\", flip = \"z\" }} }}
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "not a valid game global name",
+        "sprites.cloud1: needs a file",
+        "give one of size, scale and like",
+        "flip is",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let gone = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+sprites = {{ cloud1 = \"art/gone.png\" }}
+"
+    );
+    let e = errors(&check_faction(&gone, dir.path()));
+    assert!(
+        e.iter()
+            .any(|m| m.contains("sprites.cloud1: file \"art/gone.png\" not found")),
+        "{e:?}"
+    );
+
+    // qm.toml's conditions take them too (the loader resolves the files).
+    let q: BTreeMap<String, ConditionDef> = toml::from_str(
+        "[mud]
+title = \"MUD\"
+sprites = { cloud1 = { file = \"art/mud.png\", size = [0, 5] } }
+",
+    )
+    .unwrap();
+    let d = check_conditions(&q);
+    assert!(
+        d.iter()
+            .any(|x| x.message.contains("sizes and scales must be more than 0")),
+        "{d:?}"
+    );
+}
+
+#[test]
+fn vehicle_parts_the_game_never_draws_are_warned() {
+    let dir = mod_with(&["vehicles/mrap/empty.png"]);
+    let toml = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"halfTrack\"
+parts = {{ SecondTurret = \"vehicles/mrap/empty.png\", SecondTurret2 = \"vehicles/mrap/empty.png\" }}
+
+[[vehicle_variants]]
+of = \"halfTrack\"
+id = \"mrap_b\"
+parts = {{ Modul1 = \"vehicles/mrap/empty.png\", Module1 = \"vehicles/mrap/empty.png\" }}
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w = warnings(&r);
+    assert!(
+        w.iter().any(|m| m.contains("parts.SecondTurret:")
+            && m.contains("no image \"halfTrackSecondTurret\"")
+            && m.contains("halfTrackSecondTurret1")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|m| m.contains("parts.Modul1:") && m.contains("halfTrackModule1")),
+        "{w:?}"
+    );
+    assert!(
+        !w.iter()
+            .any(|m| m.contains("parts.SecondTurret2:") || m.contains("parts.Module1:")),
+        "{w:?}"
+    );
+}
+
 #[test]
 fn vehicle_variants_of_the_sides_vehicles() {
     let dir = mod_with(&[
@@ -2820,7 +3680,7 @@ weight = 3
 name = \"T-34/76\"
 body = \"vehicles/t34/body.png\"
 debris = \"vehicles/t34/debris\"
-parts = {{ SecondTurret1 = \"vehicles/t34/body.png\" }}
+parts = {{ Turret = \"vehicles/t34/body.png\" }}
 stats = {{ health = 180 }}
 deflect = 20
 
@@ -2839,7 +3699,7 @@ vehicle_damage = {{ t34_76 = [1, 5] }}
         ("sherman", "t34_76", 3.0)
     );
     assert_eq!(v.parts["Body"], "vehicles/t34/body.png");
-    assert_eq!(v.parts["SecondTurret1"], "vehicles/t34/body.png");
+    assert_eq!(v.parts["Turret"], "vehicles/t34/body.png");
     assert_eq!(v.debris.len(), 2);
     assert_eq!(v.tweak.deflect, Some(20.0));
     assert_eq!(f.vehicles[0].weight, Some(1.0));
@@ -2872,4 +3732,2423 @@ id = \"a\"
     ] {
         assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
     }
+}
+
+/// qm.toml's [[ordnance]] and [[explosions]]: checked as a faction's, with the mod's id, both
+/// sides for a bare `replaces`, and messages naming qm.toml.
+#[test]
+fn qm_toml_ordnance_tables() {
+    let dir = mod_with(&["grenades/m67.png", "icons/m67.png"]);
+    let q: toml::Value = toml::from_str(
+        r#"
+[[explosions]]
+id = "big_frag"
+frag_radius = 150
+
+[[ordnance]]
+id = "m67"
+sprite = "grenades/m67.png"
+explosion = "big_frag"
+replaces = "frag"
+skill = { class = "light", slot = 4, icon = "icons/m67.png" }
+
+[[ordnance]]
+id = "barrage"
+kind = "artillery"
+replaces = { artillery = "axis" }
+"#,
+    )
+    .unwrap();
+    let (out, diags) = check_mod_ordnance(
+        "example_mod",
+        dir.path(),
+        q.get("explosions"),
+        q.get("ordnance"),
+    );
+    let out = out.unwrap_or_else(|| panic!("{diags:?}"));
+    assert_eq!(out.explosions[0].id, "example_mod:big_frag");
+    let m67 = &out.ordnance[0];
+    assert_eq!(m67.id, "example_mod:m67");
+    assert_eq!(m67.explosion, "example_mod:big_frag");
+    assert_eq!(m67.replaces.get("frag").map(String::as_str), Some("both"));
+    assert_eq!(m67.skill_icon.as_deref(), Some("icons/m67.png"));
+    assert_eq!(
+        out.ordnance[1]
+            .replaces
+            .get("artillery")
+            .map(String::as_str),
+        Some("axis")
+    );
+
+    // A missing file, a reskin and an unknown key: errors that name qm.toml, and nothing out.
+    let bad: toml::Value = toml::from_str(
+        r#"
+[[ordnance]]
+id = "nope"
+sprite = "grenades/missing.png"
+
+[[ordnance]]
+reskin = "stick_frag"
+"#,
+    )
+    .unwrap();
+    let (out, diags) = check_mod_ordnance("example_mod", dir.path(), None, bad.get("ordnance"));
+    assert!(out.is_none());
+    let errs: Vec<&str> = diags
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(errs.iter().all(|e| e.starts_with("qm.toml: ")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("missing.png")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("reskin")), "{errs:?}");
+    let unknown: toml::Value = toml::from_str("[[ordnance]]\nid = \"x\"\nwings = 2\n").unwrap();
+    let (out, diags) = check_mod_ordnance("example_mod", dir.path(), None, unknown.get("ordnance"));
+    assert!(
+        out.is_none() && diags[0].message.contains("wings"),
+        "{diags:?}"
+    );
+}
+
+/// The qm.toml schema takes [[ordnance]] and [[explosions]] with the faction file's entries.
+#[test]
+fn qm_toml_schema_has_the_ordnance_tables() {
+    let s = crate::generate_qm_toml_schema();
+    for key in ["ordnance", "explosions"] {
+        let r = s["properties"][key]["items"]["$ref"].as_str().unwrap();
+        let name = r.trim_start_matches("#/definitions/");
+        assert!(s["definitions"][name].is_object(), "{key}: {r}");
+    }
+    // Every reference in the schema resolves.
+    let text = s.to_string();
+    for part in text.split("\"#/definitions/").skip(1) {
+        let name = &part[..part.find('"').unwrap()];
+        assert!(s["definitions"][name].is_object(), "#/definitions/{name}");
+    }
+}
+
+#[test]
+fn sprite_names_are_the_games() {
+    let dir = mod_with(&["misc/flag.png", "misc/smoke.png"]);
+    let toml = format!(
+        "{HEADER}[sprites]\njeep = \"misc/flag.png\"\nexample_flag = {{ file = \"misc/flag.png\", new = true }}\ncloud1 = \"misc/smoke.png\"\n\n[conditions.fog]\ntitle = \"FOG\"\nsprites = {{ cloudl = \"misc/smoke.png\", cloud2 = {{ file = \"misc/smoke.png\", new = true }} }}\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let w = warnings(&r);
+    assert!(
+        w.iter().any(|m| m.contains(
+            "sprites.jeep: the game has no image \"jeep\" (near: jeepBody, jeep_husk, jeepDriver, jeepGunner, jeepTurret). A new image of the mod's takes new = true"
+        )),
+        "{w:?}"
+    );
+    assert!(!w.iter().any(|m| m.contains("example_flag")), "{w:?}");
+    assert!(!w.iter().any(|m| m.contains("sprites.cloud1:")), "{w:?}");
+    assert!(
+        w.iter().any(
+            |m| m.contains("conditions.fog.sprites.cloudl: the game has no image")
+                && m.contains("cloud1")
+        ),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|m| m.contains("conditions.fog.sprites.cloud2: new is for [sprites]")),
+        "{w:?}"
+    );
+    // The new image is set all the same.
+    assert!(r.faction.unwrap().sprites.contains_key("example_flag"));
+}
+
+#[test]
+fn units_own_size() {
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/base/bazooka.png",
+        "units/sarge/idle.png",
+    ]);
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\nown_size = true\n\n[units.sarge]\nfolder = \"units/sarge\"\n\n[units.french]\nkeep_game = true\nown_size = true\n\n[sprites]\nallied_idle = {{ offset = [0, 2] }}\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    // base's frames, and the frames the units dressed from base wear (para's, grunt's); not
+    // the sergeant's own.
+    for name in [
+        "allied_bazooka",
+        "allied_idle",
+        "para_bazooka",
+        "para_idle",
+        "grunt_bazooka",
+        "grunt_idle",
+    ] {
+        assert!(f.own_size.contains(name), "{name}: {:?}", f.own_size);
+    }
+    for name in ["sarge_idle", "french_idle"] {
+        assert!(!f.own_size.contains(name), "{name}: {:?}", f.own_size);
+    }
+    // own_size frames are drawn at their own size, so they are not sized as worn.
+    for name in ["para_bazooka", "grunt_idle"] {
+        assert!(!f.worn_from.contains_key(name), "{name}: {:?}", f.worn_from);
+    }
+    let w = warnings(&r);
+    assert!(
+        w.iter()
+            .any(|m| m
+                .contains("allied_idle has a [sprites] rule, which is used in place of own_size")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|m| m.contains("copy_from and own_size are ignored")),
+        "{w:?}"
+    );
+    let json = serde_json::to_value(&f).unwrap();
+    assert!(
+        json["own_size"].as_array().is_some_and(|a| a.len() == 6),
+        "{}",
+        json["own_size"]
+    );
+    // Without own_size the list is left out.
+    let plain = format!("{HEADER}[units.base]\nfolder = \"units/base\"\n");
+    let f = check_faction(&plain, dir.path()).faction.unwrap();
+    assert!(serde_json::to_value(&f).unwrap().get("own_size").is_none());
+}
+
+#[test]
+fn units_left_out_wear_base_art() {
+    // Allied: base and sarge dressed; para, french and grunt take base's frames.
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/base/aim.png",
+        "units/base/deadBBQ.png",
+        "units/base/flare1.png",
+        "units/sarge/idle.png",
+    ]);
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[units.sarge]\nfolder = \"units/sarge\"\n\n[units.french]\nkeep_game = true\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    assert_eq!(f.frames["para"]["idle"], "units/base/idle.png");
+    assert_eq!(f.frames["para"]["flare1"], "units/base/flare1.png");
+    // First Div (grunt) wears base's art like the others, not the sergeant's. They have no
+    // burnt corpse or flare frames.
+    let grunt = &f.frames["grunt"];
+    assert_eq!(grunt["idle"], "units/base/idle.png");
+    assert_eq!(grunt["aim"], "units/base/aim.png");
+    assert!(!grunt.contains_key("deadBBQ") && !grunt.contains_key("flare1"));
+    // A unit with a section keeps what it has: the sergeant gets nothing from base.
+    assert_eq!(f.frames["sarge"].len(), 1);
+    // keep_game: the game's French.
+    assert!(!f.frames.contains_key("french"));
+    // Each worn frame names the game frame it was made for; a unit's own frames are not worn.
+    assert_eq!(f.worn_from["para_idle"], "allied_idle");
+    assert_eq!(f.worn_from["grunt_idle"], "allied_idle");
+    assert_eq!(f.worn_from["grunt_aim"], "allied_aim");
+    assert!(!f.worn_from.contains_key("allied_idle") && !f.worn_from.contains_key("sarge_idle"));
+    let info: Vec<&str> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == DiagnosticSeverity::Info)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        info.iter()
+            .any(|m| m.contains("units: para, grunt wear your base art where base has the frame;")),
+        "{info:?}"
+    );
+    // copy_from = "sarge" dresses them as the sergeant.
+    let r = check_faction(
+        &format!("{toml}\n[units.grunt]\ncopy_from = \"sarge\"\n"),
+        dir.path(),
+    );
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.unwrap();
+    assert_eq!(f.frames["grunt"]["idle"], "units/sarge/idle.png");
+    assert_eq!(f.worn_from["grunt_idle"], "sarge_idle");
+
+    // Axis: every unit but those with a section; jagerMove stays the game's.
+    let dir = mod_with(&["units/base/idle.png", "units/base/bazooka1.png"]);
+    let toml = "schema = 1\nid = \"wehr\"\nname = \"Wehr\"\nreplaces = \"axis\"\n\n[units.base]\nfolder = \"units/base\"\n\n[units.ss]\nkeep_game = true\n";
+    let r = check_faction(toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    for tag in [
+        "officer", "volks", "fj", "feld", "luft", "jager", "vg", "crew", "frie",
+    ] {
+        assert_eq!(f.frames[tag]["idle"], "units/base/idle.png", "{tag}");
+        assert_eq!(
+            f.frames[tag]["bazooka1"], "units/base/bazooka1.png",
+            "{tag}"
+        );
+    }
+    assert!(!f.frames["jager"].contains_key("jagerMove"));
+    assert!(!f.frames.contains_key("ss"));
+    assert_eq!(f.worn_from["fj_bazooka1"], "axis_bazooka1");
+
+    // copy_from: the frames copied are worn from that unit; the unit's own are not.
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/base/bazooka1.png",
+        "units/jager/idle.png",
+    ]);
+    let toml = "schema = 1
+id = \"wehr\"
+name = \"Wehr\"
+replaces = \"axis\"
+
+[units.base]
+folder = \"units/base\"
+
+[units.jager]
+folder = \"units/jager\"
+copy_from = \"base\"
+";
+    let r = check_faction(toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    assert_eq!(f.frames["jager"]["bazooka1"], "units/base/bazooka1.png");
+    assert_eq!(f.worn_from["jager_bazooka1"], "axis_bazooka1");
+    assert!(!f.worn_from.contains_key("jager_idle"), "{:?}", f.worn_from);
+
+    // No base frames: nothing falls back. keep_game with frames is ignored, with a warning.
+    let dir = mod_with(&["units/vg/idle.png"]);
+    let toml = "schema = 1\nid = \"wehr\"\nname = \"Wehr\"\nreplaces = \"axis\"\n\n[units.vg]\nfolder = \"units/vg\"\nkeep_game = true\n";
+    let r = check_faction(toml, dir.path());
+    let f = r.faction.clone().unwrap();
+    assert!(f.frames.is_empty(), "{:?}", f.frames);
+    assert!(warnings(&r)
+        .iter()
+        .any(|w| w.contains("keep_game keeps the game's art")));
+}
+
+#[test]
+fn copy_from_follows_the_frames_its_source_copies() {
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/base/aim.png",
+        "units/base/fire.png",
+        "units/sarge/aim.png",
+        "units/grunt_idle.png",
+        "units/para/idle.png",
+        "units/french/aim.png",
+    ]);
+    // grunt -> sarge -> base, and para <-> french (a cycle).
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[units.sarge]\nfolder = \"units/sarge\"\ncopy_from = \"base\"\n\n[units.grunt]\nframes = {{ idle = \"units/grunt_idle.png\" }}\ncopy_from = \"sarge\"\n\n[units.para]\nfolder = \"units/para\"\ncopy_from = \"french\"\n\n[units.french]\nfolder = \"units/french\"\ncopy_from = \"para\"\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.unwrap();
+    let grunt = &f.frames["grunt"];
+    // Its own frame wins, then the nearest source's.
+    assert_eq!(grunt["idle"], "units/grunt_idle.png");
+    assert_eq!(grunt["aim"], "units/sarge/aim.png");
+    assert_eq!(grunt["fire"], "units/base/fire.png");
+    assert_eq!(f.worn_from["grunt_aim"], "sarge_aim");
+    assert_eq!(f.worn_from["grunt_fire"], "allied_fire");
+    assert_eq!(f.frames["para"]["aim"], "units/french/aim.png");
+    assert_eq!(f.frames["french"]["idle"], "units/para/idle.png");
+    assert_eq!(f.frames["para"].len(), 2, "{:?}", f.frames["para"]);
+}
+
+#[test]
+fn vehicle_chances_are_in_100() {
+    let check = |k: &str, d: Dice| {
+        let mut diags = Vec::new();
+        let stats: BTreeMap<String, Dice> = [(k.to_string(), d)].into_iter().collect();
+        let t = resolve_vehicle_tweak(
+            "vehicles.deuce",
+            "deuce",
+            &stats,
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+            &mut diags,
+        );
+        (t.stats.contains_key(k), diags)
+    };
+    let (kept, d) = check("small_arms_kill", Dice::Fixed(3.0));
+    assert!(kept && d.is_empty(), "{d:?}");
+    let (kept, d) = check("crew_hit", Dice::Range([10.0, 100.0]));
+    assert!(kept && d.is_empty(), "{d:?}");
+    let (kept, d) = check("small_arms_kill", Dice::Fixed(150.0));
+    assert!(!kept && d[0].message.contains("no more than 100"), "{d:?}");
+    // Other numbers may go past 100.
+    let (kept, d) = check("health", Dice::Fixed(500.0));
+    assert!(kept && d.is_empty(), "{d:?}");
+}
+
+#[test]
+fn quartermaster_buff_numbers_are_checked() {
+    let buffs: BTreeMap<String, BuffDef> = toml::from_str(
+        r#"
+[iotv]
+time = "lasting"
+plates = 2
+morale_resist = 0.25
+[mousehole]
+wall_pass_bonus = 40
+bleed_resist = 1
+[bad]
+plates = 1.5
+morale_resist = 2
+wall_pass_bonus = -150
+[worse]
+armour = 3
+"#,
+    )
+    .unwrap();
+    let (ok, diags) = check_buffs(&buffs);
+    assert_eq!(ok["iotv"].stats["plates"], 2.0);
+    assert_eq!(ok["iotv"].stats["morale_resist"], 0.25);
+    assert_eq!(ok["mousehole"].stats["wall_pass_bonus"], 40.0);
+    assert!(!ok.contains_key("bad") && !ok.contains_key("worse"));
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        text.contains(&"buffs.bad.plates is a whole number from 0 to 20."),
+        "{text:?}"
+    );
+    assert!(
+        text.contains(&"buffs.bad.morale_resist is a number from 0 to 1."),
+        "{text:?}"
+    );
+    assert!(
+        text.contains(&"buffs.bad.wall_pass_bonus is a number from -100 to 100."),
+        "{text:?}"
+    );
+    assert!(
+        text.iter()
+            .any(|t| t.starts_with("buffs.worse.armour: not a buff number")
+                && t.contains("plates, morale_resist, bleed_resist, wall_pass_bonus")),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn auras_and_held_by_are_checked() {
+    let buffs: BTreeMap<String, BuffDef> = toml::from_str(
+        r#"
+[lead]
+pin_resist = 15
+aura = { radius = 150, targets = "squad", self = false }
+held_by = { classes = ["officer"], ranks = [2, 3, "recruit"], units = ["para"], side = "allied" }
+[radio]
+skill_bonus = 5
+aura = { radius = 100 }
+held_by = { vehicles = ["sherman", "bradley"] }
+[bad]
+pin_resist = 1
+aura = { radius = 0, targets = "friends" }
+held_by = { classes = ["pilot"], units = ["marines"], ranks = [4, "general"], side = "red" }
+[nobody]
+pin_resist = 1
+held_by = {}
+[parked]
+pin_resist = 1
+held_by = { vehicles = ["sherman"] }
+"#,
+    )
+    .unwrap();
+    let (ok, diags) = check_buffs(&buffs);
+    let lead = &ok["lead"];
+    assert_eq!(lead.aura.as_ref().unwrap().radius, Some(150.0));
+    assert_eq!(lead.aura.as_ref().unwrap().self_, Some(false));
+    assert_eq!(
+        lead.held_by.as_ref().unwrap().ranks.as_ref().unwrap()[2],
+        RankRef::Word("recruit".into())
+    );
+    assert!(ok.contains_key("radio"));
+    assert!(!ok.contains_key("bad") && !ok.contains_key("nobody") && !ok.contains_key("parked"));
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "buffs.bad.aura.radius is a distance more than 0",
+        "buffs.bad.aura.targets: \"friends\" is not one of allies, enemies, squad, all.",
+        "buffs.bad.held_by.classes: \"pilot\" is not a class",
+        "buffs.bad.held_by.units: \"marines\" is not a unit",
+        "buffs.bad.held_by.ranks: 4 is not a rank",
+        "buffs.bad.held_by.ranks: \"general\" is not a rank",
+        "buffs.bad.held_by.side: \"red\" is not a side",
+        "buffs.nobody.held_by names no one",
+        "buffs.parked.held_by.vehicles: a vehicle wears no buffs",
+        "buffs.radio.held_by.vehicles: \"bradley\" is not one of the game's vehicles",
+    ] {
+        assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+    }
+    // A buff written in Lua's shape comes out the same in the table QM.Buffs.define takes.
+    let json = serde_json::to_value(lead).unwrap();
+    assert_eq!(json["aura"]["self"], false);
+    assert_eq!(json["held_by"]["classes"][0], "officer");
+}
+
+#[test]
+fn condition_numbers_darkness_and_blocks_are_checked() {
+    let conds: BTreeMap<String, ConditionDef> = toml::from_str(
+        r#"
+[roe]
+title = "Rules of engagement"
+bc_mods = { allies_speed = -5, night = 1, pak88 = 2 }
+darkness = 0.6
+blocks = ["artillery", "airstrike"]
+[netting]
+title = "Street netting"
+blocks = { axis = ["spotter", "supply"], both = ["armour"] }
+[bad]
+title = "Bad"
+bc_mods = { trust = 1, wings = 2, night = 0.5 }
+darkness = 1.5
+blocks = { allied = ["nukes"], enemy = ["artillery"] }
+"#,
+    )
+    .unwrap();
+    let mut diags = Vec::new();
+    let roe = resolve_condition("conditions.roe", "roe", &conds["roe"], &mut diags).unwrap();
+    assert_eq!(roe.bc_mods["allies_speed"], -5.0);
+    assert_eq!(roe.darkness, Some(0.6));
+    assert_eq!(roe.blocks["allied"], vec!["artillery", "airstrike"]);
+    assert!(!roe.blocks.contains_key("axis"));
+    let net = resolve_condition(
+        "conditions.netting",
+        "netting",
+        &conds["netting"],
+        &mut diags,
+    )
+    .unwrap();
+    assert_eq!(net.blocks["axis"], vec!["spotter", "supply", "armour"]);
+    assert_eq!(net.blocks["allied"], vec!["armour"]);
+    assert!(resolve_condition("conditions.bad", "bad", &conds["bad"], &mut diags).is_none());
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "conditions.netting.blocks.axis: the Germans call in no supply drops",
+        "conditions.bad.bc_mods.trust: a condition cannot use it; the game never reads it.",
+        "conditions.bad.bc_mods.wings: not one of the game's battle-condition numbers",
+        "conditions.bad.bc_mods.night is 1 (on) or 0.",
+        "conditions.bad.darkness is from 0 (day) to 1",
+        "conditions.bad.blocks: \"nukes\" is not a call-in",
+        "conditions.bad.blocks.enemy: allied, axis or both.",
+    ] {
+        assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+    }
+    // The catalogue covers the game's 75 numbers, each once.
+    let mut fields: Vec<&str> = vanilla::BC_MODS
+        .iter()
+        .map(|(_, f, ..)| *f)
+        .chain(vanilla::BC_MODS_UNUSED.iter().map(|(_, f, _)| *f))
+        .collect();
+    fields.sort();
+    fields.dedup();
+    assert_eq!(fields.len(), 75);
+}
+
+/// `place` lists: objects from the game's catalogue, places, counts, cover, auras; `click` for
+/// abilities and `where` for `[map]` only; image files and aura buffs resolved by the faction.
+#[test]
+fn place_lists_are_checked() {
+    let ok: QmMapDef = toml::from_str(
+        r#"
+[[place]]
+object = "sandBags"
+count = 4
+at = "front"
+line = true
+gap = 60
+cover = 80
+where = { steps = [5, 10] }
+[[place]]
+image = "logs"
+at = [1200, 300]
+cover = { shape = "box", value = 60, width = 40, length = 40 }
+aura = { buff = { pin_resist = 20 }, radius = 150, targets = "allies" }
+[[place]]
+object = "car"
+destroyed = "car_destroyed"
+cover = false
+"#,
+    )
+    .unwrap();
+    let d = check_map(&ok, &[]);
+    assert!(
+        d.iter().all(|d| d.severity != DiagnosticSeverity::Error),
+        "{d:?}"
+    );
+    assert!(d.is_empty(), "{d:?}");
+
+    let bad: QmMapDef = toml::from_str(
+        r#"
+[[place]]
+object = "tank"
+[[place]]
+count = 2
+[[place]]
+object = "germanBuilding"
+image = "x"
+[[place]]
+object = "decal"
+destroyed = "x"
+[[place]]
+object = "crate"
+count = 0
+at = "click"
+size = 0
+gap = -1
+[[place]]
+object = "crate"
+cover = true
+side = "neutral"
+aura = { buff = "steady", radius = 0, targets = "friends" }
+[[place]]
+object = "crate"
+cover = { shape = "star", value = 150, radius = 10 }
+[[place]]
+object = "crate"
+count = 300
+gap = 10
+[[place]]
+object = "crate"
+line = true
+spread = 50
+cover = { shape = "round", radius = 40, width = 10 }
+[[place]]
+object = "rock"
+cover = 20
+[[place]]
+object = "crate"
+aura = { buff = { wings = 1 } }
+"#,
+    )
+    .unwrap();
+    let d = check_map(&bad, &[]);
+    let text: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "map.place[0].object: \"tank\" is not one of the game's map objects (",
+        "map.place[1]: give an object (one of the game's map objects) or an image.",
+        "map.place[2].image: a building is drawn as its floor and roof",
+        "map.place[3].destroyed: the game never destroys a decal (deco)",
+        "map.place[4].count: at least 1.",
+        "map.place[4].at: one of start, front, enemy, anywhere, squad, line, or [x, y].",
+        "map.place[4].size: more than 0.",
+        "map.place[4].gap: more than 0.",
+        "map.place[5].cover: false for none, or its value (0 to 100), or a table.",
+        "map.place[5].side: allied or axis.",
+        "map.place[5].aura.radius: more than 0.",
+        "map.place[5].aura.targets: allies, enemies or all.",
+        "map.place[6].cover.shape: sides, box or round.",
+        "map.place[6].cover.value: 0 to 100.",
+        "map.place[6].cover: radius is for round cover",
+        "map.place[7].count: 300 objects is a lot",
+        "map.place[7].gap: is for line = true",
+        "map.place[8].spread: a line is laid one under another",
+        "map.place[8].cover: round cover has a radius",
+        "map.place[10].aura.buff.wings: not a buff number",
+    ] {
+        assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+    }
+    // The game's rock builder lays no cover to change.
+    let rock = d
+        .iter()
+        .find(|d| d.message.starts_with("map.place[9].cover"))
+        .unwrap_or_else(|| panic!("{text:?}"));
+    assert_eq!(rock.severity, DiagnosticSeverity::Warning);
+
+    // A condition's or an ability's objects come with it: no `where`; `click` for abilities.
+    let list: Vec<PlaceDef> = vec![PlaceDef {
+        object: Some("crate".into()),
+        at: Some(PlaceAt::Named("click".into())),
+        r#where: Some(toml::from_str("steps = [1, 2]").unwrap()),
+        ..PlaceDef::default()
+    }];
+    let mut d = Vec::new();
+    assert!(!check_place(
+        "conditions.x",
+        &list,
+        PlaceOn::Condition,
+        &mut d
+    ));
+    let text: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        text.iter()
+            .any(|t| t.starts_with("conditions.x.place[0].at: one of")),
+        "{text:?}"
+    );
+    assert!(
+        text.iter()
+            .any(|t| t.starts_with("conditions.x.place[0].where: is for [map] place")),
+        "{text:?}"
+    );
+    let list = vec![PlaceDef {
+        r#where: None,
+        ..list[0].clone()
+    }];
+    let mut d = Vec::new();
+    assert!(
+        check_place("abilities.x", &list, PlaceOn::Ability, &mut d),
+        "{d:?}"
+    );
+
+    // In a faction: image files from the mod, the aura's buff by its full name.
+    let dir = mod_with(&["art/logs.png", "art/logs_dead.png"]);
+    let toml = format!(
+        "{HEADER}
+[buffs.dug_in]
+pin_resist = 30
+
+[conditions.logs_line]
+title = \"LOGS LINE\"
+place = [
+  {{ object = \"sandBags\", image = \"art/logs.png\", count = 6, at = \"front\", line = true }},
+  {{ image = \"art/logs.png\", destroyed = \"art/logs_dead.png\", aura = {{ buff = \"dug_in\", radius = 120 }} }},
+  {{ object = \"crate\", aura = {{ buff = {{ pin_resist = 10 }} }} }},
+]
+
+[abilities.wall]
+name = \"WALL\"
+place = [{{ object = \"sandBags\", at = \"click\" }}]
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.unwrap();
+    let p = &f.conditions["logs_line"].place;
+    assert_eq!(p.len(), 3);
+    assert_eq!(p[0].image.as_deref(), Some("art/logs.png"));
+    assert_eq!(p[1].destroyed.as_deref(), Some("art/logs_dead.png"));
+    assert_eq!(
+        p[1].aura.as_ref().unwrap().buff,
+        BuffRef::Name("red_army:dug_in".into())
+    );
+    assert_eq!(
+        p[2].aura.as_ref().unwrap().buff,
+        BuffRef::Name("red_army:condition_logs_line_place2".into())
+    );
+    assert_eq!(
+        f.abilities["wall"].place[0].at,
+        Some(PlaceAt::Named("click".into()))
+    );
+    let json = serde_json::to_value(&f.conditions["logs_line"]).unwrap();
+    assert_eq!(json["place"][0]["line"], true, "{json}");
+    assert!(json["place"][0].get("where").is_none(), "{json}");
+
+    let missing = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+place = [{{ image = \"art/none.png\" }}, {{ object = \"crate\", aura = {{ buff = {{ wings = 1 }} }} }}]
+"
+    );
+    let r = check_faction(&missing, dir.path());
+    let e = errors(&r);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("conditions.x.place[0].image") && m.contains("not found")),
+        "{e:?}"
+    );
+    let wings: Vec<&String> = e.iter().filter(|m| m.contains("wings")).collect();
+    assert_eq!(wings.len(), 1, "one error for the aura's bad buff: {e:?}");
+}
+
+#[test]
+fn grunt_takes_every_unit_key() {
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/grunt/idle.png",
+        "units/grunt/aim.png",
+        "units/grunt_late/idle.png",
+        "units/medic/idle.png",
+    ]);
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[units.grunt]\nfolder = \"units/grunt\"\nframes = {{ fire = \"units/base/idle.png\" }}\nown_size = true\n\n[[units.grunt.variants]]\nid = \"late\"\nfolder = \"units/grunt_late\"\n\n[classes.medic]\nfolder = \"units/medic\"\nunits = [\"grunt\"]\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.unwrap();
+    assert_eq!(f.frames["grunt"]["idle"], "units/grunt/idle.png");
+    assert_eq!(f.frames["grunt"]["fire"], "units/base/idle.png");
+    assert!(f.own_size.contains("grunt_aim"), "{:?}", f.own_size);
+    let ua = f.unit_art.iter().find(|u| u.unit == "grunt").unwrap();
+    assert_eq!(
+        (ua.tags.clone(), ua.variants[0].id.as_str()),
+        (vec!["grunt".to_string()], "late")
+    );
+    assert_eq!(f.class_look_units["medic"], vec!["grunt"]);
+
+    let r = check_faction(
+        &format!(
+            "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[units.grunt]\nkeep_game = true\n"
+        ),
+        dir.path(),
+    );
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    assert!(
+        !r.faction.unwrap().frames.contains_key("grunt"),
+        "keep_game: the game's"
+    );
+}
+
+#[test]
+fn unit_variants_and_class_looks() {
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/desert/idle.png",
+        "units/desert/dead.png",
+        "units/desert/notes.png",
+        "units/medic/idle.png",
+        "units/sarge/idle.png",
+    ]);
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\nweight = 1\n\n[[units.base.variants]]\nid = \"desert\"\nweight = 3\nfolder = \"units/desert\"\nwhere = {{ steps = [5, 10] }}\n\n[units.sarge]\nfolder = \"units/sarge\"\nweight = 2\n\n[classes.medic]\nfolder = \"units/medic\"\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let w = warnings(&r);
+    assert!(
+        w.iter().any(|m| m.contains(
+            "units.base.variants.desert: these files don't match a frame and are ignored: notes.png."
+        )),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|m| m.contains("units.sarge.weight: how often the unit comes as itself among its variants; it has none")),
+        "{w:?}"
+    );
+    assert!(
+        r.diagnostics
+            .iter()
+            .any(|d| d.message.contains("units.base.variants.desert: ")
+                && d.message.contains("frames are the unit's own")),
+        "{:?}",
+        r.diagnostics
+    );
+    let f = r.faction.clone().unwrap();
+    assert_eq!(f.unit_art.len(), 1);
+    let ua = &f.unit_art[0];
+    // The units left out that wear base's art wear its variants, grunt too.
+    assert_eq!(ua.unit, "base");
+    assert_eq!(ua.tags, vec!["allied", "para", "french", "grunt"]);
+    assert_eq!(ua.weight, Some(1.0));
+    let v = &ua.variants[0];
+    assert_eq!((v.id.as_str(), v.weight), ("desert", 3.0));
+    assert_eq!(
+        v.frames.keys().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["dead", "idle"]
+    );
+    assert_eq!(v.r#where.as_ref().and_then(|w| w.steps), Some([5, 10]));
+    assert_eq!(
+        f.class_looks
+            .get("medic")
+            .and_then(|l| l.get("idle"))
+            .map(|s| s.as_str()),
+        Some("units/medic/idle.png")
+    );
+    assert!(f.class_look_units.is_empty(), "no units: every unit");
+    let json = serde_json::to_value(&f).unwrap();
+    assert!(json["unit_art"][0]["variants"][0]["where"]["steps"].is_array());
+
+    // A class look on some units: theirs and the units that wear their art.
+    let toml = format!(
+        "{HEADER}[units.base]
+folder = \"units/base\"
+
+[units.sarge]
+folder = \"units/sarge\"
+
+[classes.medic]
+folder = \"units/medic\"
+units = [\"base\", \"sarge\"]
+
+[classes.gunner]
+units = [\"base\"]
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|m| m.contains("classes.gunner.units: the units the class's look is drawn on; it has no folder or frames")),
+        "{:?}",
+        r.diagnostics
+    );
+    let f = r.faction.clone().unwrap();
+    assert_eq!(
+        f.class_look_units.get("medic"),
+        Some(&vec![
+            "allied".to_string(),
+            "para".to_string(),
+            "french".to_string(),
+            "grunt".to_string(),
+            "sarge".to_string()
+        ])
+    );
+    let toml = format!(
+        "{HEADER}[classes.medic]
+folder = \"units/medic\"
+units = [\"volks\"]
+
+[classes.gunner]
+folder = \"units/medic\"
+units = []
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    let e = errors(&r);
+    assert!(
+        e.iter()
+            .any(|m| m.contains("classes.medic.units: \"volks\" is not a unit of this side")),
+        "{e:?}"
+    );
+    assert!(
+        e.iter()
+            .any(|m| m.contains("classes.gunner.units: empty, so the look is drawn on nobody")),
+        "{e:?}"
+    );
+
+    // Mistakes.
+    let toml = format!(
+        "{HEADER}[units.base]\nweight = -1\n\n[[units.base.variants]]\nid = \"a\"\n\n[units.para]\n\n[[units.para.variants]]\nid = \"bad id\"\n\n[[units.para.variants]]\nid = \"twice\"\n\n[[units.para.variants]]\nid = \"twice\"\n\n[[units.para.variants]]\nid = \"less\"\nweight = -2\n\n[[units.para.variants]]\nid = \"empty\"\n\n[classes.medic]\nframes = {{ flying = \"units/medic/idle.png\" }}\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    let e = errors(&r);
+    for want in [
+        "units.base.weight: no less than 0.",
+        "units.para.variants.bad id.id: a name of letters, digits and _",
+        "units.para.variants.twice: two variants of units.para have this id.",
+        "units.para.variants.less.weight: no less than 0.",
+        "classes.medic.frames: \"flying\" is not a frame a soldier has.",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    assert!(
+        warnings(&r).iter().any(|m| m.contains(
+            "units.para.variants.empty: no frames found, so it looks like the unit itself."
+        )),
+        "{:?}",
+        r.diagnostics
+    );
+    // A unit section that only holds variants is no unit left without frames.
+    assert!(
+        !warnings(&r)
+            .iter()
+            .any(|m| m.contains("units.para: no frames found")),
+        "{:?}",
+        r.diagnostics
+    );
+}
+
+/// `[sprites]` variants: a map object's and a building's checked, their files from the mod (a
+/// missing one an error, its variant left out), where resolved; wrong ones reported.
+#[test]
+fn sprite_variants_are_checked() {
+    let dir = mod_with(&[
+        "art/sedan.png",
+        "art/sedan_burnt.png",
+        "art/van.png",
+        "art/floor.png",
+    ]);
+    let toml = format!(
+        "{HEADER}
+[sprites]
+car = {{ weight = 2, variants = [
+  {{ file = \"art/sedan.png\", destroyed = \"art/sedan_burnt.png\" }},
+  {{ file = \"art/van.png\", weight = 3, where = {{ steps = [10, 30] }} }},
+  {{ file = \"art/gone.png\" }},
+] }}
+germanBuilding = {{ variants = [{{ floor = \"art/floor.png\" }}] }}
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    let text: Vec<&str> = r.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        text.iter()
+            .any(|t| t.contains("sprites.car.variants[2].file: file \"art/gone.png\" not found")),
+        "{text:?}"
+    );
+    assert!(
+        !text.iter().any(|t| t.contains("germanBuilding")),
+        "a building's base name is known: {text:?}"
+    );
+    let r = check_faction(
+        &toml
+            .replace(
+                "  {{ file = \"art/gone.png\" }},
+",
+                "",
+            )
+            .replace(
+                "  { file = \"art/gone.png\" },
+",
+                "",
+            ),
+        dir.path(),
+    );
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.unwrap();
+    let car = &f.sprite_variants["car"];
+    assert_eq!(car.weight, Some(2.0));
+    assert_eq!(car.list.len(), 2);
+    assert_eq!(car.list[0].file.as_deref(), Some("art/sedan.png"));
+    assert_eq!(
+        car.list[0].destroyed.as_deref(),
+        Some("art/sedan_burnt.png")
+    );
+    assert_eq!(car.list[0].weight, 1.0);
+    assert_eq!(car.list[1].weight, 3.0);
+    assert_eq!(car.list[1].r#where.as_ref().unwrap().steps, Some([10, 30]));
+    assert!(!f.sprites.contains_key("car"), "the game's car stays");
+    let b = &f.sprite_variants["germanBuilding"];
+    assert_eq!(b.list[0].floor.as_deref(), Some("art/floor.png"));
+    let json = serde_json::to_value(&f).unwrap();
+    assert_eq!(
+        json["sprite_variants"]["car"]["list"][1]["where"]["steps"][0],
+        10
+    );
+
+    // Wrong ones.
+    let mut d = Vec::new();
+    let v = |s: &str| -> Vec<SpriteVariant> { toml::from_str::<SV>(s).unwrap().v };
+    #[derive(serde::Deserialize)]
+    struct SV {
+        v: Vec<SpriteVariant>,
+    }
+    assert!(!check_sprite_variants(
+        "sprites.germanBuilding",
+        "germanBuilding",
+        &v("v = [{ file = \"a.png\" }, { destroyed = \"b.png\" }]"),
+        None,
+        &mut d
+    ));
+    assert!(!check_sprite_variants(
+        "sprites.car",
+        "car",
+        &v("v = [{ floor = \"a.png\" }, { file = \"a.png\", weight = -1, where = { steps = [5, 1] } }]"),
+        Some(-1.0),
+        &mut d
+    ));
+    assert!(!check_sprite_variants(
+        "sprites.crate1",
+        "crate1",
+        &[],
+        Some(1.0),
+        &mut d
+    ));
+    let text: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "sprites.germanBuilding.variants[0]: germanBuilding is a building",
+        "sprites.germanBuilding.variants[1]: needs floor or roof",
+        "sprites.car.weight: a number, 0 or more.",
+        "sprites.car.variants[0]: floor and roof are a building's",
+        "sprites.car.variants[0]: needs a file.",
+        "sprites.car.variants[1].weight: a number, 0 or more.",
+        "sprites.car.variants[1].where.steps:",
+        "sprites.crate1.weight: the game's image's chance against variants",
+    ] {
+        assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+    }
+    assert!(
+        is_building_image("church")
+            && !is_building_image("car")
+            && !is_building_image("church_floor")
+    );
+}
+
+#[test]
+fn objectives_are_checked_per_kind() {
+    let check = |src: &str| {
+        let q: BTreeMap<String, ConditionDef> = toml::from_str(src).unwrap();
+        check_conditions(&q)
+    };
+    let errs = |d: &[ManifestDiagnostic]| -> Vec<String> {
+        d.iter()
+            .filter(|x| x.severity == DiagnosticSeverity::Error)
+            .map(|x| x.message.clone())
+            .collect()
+    };
+    let warns = |d: &[ManifestDiagnostic]| -> Vec<String> {
+        d.iter()
+            .filter(|x| x.severity == DiagnosticSeverity::Warning)
+            .map(|x| x.message.clone())
+            .collect()
+    };
+    // Each kind complete: no errors.
+    let ok = check(
+        r#"[a]
+title = "A"
+objective = { kind = "reach", target = "enemy", minutes = 5 }
+[b]
+title = "B"
+objective = { kind = "hold", target = { object = "sandBags", at = "front" }, seconds = 120, radius = 200 }
+[c]
+title = "C"
+objective = { kind = "destroy", target = { object = "mediumGermanBuilding", at = [1500, 400] } }
+[d]
+title = "D"
+objective = { kind = "timer", minutes = 20, reward = 2, fail = 0 }
+[e]
+title = "E"
+objective = { kind = "carry", from = "start" }
+[f]
+title = "F"
+objective = { kind = "escort", from = "front", target = "start", name = "the wounded", unit = "base" }
+[g]
+title = "G"
+objective = { kind = "escort", vehicle = "deuce", target = [2000, 300] }
+[h]
+title = "H"
+objective = { kind = "clear", target = [900, 300], seconds = 10, text = "Clear it", met_text = "Clear", failed_text = "Not clear" }
+"#,
+    );
+    assert!(errs(&ok).is_empty(), "{ok:?}");
+    assert!(warns(&ok).is_empty(), "{ok:?}");
+    // What each kind needs.
+    let bad = check(
+        r#"[a]
+title = "A"
+objective = { kind = "reach" }
+[b]
+title = "B"
+objective = { kind = "hold", target = "front" }
+[c]
+title = "C"
+objective = { kind = "destroy", target = "enemy" }
+[d]
+title = "D"
+objective = { kind = "timer" }
+[e]
+title = "E"
+objective = { kind = "clear", target = "front" }
+[f]
+title = "F"
+objective = { kind = "destroy", target = { object = "trench" } }
+[g]
+title = "G"
+objective = { kind = "escort", target = "start", unit = "base", vehicle = "deuce" }
+[h]
+title = "H"
+objective = { kind = "escort", target = "start", vehicle = "tiger" }
+[i]
+title = "I"
+objective = { kind = "escort", target = "start", unit = "no_such_unit" }
+[j]
+title = "J"
+objective = { kind = "dance" }
+[k]
+title = "K"
+objective = { kind = "reach", target = "click", radius = 0, minutes = -1, reward = -2 }
+[l]
+title = "L"
+objective = { kind = "reach", target = { object = "car", count = 2, at = "squad" }, text = "" }
+"#,
+    );
+    let e = errs(&bad);
+    for want in [
+        "conditions.a.objective.target: reach needs a target",
+        "conditions.b.objective.seconds: hold needs the seconds the spot is held, in all",
+        "conditions.c.objective.target: destroy needs an object to destroy",
+        "conditions.d.objective.minutes: a timer needs the minutes",
+        "conditions.e.objective.seconds: clear needs the seconds the spot is kept clear",
+        "conditions.f.objective.target.object: the game never destroys a trench",
+        "conditions.g.objective: an escort is a soldier (unit) or a vehicle, not both",
+        "conditions.h.objective.vehicle: \"tiger\" is an Axis vehicle",
+        "conditions.i.objective.unit: \"no_such_unit\" is not one of the player's side's units",
+        "conditions.j.objective.kind: one of reach, hold, destroy, timer, carry, escort, clear",
+        "conditions.k.objective.target: one of start, front, enemy, anywhere, line, or [x, y]",
+        "conditions.k.objective.radius: more than 0",
+        "conditions.k.objective.minutes: more than 0",
+        "conditions.k.objective.reward: the battle's XP is multiplied by it",
+        "conditions.l.objective.target.count: a target is one object",
+        "conditions.l.objective.target.at: one of start, front, enemy, anywhere, line",
+        "conditions.l.objective.text: empty",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    // Keys another kind takes are left out, with a warning.
+    let w = warns(&check(
+        r#"[a]
+title = "A"
+objective = { kind = "timer", minutes = 5, target = "enemy", seconds = 3, from = "start", unit = "base" }
+"#,
+    ));
+    for want in [
+        "a timer is the battle won in time; the target is left out",
+        "seconds: is for hold and clear",
+        "from: is where carry's crate lies",
+        "unit: is for escort",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+    // A faction's target image is its own file.
+    let dir = mod_with(&["props/workshop.png"]);
+    let src = format!(
+        "{HEADER}
+[conditions.workshop]
+title = \"WORKSHOP\"
+objective = {{ kind = \"destroy\", target = {{ object = \"car\", image = \"props/workshop.png\", destroyed = \"props/gone.png\" }} }}
+"
+    );
+    let e = errors(&check_faction(&src, dir.path()));
+    assert!(
+        e.iter().any(|m| m.contains(
+            "conditions.workshop.objective.target.destroyed: file \"props/gone.png\" not found"
+        )),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn wave_tables_are_checked() {
+    let check = |src: &str| {
+        #[derive(serde::Deserialize)]
+        struct Q {
+            waves: Vec<WaveDef>,
+        }
+        let q: Q = toml::from_str(src).unwrap();
+        check_waves(&q.waves)
+    };
+    let errs = |d: &[ManifestDiagnostic]| -> Vec<String> {
+        d.iter()
+            .filter(|x| x.severity == DiagnosticSeverity::Error)
+            .map(|x| x.message.clone())
+            .collect()
+    };
+    let warns = |d: &[ManifestDiagnostic]| -> Vec<String> {
+        d.iter()
+            .filter(|x| x.severity == DiagnosticSeverity::Warning)
+            .map(|x| x.message.clone())
+            .collect()
+    };
+    let ok = check(
+        r#"[[waves]]
+wave = [10, 30]
+units = [{ unit = "ss", count = [2, 4] }, { unit = "fj", count = 2, class = "gunner" }]
+[[waves]]
+wave = 40
+vehicles = [{ tag = "tiger" }]
+chance = 25
+[[waves]]
+where = { sectors = ["hurtgen_forest"] }
+mode = "replace"
+units = [{ unit = "jager", count = [16, 20] }, { unit = "base", class = "sniper", weapon = "g43" }, { unit = "crew" }, { unit = "frie" }]
+"#,
+    );
+    assert!(errs(&ok).is_empty() && warns(&ok).is_empty(), "{ok:?}");
+    let bad = check(
+        r#"[[waves]]
+wave = 0
+units = [{ unit = "para" }, { unit = "ss", count = 0 }, { unit = "fj", class = "medic" }, { unit = "vg", count = [3, 2] }]
+vehicles = [{ tag = "sherman" }, { tag = "zeppelin" }]
+mode = "instead"
+chance = 120
+[[waves]]
+wave = [5, 2]
+where = { sectors = [40] }
+units = [{ unit = "base", weapon = "phaser" }]
+[[waves]]
+mode = "replace"
+"#,
+    );
+    let e = errs(&bad).join("\n");
+    for want in [
+        "waves[0].wave: a wave's number",
+        "waves[0].units[0].unit: \"para\" is not one of the enemy's units",
+        "waves[0].units[1].count",
+        "waves[0].units[2].class: one of gunner, sniper",
+        "waves[0].units[3].count",
+        "waves[0].vehicles[0].tag: \"sherman\" is the player's side's",
+        "waves[0].vehicles[1].tag: \"zeppelin\" is not a vehicle the game spawns",
+        "waves[0].mode: add",
+        "waves[0].chance: from 0 to 100",
+        "waves[1].wave",
+        "waves[1].where.sectors: 40 is not a Campaign sector",
+    ] {
+        assert!(e.contains(want), "{want}: {e}");
+    }
+    let w = warns(&bad).join("\n");
+    assert!(
+        w.contains("waves[1].units[0].weapon: \"phaser\" is not one of the game's weapons"),
+        "{w}"
+    );
+    assert!(w.contains("waves[2]: has no units and no vehicles"), "{w}");
+    assert!(resolve_waves_ok(
+        "[[waves]]\nunits = [{ unit = \"luft\", count = 150 }]\n"
+    ));
+}
+
+#[test]
+fn waves_take_the_factions_own_weapons() {
+    let dir = mod_with(&["weapons/svd_top.png", "weapons/svd_side.png"]);
+    let src = "schema = 1
+id = \"example_army\"
+name = \"Example Army\"
+replaces = \"axis\"
+
+[[weapons]]
+tag = \"svd\"
+based_on = \"scopedG43\"
+name = \"SVD\"
+top_sprite = \"weapons/svd_top.png\"
+side_sprite = \"weapons/svd_side.png\"
+loot_side = \"axis\"
+
+[[waves]]
+units = [{ unit = \"base\", count = 2, class = \"sniper\", weapon = \"svd\" }, { unit = \"base\", count = 1, weapon = \"phaser\" }]
+";
+    let w = warnings(&check_faction(src, dir.path()));
+    assert!(
+        !w.iter()
+            .any(|m| m.contains("\"svd\" is not one of the game's weapons")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|m| m.contains("\"phaser\" is not one of the game's weapons")),
+        "{w:?}"
+    );
+}
+
+fn resolve_waves_ok(src: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Q {
+        waves: Vec<WaveDef>,
+    }
+    let q: Q = toml::from_str(src).unwrap();
+    let mut d = Vec::new();
+    let r = waves::resolve_waves("waves", &q.waves, None, &mut d);
+    r.is_some_and(|r| r[0].units[0].count == [150, 150])
+        && d.iter()
+            .any(|x| x.message.contains("more than 100 at once"))
+}
+
+#[test]
+fn drones_are_checked() {
+    let dir = mod_with(&["d.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"vog\"
+sprite = \"d.png\"
+impact = true
+
+[[ordnance]]
+id = \"lancet\"
+kind = \"loiter\"
+sprite = \"d.png\"
+loiter = 30
+radius = 200
+speed = 200
+health = 2
+shot_chance = 1
+shots = 2
+guided = {{ targets = \"both\" }}
+
+[[ordnance]]
+id = \"mavic\"
+kind = \"loiter\"
+sprite = \"d.png\"
+drops = {{ id = \"vog\", count = 4, every = 3 }}
+
+[[ordnance]]
+id = \"borrowed\"
+kind = \"loiter\"
+sprite = \"d.png\"
+drops = {{ id = \"other_mod:vog\" }}
+
+[abilities.lancet]
+name = \"Lancet\"
+ordnance = \"lancet\"
+
+[conditions.drones_overhead]
+title = \"DRONES OVERHEAD\"
+ordnance = [{{ id = \"mavic\", every = 60, by = \"axis\", at = \"squad\" }}]
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let l = &f.ordnance[1];
+    assert_eq!((l.speed, l.shots), (Some(200.0), Some(2)));
+    let d = l.drone.clone().unwrap();
+    assert_eq!(
+        (d.loiter, d.radius, d.health, d.shot_chance),
+        (Some(30.0), Some(200.0), Some(2), Some(1.0))
+    );
+    assert_eq!(l.guided.clone().unwrap().targets, "both");
+    let m = f.ordnance[2].drone.clone().unwrap().drops.unwrap();
+    assert_eq!((m.id.as_str(), m.count, m.every), ("red_army:vog", 4, 3.0));
+    assert_eq!(
+        f.ordnance[3].drone.clone().unwrap().drops.unwrap().id,
+        "other_mod:vog"
+    );
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"shell\"
+kind = \"artillery\"
+
+[[ordnance]]
+id = \"a\"
+kind = \"loiter\"
+loiter = 0
+radius = 5
+health = 1.5
+shot_chance = 101
+
+[[ordnance]]
+id = \"b\"
+kind = \"loiter\"
+sprite = \"d.png\"
+drops = {{ id = \"shell\", count = 0, every = 0 }}
+
+[[ordnance]]
+id = \"c\"
+kind = \"loiter\"
+sprite = \"d.png\"
+drops = {{ id = \"nothing\" }}
+loiter = 10
+guided = true
+explosion = \"frag\"
+spread = 50
+
+[[ordnance]]
+id = \"d\"
+sprite = \"d.png\"
+radius = 100
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "a drone needs a sprite",
+        "drops: \"shell\" is a artillery ordnance",
+        "drops.count",
+        "drops.every",
+        "there is no [[ordnance]] \"nothing\"",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let w = warnings(&r);
+    for want in [
+        "loiter is left out",
+        "guided is how a drone dives",
+        "has no warhead",
+        "a drone circles the spot",
+        "are for a drone (kind = \"loiter\")",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+    // The numbers, on a drone with a sprite.
+    let nums = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"a\"
+kind = \"loiter\"
+sprite = \"d.png\"
+loiter = 0
+radius = 5
+health = 1.5
+shot_chance = 101
+"
+    );
+    let e = errors(&check_faction(&nums, dir.path()));
+    for want in ["loiter", ".radius", ".health", ".shot_chance"] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+}
+
+#[test]
+fn abilities_and_conditions_fire_guided_rounds() {
+    let dir = mod_with(&["atgm.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"hellfire\"
+kind = \"rifle\"
+sprite = \"atgm.png\"
+guided = {{ top_attack = true }}
+
+[abilities.overwatch]
+name = \"Overwatch\"
+ordnance = \"hellfire\"
+
+[conditions.drone_cover]
+title = \"DRONE COVER\"
+ordnance = [{{ id = \"hellfire\", every = 90, at = \"enemy\" }}]
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let f = r.faction.unwrap();
+    assert_eq!(
+        f.abilities["overwatch"].ordnance.as_deref(),
+        Some("red_army:hellfire")
+    );
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"plain\"
+kind = \"rifle\"
+sprite = \"atgm.png\"
+
+[abilities.a]
+name = \"A\"
+ordnance = \"plain\"
+
+[conditions.b]
+title = \"B\"
+ordnance = [{{ id = \"plain\" }}]
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in ["abilities.a.ordnance", "conditions.b.ordnance[0]"] {
+        assert!(
+            e.iter()
+                .any(|m| m.contains(want) && m.contains("guided round")),
+            "{want}: {e:?}"
+        );
+    }
+}
+
+#[test]
+fn guided_ordnance_is_checked() {
+    let dir = mod_with(&["atgm.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"atgm\"
+kind = \"rifle\"
+sprite = \"atgm.png\"
+guided = {{ turn_rate = 90, seek = 300, targets = \"vehicles\", top_attack = true }}
+
+[[ordnance]]
+id = \"seeker\"
+sprite = \"atgm.png\"
+guided = true
+
+[[ordnance]]
+id = \"off\"
+sprite = \"atgm.png\"
+guided = false
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let f = r.faction.unwrap();
+    let g = f.ordnance[0].guided.clone().unwrap();
+    assert_eq!(
+        (g.turn_rate, g.seek, g.targets.as_str(), g.top_attack),
+        (90.0, 300.0, "vehicles", true)
+    );
+    let d = f.ordnance[1].guided.clone().unwrap();
+    assert_eq!(
+        (d.turn_rate, d.seek, d.targets.as_str(), d.top_attack),
+        (120.0, 250.0, "vehicles", false)
+    );
+    assert!(f.ordnance[2].guided.is_none());
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"atgm\"
+sprite = \"atgm.png\"
+guided = {{ turn_rate = 0, seek = -5, targets = \"planes\" }}
+
+[[ordnance]]
+id = \"men\"
+sprite = \"atgm.png\"
+guided = {{ targets = \"soldiers\", top_attack = true }}
+
+[[ordnance]]
+id = \"barrage\"
+kind = \"artillery\"
+guided = true
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in ["guided.turn_rate", "guided.seek", "guided.targets"] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let w = warnings(&r);
+    for want in [
+        "top_attack changes only",
+        "guided is for a thrown or rifle grenade",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+    let unknown = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"atgm\"
+sprite = \"atgm.png\"
+guided = {{ homing = true }}
+"
+    );
+    assert!(
+        !errors(&check_faction(&unknown, dir.path())).is_empty(),
+        "an unknown key"
+    );
+}
+
+#[test]
+fn vehicle_overlays_are_checked() {
+    let dir = mod_with(&["o.png"]);
+    let ok = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"sherman\"
+overlays = [
+  {{ file = \"o.png\", follows = \"target\", offset = [-28, -40], pivot = [0, -8], range = 500, turn_rate = 90 }},
+  {{ file = \"o.png\", when = \"firing\", gun = \"coax\", flash = 0.2, layer = \"top\", size = [16, 20] }},
+  {{ file = \"o.png\", spin = -45, follows = \"turret\", layer = \"above_turret\" }},
+]
+
+[[vehicle_variants]]
+of = \"sherman\"
+id = \"bare\"
+overlays = []
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let o = f.vehicles[0].overlays.clone().unwrap();
+    assert_eq!(o.len(), 3);
+    assert_eq!(
+        (o[0].range, o[1].flash, o[2].spin),
+        (Some(500.0), Some(0.2), Some(-45.0))
+    );
+    assert_eq!(f.vehicle_variants[0].overlays, Some(Vec::new()));
+
+    let bad = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"sherman\"
+overlays = [
+  {{ file = \"o.txt\" }},
+  {{ file = \"missing.png\" }},
+  {{ file = \"o.png\", follows = \"wheels\", layer = \"under\", when = \"never\", gun = \"rockets\" }},
+  {{ file = \"o.png\", size = [0, 10], flash = 0, range = -1, turn_rate = 0 }},
+  {{ file = \"o.png\", range = 100, flash = 0.5 }},
+]
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "overlays[0].file: \"o.txt\" is not an image file",
+        "overlays[1].file",
+        "follows: \"wheels\" is not one of body, turret, target",
+        "layer: \"under\"",
+        "when: \"never\"",
+        "gun: \"rockets\"",
+        "overlays[3].size",
+        "overlays[3].flash",
+        "overlays[3].range",
+        "overlays[3].turn_rate",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let w = warnings(&r);
+    for want in [
+        "overlays[4]: range and turn_rate are for follows = \"target\"",
+        "overlays[4]: flash and gun are for when = \"firing\"",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+
+    // qm.toml: the same checks, on any vehicle or group.
+    let table: BTreeMap<String, VehicleTweak> = toml::from_str(
+        "[allied]\noverlays = [{ file = \"x.png\", layer = \"middle\" }]\n[jeep]\noverlays = []\n",
+    )
+    .unwrap();
+    let (_, diags) = check_vehicles(&table);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("vehicles.allied.overlays[0].layer")),
+        "{diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.message.contains("vehicles.jeep: sets nothing")),
+        "{diags:?}"
+    );
+}
+
+/// A vehicle's turrets: a tree in any order comes out parents first, a gun's fires under the
+/// faction's id; bad ids, parents, loops, keys and numbers are errors; keys a turret does not
+/// use, and one that does nothing, are warnings; qm.toml checks the same.
+#[test]
+fn vehicle_turrets_are_checked() {
+    let dir = mod_with(&["o.png", "r.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"rocket\"
+sprite = \"r.png\"
+
+[[vehicles]]
+reskin = \"sherman\"
+turrets = [
+  {{ id = \"cmdr_mg\", parent = \"cmdr\", file = \"o.png\", offset = [0, 6], gun = {{ damage = 200, burst = [3, 6], sound = \"fifty\" }} }},
+  {{ id = \"cmdr\", parent = \"turret\", file = \"o.png\", offset = [-20, -10], aims = \"target\", arc = [-120, 120], turn_rate = 90 }},
+  {{ id = \"cmdr_crew\", parent = \"cmdr\", file = \"o.png\", when = \"manned\" }},
+  {{ id = \"bow\", file = \"o.png\", offset = [10, 60], aims = \"target\", arc = [-30, 30], targets = \"soldiers\", gun = {{ ammo = 400 }} }},
+  {{ id = \"pod\", parent = \"turret\", offset = [12, 0], gun = {{ fires = \"rocket\", reload = 6 }} }},
+]
+
+[[vehicle_variants]]
+of = \"sherman\"
+id = \"bare\"
+turrets = []
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let t = f.vehicles[0].turrets.clone().unwrap();
+    let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["cmdr", "cmdr_crew", "bow", "pod", "cmdr_mg"]);
+    assert_eq!(t[1].when.as_deref(), Some("manned"));
+    assert_eq!(
+        t[3].gun.as_ref().unwrap().fires.as_deref(),
+        Some("red_army:rocket")
+    );
+    assert_eq!(f.vehicle_variants[0].turrets, Some(Vec::new()));
+
+    let bad = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"sherman\"
+turrets = [
+  {{ id = \"body\" }},
+  {{ id = \"a b\" }},
+  {{ id = \"x\", file = \"x.txt\" }},
+  {{ id = \"x\", aims = \"wheels\", targets = \"birds\", layer = \"under\", when = \"sometimes\" }},
+  {{ id = \"y\", parent = \"nowhere\" }},
+  {{ id = \"p\", parent = \"q\" }},
+  {{ id = \"q\", parent = \"p\" }},
+  {{ id = \"n\", aims = \"target\", size = [0, 1], turn_rate = 0, range = -1, arc = [30, -30] }},
+  {{ id = \"g\", gun = {{ fires = \" \", burst = [3, 2], ammo = 0, damage = 0, interval = 0, reload = -1, cone = 200, muzzle = [1, nan], sound = \"\" }} }},
+  {{ id = \"w\", file = \"o.png\", arc = [-10, 10], turn_rate = 30, range = 100, gun = {{ fires = \"rocket\", damage = 50 }} }},
+  {{ id = \"idle\" }},
+  {{ id = \"gone\", file = \"missing.png\" }},
+]
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "turrets[0].id: \"body\" names the vehicle's own body or turret",
+        "turrets[1].id: \"a b\" is letters, digits, _ and - only",
+        "turrets[2].file: \"x.txt\" is not an image file",
+        "turrets[3].id: \"x\" is used by another turret",
+        "aims: \"wheels\" is not one of parent, target",
+        "targets: \"birds\"",
+        "layer: \"under\"",
+        "when: \"sometimes\" is not one of always, manned, unmanned",
+        "turrets[4].parent: \"nowhere\" is not body, turret or one of its turrets' ids",
+        "turrets[5].parent: \"q\" sits on it",
+        "turrets[7].size",
+        "turrets[7].turn_rate",
+        "turrets[7].range",
+        "turrets[7].arc",
+        "turrets[8].gun.fires",
+        "turrets[8].gun.burst",
+        "turrets[8].gun.ammo",
+        "turrets[8].gun.damage",
+        "turrets[8].gun.interval",
+        "turrets[8].gun.reload",
+        "turrets[8].gun.cone",
+        "turrets[8].gun.muzzle",
+        "turrets[8].gun.sound",
+        "turrets[11].file",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let w = warnings(&r);
+    for want in [
+        "turrets[9]: arc and turn_rate are for aims = \"target\"",
+        "turrets[9].gun.damage: is a machine gun's",
+        "turrets[9].gun.fires: \"rocket\" is not an [[ordnance]] id of this faction",
+        "turrets[10] (idle): no file, no gun and no turret on it",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+
+    // qm.toml: the same checks, on any vehicle or group.
+    let table: BTreeMap<String, VehicleTweak> = toml::from_str(
+        "[allied]\nturrets = [{ id = \"t\", parent = \"hull\" }]\n[jeep]\nturrets = []\n",
+    )
+    .unwrap();
+    let (_, diags) = check_vehicles(&table);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("vehicles.allied.turrets[0].parent")),
+        "{diags:?}"
+    );
+    assert!(
+        !diags
+            .iter()
+            .any(|d| d.message.contains("vehicles.jeep: sets nothing")),
+        "{diags:?}"
+    );
+}
+
+/// A vehicle's fires and muzzle: the faction's own round under its id, a muzzle that is not
+/// [x, y] numbers, a muzzle without fires, and qm.toml's on a group or "" for the game's gun.
+#[test]
+fn turrets_the_game_never_draws_are_warned() {
+    let dir = mod_with(&["v/gun.png", "v/body.png"]);
+    let toml = format!(
+        "{HEADER}
+[sprites]
+pak38Turret = \"v/gun.png\"
+shermanTurret = \"v/gun.png\"
+
+[[vehicles]]
+reskin = \"m5\"
+body = \"v/body.png\"
+turret = \"v/gun.png\"
+
+[[vehicles]]
+reskin = \"sherman\"
+turret = \"v/gun.png\"
+
+[[vehicle_variants]]
+of = \"ambulance\"
+id = \"red_cross\"
+parts = {{ Turret = \"v/gun.png\" }}
+
+[conditions.fog]
+title = \"FOG\"
+sprites = {{ stugTurret = \"v/gun.png\" }}
+"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w = warnings(&r);
+    let has = |s: &str| w.iter().any(|m| m.contains(s));
+    assert!(
+        has("vehicles[0] (m5): m5 has no turret in the game, so m5Turret never shows. Draw the gun into the body"),
+        "{w:?}"
+    );
+    assert!(has("vehicle_variants[0] (red_cross): ambulance has no turret in the game, so ambulanceTurret never shows"), "{w:?}");
+    assert!(
+        has("sprites.pak38Turret: pak38 has no turret in the game"),
+        "{w:?}"
+    );
+    assert!(
+        has("conditions.fog.sprites.stugTurret: stug has no turret in the game"),
+        "{w:?}"
+    );
+    assert!(!has("sherman"), "{w:?}");
+    // Warned, not left out.
+    let f = r.faction.unwrap();
+    assert!(f.vehicles[0].parts.contains_key("m5Turret"));
+    assert!(f.sprites.contains_key("pak38Turret"));
+    assert_eq!(vanilla::undrawn_turret("pak36bTurret"), Some("pak36b"));
+    assert_eq!(vanilla::undrawn_turret("pak88Turret"), None);
+    assert_eq!(vanilla::undrawn_turret("m5Body"), None);
+}
+
+#[test]
+fn vehicle_fires_are_checked() {
+    let dir = mod_with(&["j.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"javelin\"
+sprite = \"j.png\"
+
+[[vehicles]]
+reskin = \"sherman\"
+fires = \"javelin\"
+muzzle = [0, 40]
+
+[[vehicle_variants]]
+of = \"sherman\"
+id = \"plain\"
+fires = \"\"
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    assert_eq!(f.vehicles[0].fires.as_deref(), Some("red_army:javelin"));
+    assert_eq!(f.vehicles[0].muzzle, Some([0.0, 40.0]));
+    assert_eq!(f.vehicle_variants[0].fires.as_deref(), Some(""));
+
+    let bad = format!(
+        "{HEADER}
+[[vehicles]]
+reskin = \"sherman\"
+fires = \"unknown\"
+muzzle = [nan, 0]
+
+[[vehicles]]
+reskin = \"stuart\"
+muzzle = [0, 10]
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    assert!(
+        errors(&r)
+            .iter()
+            .any(|m| m.contains("vehicles[0] (sherman).muzzle: [x, y]")),
+        "{:?}",
+        errors(&r)
+    );
+    let w = warnings(&r);
+    for want in [
+        "vehicles[0] (sherman).fires: \"unknown\" is not an [[ordnance]] id of this faction",
+        "vehicles[1] (stuart).muzzle: it is where fires leaves the gun",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+
+    let table: BTreeMap<String, VehicleTweak> =
+        toml::from_str("[allied]\nfires = \"tow\"\nmuzzle = [0, 30]\n[jeep]\nfires = \"\"\n[kubel]\nmuzzle = [1, 2]\n")
+            .unwrap();
+    let (_, diags) = check_vehicles(&table);
+    let msgs: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("vehicles.kubel.muzzle: it is where fires leaves the gun")),
+        "{msgs:?}"
+    );
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| m.contains("vehicles.allied") || m.contains("vehicles.jeep")),
+        "{msgs:?}"
+    );
+}
+
+#[test]
+fn aircraft_are_checked() {
+    let dir = mod_with(&["h.png", "rotor.png", "wreck.png"]);
+    let ok = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"blackhawk\"
+kind = \"lands\"
+sprite = \"h.png\"
+size = [60, 90]
+speed = 220
+hover = 6
+health = 8
+shot_chance = 1
+soldiers = [{{ unit = \"para\", class = \"medic\", count = 2 }}, {{ count = 4 }}]
+contents = [\"loot_medPack\"]
+shots = 4
+heal = {{ amount = 60, radius = 250 }}
+wreck = \"wreck.png\"
+overlays = [{{ file = \"rotor.png\", size = [90, 90], spin = 900 }}]
+
+[[ordnance]]
+id = \"chinook\"
+kind = \"lands\"
+sprite = \"h.png\"
+land = true
+cargo = 3
+
+[abilities.air_ambulance]
+name = \"Air ambulance\"
+ordnance = \"blackhawk\"
+
+[conditions.air_assault]
+title = \"AIR ASSAULT\"
+ordnance = [{{ id = \"chinook\", every = 120, at = \"squad\" }}]
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
+    let f = r.faction.unwrap();
+    let b = &f.ordnance[0];
+    assert_eq!(
+        (b.kind.as_str(), b.speed, b.shots),
+        ("lands", Some(220.0), Some(4))
+    );
+    assert_eq!(b.explosion, "bombExplosion");
+    let a = b.aircraft.clone().unwrap();
+    assert_eq!(
+        (a.hover, a.health, a.shot_chance, a.size),
+        (Some(6.0), Some(8), Some(1.0), Some([60.0, 90.0]))
+    );
+    assert_eq!(a.soldiers.len(), 2);
+    assert_eq!(a.heal.clone().unwrap().radius, Some(250.0));
+    assert!(a.wreck.unwrap().ends_with("wreck.png"));
+    assert_eq!(a.overlays.len(), 1);
+    assert_eq!(a.overlays[0].spin, Some(900.0));
+    let c = f.ordnance[1].aircraft.clone().unwrap();
+    assert!(c.land && c.cargo == Some(3));
+    // What the game is handed: the aircraft's keys at the top of the entry.
+    let json = serde_json::to_value(b).unwrap();
+    assert_eq!(json["hover"], 6.0);
+    assert_eq!(json["soldiers"][0]["unit"], "para");
+
+    let bad = format!(
+        "{HEADER}
+[[ordnance]]
+id = \"a\"
+kind = \"lands\"
+soldiers = [{{ count = 1 }}]
+
+[[ordnance]]
+id = \"b\"
+kind = \"lands\"
+sprite = \"h.png\"
+hover = 700
+health = 0
+shot_chance = 200
+cargo = 20
+size = [0, 10]
+soldiers = [{{ unit = \"ss\", class = \"pilot\", count = 30 }}, {{ count = 20 }}]
+heal = {{ amount = \"some\", at = \"all\" }}
+wreck = \"missing.png\"
+
+[[ordnance]]
+id = \"c\"
+kind = \"lands\"
+sprite = \"h.png\"
+spread = 50
+loiter = 5
+overlays = [{{ file = \"rotor.png\", follows = \"target\" }}]
+
+[[ordnance]]
+id = \"d\"
+kind = \"artillery\"
+hover = 5
+land = true
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "an aircraft needs a sprite",
+        ".hover",
+        ".health",
+        ".shot_chance",
+        ".cargo",
+        ".size",
+        "soldiers[1].count",
+        "\"ss\" is a unit of the Germans",
+        "\"pilot\" is not a class",
+        "50 soldiers",
+        "heal.amount",
+        "missing.png",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let w = warnings(&r);
+    for want in [
+        "heal.at",
+        "an aircraft comes down on the spot",
+        "loiter, radius and drops are for a drone",
+        "carries nothing",
+        "are for a vehicle's overlay",
+        "are for an aircraft (kind = \"lands\")",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+}
+
+#[test]
+fn civilians_are_checked() {
+    let dir = mod_with(&[
+        "civ/man/idle.png",
+        "civ/man/pinned.png",
+        "civ/man/scared.png",
+        "civ/man/dead.png",
+        "civ/man/deadBBQ.png",
+        "civ/woman/idle.png",
+        "x/dead_w.png",
+    ]);
+    let ok = format!(
+        "{HEADER}
+[[civilians]]
+count = [4, 8]
+where = {{ sectors = [\"aachen\"] }}
+penalty = {{ xp = 10 }}
+hidden = {{ unit = \"volks\", class = \"gunner\", chance = 10 }}
+looks = [
+  {{ id = \"man\", folder = \"civ/man\", weight = 2 }},
+  {{ id = \"woman\", folder = \"civ/woman\", frames = {{ dead = \"x/dead_w.png\" }} }},
+]
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w = warnings(&r);
+    assert!(
+        w.len() == 1
+            && w.iter()
+                .any(|m| m
+                    .contains("looks[1]: has no scared frame; it is drawn with its idle frame")),
+        "{w:?}"
+    );
+    let f = r.faction.unwrap();
+    let c = &f.civilians[0];
+    assert_eq!(c.count, [4, 8]);
+    assert_eq!(c.spawn, "houses");
+    assert_eq!(c.scale, 1.0);
+    assert_eq!(c.penalty_xp, Some(10));
+    assert_eq!(c.looks[0].files["pinned"], "civ/man/pinned.png");
+    assert_eq!(c.looks[0].files["deadBBQ"], "civ/man/deadBBQ.png");
+    assert!(!c.looks[0].files.contains_key("buringMan1"));
+    assert_eq!(c.looks[1].files["dead"], "x/dead_w.png");
+    let h = c.hidden.clone().unwrap();
+    assert_eq!((h.unit.as_str(), h.chance, h.range), ("volks", 10.0, 250.0));
+    assert!(c.r#where.is_some());
+    let json = serde_json::to_value(c).unwrap();
+    assert_eq!(json["looks"][0]["files"]["idle"], "civ/man/idle.png");
+
+    let bad = format!(
+        "{HEADER}
+[[civilians]]
+count = 0
+spawn = \"street\"
+stray = 120
+hidden = {{ unit = \"marine\", chance = 5 }}
+looks = [
+  {{ id = \"a\", folder = \"nothing\" }},
+  {{ id = \"b\", frames = {{ pinned = \"civ/man/pinned.png\" }} }},
+  {{ id = \"b\", frames = {{ walk = \"civ/man/idle.png\", idle = \"gone.png\" }} }},
+  {{ id = \"c\" }},
+]
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    for want in [
+        "civilians[0].count: a number of 1 or more",
+        "civilians[0].spawn: houses",
+        "civilians[0].stray: from 0 to 100",
+        "civilians[0].hidden.unit: \"marine\" is not one of the enemy's units",
+        "civilians[0].looks[0].folder: no frames in \"nothing\"",
+        "civilians[0].looks[1]: has no idle frame",
+        "civilians[0].looks[2].id: \"b\" is used twice",
+        "civilians[0].looks[2].frames.walk: a civilian's frames are idle, scared, pinned, dead, deadBBQ, buringMan1",
+        "civilians[0].looks[2].frames.idle: file \"gone.png\" not found",
+        "civilians[0].looks[3]: needs a folder of frames, or frames",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+}
+
+#[test]
+fn resources_and_costs_are_checked() {
+    let dir = mod_with(&[]);
+    let text = format!(
+        "{HEADER}
+[resources.stamina]
+max = 100
+regen = 5
+
+[resources.command]
+scope = \"commander\"
+max = 10
+start = 2
+
+[resources.broken]
+max = -1
+
+[[skills]]
+class = \"scout\"
+slot = 2
+cost = {{ stamina = 20, fuel = 1 }}
+
+[abilities.cas]
+name = \"CAS\"
+reveal = 20
+cost = {{ command = 3 }}
+
+[abilities.wrong]
+name = \"Wrong\"
+reveal = 20
+cost = {{ stamina = 3 }}
+
+[buffs.sprint]
+time = 10
+move_bonus = 20
+drain = {{ stamina = 4 }}
+"
+    );
+    let r = check_faction(&text, dir.path());
+    let e = errors(&r);
+    assert!(
+        e.iter().any(|m| m.contains("resources.broken.max"))
+            && e.iter().any(|m| m.contains("abilities.wrong.cost.stamina")),
+        "{e:?}"
+    );
+    let w = warnings(&r);
+    assert!(
+        w.iter()
+            .any(|m| m.contains("cost.fuel: not a [resources] key")),
+        "{w:?}"
+    );
+    assert!(r.faction.is_none());
+    let good = text
+        .replace("[resources.broken]\nmax = -1\n", "")
+        .replace("cost = { stamina = 3 }", "cost = { command = 1 }");
+    let r = check_faction(&good, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let f = r.faction.unwrap();
+    assert_eq!(
+        f.resources.keys().collect::<Vec<_>>(),
+        ["command", "stamina"]
+    );
+    let s = f.skills.iter().find(|s| s.class == "scout").unwrap();
+    let cost = s.cost.clone().unwrap();
+    assert_eq!(cost.get("red_army:stamina"), Some(&20.0));
+    assert_eq!(cost.get("fuel"), Some(&1.0));
+    assert_eq!(
+        f.abilities["cas"]
+            .cost
+            .clone()
+            .unwrap()
+            .get("red_army:command"),
+        Some(&3.0)
+    );
+    assert_eq!(
+        f.abilities["wrong"]
+            .cost
+            .clone()
+            .unwrap()
+            .get("red_army:command"),
+        Some(&1.0)
+    );
+    let b = f.buffs.values().find(|b| b.drain.is_some()).unwrap();
+    assert_eq!(b.drain.clone().unwrap().get("red_army:stamina"), Some(&4.0));
+}
+
+/// A launcher's pose: `<pose>_bazooka` and `<pose>_bazookaFired` are frames of a unit, a variant
+/// and a class look while the file has a launcher with that pose; pose is a launcher's, one word.
+#[test]
+fn launcher_poses() {
+    let dir = mod_with(&[
+        "weapons/at4.png",
+        "units/base/idle.png",
+        "units/base/at4_bazooka.png",
+        "units/base/AT4_bazookaFired.png",
+        "units/base/at4_idle.png",
+        "units/desert/at4_bazooka.png",
+        "units/engy/at4_bazookaFired.png",
+    ]);
+    let launcher = "[[ordnance]]\nid = \"at4_shot\"\nkind = \"launcher\"\nsprite = \"weapons/at4.png\"\npose = \"at4\"\n";
+    let text = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[[units.base.variants]]\nid = \"desert\"\nfolder = \"units/desert\"\n\n[classes.engy]\nfolder = \"units/engy\"\n\n{launcher}"
+    );
+    let r = check_faction(&text, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    assert!(
+        warnings(&r).iter().any(|w| w.contains("at4_idle.png")),
+        "only the launcher's frames: {:?}",
+        warnings(&r)
+    );
+    let f = r.faction.unwrap();
+    assert_eq!(f.ordnance[0].pose.as_deref(), Some("at4"));
+    let base = &f.frames["allied"];
+    assert!(
+        base.contains_key("idle")
+            && base.contains_key("at4_bazooka")
+            && base.contains_key("at4_bazookaFired"),
+        "{base:?}"
+    );
+    assert!(f.unit_art[0].variants[0].frames.contains_key("at4_bazooka"));
+    assert!(f.class_looks["engy"].contains_key("at4_bazookaFired"));
+
+    // With no launcher of that pose, they are not frames.
+    let r = check_faction(
+        &format!(
+            "{HEADER}[units.base]\nframes = {{ at4_bazooka = \"units/base/at4_bazooka.png\" }}\n"
+        ),
+        dir.path(),
+    );
+    assert!(
+        errors(&r)
+            .iter()
+            .any(|e| e.contains("\"at4_bazooka\" is not a frame")),
+        "{:?}",
+        r.diagnostics
+    );
+    // A pose on another kind is left out; a pose of two words is an error.
+    let r = check_faction(
+        &format!(
+            "{HEADER}[[ordnance]]\nid = \"t\"\nsprite = \"weapons/at4.png\"\npose = \"at4\"\n"
+        ),
+        dir.path(),
+    );
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|w| w.contains("pose is a launcher's")),
+        "{:?}",
+        r.diagnostics
+    );
+    assert!(r.faction.unwrap().ordnance[0].pose.is_none());
+    let r = check_faction(
+        &format!("{HEADER}[[ordnance]]\nid = \"l\"\nkind = \"launcher\"\nsprite = \"weapons/at4.png\"\npose = \"at 4\"\n"),
+        dir.path(),
+    );
+    assert!(
+        errors(&r)
+            .iter()
+            .any(|e| e.contains("one word of letters and digits")),
+        "{:?}",
+        r.diagnostics
+    );
+}
+
+/// Held launchers: `[launchers]` by the game's ids or a launcher round's, hold points on a unit,
+/// a variant and the units that wear it, `<frame>_over` frames, and what is wrong with them.
+#[test]
+fn held_launchers() {
+    let dir = mod_with(&[
+        "launchers/faust.png",
+        "launchers/faust_fired.png",
+        "weapons/at4.png",
+        "units/base/idle.png",
+        "units/base/bazooka1.png",
+        "units/base/bazooka1_over.png",
+        "units/base/faustFired.png",
+        "units/base/at4_bazooka.png",
+        "units/desert/bazooka1.png",
+        "units/medic/idle.png",
+    ]);
+    let launchers = "[launchers.faust]\nimage = \"launchers/faust.png\"\nfired = \"launchers/faust_fired.png\"\ngrip = [10, 4]\n\n[launchers.at4_shot]\nimage = \"weapons/at4.png\"\n\n";
+    let units = "[units.base]\nfolder = \"units/base\"\nhold = { bazooka1 = [40, 30, 15], faustFired = false, at4_bazooka = [38, 28] }\n\n[[units.base.variants]]\nid = \"desert\"\nfolder = \"units/desert\"\nhold = { bazooka1 = [41, 30] }\n\n";
+    let classes = "[classes.medic]\nfolder = \"units/medic\"\nhold = { bazooka1 = [39, 30] }\n\n";
+    let round = "[[ordnance]]\nid = \"at4_shot\"\nkind = \"launcher\"\nsprite = \"weapons/at4.png\"\npose = \"at4\"\n";
+    let r = check_faction(
+        &format!("{HEADER}{launchers}{units}{classes}{round}"),
+        dir.path(),
+    );
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|w| w.contains("classes.medic.hold.bazooka1")),
+        "the look has no bazooka1: {:?}",
+        warnings(&r)
+    );
+    let f = r.faction.unwrap();
+    let faust = &f.launchers["faust"];
+    assert_eq!(faust.grip, Some([10.0, 4.0]));
+    assert!(faust.fired.is_some());
+    assert!(f.launchers.contains_key("red_army:at4_shot"));
+    assert!(f.frames["allied"].contains_key("bazooka1_over"));
+    let hold = &f.holds["allied"];
+    assert_eq!(hold["bazooka1"], ResolvedHold::Point([40.0, 30.0, 15.0]));
+    assert_eq!(hold["faustFired"], ResolvedHold::Off(false));
+    assert_eq!(hold["at4_bazooka"], ResolvedHold::Point([38.0, 28.0, 0.0]));
+    // The units that wear the base unit's frames are held where it is (the grunt through the
+    // sergeant).
+    for (tag, frames) in &f.frames {
+        if frames.get("bazooka1") == f.frames["allied"].get("bazooka1") {
+            assert_eq!(
+                f.holds.get(tag).and_then(|h| h.get("bazooka1")),
+                Some(&ResolvedHold::Point([40.0, 30.0, 15.0])),
+                "{tag}"
+            );
+        }
+    }
+    assert!(f.holds.contains_key("grunt"));
+    assert_eq!(
+        f.unit_art[0].variants[0].hold["bazooka1"],
+        ResolvedHold::Point([41.0, 30.0, 0.0])
+    );
+    assert_eq!(
+        f.class_look_holds["medic"]["bazooka1"],
+        ResolvedHold::Point([39.0, 30.0, 0.0])
+    );
+    let json = serde_json::to_value(&f).unwrap();
+    assert_eq!(
+        json["holds"]["allied"]["bazooka1"],
+        serde_json::json!([40.0, 30.0, 15.0])
+    );
+    assert_eq!(
+        json["holds"]["allied"]["faustFired"],
+        serde_json::json!(false)
+    );
+
+    // An unknown launcher, a hold on a frame without a launcher, a bad point and a bad grip.
+    let bad = "[launchers.panzerschreck]\nimage = \"launchers/faust.png\"\n\n[launchers.faust]\nimage = \"launchers/faust.png\"\ngrip = [1]\n\n[units.base]\nfolder = \"units/base\"\nhold = { idle = [1, 2], bazooka1 = [1] }\n";
+    let r = check_faction(&format!("{HEADER}{bad}"), dir.path());
+    let e = errors(&r);
+    assert!(
+        e.iter()
+            .any(|e| e.contains("\"panzerschreck\" is not a launcher")),
+        "{e:?}"
+    );
+    assert!(
+        e.iter()
+            .any(|e| e.contains("hold.idle: a hold point goes on")),
+        "{e:?}"
+    );
+    assert!(
+        e.iter().any(|e| e.contains("hold.bazooka1: [x, y]")),
+        "{e:?}"
+    );
+    assert!(
+        e.iter().any(|e| e.contains("launchers.faust.grip")),
+        "{e:?}"
+    );
+
+    // Hold points with no launcher draw nothing; a launcher with no hold point neither.
+    let r = check_faction(
+        &format!(
+            "{HEADER}[units.base]\nfolder = \"units/base\"\nhold = {{ bazooka1 = [40, 30] }}\n"
+        ),
+        dir.path(),
+    );
+    assert!(
+        warnings(&r)
+            .iter()
+            .any(|w| w.contains("no [launchers.<id>]")),
+        "{:?}",
+        r.diagnostics
+    );
+    let r = check_faction(
+        &format!("{HEADER}[launchers.faust]\nimage = \"launchers/faust.png\"\n"),
+        dir.path(),
+    );
+    assert!(
+        errors(&r).is_empty() && warnings(&r).is_empty(),
+        "{:?}",
+        r.diagnostics
+    );
+    assert!(
+        r.diagnostics
+            .iter()
+            .any(|d| d.message.contains("no frame has a hold point")),
+        "{:?}",
+        r.diagnostics
+    );
+    // An _over frame of a frame that holds no launcher is not a frame.
+    let r = check_faction(
+        &format!("{HEADER}[units.base]\nframes = {{ idle_over = \"units/base/idle.png\" }}\n"),
+        dir.path(),
+    );
+    assert!(
+        errors(&r)
+            .iter()
+            .any(|e| e.contains("\"idle_over\" is not a frame")),
+        "{:?}",
+        r.diagnostics
+    );
 }

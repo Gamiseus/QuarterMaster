@@ -13,20 +13,43 @@ const TEXT = import.meta.glob("../../../../../templates/*/**/*.{lua,toml,json,md
 const ALL = Object.keys(import.meta.glob("../../../../../templates/*/**/*", { query: "?url", import: "default" }));
 const PREFIX = "../../../../../templates/";
 
-/** The site's page for each wiki part (as `WIKI_PAGES` in qm-manager). */
-const WIKI_PAGES = [
-  "what-a-mod-is",
-  "replacing-art-and-sound",
-  "faction-mods",
-  "changing-game-code",
-  "adding-your-own-lua-files",
-  "settings-keybinds-and-menus",
-  "working-with-other-mods",
-  "game-reference",
-  "tools",
-  "testing-and-debugging",
-  "packaging-and-publishing",
-  "the-mod-engine",
+/** The wiki's pages after its first: each one's group and label (as `WIKI_PAGES` in qm-manager). */
+const WIKI_PAGES: [string, string][] = [
+  ["Getting started", "What a mod is"],
+  ["Getting started", "Replacing art and sound"],
+  ["Getting started", "Game data"],
+  ["Soldiers and the commander", "Buffs and perks"],
+  ["Soldiers and the commander", "Commander abilities"],
+  ["Soldiers and the commander", "Resources"],
+  ["Weapons and fire support", "Ordnance"],
+  ["Weapons and fire support", "Fire support"],
+  ["Weapons and fire support", "Guided rounds, drones and aircraft"],
+  ["Vehicles", "Vehicle numbers"],
+  ["Vehicles", "Vehicle turrets, overlays and guns"],
+  ["Battles and the Campaign", "Campaign maps and waves"],
+  ["Battles and the Campaign", "Battle conditions"],
+  ["Battles and the Campaign", "Objectives"],
+  ["The battle map", "Map types"],
+  ["The battle map", "Map objects"],
+  ["The battle map", "Structures"],
+  ["The battle map", "Civilians"],
+  ["Faction mods", "Faction mods"],
+  ["Faction mods", "Faction art and sound"],
+  ["Faction mods", "Faction vehicles and weapons"],
+  ["Faction mods", "Weapon behaviour"],
+  ["Faction mods", "Classes and skills"],
+  ["Code and Lua", "Changing game code"],
+  ["Code and Lua", "Adding your own Lua files"],
+  ["Code and Lua", "Events, saves and the AI"],
+  ["Code and Lua", "Settings, keybinds and menus"],
+  ["Working with other mods", "Working with other mods"],
+  ["Working with other mods", "Compatibility patches and adjusted copies"],
+  ["Testing and publishing", "Testing and debugging"],
+  ["Testing and publishing", "Packaging and publishing"],
+  ["Testing and publishing", "The Mod Engine"],
+  ["Reference", "Game reference"],
+  ["Reference", "Tools"],
+  ["Reference", "Quick reference"],
 ];
 
 const PATCH_LISTS = ["patches", "pattern", "regex", "copy", "module", "overrides", "asset_choices"];
@@ -71,15 +94,17 @@ const CATALOG: TemplateInfo[] = Object.entries(META)
     const { top, examples } = parseMeta(text);
     const section = String(top.section);
     const anchor = typeof top.anchor === "string" && top.anchor ? top.anchor : anchorOf(section);
-    const part = Number(top.part);
+    const at = WIKI_PAGES.findIndex(([, label]) => label === String(top.page));
+    const part = at + 1;
     return {
       id,
       name: String(top.name),
       part,
+      part_title: at >= 0 ? WIKI_PAGES[at][0] : "Other",
       order: Number(top.order ?? 0),
       section,
       anchor,
-      wiki_url: `https://gamiseus.github.io/wiki/${WIKI_PAGES[part - 1] ?? "all"}/#${anchor}`,
+      wiki_url: `https://gamiseus.github.io/wiki/${at >= 0 ? anchorOf(WIKI_PAGES[at][1]) : "all"}/#${anchor}`,
       summary: String(top.summary),
       open: String(top.open),
       try_next: (top.try_next as string[] | undefined) ?? [],

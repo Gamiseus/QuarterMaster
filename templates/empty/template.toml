@@ -1,5 +1,5 @@
 name = "Empty mod"
-part = 1
+page = "What a mod is"
 order = 1
 section = "The files in a mod"
 summary = "A mod.json and a qm.toml with no patches yet: the start of any mod."

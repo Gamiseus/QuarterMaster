@@ -16,6 +16,11 @@
     "abilities",
     "buffs",
     "conditions",
-    "vehicles"
+    "vehicles",
+    "condition_sprites",
+    "campaign_where",
+    "condition_call_ins",
+    "condition_keys",
+    "ability_kinds"
   ]
 }

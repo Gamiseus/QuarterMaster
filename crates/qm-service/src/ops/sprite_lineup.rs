@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use toml_edit::{Array, Document as DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
 /// Largest image the preview reads.
 pub const MAX_SPRITE_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
@@ -170,14 +170,14 @@ impl GameImages {
     ) -> Self {
         let mut out = GameImages::default();
         let (Ok(direct), Ok(looped), Ok(for_re)) = (
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r#"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*love\.graphics\.newImage[ \t]*\([ \t]*"([^"]+)"[ \t]*\)"#,
             ),
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r#"(?m)^[ \t]*_G\[[ \t]*"([A-Za-z_][A-Za-z0-9_]*)"[ \t]*\.\.[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\.\.[ \t]*"([A-Za-z0-9_]*)"[ \t]*)?\][ \t]*=[ \t]*love\.graphics\.newImage[ \t]*\([ \t]*"([^"]+)"[ \t]*(?:\.\.[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\.\.[ \t]*"([^"]*)"[ \t]*)?\)"#,
             ),
             // `for z = 1, 3 do`; the bounds are kept only when they are numbers.
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r"for[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*([^,]*),[ \t]*([^ \t,]*)",
             ),
         ) else {
@@ -536,6 +536,7 @@ impl Service {
                             rotate: s.rotate,
                             flip: s.flip.clone(),
                             draw_size: s.draw_size,
+                            ..SpriteRule::default()
                         });
                         uses.push(self.sprite_use(images_ref, &global, SpriteTarget::Faction, rule.as_ref(), (fw, fh)));
                     }
@@ -746,6 +747,27 @@ impl Service {
                 path,
             },
         }
+    }
+
+    /// The globals the game loads its image file `path` as.
+    pub(crate) fn game_globals_of(&self, path: &str) -> Vec<String> {
+        self.game_images()
+            .and_then(|i| i.by_cat_stem.get(&cat_stem_of(path)).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Every global the game loads an image as.
+    pub(crate) fn game_image_globals(&self) -> Vec<String> {
+        self.game_images()
+            .map(|i| i.by_global.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The game's image loaded as `global`, with its size; None when the game loads none.
+    pub(crate) fn game_image_of(&self, global: &str) -> Option<SpriteItem> {
+        let images = self.game_images()?;
+        let path = images.by_global.get(global)?.clone();
+        Some(self.game_item(&path))
     }
 
     /// The game's images by global, read once per game version.
@@ -1013,8 +1035,14 @@ fn save_faction(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmR
                     if PLACE_KEYS.contains(&k) {
                         continue;
                     }
+                    // Kept as they are: a value, and a table or list of tables written as
+                    // its own section (`[[sprites.car.variants]]`), made inline.
                     if let Some(v) = v.as_value() {
                         table.insert(k, v.clone());
+                    } else if let Some(a) = v.as_array_of_tables() {
+                        table.insert(k, Value::Array(a.clone().into_array()));
+                    } else if let Some(t) = v.as_table() {
+                        table.insert(k, Value::InlineTable(t.clone().into_inline_table()));
                     }
                 }
             } else {
@@ -1292,6 +1320,56 @@ mod tests {
             "an image in another folder is a sprite"
         );
         assert!(t("assets/sprites/brand_new.png").is_empty());
+    }
+
+    /// A place saved into a [sprites] entry keeps its other keys, variants written as their
+    /// own sections too.
+    #[test]
+    fn a_save_keeps_the_entrys_variants() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("faction.toml"),
+            "[sprites.car]
+file = \"art/car.png\"
+
+[[sprites.car.variants]]
+file = \"art/sedan.png\"
+weight = 2
+",
+        )
+        .unwrap();
+        save_faction(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
+        let t = std::fs::read_to_string(d.path().join("faction.toml")).unwrap();
+        let v: toml::Value = toml::from_str(&t).unwrap();
+        let car = &v["sprites"]["car"];
+        assert_eq!(car["rotate"].as_integer(), Some(90), "{t}");
+        assert_eq!(
+            car["variants"][0]["file"].as_str(),
+            Some("art/sedan.png"),
+            "{t}"
+        );
+        assert_eq!(car["variants"][0]["weight"].as_integer(), Some(2), "{t}");
+        assert_eq!(car["file"].as_str(), Some("art/car.png"), "{t}");
+
+        std::fs::write(
+            d.path().join("qm.toml"),
+            "[manifest]
+version = \"1.0.0\"
+
+[sprites.car]
+variants = [{ file = \"art/sedan.png\" }]
+",
+        )
+        .unwrap();
+        save_qm(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
+        let t = std::fs::read_to_string(d.path().join("qm.toml")).unwrap();
+        let v: toml::Value = toml::from_str(&t).unwrap();
+        assert_eq!(
+            v["sprites"]["car"]["variants"][0]["file"].as_str(),
+            Some("art/sedan.png"),
+            "{t}"
+        );
+        assert_eq!(v["sprites"]["car"]["rotate"].as_integer(), Some(90), "{t}");
     }
 
     #[test]

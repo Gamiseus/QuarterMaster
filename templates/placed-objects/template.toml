@@ -1,0 +1,16 @@
+name = "Objects on the map"
+page = "Map objects"
+order = 3
+section = "Objects on the map: `[map]` and `place`"
+summary = "The game's map objects put down without Lua: log walls along the front drawn with the mod's own image, tank traps at the start line and a farm truck that leaves its own wreck. Also a battle condition that wires the front and leaves an ammo crate that steadies those near it, a commander ability that builds a wall where the player clicks, and other looks for the map's own cars, churches and trees."
+open = "qm.toml"
+aliases = ["map-objects", "map-place", "props", "map-variants"]
+try_next = ["Draw the log wall, the tank trap and the farm truck in props/ (any size: each is drawn at the size of the game's image it stands in for).", "Give the wire its own image: image = \"props/wire.png\" on the barbWire entry.", "Cover a prop from every side: cover = { shape = \"round\", radius = 40, value = 60 }.", "Give another of the game's objects other looks: [sprites.hayStack] variants = [{ file = \"props/bales.png\" }]."]
+[[examples]]
+section = "Objects on the map: `[map]` and `place`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Variants: other looks for map objects"
+block = 1
+file = "qm.toml"

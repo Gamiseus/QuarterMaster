@@ -6,6 +6,7 @@
 import factionSchema from "../../../../schemas/faction.schema.json";
 import modSchema from "../../../../schemas/mod.schema.json";
 import qmSchema from "../../../../schemas/qm.schema.json";
+import structuresSchema from "../../../../schemas/structures.schema.json";
 import type { EngineSymbol } from "../bindings";
 
 export interface Suggestion {
@@ -24,6 +25,7 @@ type Schema = {
   type?: string | string[];
   oneOf?: Schema[];
   enum?: unknown[];
+  additionalProperties?: Schema | boolean;
 };
 
 /** The table a TOML cursor is in, as a dotted path: `manifest`, `pattern`, `patches.pattern`, or "" at the top. */
@@ -84,6 +86,17 @@ export function factionKeys(table: string): Suggestion[] {
   return propsOf(walk(root, table.split(".")));
 }
 
+/** The keys of the TOML table at `table` in `structures.toml`: a profile (`[church]`) or its
+ * zones (`[[church.zones]]`). Top-level keys are the images, so there is nothing to offer. */
+export function structureKeys(table: string): Suggestion[] {
+  const parts = table.split(".");
+  // A key may be quoted and hold dots ("art/hut.png"); the profile is all but a last "zones".
+  if (table === "") return [];
+  const profile = (structuresSchema as unknown as Schema).additionalProperties as Schema | undefined;
+  if (parts[parts.length - 1] === "zones" && parts.length > 1) return propsOf(walk(profile ?? {}, ["zones"]));
+  return propsOf(profile);
+}
+
 /** The keys a top-level `mod.json` object takes. */
 export function manifestKeys(): Suggestion[] {
   return propsOf(modSchema as unknown as Schema);
@@ -100,6 +113,7 @@ const QM_API: { label: string; info: string }[] = [
   { label: "QM.Menu", info: "Mod Operations cards and pages, and options built at run time." },
   { label: "QM.Input", info: "Keybind actions: register, read and rebind." },
   { label: "QM.Sprites", info: "The size an image is shown at." },
+  { label: "QM.Structures", info: "Structure profiles (walls, windows, doors, cover zones; structures.toml): QM.Structures.define(key, { floor_cover, zones = { { kind, line, thickness, box, circle, poly, sight, move, cover, facing, resist, when } } } | nil), profile(key), zones({ near = { x, y, r }, blocks = \"sight\" | \"move\", cover = true, key }), crosses(x1, y1, x2, y2, \"sight\" | \"move\") (the zone and the point), at(x, y), changed() (a count), rebuild(). Event structures_changed(count)." },
   { label: "QM.Ordnance", info: "Ordnance (grenades, rifle grenades, mortars, artillery, air strikes, drops): QM.Ordnance.register{ id, kind (\"thrown\", \"rifle\", \"mortar\", \"artillery\", \"airstrike\", \"drop\"), sprite, explosion, range, cooldown, shots, spread, delay, interval, plane, contents, on_open, skill, replaces (a game ordnance name, a list, or { name = side }: \"frag\", \"contact_frag\", \"molotov\", \"smoke\", \"rifle_grenade\", \"mortar\", \"bombing\", \"supply_drop\", ...), sides (\"allied\", \"axis\", \"both\"), speed, wall_immune, wall_pass, wall_pass_range = { near, far }, scatter (a share, or { with no experience, with 100 }) }; callIn, giveSkill, replace(name, side, ordnance), REPLACES (the names)." },
   { label: "QM.Weapons", info: "Weapon behaviour (what the game decides by a weapon's class or tag): QM.Weapons.set(tag, { kind, like = \"<game weapon>\", ammo (\"magazine\", \"charges\"), when_empty (\"reload\", \"switch_back\"), casing, pellets, close_range, tracer, miss_morale, breaks_trees, heavy_hits, vehicle_burst, gibs, armor_hit, suppressed, reveal_chance, counts_as (\"smg\", \"lmg\", \"rifle\"), night_sight, fires = \"<ordnance id>\", fires_chance (percent of shots), fires_ammo (its own rounds), prone (lies down to fire), melee_damage (a number or { min, max }), melee_skill, melee_defense, vehicle_damage = { armor_1 = { min, max }, <vehicle tag> = ... } }); kind(name, keys), get(tag), clear(tag), game(tag), roll(dice)." },
   { label: "QM.Strings", info: "Text the game draws, replaced where it is drawn: QM.Strings.set(from, to, { whole = true }), remove(from), apply(text)." },
@@ -144,5 +158,6 @@ export function tomlKeysFor(path: string, text: string, offset: number): Suggest
     return patchFileKeys(table);
   }
   if (lower === "faction.toml") return factionKeys(table);
+  if (lower === "structures.toml") return structureKeys(table);
   return [];
 }

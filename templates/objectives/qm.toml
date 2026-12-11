@@ -1,0 +1,39 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: battle conditions with objectives, no Lua.
+# Three new conditions give the squad a task for the battle, as the game's LINK UP and
+# SECONDARY DUTIES do: blow up a workshop on the enemy's side, bring a wounded soldier back to
+# the start line alive, and hold a crossing at the front. Two more show the other kinds: win
+# the battle in 15 minutes, and carry the game's supply crate across the map. Each pays double
+# experience when it is met and none when it is not, unless reward and fail say otherwise.
+# mod.json lists "conditions" for [conditions], "objectives" for objective and
+# "placed_objects" for the objects that mark a target.
+# Change first: the titles, the texts and each objective's target.
+# Wiki: https://gamiseus.github.io/wiki/objectives/#objectives-what-the-squad-has-to-do
+
+[manifest]
+version = "1.0.0"
+
+[conditions.destroy_the_workshop]
+title = "DESTROY THE WORKSHOP"
+text = "The enemy mends his tanks in a workshop in our sector. Blow it up: x2 XP, 0 XP if it still stands."
+objective = { kind = "destroy", target = { object = "mediumGermanBuilding", at = "enemy" } }
+
+[conditions.wounded_man]
+title = "WOUNDED MAN"
+text = "A wounded soldier has to reach the aid station at the start line alive."
+objective = { kind = "escort", from = "front", target = "start", name = "the wounded", minutes = 10 }
+
+[conditions.hold_the_corner]
+title = "HOLD THE CORNER"
+text = "Hold the crossing for three minutes with no enemy in it."
+objective = { kind = "hold", target = { object = "sandBags", at = "front" }, seconds = 180, radius = 200, reward = 1.5 }
+
+[conditions.pressure]
+title = "KEEP MOVING"
+text = "Command wants the objective taken within 15 minutes: x2 XP, 0 XP if we are late."
+objective = { kind = "timer", minutes = 15 }
+
+[conditions.resupply]
+title = "RESUPPLY RUN"
+text = "A platoon ahead is out of ammunition. Carry the crate to the end of the map: x2 XP."
+objective = { kind = "carry", from = "start", reward = 2, fail = 0.5, failed_text = "The crate never made it." }

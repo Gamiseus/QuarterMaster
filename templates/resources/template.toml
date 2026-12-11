@@ -1,0 +1,16 @@
+name = "Resources"
+page = "Resources"
+order = 12
+section = "Resources: `[resources]`"
+summary = "Resources: a battery the scouts' and snipers' sniperscopes drain, stamina for a sprint, rounds a gunner carries, one spent a shot, and command points the commander spends on an air recon."
+open = "qm.toml"
+aliases = ["resources", "stamina", "battery", "command-points", "costs"]
+try_next = ["Give the medic's heal a cost: QM.Skills.set({ class = \"medic\", slot = 1, cost = { stamina = 20 } }) keeps the game's skill and charges for it.", "Hide a bar with shown = \"none\" and read the amount in Lua with QM.Resources.get(soldier, \"battery\").", "Refill the command points when the squad takes an objective: QM.Resources.give(nil, \"command\", 3)."]
+[[examples]]
+section = "Resources: `[resources]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Resources: `QM.Resources`"
+block = 1
+file = "resources.lua"

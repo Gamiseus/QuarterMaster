@@ -3,10 +3,11 @@
 # New weapons with behaviour the game ties to a weapon's class or tag: an AT rifle that reloads
 # like a rifle, is fired lying down, pierces cover and has its own damage against each vehicle,
 # a quiet SMG, a launcher whose every shot is a rocket, a weapon in place of the Boys rifle loot,
-# a rifle that now and then fires a grenade from rounds of its own, and a rifle with a bayonet.
+# a rifle that now and then fires a grenade from rounds of its own, a rifle with a bayonet, and a
+# guided anti-tank missile.
 # The images in weapons/ are placeholders.
 # Change first: the names and the images, then the keys.
-# Wiki: https://gamiseus.github.io/wiki/faction-mods/#weapon-behaviour-weapon_kinds
+# Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapon-behaviour-weapon_kinds
 
 schema = 1
 id = "example_army"
@@ -96,6 +97,28 @@ top_sprite = "weapons/example_rifle_top.png"
 side_sprite = "weapons/example_rifle_side.png"
 kind = "bayonet"
 
+# A guided missile: it goes for the vehicle the soldier fired at, turns towards it as it moves,
+# and dives onto its top, where the Tiger's armour never turns it aside.
+[[ordnance]]
+id = "example_atgm"
+kind = "rifle"                          # flies flat
+sprite = "weapons/example_missile.png"
+explosion = "faust"
+range = 1500
+speed = 350
+guided = { turn_rate = 90, seek = 300, targets = "vehicles", top_attack = true }
+vehicle_damage = { default = 2 }
+
+[[weapons]]
+tag = "example_atgm_launcher"
+based_on = "m1"
+name = "Example ATGM"
+top_sprite = "weapons/example_launcher_top.png"
+side_sprite = "weapons/example_launcher_side.png"
+stats = { ammo = 1, maxAmmo = 1, range = 1500 }
+fires = "example_atgm"                  # each shot is the missile
+casing = "none"
+
 # The new weapons drop as Allied loot, so they turn up in a battle.
 [pools.allied]
-add = ["example_at_rifle", "example_quiet_smg", "example_launcher", "example_grenade_rifle", "example_bayonet_rifle"]
+add = ["example_at_rifle", "example_quiet_smg", "example_launcher", "example_grenade_rifle", "example_bayonet_rifle", "example_atgm_launcher"]

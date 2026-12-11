@@ -1,0 +1,36 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: the Campaign's maps, no Lua.
+# The first battle is fought in a ruined town with no landing, the three sectors from the
+# Siegfried Line to the Hurtgen Forest are towns or ruins (towns twice as often), the Ardennes
+# are a town every battle, no map snows, and the Hurtgen Forest's ground is sand whatever map
+# it gets. The images in art/ are placeholders.
+# mod.json lists "campaign_maps" for [campaign] and "campaign_where" for the where blocks.
+# Change first: which steps and sectors get which builder.
+# Wiki: https://gamiseus.github.io/wiki/campaign-maps-and-waves/#campaign-maps-campaign
+
+[manifest]
+version = "1.0.0"
+
+[campaign]
+snow = false                            # no map snows
+
+[[campaign.maps]]
+where = { steps = [1, 1] }              # the first battle...
+builder = "ruined"                      # ...in a ruined town, with no landing
+
+[[campaign.maps]]
+where = { sectors = [9, 10, 11] }
+builder = "town"
+weight = 2                              # twice as often as...
+
+[[campaign.maps]]
+where = { sectors = [9, 10, 11] }
+builder = "ruined"                      # ...a ruined town there
+
+[[campaign.maps]]
+where = { sectors = { ardenne = "always" } }
+builder = "town"                        # every battle of the Ardennes
+
+[[campaign.maps]]
+where = { sectors = ["hurtgen_forest"] }
+sprites = { bg1 = "art/sand1.png", bg2 = "art/sand2.png" }   # the ground there, whatever the map

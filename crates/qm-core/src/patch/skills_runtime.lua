@@ -54,7 +54,8 @@ do
       return { class = c, slot = m }
     end
 
-    -- A skill: { class, slot (1 or more), name, description, icon (an image's name), cooldown
+    -- A skill: { class, slot (1 or more), name, description, icon (an image's name; icon_file =
+    -- true when QuarterMaster loaded it from a mod's file, shown at the game's icon size), cooldown
     -- (seconds), unlock (the skill level it comes with), and what it does: use =
     -- function(soldier, index), ordnance (QM.Ordnance, an entry or its id), game (a class's own
     -- skill: 2 or "light:3") or remove = true. On slots 1 to 3 with none of them, the game's
@@ -123,6 +124,17 @@ do
           else
             warn("the " .. def.class .. " skill " .. n .. ": buff names a buff (QM.Buffs) or is a table of one")
           end
+        end
+      end
+      -- cost: { [resource] = n } from the soldier's resources (QM.Resources).
+      if def.cost ~= nil then
+        local ok = type(def.cost) == "table" and next(def.cost) ~= nil
+        for r, v in pairs(type(def.cost) == "table" and def.cost or {}) do
+          if type(r) ~= "string" or type(v) ~= "number" or v <= 0 then ok = false end
+        end
+        if not ok then
+          warn("the " .. def.class .. " skill " .. n .. ": cost is { <resource> = amount }, each more than 0; left out")
+          def.cost = nil
         end
       end
       local actions = 0
@@ -338,6 +350,37 @@ do
       return img, true
     end
 
+    -- An icon from a mod's file is shown at the size of the game's icon in its slot (slot 1's
+    -- past the game's three), as a class badge is, whatever its resolution.
+    local fitted = setmetatable({}, { __mode = "k" })
+    -- The game draws every class skill icon centred on the middle of its class icon box (46 by
+    -- 46), whatever the slot's own image size, so a new icon is fitted to that box.
+    local function iconBox()
+      local light = rawget(_G, "spec_light")
+      if type(light) == "userdata" and light.getWidth then return { light:getWidth(), light:getHeight() } end
+      return nil
+    end
+
+    local function sized(def, img)
+      if img and def.icon_file and not fitted[img] and type(_G.__qm_sprite_inherit) == "function" then
+        local icons = orig(def.class).icons
+        local like = iconBox() or icons[def.slot <= 3 and def.slot or 1] or icons[1]
+        if like then
+          fitted[img] = true
+          _G.__qm_sprite_inherit(like, img, def.class .. "_skill_" .. def.slot, true)
+        end
+      end
+      return img
+    end
+
+    -- The game's own picture for a class skill image name (`officer_skill_3`), as it was before a
+    -- skill's icon took the name: the menus that draw it as another thing's icon show this.
+    function S.gameIcon(name)
+      local class, n = tostring(name):match("^(.-)_skill_([1-3])$")
+      if not class then return nil end
+      return orig(class).icons[tonumber(n)]
+    end
+
     -- The icon the game's slot shows now: a faction or a mod may have replaced the game's
     -- (`[sprites] rifle_skill_1 = ...`), and that one is kept.
     local function slotIcon(class, n)
@@ -348,7 +391,7 @@ do
     -- button's circle) rather than an icon.
     function S.icon(class, n)
       local def = S.get(class, n)
-      local img = def and imageOf(def.icon)
+      local img = def and sized(def, imageOf(def.icon))
       if img then
         if def.backdrop then return framed(img) end
         return img
@@ -361,7 +404,7 @@ do
         -- One of the game's three slots keeps the icon it had: the grenade is not a button.
         if n <= 3 then return slotIcon(class, n) end
         local fallback = ({ mortar = "rifle_skill_3", artillery = "comms_skill_3", airstrike = "comms_skill_2",
-          drop = "comms_skill_1" })[g.kind]
+          drop = "comms_skill_1", loiter = "comms_skill_2", lands = "comms_skill_1", launcher = "engy_skill_1" })[g.kind]
         if fallback then return _G[fallback] end
         -- A thrown or rifle grenade's sprite is the icon only with sprite_icon (set above).
       end
@@ -407,7 +450,7 @@ do
       local list = S.slots[class] or {}
       for n = 1, 3 do
         local def = list[n]
-        local img = def and imageOf(def.icon)
+        local img = def and sized(def, imageOf(def.icon))
         if def and def.icon and not img then
           warn("the " .. class .. " skill " .. n .. ": there is no image " .. tostring(def.icon))
         end
@@ -504,6 +547,18 @@ do
       if not def then return n > 3 end
       -- A slot QuarterMaster draws waits for its level; the game's own show only when unlocked.
       if def.remove or (def.own and level(dude) < def.unlock) then return true end
+      -- cost (QM.Resources): refused when he is short; paid once the skill is used (its timer
+      -- starts), so an armed grenade that is never thrown costs nothing.
+      local R = def.cost and _G.QM.Resources
+      if R and timer(dude, n) <= 0 then
+        local ok, short = R.can(dude, def.cost)
+        if not ok then
+          R.refuse(dude, short)
+          no(dude)
+          return true
+        end
+        if not def.use then R.pend(dude, n, def.cost) end
+      end
       if def.ordnance then
         local O = _G.QM.Ordnance
         return O and O.arm and O.arm(dude, def.ordnance, n) or true
@@ -513,6 +568,7 @@ do
           if timer(dude, n) <= 0 then
             local ok, err = pcall(def.use, dude, idx)
             if not ok then warn("the " .. def.class .. " skill " .. n .. " failed: " .. tostring(err)) end
+            if ok and R then R.take(dude, def.cost) end
             dude["skill" .. n .. "Timer"] = def.cooldown
           else
             no(dude)

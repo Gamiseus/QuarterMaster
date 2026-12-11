@@ -1,10 +1,14 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: game events.
-# events.lua is loaded with the game and registers handlers with QM.Events: a battle starting, a
-# new wave, a save, a load and a vehicle arriving. [vehicles] makes every vehicle tougher and
-# Axis vehicles glance off more hits. mod.json lists "events" and "vehicles" in qm_features.
+# events.lua is loaded with the game and answers events with QM.Events (a battle starting, a new
+# wave, a save, a load, a vehicle arriving, kills, promotions, the battle's result), changes the
+# vehicles the game sends with QM.Vehicles and adds a fog condition. [vehicles] makes every
+# vehicle tougher, Axis vehicles glance off more hits, horse carts become Opel trucks, the
+# M20 leaves a wreck of its own (a placeholder image), half-tracks carry grunts who get out at
+# the front, and the Opel's riflemen get out as SS.
+# mod.json lists "events", "vehicles" and "vehicle_wrecks" in qm_features.
 # Change first: what each handler does.
-# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#game-events-qmevents
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#game-events-qmevents
 
 [manifest]
 version = "1.0.0"
@@ -33,3 +37,12 @@ deflect = 10
 
 [vehicles.horseCart]
 swap = "opel"                           # every horse cart becomes an Opel truck
+
+[vehicles.m20]
+wreck = "vehicles/m20/wreck.png"        # its own wreck (without it, the game leaves the Greyhound's)
+
+[vehicles.halfTrack]
+dismounts = { unit = "grunt", count = [4, 6] }   # four to six grunts ride in every half-track
+
+[vehicles.opel]
+dismounts = { unit = "ss" }                      # the Opel's riflemen get out as SS

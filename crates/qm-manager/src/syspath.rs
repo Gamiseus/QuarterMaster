@@ -66,7 +66,7 @@ pub fn set_machine_path(dir: &std::path::Path, add: bool) -> Result<bool, String
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             PCWSTR(key.as_ptr()),
-            0,
+            None,
             KEY_QUERY_VALUE | KEY_SET_VALUE,
             &mut hkey,
         )
@@ -128,7 +128,8 @@ pub fn set_machine_path(dir: &std::path::Path, add: bool) -> Result<bool, String
         };
         let data: Vec<u8> = wide(&next).iter().flat_map(|u| u.to_le_bytes()).collect();
         // SAFETY: `name` is NUL-terminated; `data` is the NUL-terminated UTF-16 value.
-        let status = unsafe { RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, kind, Some(&data)) };
+        let status =
+            unsafe { RegSetValueExW(hkey, PCWSTR(name.as_ptr()), None, kind, Some(&data)) };
         if status != ERROR_SUCCESS {
             return Err(format!(
                 "The machine PATH could not be written ({status:?})."

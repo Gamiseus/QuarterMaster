@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Aircraft that land, without Lua: an air ambulance helicopter that heals the soldiers around a clicked spot and leaves a medic, a transport that sets down with six paratroopers, and a supply helicopter that brings two crates to the front through a battle.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance_tables",
+    "aircraft_ordnance",
+    "ordnance",
+    "abilities",
+    "conditions",
+    "condition_call_ins"
+  ]
+}

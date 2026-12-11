@@ -7,6 +7,8 @@
 --   QM.Strings.set(from, to, { whole = true })  replace text; whole: only a text that is exactly from
 --   QM.Strings.remove(from)                    stop replacing it
 --   QM.Strings.apply(text)                     a text (or a coloured text table) with them made
+--   QM.Strings.setYears(year, late_year)       the war's years in place of the game's 1944 and 1945
+--                                              on a fallen soldier's text and in the memorial
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Strings then
@@ -43,6 +45,15 @@ do
           out = replace_all(out, r.from, r.to)
         end
       end
+      -- "Name, 1922 - 1944": a fallen soldier's years, his age kept, in the war's years.
+      if S.years then
+        local born, year = string.match(out, "(%d%d%d%d) %- (194[45])$")
+        local new_year = year and S.years[year]
+        if new_year then
+          local age = tonumber(year) - tonumber(born)
+          out = string.sub(out, 1, #out - #born - 3 - #year) .. tostring(new_year - age) .. " - " .. tostring(new_year)
+        end
+      end
       -- Texts that change every frame (timers, counts) would fill the cache: start it again.
       if S.cached > 4000 then S.cache, S.cached = {}, 0 end
       S.cache[text] = out
@@ -51,7 +62,7 @@ do
     end
 
     function S.apply(text)
-      if #S.list == 0 then return text end
+      if #S.list == 0 and not S.years then return text end
       if type(text) == "string" then return replaced(text) end
       if type(text) == "table" then
         -- printf's coloured text: { {r, g, b}, "text", {r, g, b}, "more", ... }
@@ -102,6 +113,22 @@ do
       end
       S.cache, S.cached = {}, 0
       wrap()
+      return true
+    end
+
+    -- The war's years: `year` for the game's 1944, `late_year` (or `year`) for its 1945. nil
+    -- gives the game's back.
+    function S.setYears(year, late_year)
+      if year == nil then
+        S.years = nil
+      else
+        year = tonumber(year)
+        late_year = tonumber(late_year) or year
+        if not year or year < 1 or late_year < 1 then warn("setYears: years are whole numbers above 0") return false end
+        S.years = { ["1944"] = math.floor(year), ["1945"] = math.floor(late_year) }
+        wrap()
+      end
+      S.cache, S.cached = {}, 0
       return true
     end
 

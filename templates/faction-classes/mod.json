@@ -13,6 +13,8 @@
   "qm_features": [
     "skills",
     "buffs",
-    "perks"
+    "perks",
+    "buff_numbers",
+    "buff_auras"
   ]
 }

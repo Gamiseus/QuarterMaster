@@ -69,7 +69,7 @@ impl Service {
                 changed = true;
             }
             if changed {
-                p.updated_at = jiff::Zoned::now().to_string();
+                p.updated_at = qm_core::time::LocalTime::now().to_string();
                 paths.save_profile(&p).or_kind(ErrorKind::Io)?;
                 if paths.load_settings().active_profile_id == p.id {
                     // Restage so the launch config and linked slot match the edited profile.

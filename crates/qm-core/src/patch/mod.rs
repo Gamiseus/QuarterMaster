@@ -17,15 +17,23 @@ pub use pattern::PatternPatch;
 pub use regex::RegexPatch;
 
 pub mod anchor;
+pub mod art;
+pub mod buffs;
+pub mod campaign;
+pub mod civilians;
 pub mod compat;
 pub mod copy;
+pub mod darkness;
+pub mod debrief;
 pub mod edits;
 pub mod faction;
 pub mod fingerprint;
 pub mod linemap;
 pub mod loader;
+pub mod map;
 pub mod menu;
 pub mod module;
+pub mod objectives;
 pub mod order;
 pub mod ordnance;
 pub mod origin;
@@ -40,8 +48,11 @@ pub mod stack;
 pub mod table;
 pub mod vars;
 pub mod vehicles;
+pub mod waves;
 pub mod weapons;
 
+#[cfg(test)]
+mod events_combat_tests;
 #[cfg(test)]
 mod events_runtime_tests;
 #[cfg(test)]
@@ -124,6 +135,14 @@ pub const DATA_TABLES: &[&str] = &[
     "perks",
     "abilities",
     "conditions",
+    "ordnance",
+    "explosions",
+    "campaign",
+    "map",
+    "waves",
+    "civilians",
+    "map_types",
+    "resources",
 ];
 
 /// `qm.toml` as written. A patch is either an entry of `[[patches]]` holding one table named
@@ -165,6 +184,22 @@ struct RawPatchFile {
     abilities: Option<toml::Value>,
     #[serde(default)]
     conditions: Option<toml::Value>,
+    #[serde(default)]
+    ordnance: Option<toml::Value>,
+    #[serde(default)]
+    explosions: Option<toml::Value>,
+    #[serde(default)]
+    campaign: Option<toml::Value>,
+    #[serde(default)]
+    waves: Option<toml::Value>,
+    #[serde(default)]
+    map: Option<toml::Value>,
+    #[serde(default)]
+    civilians: Option<toml::Value>,
+    #[serde(default)]
+    map_types: Option<toml::Value>,
+    #[serde(default)]
+    resources: Option<toml::Value>,
 }
 
 impl From<RawPatchFile> for PatchFile {
@@ -212,6 +247,14 @@ impl From<RawPatchFile> for PatchFile {
                 ("perks", raw.perks),
                 ("abilities", raw.abilities),
                 ("conditions", raw.conditions),
+                ("ordnance", raw.ordnance),
+                ("explosions", raw.explosions),
+                ("campaign", raw.campaign),
+                ("map", raw.map),
+                ("waves", raw.waves),
+                ("civilians", raw.civilians),
+                ("map_types", raw.map_types),
+                ("resources", raw.resources),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_string(), v)))
@@ -247,6 +290,16 @@ pub struct SpriteRule {
     /// box, the size the game's code sees, stays as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draw_size: Option<[f64; 2]>,
+    /// A new image of the mod's, not one of the game's: the check doesn't look for the name
+    /// among the game's images.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
+    /// Other images a map object drawn with this image may have (QM.Map picks one for each).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<qm_schema::faction::SpriteVariant>,
+    /// The game's own image's chance against the variants (0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]

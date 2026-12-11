@@ -1,5 +1,4 @@
 <script lang="ts" generics="T">
-  import { RadioGroup } from "bits-ui";
   import type { Snippet } from "svelte";
 
   interface RadioItem {
@@ -29,14 +28,8 @@
   const uid = $props.id();
   const labelId = `${uid}-label`;
 
-  // bits-ui values are strings; use the item index so T can be any type.
+  // Inputs are matched by item index so T can be any type.
   const selectedIndex = $derived(items.findIndex((item) => item.value === value));
-  const selectedKey = $derived(selectedIndex < 0 ? "" : String(selectedIndex));
-
-  function onValueChange(key: string) {
-    const item = items[Number(key)];
-    if (item && !item.disabled) value = item.value;
-  }
 
   function describedBy(item: RadioItem, i: number): string | undefined {
     const ids = [
@@ -49,33 +42,36 @@
 
 <div class={["field", className]}>
   <span id={labelId} class={["group-label", { "qm-visually-hidden": hideLabel }]}>{label}</span>
-  <RadioGroup.Root class="qm-radio-group" value={selectedKey} {onValueChange} aria-labelledby={labelId}>
+  <div role="radiogroup" class="qm-radio-group" aria-labelledby={labelId}>
     {#each items as item, i (i)}
-      <RadioGroup.Item
-        class="qm-radio-item"
-        value={String(i)}
-        disabled={item.disabled ?? false}
-        aria-labelledby="{uid}-label-{i}"
-        aria-describedby={describedBy(item, i)}
-      >
-        {#snippet children({ checked })}
-          <span class={["dot", { on: checked, dim: item.disabled }]} aria-hidden="true"></span>
-          <span class="text">
-            <span id="{uid}-label-{i}" class={["item-label", { dim: item.disabled }]}>{item.label}</span>
-            {#if item.description}
-              <span id="{uid}-desc-{i}" class={["item-desc", { "qm-visually-hidden": item.descriptionHidden }]}>{item.description}</span>
-            {/if}
-            {#if item.disabled && item.disabledReason}
-              <span id="{uid}-reason-{i}" class="item-reason">{item.disabledReason}</span>
-            {/if}
-            {#if extra}
-              <span class="item-extra" aria-hidden="true">{@render extra(item.value)}</span>
-            {/if}
-          </span>
-        {/snippet}
-      </RadioGroup.Item>
+      <label class={["qm-radio-item", { disabled: item.disabled }]}>
+        <input
+          type="radio"
+          name={uid}
+          class={["dot", { dim: item.disabled }]}
+          checked={i === selectedIndex}
+          disabled={item.disabled ?? false}
+          aria-labelledby="{uid}-label-{i}"
+          aria-describedby={describedBy(item, i)}
+          onchange={() => {
+            if (!item.disabled) value = item.value;
+          }}
+        />
+        <span class="text">
+          <span id="{uid}-label-{i}" class={["item-label", { dim: item.disabled }]}>{item.label}</span>
+          {#if item.description}
+            <span id="{uid}-desc-{i}" class={["item-desc", { "qm-visually-hidden": item.descriptionHidden }]}>{item.description}</span>
+          {/if}
+          {#if item.disabled && item.disabledReason}
+            <span id="{uid}-reason-{i}" class="item-reason">{item.disabledReason}</span>
+          {/if}
+          {#if extra}
+            <span class="item-extra" aria-hidden="true">{@render extra(item.value)}</span>
+          {/if}
+        </span>
+      </label>
     {/each}
-  </RadioGroup.Root>
+  </div>
 </div>
 
 <style>
@@ -90,13 +86,13 @@
     font-size: var(--qm-text-12);
   }
 
-  .field :global(.qm-radio-group) {
+  .qm-radio-group {
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-1);
   }
 
-  .field :global(.qm-radio-item) {
+  .qm-radio-item {
     display: flex;
     align-items: flex-start;
     gap: var(--qm-space-2);
@@ -105,27 +101,44 @@
     border-radius: var(--qm-radius-sm);
     background: transparent;
     text-align: left;
+    cursor: pointer;
     transition: border-color var(--qm-dur-fast) var(--qm-ease);
   }
 
-  .field :global(.qm-radio-item:hover:not([data-disabled])) {
+  .qm-radio-item.disabled {
+    cursor: default;
+  }
+
+  .qm-radio-item:hover:not(.disabled) {
     border-color: var(--qm-border);
   }
 
-  .field :global(.qm-radio-item[data-state="checked"]) {
+  .qm-radio-item:has(.dot:checked) {
     border-color: var(--qm-accent);
   }
 
+  /* The whole item shows keyboard focus, as when it was one button. */
+  .qm-radio-item:has(.dot:focus-visible) {
+    box-shadow: var(--qm-focus-ring);
+  }
+
   .dot {
+    appearance: none;
     flex: none;
+    margin: 0;
     width: var(--qm-control-box);
     height: var(--qm-control-box);
     border: 1px solid var(--qm-border-strong);
     border-radius: 50%;
     background: var(--qm-canvas);
+    cursor: inherit;
   }
 
-  .dot.on {
+  .dot:focus-visible {
+    box-shadow: none;
+  }
+
+  .dot:checked {
     border-color: var(--qm-accent);
     background: radial-gradient(circle, var(--qm-accent) 0 40%, var(--qm-canvas) 45%);
   }

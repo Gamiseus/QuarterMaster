@@ -17,7 +17,6 @@ use regex_cursor::regex_automata::util::syntax;
 use regex_cursor::Input;
 
 use crop::Rope;
-use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
 use crate::chunk_vec_cursor::IntoCursor;
@@ -408,12 +407,11 @@ impl RegexPatch {
     fn edge_payload(&self) -> String {
         let mut prepend = String::new();
         interpolate::string(&self.line_prepend, |_, _| {}, |_| None, &mut prepend);
-        let joined = std::format!(
-            "{}",
-            self.payload
-                .split_inclusive('\n')
-                .format_with("", |x, f| f(&format_args!("{}{}", prepend, x)))
-        );
+        let joined: String = self
+            .payload
+            .split_inclusive('\n')
+            .map(|x| std::format!("{prepend}{x}"))
+            .collect();
         let mut payload = String::new();
         interpolate::string(&joined, |_, _| {}, |_| None, &mut payload);
         if !payload.ends_with('\n') {
@@ -452,7 +450,7 @@ impl RegexPatch {
             }
         };
 
-        let mut captures = re.captures_iter(input).collect_vec();
+        let mut captures: Vec<_> = re.captures_iter(input).collect();
         // D42: a match over a line QuarterMaster added is dropped, and so is one that rewrites
         // a line it changed in place. Only a whole-line insert next to such a line stays.
         let mut refused: Vec<(usize, usize)> = Vec::new();
@@ -476,13 +474,13 @@ impl RegexPatch {
         // own matches (D52).
         let (mut captures, anchoring, ladder_warnings) = match ctx.ladder {
             None => (
-                captures.into_iter().map(Item::Capture).collect_vec(),
+                captures.into_iter().map(Item::Capture).collect(),
                 None,
                 Vec::new(),
             ),
             Some(ladder) => {
-                let rope_lines = rope.raw_lines().map(|x| x.to_string()).collect_vec();
-                let line_refs = rope_lines.iter().map(String::as_str).collect_vec();
+                let rope_lines: Vec<String> = rope.raw_lines().map(|x| x.to_string()).collect();
+                let line_refs: Vec<&str> = rope_lines.iter().map(String::as_str).collect();
                 let sites = RegexSites {
                     patch: self,
                     re: &re,
@@ -511,7 +509,7 @@ impl RegexPatch {
                             })
                         }
                     })
-                    .collect_vec();
+                    .collect::<Vec<_>>();
                 for w in &r.warnings {
                     log::warn!("{w}");
                 }
@@ -726,12 +724,11 @@ impl RegexPatch {
             let target_start = shift(target_group.start, delta, rope);
             let target_end = shift(target_group.end, delta, rope).max(target_start);
 
-            let new_payload = std::format!(
-                "{}",
-                self.payload
-                    .split_inclusive('\n')
-                    .format_with("", |x, f| f(&format_args!("{}{}", line_prepend, x)))
-            );
+            let new_payload: String = self
+                .payload
+                .split_inclusive('\n')
+                .map(|x| std::format!("{line_prepend}{x}"))
+                .collect();
 
             let mut payload = String::new();
 

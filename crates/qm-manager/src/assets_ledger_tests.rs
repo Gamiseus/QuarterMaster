@@ -50,6 +50,12 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             side_name: None,
             description: None,
             frames: BTreeMap::new(),
+            unit_art: Vec::new(),
+            class_looks: BTreeMap::new(),
+            class_look_units: BTreeMap::new(),
+            holds: BTreeMap::new(),
+            class_look_holds: BTreeMap::new(),
+            launchers: BTreeMap::new(),
             weapons: Vec::new(),
             spawn_swap: BTreeMap::new(),
             pools: BTreeMap::new(),
@@ -62,9 +68,16 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             perks: BTreeMap::new(),
             abilities: BTreeMap::new(),
             conditions: BTreeMap::new(),
+            campaign: None,
+            waves: Vec::new(),
+            civilians: Vec::new(),
+            resources: Default::default(),
+            own_size: Default::default(),
+            worn_from: Default::default(),
             vehicle_variants: Vec::new(),
             sprites: BTreeMap::new(),
             sprite_sizes: BTreeMap::new(),
+            sprite_variants: BTreeMap::new(),
             sounds: BTreeMap::new(),
             vehicles: Vec::new(),
             explosions: Vec::new(),
@@ -394,6 +407,11 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
         spawner: None,
         tweak: Default::default(),
         weight: None,
+        overlays: None,
+        fires: None,
+        muzzle: None,
+        turrets: None,
+        dismounts: None,
     });
     let fs = [f];
 
@@ -703,8 +721,20 @@ fn a_compat_choice_counts_until_the_profile_chooses() {
 fn an_image_turned_a_quarter_is_noted() {
     assert!(super::turned_quarter((398, 300), (300, 410)));
     assert!(super::turned_quarter((200, 100), (100, 200)));
-    assert!(!super::turned_quarter((100, 200), (100, 200)), "the same shape");
-    assert!(!super::turned_quarter((210, 200), (200, 210)), "nearly square");
-    assert!(!super::turned_quarter((400, 100), (100, 120)), "another shape, not a turn");
-    assert!(!super::turned_quarter((64, 48), (32, 48)), "twice as wide is not a turn");
+    assert!(
+        !super::turned_quarter((100, 200), (100, 200)),
+        "the same shape"
+    );
+    assert!(
+        !super::turned_quarter((210, 200), (200, 210)),
+        "nearly square"
+    );
+    assert!(
+        !super::turned_quarter((400, 100), (100, 120)),
+        "another shape, not a turn"
+    );
+    assert!(
+        !super::turned_quarter((64, 48), (32, 48)),
+        "twice as wide is not a turn"
+    );
 }

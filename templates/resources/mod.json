@@ -1,0 +1,23 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Resources: a battery for the scouts' and snipers' sniperscopes, stamina for a sprint, rounds a gunner carries, and command points for an air recon.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "resources",
+    "events",
+    "buffs",
+    "buff_auras",
+    "abilities",
+    "ability_kinds",
+    "skills",
+    "weapon_kinds"
+  ]
+}

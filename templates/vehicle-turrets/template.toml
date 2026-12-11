@@ -1,0 +1,12 @@
+name = "Vehicle turrets"
+page = "Vehicle turrets, overlays and guns"
+order = 1
+section = "Turrets on a vehicle"
+summary = "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun and its commander on it, a bow machine gun in its hull, and a rocket launcher paired with the Puma's cannon."
+open = "qm.toml"
+aliases = ["vehicle-turrets", "turrets", "subturrets", "cupola", "pintle"]
+try_next = ["Draw the images in vehicles/ from above, the front at the bottom as the game's turret images are.", "Put a second gun on the cupola: another turret with parent = \"cupola\".", "Give the Puma's launcher a turret of its own: aims = \"target\" and an arc.", "Give a gun a sound of the mod's own: put the file in assets/sounds/ and its name in sound."]
+[[examples]]
+section = "Turrets on a vehicle"
+block = 1
+file = "qm.toml"

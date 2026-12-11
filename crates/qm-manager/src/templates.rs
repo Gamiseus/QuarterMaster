@@ -18,21 +18,52 @@ pub const META_FILE: &str = "template.toml";
 /// Where the modding wiki is published.
 pub const WIKI_URL: &str = "https://gamiseus.github.io/wiki/";
 
-/// The page address of each wiki part on the site (part 1 first): the site gives each
-/// `# Part N: Label` heading a page named after its label.
-pub const WIKI_PAGES: [&str; 12] = [
-    "what-a-mod-is",
-    "replacing-art-and-sound",
-    "faction-mods",
-    "changing-game-code",
-    "adding-your-own-lua-files",
-    "settings-keybinds-and-menus",
-    "working-with-other-mods",
-    "game-reference",
-    "tools",
-    "testing-and-debugging",
-    "packaging-and-publishing",
-    "the-mod-engine",
+/// The wiki's pages after its first, in order: the group each is in (from the wiki's
+/// `<!-- group: ... -->` lines) and its label, the text of its `# ` heading without the `(file)`
+/// at the end. A template names its page by label; the catalog groups templates by the page's
+/// group, and the site names the page's folder after its label ([`wiki_anchor`]).
+pub const WIKI_PAGES: [(&str, &str); 35] = [
+    ("Getting started", "What a mod is"),
+    ("Getting started", "Replacing art and sound"),
+    ("Getting started", "Game data"),
+    ("Soldiers and the commander", "Buffs and perks"),
+    ("Soldiers and the commander", "Commander abilities"),
+    ("Soldiers and the commander", "Resources"),
+    ("Weapons and fire support", "Ordnance"),
+    ("Weapons and fire support", "Fire support"),
+    (
+        "Weapons and fire support",
+        "Guided rounds, drones and aircraft",
+    ),
+    ("Vehicles", "Vehicle numbers"),
+    ("Vehicles", "Vehicle turrets, overlays and guns"),
+    ("Battles and the Campaign", "Campaign maps and waves"),
+    ("Battles and the Campaign", "Battle conditions"),
+    ("Battles and the Campaign", "Objectives"),
+    ("The battle map", "Map types"),
+    ("The battle map", "Map objects"),
+    ("The battle map", "Structures"),
+    ("The battle map", "Civilians"),
+    ("Faction mods", "Faction mods"),
+    ("Faction mods", "Faction art and sound"),
+    ("Faction mods", "Faction vehicles and weapons"),
+    ("Faction mods", "Weapon behaviour"),
+    ("Faction mods", "Classes and skills"),
+    ("Code and Lua", "Changing game code"),
+    ("Code and Lua", "Adding your own Lua files"),
+    ("Code and Lua", "Events, saves and the AI"),
+    ("Code and Lua", "Settings, keybinds and menus"),
+    ("Working with other mods", "Working with other mods"),
+    (
+        "Working with other mods",
+        "Compatibility patches and adjusted copies",
+    ),
+    ("Testing and publishing", "Testing and debugging"),
+    ("Testing and publishing", "Packaging and publishing"),
+    ("Testing and publishing", "The Mod Engine"),
+    ("Reference", "Game reference"),
+    ("Reference", "Tools"),
+    ("Reference", "Quick reference"),
 ];
 
 /// A wiki example a template carries word for word: the `block`-th code block (1-based,
@@ -51,9 +82,11 @@ pub struct WikiExample {
 pub struct TemplateInfo {
     pub id: String,
     pub name: String,
-    /// The wiki part it belongs to (1 to 12).
+    /// The place of its wiki page in [`WIKI_PAGES`] (1 for the first; 0 for a page not there),
+    /// and the name of that page's group.
     pub part: u32,
-    /// Its place within the part.
+    pub part_title: String,
+    /// Its place on the page.
     pub order: u32,
     /// The wiki heading that explains it, and that heading's link anchor.
     pub section: String,
@@ -77,7 +110,8 @@ pub struct TemplateInfo {
 #[derive(Deserialize)]
 struct Meta {
     name: String,
-    part: u32,
+    /// The label of its wiki page, as in [`WIKI_PAGES`].
+    page: String,
     #[serde(default)]
     order: u32,
     section: String,
@@ -229,10 +263,14 @@ fn embedded(id: &str) -> Option<&'static [(&'static str, &'static [u8])]> {
 fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
     let meta = files.iter().find(|(p, _)| *p == META_FILE)?;
     let m: Meta = toml::from_str(std::str::from_utf8(meta.1).ok()?).ok()?;
+    let part = WIKI_PAGES
+        .iter()
+        .position(|(_, label)| *label == m.page)
+        .map_or(0, |k| k as u32 + 1);
     Some(TemplateInfo {
         id: id.to_string(),
         wiki_url: wiki_url(
-            m.part,
+            part,
             &if m.anchor.is_empty() {
                 wiki_anchor(&m.section)
             } else {
@@ -245,7 +283,10 @@ fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
             m.anchor
         },
         name: m.name,
-        part: m.part,
+        part_title: WIKI_PAGES
+            .get((part as usize).wrapping_sub(1))
+            .map_or_else(|| "Other".to_string(), |(group, _)| group.to_string()),
+        part,
         order: m.order,
         section: m.section,
         summary: m.summary,
@@ -261,7 +302,7 @@ fn info_of(id: &str, files: &[(&str, &[u8])]) -> Option<TemplateInfo> {
     })
 }
 
-/// Every template, by wiki part and then its order in the part.
+/// Every template, by wiki page and then its order on the page.
 pub fn templates() -> Vec<TemplateInfo> {
     let mut all: Vec<TemplateInfo> = EMBEDDED
         .iter()
@@ -358,10 +399,11 @@ The modding wiki explains it: {wiki}
     )
 }
 
-/// The address of a section of the published wiki, by part and heading id.
+/// The address of a section of the published wiki, by page (its place in [`WIKI_PAGES`]) and
+/// heading id.
 pub fn wiki_url(part: u32, anchor: &str) -> String {
     match WIKI_PAGES.get((part as usize).wrapping_sub(1)) {
-        Some(page) => format!("{WIKI_URL}{page}/#{anchor}"),
+        Some((_, label)) => format!("{WIKI_URL}{}/#{anchor}", wiki_anchor(label)),
         None => format!("{WIKI_URL}all/#{anchor}"),
     }
 }

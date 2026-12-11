@@ -19,7 +19,7 @@ use qm_core::patch::loader::{auto_asset_manifest, auto_asset_run_order, AutoAsse
 use qm_core::patch::table::PatchTable;
 use serde::{Deserialize, Serialize};
 
-use crate::vanilla_assets::{cat_stem_of, numbered, png_size_of_file, VanillaAssetListing};
+use crate::vanilla_assets::{numbered, png_size_of_file, VanillaAssetListing};
 
 /// The winner name that means "the game's own file".
 pub const VANILLA: &str = "vanilla";
@@ -909,11 +909,6 @@ impl AssetLedger {
     pub fn has_key(&self, key: &str) -> bool {
         self.group(key).is_some() || self.slot(key).is_some()
     }
-}
-
-/// Lowercase slot key of a path inside the game archive or a mod's `assets/` folder.
-pub fn slot_key_of_path(path: &str) -> String {
-    cat_stem_of(path)
 }
 
 #[cfg(test)]

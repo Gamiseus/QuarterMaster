@@ -84,7 +84,7 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
-/// The wiki's name for a capability (Part 9, "The security scan").
+/// The wiki's name for a capability (Tools, "The security scan").
 pub fn capability_name(c: SecurityCapability) -> &'static str {
     match c {
         SecurityCapability::ProcessExecution => "Running programs",

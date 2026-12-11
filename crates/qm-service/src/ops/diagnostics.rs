@@ -67,7 +67,7 @@ impl Service {
             ctx.progress(0.1, "Collecting diagnostics");
             let json = svc.redacted_bundle_json()?;
             let dir = svc.diagnostics_dir()?;
-            let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+            let stamp = qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S");
             let (path, mut file) = create_unique(&dir, &format!("bundle-{stamp}"), "json")?;
             file.write_all(json.as_bytes()).or_kind(ErrorKind::Io)?;
             Ok(Some(path.display().to_string()))
@@ -347,7 +347,7 @@ impl Service {
             .name("qm-health".into())
             .spawn(move || svc.health_refresh_loop());
         if let Err(e) = started {
-            tracing::error!("could not start health refresh thread: {e}");
+            log::error!("could not start health refresh thread: {e}");
             self.inner
                 .health_refresh
                 .lock()
@@ -376,7 +376,7 @@ impl Service {
             let mut report = match serde_json::from_value::<HealthReport>(raw) {
                 Ok(r) => r,
                 Err(e) => {
-                    tracing::warn!("health report did not parse: {e}");
+                    log::warn!("health report did not parse: {e}");
                     continue;
                 }
             };

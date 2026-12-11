@@ -1,13 +1,23 @@
 # Builds what a QuarterMaster release holds, into target\release\dist:
 #   QuarterMaster_<version>_x64-setup.exe   the installer (recommended download)
 #   QuarterMaster_<version>.zip             the portable copy (launcher, loader, qm.exe); launchers also update from it
-#   QuarterMaster_<version>.zip.sha256      checked by the launcher before it updates
+#   QuarterMaster_<version>.zip.sig         its ed25519 signature; launchers refuse an update without it.
+#                                           Only with the maintainer's release key: without it everything
+#                                           else is built, unsigned (fine for a fork or a local test).
+#   QuarterMaster_<version>.zip.sha256      for people checking the download by hand
 # Run check.ps1 first: this script only builds.
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $launcher = Join-Path $root "crates\qm-launcher"
 $release = Join-Path $root "target\release"
 $dist = Join-Path $release "dist"
+
+# The release key is kept outside every repository (tools/qm-release-sign made it).
+$key = if ($env:QM_RELEASE_KEY) { $env:QM_RELEASE_KEY } else { Join-Path (Split-Path $root -Parent) "release-keys\quartermaster-update.key" }
+$signed = Test-Path $key
+if (-not $signed) {
+    Write-Host "[WARN] No release key at $key (set QM_RELEASE_KEY for another path): the files are built unsigned, and launchers will not update from them."
+}
 
 $conf = Get-Content (Join-Path $launcher "tauri.conf.json") -Raw | ConvertFrom-Json
 $version = $conf.version
@@ -46,7 +56,11 @@ Compress-Archive -Path $exe, $dll, $cli, $portable -DestinationPath $zip -Compre
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 # No BOM and no path: the launcher reads the first word.
 [System.IO.File]::WriteAllText("$zip.sha256", "$hash  QuarterMaster_$version.zip`n")
+if ($signed) {
+    Invoke-Native "signature (.zip.sig)" $root { cargo run -q --release -p qm-release-sign -- sign $zip --key $key }
+}
 
 Write-Host ""
 Write-Host "Release files for v$version in ${dist}:"
 Get-ChildItem $dist | ForEach-Object { Write-Host ("  {0}  ({1:N1} MB)" -f $_.Name, ($_.Length / 1MB)) }
+if (-not $signed) { Write-Host "[WARN] UNSIGNED: no .zip.sig, so launchers will not install this as an update." }

@@ -57,6 +57,11 @@ function seed(): Map<string, Folder> {
             'position = "at"',
             'payload = "local RANGE = 650"',
             "",
+            "[map_types.old_city]",
+            'name = "Old City"',
+            "length = 9000",
+            'buildings = [{ object = "germanBuilding", count = 4, layout = "blocks", from = 5000 }]',
+            "",
           ].join("\n"),
         ],
         ["includes/radio.lua", "local Radio = {}\nlocal RANGE = 400\n\nfunction Radio.call(target)\n    return target\nend\n\nreturn Radio\n"],
@@ -190,15 +195,27 @@ function diag(path: string, line: number | null, severity: EngineDiagnostic["sev
   return { path, line, column: line === null ? null : 1, end_line: null, end_column: null, severity, message, source };
 }
 
-type SchemaNode = { properties?: Record<string, SchemaNode>; items?: SchemaNode };
+type SchemaNode = {
+  properties?: Record<string, SchemaNode>;
+  items?: SchemaNode;
+  additionalProperties?: SchemaNode | boolean;
+  anyOf?: SchemaNode[];
+  oneOf?: SchemaNode[];
+};
 
-/** Every key a patch file's tables take, from the published schema. */
+/** Every key a patch file's tables take, from the published schema (tables keyed by name, such
+ * as `[map_types.<key>]`, included). */
 const PATCH_KEYS = new Set<string>();
-(function collect(node: SchemaNode | undefined) {
-  for (const [k, v] of Object.entries(node?.properties ?? {})) {
+(function collect(node: SchemaNode | undefined, seen = new Set<SchemaNode>()) {
+  if (!node || seen.has(node)) return;
+  seen.add(node);
+  for (const [k, v] of Object.entries(node.properties ?? {})) {
     PATCH_KEYS.add(k);
-    collect(v.items ?? v);
+    collect(v, seen);
   }
+  collect(node.items, seen);
+  if (typeof node.additionalProperties === "object") collect(node.additionalProperties, seen);
+  for (const n of [...(node.anyOf ?? []), ...(node.oneOf ?? [])]) collect(n, seen);
 })(qmSchema as unknown as SchemaNode);
 
 /** A small stand-in for the backend's checks: TOML lines, JSON syntax and Lua brackets. */

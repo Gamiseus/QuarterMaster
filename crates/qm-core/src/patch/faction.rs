@@ -18,7 +18,6 @@
 )]
 
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use log::*;
@@ -27,6 +26,7 @@ use qm_schema::DiagnosticSeverity;
 use zip::ZipArchive;
 
 use crate::handshake::LoadOrderPlan;
+use crate::patch::loader::{self, ZIP_UNPACK_MAX};
 use crate::patch::{
     InsertPosition, OnFailurePolicy, Patch, PatternPatch, Priority, RegexPatch, Target,
 };
@@ -74,16 +74,16 @@ pub fn extract_zip_faction(zip_file: &Path) -> Option<PathBuf> {
         .filter(|n| n.rsplit('/').next() == Some(FACTION_FILE))
         .map(|n| n[..n.len() - FACTION_FILE.len()].to_string())
         .min_by_key(|p| p.len())?;
-    let stem = zip_file.file_stem()?.to_string_lossy().to_string();
     let out = zip_file
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("qm")
         .join("zip_factions")
-        .join(stem);
+        .join(loader::zip_folder_name(zip_file));
     let _ = fs::remove_dir_all(&out);
+    let mut budget = ZIP_UNPACK_MAX;
     for i in 0..zip.len() {
-        let Ok(mut entry) = zip.by_index(i) else {
+        let Ok(entry) = zip.by_index(i) else {
             continue;
         };
         let name = entry.name().replace('\\', "/");
@@ -96,27 +96,13 @@ pub fn extract_zip_faction(zip_file: &Path) -> Option<PathBuf> {
         }) else {
             continue;
         };
-        let dest = out.join(&rel);
-        if let Some(parent) = dest.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let mut buf = Vec::new();
         // A file that fails here would only show up later as "missing file" in the game log.
-        match entry.read_to_end(&mut buf) {
-            Ok(_) => {
-                if let Err(e) = fs::write(&dest, &buf) {
-                    warn!(
-                        "[Faction] could not unpack {} from {}: {e}",
-                        rel,
-                        zip_file.display()
-                    );
-                }
-            }
-            Err(e) => warn!(
-                "[Faction] could not read {} in {}: {e}",
+        if let Err(e) = loader::unpack_entry(entry, &out.join(&rel), None, &mut budget) {
+            warn!(
+                "[Faction] could not unpack {} from {}: {e}",
                 rel,
                 zip_file.display()
-            ),
+            );
         }
     }
     Some(out)
@@ -622,6 +608,7 @@ pub fn share_once(active: &mut [LoadedFaction]) {
         f.conditions.clear();
         f.sprites.clear();
         f.sprite_sizes.clear();
+        f.sprite_variants.clear();
         f.sounds.clear();
         f.explosions.clear();
         f.ordnance.clear();

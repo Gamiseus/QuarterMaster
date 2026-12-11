@@ -1,5 +1,5 @@
 name = "A keybind"
-part = 6
+page = "Settings, keybinds and menus"
 order = 2
 section = "Keybinds"
 summary = "A key of your choosing that runs your code; players can rebind it in the game."

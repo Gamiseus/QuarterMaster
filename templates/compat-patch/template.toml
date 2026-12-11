@@ -1,5 +1,5 @@
 name = "A compatibility patch"
-part = 7
+page = "Compatibility patches and adjusted copies"
 order = 2
 section = "Compatibility patches"
 summary = "A small mod that makes two other mods work together: it turns a patch off, orders another and anchors a third."

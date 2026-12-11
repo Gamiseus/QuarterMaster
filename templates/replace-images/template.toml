@@ -1,13 +1,13 @@
 name = "Replace and size images"
-part = 2
+page = "Replacing art and sound"
 order = 2
 section = "Image resolution and size"
 summary = "A game image replaced at four times its resolution, new images given a size, and a replacement lined up with the game's. No code."
 open = "qm.toml"
 aliases = ["sprite_replacer", "replace-image", "image-size", "line-up-image"]
-try_next = ["Draw your own top_m1.png at any resolution, in the game image's proportions.", "Open the mod in the Mod Engine's Sprites view, drag allied_fire into place and save."]
+try_next = ["Draw your own top_m1.png at any resolution, in the game image's proportions.", "Open the mod in the Mod Engine's Sprites view, drag allied_fire into place and save.", "Give the map's cars other looks, one picked for each: [sprites.car] variants = [{ file = \"props/staff_car.png\" }], with \"map_variants\" in qm_features (the placed-objects template has more)."]
 [[examples]]
-section = "Image resolution and size"
+section = "New images and sizes of your own: `[sprites]`"
 block = 1
 file = "qm.toml"
 [[examples]]

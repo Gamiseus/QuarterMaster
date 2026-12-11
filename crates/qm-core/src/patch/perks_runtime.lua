@@ -101,6 +101,27 @@ do
       return n
     end
 
+    -- A mod's icon file is shown at the size of the game's icon in its place (the first one's
+    -- for a new number), as a replacement is: an icon drawn at twice the resolution shows at
+    -- the game's size. The game's icons are kept as first seen, before any is replaced.
+    local game_icon, placed = {}, setmetatable({}, { __mode = "k" })
+    local function keep_game_icons(prefix, count)
+      for n = 1, count do
+        if game_icon[n] == nil then
+          local g = rawget(_G, prefix .. n)
+          if g ~= nil and not placed[g] then game_icon[n] = g end
+        end
+      end
+    end
+    local function sized(img, n, prefix)
+      placed[img] = true
+      local like = game_icon[n] or game_icon[1]
+      if like and type(_G.__qm_sprite_inherit) == "function" then
+        _G.__qm_sprite_inherit(like, img, prefix .. n, true)
+      end
+      return img
+    end
+
     local function image_of(d)
       if d.icon_image then return d.icon_image end
       local img = d.icon and rawget(_G, d.icon)
@@ -119,6 +140,7 @@ do
     function P.apply()
       local list = rawget(_G, "perks")
       if type(list) ~= "table" then return false end
+      keep_game_icons("perk_", #P.GAME)
       for n, g in pairs(P.game) do
         local old = rawget(_G, "perkText" .. n)
         if g.oldText == nil and type(old) == "string" then g.oldText = old end
@@ -128,6 +150,7 @@ do
           _G["perkText" .. n] = shown(g.name or oname, g.text or otext or g.oldText)
         end
         if g.name then list[n] = g.name end
+        if g.icon_image then sized(g.icon_image, n, "perk_") end
         local img = image_of(g)
         if img then _G["perk_" .. n] = img end
       end
@@ -135,6 +158,7 @@ do
         local d = P.defs[id]
         list[d.number] = d.name
         _G["perkText" .. d.number] = shown(d.name, d.text)
+        if d.icon_image then sized(d.icon_image, d.number, "perk_") end
         local img = image_of(d) or rawget(_G, "noSkill") or rawget(_G, "perk_1")
         if not image_of(d) and d.icon and not d.warned then
           warn(id .. ": there is no image " .. tostring(d.icon) .. "; it shows a blank one")
@@ -280,7 +304,7 @@ do
             local n = dude.perks[i]
             if type(n) == "number" and n >= P.FIRST and not P.byNumber[n] then table.remove(dude.perks, i) end
           end
-          if dude.qmPerkCount == nil then dude.qmPerkCount = #dude.perks end
+          if dude.qmPerkCount == nil and P.wrapped then dude.qmPerkCount = #dude.perks end
           local nx = dude.nextPerk
           if type(nx) == "number" and nx >= P.FIRST and not P.byNumber[nx] then
             dude.nextPerk = nil
@@ -295,12 +319,13 @@ do
       local on = E.on
       E.on = function(name, fn, owner)
         local id = on(name, fn, owner)
-        if name == "perk_gained" then P.wrap() end
+        if name == "perk_gained" then P.heard = true P.wrap() end
         return id
       end
       E.on("battle_start", function()
-        P.apply()
-        P.wrap()
+        -- With no mod's perks and no perk_gained listener, the game's perks are left alone.
+        if P.active then P.apply() end
+        if P.active or P.heard then P.wrap() end
         P.tidy()
       end, "qm:perks")
       E.on("game_loaded", function() P.tidy() end, "qm:perks")
@@ -313,6 +338,7 @@ do
         if type(keys) == "table" then
           local k = {}
           for a, b in pairs(keys) do k[a] = b end
+          if _G.QM.Data and _G.QM.Data.icon then _G.QM.Data.icon(k) end
           if type(k.buff) == "table" then
             local B = _G.QM and _G.QM.Buffs
             local name = tostring(mod_id) .. ":perk_" .. tostring(key)

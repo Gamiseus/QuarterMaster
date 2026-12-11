@@ -41,6 +41,7 @@
   const activeBusy = $derived(slot?.is_active && game.isBusy);
   const backupBlocked = $derived(startup ?? (activeBusy ? "Close the game to back up the active slot." : null));
   const restoreBlocked = $derived(startup ?? (game.isBusy ? "Close the game to restore a backup." : null));
+  const changeBlocked = $derived(startup ?? (activeBusy ? "Close the game to change the active slot's save." : null));
   const tabLabel = $derived(TABS.find((t) => t.value === tab)?.label ?? "");
 </script>
 
@@ -64,7 +65,7 @@
             {:else if value === "soldiers"}
               <SoldiersTab {summary} />
             {:else}
-              <DossierTab {summary} profile={slot.profile} />
+              <DossierTab {summary} profile={slot.profile} blocked={changeBlocked} />
             {/if}
           {:else if detail?.status === "error"}
             <div role="alert" class="error">

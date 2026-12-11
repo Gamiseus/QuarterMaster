@@ -13,7 +13,6 @@ use std::ops::Range;
 use std::path::Path;
 
 use crop::Rope;
-use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use wildmatch::WildMatch;
 
@@ -326,7 +325,7 @@ impl PatternPatch {
             .lines()
             .map(|x| x.trim())
             .map(WildMatch::new)
-            .collect_vec();
+            .collect::<Vec<_>>();
         if wm_lines.is_empty() {
             return Some(ApplyOutcome::unchanged(self.debug_from_warning_string(
                 path,
@@ -337,8 +336,8 @@ impl PatternPatch {
             )));
         }
 
-        let rope_lines = rope.raw_lines().map(|x| x.to_string()).collect_vec();
-        let line_refs = rope_lines.iter().map(String::as_str).collect_vec();
+        let rope_lines: Vec<String> = rope.raw_lines().map(|x| x.to_string()).collect();
+        let line_refs: Vec<&str> = rope_lines.iter().map(String::as_str).collect();
         // Edits mode (D46): the hunks `prepare` made, or made here without a table. A refused
         // normalization runs literal and says why.
         let normalized: Option<Cow<Normalized>> = self.edits_mode().then(|| match ctx.hunks {
@@ -564,8 +563,8 @@ impl PatternPatch {
             let mut payload = self
                 .payload
                 .split_inclusive('\n')
-                .format_with("", |x, f| f(&format_args!("{}{}", indent, x)))
-                .to_string();
+                .map(|x| format!("{indent}{x}"))
+                .collect::<String>();
             if !self.payload.ends_with('\n') {
                 payload.push('\n');
             }

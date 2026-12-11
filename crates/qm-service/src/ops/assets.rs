@@ -265,11 +265,14 @@ impl Service {
         if fixes::refresh_asset_excludes(&mut fresh, &by_key) == 0 {
             return;
         }
+        let Some(_edit) = self.try_lock_profile_edit() else {
+            return;
+        };
         if self.profile_writes() != writes || self.generations().sim != gen {
             return;
         }
         if let Err(e) = self.commit_active_profile(fresh) {
-            tracing::warn!("could not update the asset choices: {}", e.message);
+            log::warn!("could not update the asset choices: {}", e.message);
         }
     }
 
@@ -325,6 +328,7 @@ impl Service {
                 "Pick the Allies or the Germans.",
             ));
         };
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         match faction_id
             .map(|id| id.trim().to_string())

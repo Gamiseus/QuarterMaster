@@ -1,8 +1,8 @@
 name = "Class skills"
-part = 5
+page = "Classes and skills"
 order = 5
 section = "Class skills: `QM.Skills`"
-summary = "A fourth skill for the riflemen, and class skills changed, given code or another class's skill, removed, moved and added past level 3."
+summary = "Class skills changed, given your own code or another class's skill, removed, moved and added (a fourth for the riflemen, two past level 3 for the medics), with buffs and a new perk."
 open = "skills.lua"
 aliases = ["fourth-skill"]
 try_next = ["Draw the icons in assets/sprites/ (46 by 46, as the game's).", "Put ordnance on a skill: ordnance = \"<id>\" (templates custom-grenade, fire-support)."]

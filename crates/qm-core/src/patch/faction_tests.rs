@@ -272,6 +272,501 @@ fn zip_faction_mods_are_unpacked() {
     assert!(patches.iter().any(|(p, ..)| p.id() == Some("qm_factions")));
 }
 
+/// qm.toml's [[ordnance]] and [[explosions]]: compiled by the loader into the mod's data patch,
+/// from a folder and from a zip (whose named files are taken out); with an error, left out.
+#[test]
+fn qm_toml_ordnance_goes_to_the_data_patch() {
+    const QM: &str = r#"
+[manifest]
+version = "1.0.0"
+
+[[explosions]]
+id = "big"
+frag_radius = 150
+
+[[ordnance]]
+id = "m67"
+sprite = "grenades/m67.png"
+explosion = "big"
+replaces = "frag"
+"#;
+    let data_payload = |patches: &[crate::patch::loader::LoadedPatch]| -> Option<String> {
+        patches.iter().find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+    };
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["ordnance_tables"]}"#,
+    );
+    write(&m, "qm.toml", QM);
+    put(&m, &["grenades/m67.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let ids: Vec<_> = loaded
+        .iter()
+        .map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    let ids = format!("{ids:?} {errs:?}");
+    let payload = data_payload(&loaded).unwrap_or_else(|| panic!("data patch: {ids:?}"));
+    assert!(payload.contains(r#"["id"]="example_mod:m67""#), "{payload}");
+    assert!(
+        payload.contains(r#"["explosion"]="example_mod:big""#),
+        "{payload}"
+    );
+    assert!(payload.contains(r#"["frag"]="both""#), "{payload}");
+    assert!(
+        payload.contains(r#"["root"]=""#) && payload.contains("ExampleMod"),
+        "{payload}"
+    );
+    assert!(
+        payload.contains(r#"["fragRadius"]="#),
+        "the explosion's numbers: {payload}"
+    );
+
+    // From a zip: the sprite is taken out beside it.
+    let zdir = TempDir::new().unwrap();
+    let zip_path = zdir.path().join("ExampleMod.zip");
+    {
+        let mut zw = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        let opts: zip::write::SimpleFileOptions = Default::default();
+        for (name, body) in [
+            (
+                "ExampleMod/mod.json",
+                r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["ordnance_tables"]}"#,
+            ),
+            ("ExampleMod/qm.toml", QM),
+            ("ExampleMod/grenades/m67.png", "png"),
+        ] {
+            zw.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zw, body.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+    let payload = data_payload(&load_patches_new(zdir.path()).unwrap()).expect("zip data patch");
+    assert!(payload.contains("zip_files/ExampleMod"), "{payload}");
+    assert!(zdir
+        .path()
+        .join("qm/zip_files/ExampleMod/grenades/m67.png")
+        .is_file());
+
+    // A missing file: the tables are left out, and the rest of the mod still loads.
+    fs::remove_file(m.join("grenades/m67.png")).unwrap();
+    write(
+        &m,
+        "qm.toml",
+        &format!(
+            "{QM}
+[strings]
+HEDGEROWS = \"FORESTS\"
+"
+        ),
+    );
+    let payload = data_payload(&load_patches_new(dir.path()).unwrap()).expect("data patch");
+    assert!(
+        !payload.contains("example_mod:m67") && payload.contains("FORESTS"),
+        "{payload}"
+    );
+}
+
+#[test]
+fn qm_toml_condition_sprites_reach_the_game_as_paths() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["conditions","condition_sprites"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[conditions.burning_town]
+title = "BURNING TOWN"
+sprites = { cloud1 = "art/smoke.png", cloud2 = { file = "art/smoke.png", scale = 2 }, cloud3 = "art/gone.png" }
+"#,
+    );
+    put(&m, &["art/smoke.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    assert!(
+        payload.contains(r#"["cloud1"]=""#) && payload.contains("ExampleMod/art/smoke.png"),
+        "{payload}"
+    );
+    assert!(payload.contains(r#"["scale"]=2"#), "{payload}");
+    // A file that isn't there: that image is left out (the log says so).
+    assert!(!payload.contains("gone.png"), "{payload}");
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+#[test]
+fn qm_toml_campaign_maps_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["campaign_maps"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[campaign]
+snow = false
+
+[[campaign.maps]]
+where = { steps = [1, 1] }
+builder = "ruined"
+
+[[campaign.maps]]
+where = { sectors = ["hurtgen_forest"] }
+sprites = { bg1 = "art/sand1.png", bg2 = { file = "art/sand1.png", scale = 2 }, bg3 = "art/gone.png" }
+"#,
+    );
+    put(&m, &["art/sand1.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    assert!(
+        payload.contains(r#"["campaign"]="#) && payload.contains(r#""ruined""#),
+        "{payload}"
+    );
+    assert!(
+        payload.contains(r#"["bg1"]=""#) && payload.contains("ExampleMod/art/sand1.png"),
+        "{payload}"
+    );
+    assert!(payload.contains(r#"["scale"]=2"#), "{payload}");
+    assert!(!payload.contains("gone.png"), "{payload}");
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+#[test]
+fn qm_toml_icon_files_reach_the_game_as_paths() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["perks","abilities","icon_files"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[perks.party_member]
+name = "Party Member"
+text = "Holds the line."
+icon = "icons/party.png"
+
+[perks.slugger]
+icon = "perkIcon5"
+
+[abilities.hold]
+name = "Hold"
+text = "Hold."
+icon = "icons/missing.png"
+buff = { pin_resist = 100 }
+"#,
+    );
+    put(&m, &["icons/party.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    assert!(
+        payload.contains(r#"["icon_file"]=""#) && payload.contains("ExampleMod/icons/party.png"),
+        "{payload}"
+    );
+    assert!(
+        payload.contains(r#"["icon"]="perkIcon5""#),
+        "an image name stays: {payload}"
+    );
+    // A file that isn't there: the icon is left out (the log says so), the ability stays.
+    assert!(
+        !payload.contains("missing.png") && payload.contains(r#"["hold"]="#),
+        "{payload}"
+    );
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+#[test]
+fn qm_toml_vehicle_wrecks_reach_the_game_as_paths() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["vehicles","vehicle_wrecks"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[vehicles.m20]
+wreck = "vehicles/m20/wreck.png"
+
+[vehicles.churchill]
+wreck = "vehicles/missing.png"
+deflect = 40
+"#,
+    );
+    put(&m, &["vehicles/m20/wreck.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    assert!(
+        payload.contains(r#"["wreck_file"]=""#)
+            && payload.contains("ExampleMod/vehicles/m20/wreck.png"),
+        "{payload}"
+    );
+    // A file that isn't there: the wreck is left out, the rest of the entry stays.
+    assert!(
+        !payload.contains("missing.png") && payload.contains(r#"["deflect"]=40"#),
+        "{payload}"
+    );
+    assert!(!payload.contains(r#"["wreck"]="#), "{payload}");
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+#[test]
+fn qm_toml_place_images_reach_the_game_as_paths() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["conditions","abilities","placed_objects"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[conditions.logs_line]
+title = "LOGS LINE"
+text = "Dug in."
+place = [{ object = "sandBags", image = "props/logs.png", count = 4, at = "line", line = true }]
+
+[abilities.wall]
+name = "WALL"
+place = [{ object = "car", destroyed = "props/missing.png" }]
+
+[map]
+place = [{ object = "crate", image = "sandBags", at = [1200, 300] }]
+"#,
+    );
+    put(&m, &["props/logs.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    assert!(
+        payload.contains(r#"["image_file"]=""#) && payload.contains("ExampleMod/props/logs.png"),
+        "{payload}"
+    );
+    // Its name in saves is the mod's and the file's, not where the mod is installed.
+    assert!(
+        payload.contains(r#"["image_key"]="example_mod:props/logs.png""#),
+        "{payload}"
+    );
+    // A file that isn't there is left out; a game image's name stays as it is.
+    assert!(!payload.contains("missing.png"), "{payload}");
+    assert!(payload.contains(r#"["image"]="sandBags""#), "{payload}");
+    assert!(payload.contains(r#"["map"]="#), "{payload}");
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+/// A condition's objective reaches the game as data, its target object's image as a path, and
+/// the objectives hook is added for a mod that lists the feature.
+#[test]
+fn qm_toml_objectives_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["conditions","placed_objects","objectives"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[conditions.workshop]
+title = "DESTROY THE WORKSHOP"
+text = "Blow it up."
+objective = { kind = "destroy", target = { object = "car", image = "props/workshop.png", destroyed = "props/gone.png", at = "enemy" } }
+
+[conditions.wounded_man]
+title = "WOUNDED MAN"
+objective = { kind = "escort", from = "front", target = "start", name = "the wounded" }
+"#,
+    );
+    put(&m, &["props/workshop.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    assert!(errs.is_empty(), "{errs:?}");
+    let data = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    for want in [
+        r#"["objective"]="#,
+        r#"["kind"]="destroy""#,
+        r#"["image_key"]="example_mod:props/workshop.png""#,
+        "ExampleMod/props/workshop.png",
+        r#"["target"]="start""#,
+        r#"["name"]="the wounded""#,
+    ] {
+        assert!(data.contains(want), "{want}: {data}");
+    }
+    assert!(
+        !data.contains("gone.png"),
+        "a missing file is left out: {data}"
+    );
+}
+
+#[test]
+fn qm_toml_sprite_variants_reach_the_game_as_map_data() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["map_variants"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[sprites.car]
+weight = 1
+variants = [
+  { file = "props/staff_car.png", destroyed = "props/staff_car_burnt.png" },
+  { file = "props/van.png", weight = 2, where = { steps = [10, 30] } },
+  { file = "props/missing.png" },
+]
+
+[sprites.church]
+variants = [{ floor = "props/chapel_floor.png", roof = "props/chapel_roof.png" }]
+
+[sprites.tree3]
+size = [40, 40]
+variants = [{ file = "props/poplar.png" }]
+
+[sprites.crate1]
+variants = [{ floor = "props/staff_car.png" }]
+"#,
+    );
+    put(
+        &m,
+        &[
+            "props/staff_car.png",
+            "props/staff_car_burnt.png",
+            "props/van.png",
+            "props/chapel_floor.png",
+            "props/chapel_roof.png",
+            "props/poplar.png",
+        ],
+    );
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    assert!(errs.is_empty(), "{errs:?}");
+    let payload = |id: &str| {
+        loaded.iter().find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some(id) => Some(pp.payload.clone()),
+            _ => None,
+        })
+    };
+    let data = payload("example_mod_data").expect("data patch");
+    for want in [
+        r#"["map"]="#,
+        r#"["variants"]="#,
+        r#"["image_key"]="example_mod:props/staff_car.png""#,
+        r#"["destroyed_key"]="example_mod:props/staff_car_burnt.png""#,
+        r#"["floor_key"]="example_mod:props/chapel_floor.png""#,
+        r#"["roof_key"]="example_mod:props/chapel_roof.png""#,
+        r#"["image_key"]="example_mod:props/poplar.png""#,
+        "ExampleMod/props/van.png",
+    ] {
+        assert!(data.contains(want), "{want}: {data}");
+    }
+    // A missing file's variant is left out; a wrong rule's variants too.
+    assert!(!data.contains("missing.png"), "{data}");
+    assert!(!data.contains(r#"["crate1"]"#), "{data}");
+    // The van's where, as written.
+    assert!(data.contains(r#"["steps"]={10,30,}"#), "{data}");
+    // A size with variants is still a size rule; variants alone are not.
+    let sizes = payload("example_mod_sprite_sizes").expect("sprite rules");
+    assert!(
+        sizes.contains("tree3") && !sizes.contains("car") && !sizes.contains("church"),
+        "{sizes}"
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // The runtime, run by a real Lua interpreter against vanilla functions from the decompiled game
 // ---------------------------------------------------------------------------------------------
@@ -919,4 +1414,1068 @@ fn both_halves_share_once() {
         .find(|lf| lf.faction.replaces == Side::Allied)
         .unwrap();
     assert_eq!(allied.mod_id, "usa");
+}
+
+#[test]
+fn qm_toml_waves_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["wave_tables","campaign_where"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[[waves]]
+wave = [10, 30]
+units = [{ unit = "ss", count = [2, 4] }, { unit = "fj", count = 2, class = "gunner" }]
+
+[[waves]]
+where = { sectors = ["hurtgen_forest"] }
+mode = "replace"
+vehicles = [{ tag = "tiger" }]
+"#,
+    );
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    assert!(errs.is_empty(), "{errs:?}");
+    let data = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("data patch");
+    for want in [
+        r#"["waves"]="#,
+        r#"["unit"]="ss""#,
+        r#"["class"]="gunner""#,
+        r#"["mode"]="replace""#,
+        r#"["tag"]="tiger""#,
+        r#""hurtgen_forest""#,
+    ] {
+        assert!(data.contains(want), "{want}: {data}");
+    }
+}
+
+#[test]
+fn an_axis_factions_waves_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Insurgents");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "insurgents"
+name = "Insurgents"
+replaces = "axis"
+
+[[waves]]
+wave = 5
+units = [{ unit = "volks", count = [3, 6], weapon = "mp40" }]
+
+[[waves]]
+where = { sectors = [11] }
+mode = "replace"
+units = [{ unit = "jager", count = 12 }]
+"#,
+    );
+    let lf = load_mod_faction("insurgents", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    assert_eq!(lf.faction.waves.len(), 2);
+    assert_eq!(lf.faction.waves[0].units[0].count, [3, 6]);
+    assert_eq!(lf.faction.waves[0].wave, Some([5, 5]));
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    for want in [
+        r#"["waves"]="#,
+        r#"["unit"]="jager""#,
+        r#"["weapon"]="mp40""#,
+    ] {
+        assert!(main.contains(want), "{want}");
+    }
+    assert!(main.contains("function R.load_waves(f)"));
+    assert!(crate::patch::waves::wanted(&[], &[lf]));
+}
+
+/// A file with both sides: its `[[waves]]` stay on the Axis half when both halves run, which is
+/// the one the runtime gives them to.
+#[test]
+fn a_two_sided_factions_waves_stay_on_its_axis_half() {
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    let waves = "\n[[waves]]\nwave = 3\nunits = [{ unit = \"ss\", count = 2 }]\n";
+    let half = "\n[axis]\nname = \"Wehrmacht\"\n";
+    write(&root, "faction.toml", &format!("{RED_ARMY}{waves}{half}"));
+    let active = pick_active_for(load_mod_faction("redarmy", 50, &root), None).active;
+    let axis = active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Axis)
+        .expect("the Axis half");
+    assert_eq!(axis.faction.waves.len(), 1);
+    assert_eq!(axis.faction.waves[0].units[0].unit, "ss");
+}
+
+/// A faction's guided round reaches the game with its numbers, and brings the steering hook
+/// and, for a top-attack round, the glancing-blow hook.
+#[test]
+fn a_factions_guided_round_reaches_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Guided");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "guided"
+name = "Guided"
+replaces = "allied"
+
+[[ordnance]]
+id = "atgm"
+kind = "rifle"
+sprite = "atgm.png"
+guided = { turn_rate = 90, top_attack = true }
+"#,
+    );
+    write(&root, "atgm.png", "");
+    let lf = load_mod_faction("guided", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let g = lf.faction.ordnance[0].guided.clone().expect("guided");
+    assert_eq!((g.turn_rate, g.seek, g.top_attack), (90.0, 250.0, true));
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(main.contains(r#"["guided"]="#) && main.contains(r#"["top_attack"]=true"#));
+    assert_eq!(
+        crate::patch::ordnance::build_guided_patches(&[], true).len(),
+        1
+    );
+    let vehicle = crate::patch::vehicles::build_vehicle_patches(&[], std::slice::from_ref(&lf));
+    assert!(
+        vehicle.iter().any(
+            |p| matches!(p, Patch::Regex(r) if r.id.as_deref() == Some("qm_vehicles_deflect"))
+        ),
+        "a top-attack round brings the glancing-blow hook"
+    );
+}
+
+/// qm.toml's guided round reaches the data patch, and a mod that lists `guided_ordnance` gets the
+/// steering hook and the glancing-blow hook.
+#[test]
+fn qm_toml_guided_ordnance_reaches_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["ordnance_tables","guided_ordnance"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[[ordnance]]
+id = "javelin"
+kind = "rifle"
+sprite = "javelin.png"
+guided = { seek = 400, top_attack = true }
+"#,
+    );
+    put(&m, &["javelin.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["seek"]=400"#) && payload.contains(r#"["top_attack"]=true"#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    for want in ["qm_ordnance_guided", "qm_vehicles_deflect"] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+}
+
+/// A faction's drones reach the data patch (a dropper's grenade by its full id), and a drone
+/// brings the steering hook's plan flag and the glancing-blow hook (it dives on top).
+#[test]
+fn a_factions_drones_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Drones");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "drones"
+name = "Drones"
+replaces = "allied"
+
+[[ordnance]]
+id = "vog"
+sprite = "vog.png"
+impact = true
+
+[[ordnance]]
+id = "lancet"
+kind = "loiter"
+sprite = "lancet.png"
+loiter = 12
+radius = 120
+health = 2
+guided = { targets = "both" }
+
+[[ordnance]]
+id = "mavic"
+kind = "loiter"
+sprite = "mavic.png"
+drops = { id = "vog", count = 3, every = 2 }
+"#,
+    );
+    for f in ["vog.png", "lancet.png", "mavic.png"] {
+        write(&root, f, "");
+    }
+    let lf = load_mod_faction("drones", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let lancet = &lf.faction.ordnance[1];
+    let d = lancet.drone.clone().expect("drone keys");
+    assert_eq!(
+        (d.loiter, d.radius, d.health),
+        (Some(12.0), Some(120.0), Some(2))
+    );
+    let mavic = lf.faction.ordnance[2].drone.clone().expect("drone keys");
+    assert_eq!(mavic.drops.expect("drops").id, "drones:vog");
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(
+        main.contains(r#"["kind"]="loiter""#)
+            && main.contains(r#"["loiter"]=12"#)
+            && main.contains(r#"["id"]="drones:vog""#),
+        "{main}"
+    );
+    let vehicle = crate::patch::vehicles::build_vehicle_patches(&[], std::slice::from_ref(&lf));
+    assert!(
+        vehicle.iter().any(
+            |p| matches!(p, Patch::Regex(r) if r.id.as_deref() == Some("qm_vehicles_deflect"))
+        ),
+        "a drone brings the glancing-blow hook"
+    );
+}
+
+/// qm.toml's drones reach the data patch, and a mod that lists `loiter_ordnance` gets the
+/// steering hook (drones fly on it) and the glancing-blow hook.
+#[test]
+fn qm_toml_drones_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["ordnance_tables","loiter_ordnance"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[[ordnance]]
+id = "fpv"
+kind = "loiter"
+sprite = "fpv.png"
+shot_chance = 5
+"#,
+    );
+    put(&m, &["fpv.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["kind"]="loiter""#) && payload.contains(r#"["shot_chance"]=5"#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    for want in ["qm_ordnance_guided", "qm_vehicles_deflect"] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+}
+
+/// A faction's overlays (a vehicle's and a variant's) reach the game with their files, and
+/// bring the drawing and shot hooks.
+#[test]
+fn a_factions_vehicle_overlays_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Armour");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "armour"
+name = "Armour"
+replaces = "allied"
+
+[[vehicles]]
+reskin = "sherman"
+overlays = [
+  { file = "rws.png", follows = "target", offset = [-28, -40], range = 500 },
+  { file = "dust.png", when = "moving", size = [90, 40], layer = "top" },
+]
+
+[[vehicle_variants]]
+of = "sherman"
+id = "bare"
+overlays = []
+"#,
+    );
+    for f in ["rws.png", "dust.png"] {
+        write(&root, f, "");
+    }
+    let lf = load_mod_faction("armour", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let o = lf.faction.vehicles[0].overlays.clone().expect("overlays");
+    assert_eq!(o.len(), 2);
+    assert_eq!(o[0].follows.as_deref(), Some("target"));
+    assert_eq!(lf.faction.vehicle_variants[0].overlays, Some(Vec::new()));
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(
+        main.contains(r#"["file"]="rws.png""#) && main.contains(r#"["follows"]="target""#),
+        "{main}"
+    );
+    let ids: Vec<String> =
+        crate::patch::vehicles::build_vehicle_patches(&[], std::slice::from_ref(&lf))
+            .iter()
+            .filter_map(|p| p.id().map(str::to_string))
+            .collect();
+    for want in [
+        "qm_vehicles_overlays_body",
+        "qm_vehicles_overlays_turret",
+        "qm_vehicles_overlays_top",
+        "qm_vehicles_fired_explo",
+        "qm_vehicles_fired_tracer",
+    ] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+}
+
+/// qm.toml's overlays reach the data patch with their files as full paths (one whose file
+/// isn't there left out), and a mod that lists `vehicle_overlays` gets the hooks.
+#[test]
+fn qm_toml_vehicle_overlays_reach_the_game_as_paths() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["vehicles","vehicle_overlays"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[vehicles.sherman]
+overlays = [
+  { file = "vehicles/hatch.png", follows = "turret", offset = [-14, -16] },
+  { file = "vehicles/missing.png" },
+]
+"#,
+    );
+    put(&m, &["vehicles/hatch.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["image_file"]=""#)
+            && payload.contains("ExampleMod/vehicles/hatch.png")
+            && payload.contains(r#"["follows"]="turret""#),
+        "{payload}"
+    );
+    assert!(
+        !payload.contains("missing.png") && !payload.contains(r#"["file"]="#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    for want in ["qm_vehicles_overlays_body", "qm_vehicles_fired_explo"] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+}
+
+/// A faction's turrets reach the game parents first with their files, and bring the drawing
+/// hooks; qm.toml's reach the data patch with full paths (one whose file isn't there kept,
+/// without a picture) for a mod that lists `vehicle_turrets`.
+#[test]
+fn vehicle_turrets_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Armour");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "armour"
+name = "Armour"
+replaces = "allied"
+
+[[vehicles]]
+reskin = "sherman"
+turrets = [
+  { id = "cmdr_mg", parent = "cmdr", file = "mg.png", gun = { damage = 150 } },
+  { id = "cmdr", parent = "turret", file = "cupola.png", aims = "target" },
+]
+"#,
+    );
+    for f in ["mg.png", "cupola.png"] {
+        write(&root, f, "");
+    }
+    let lf = load_mod_faction("armour", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let t = lf.faction.vehicles[0].turrets.clone().expect("turrets");
+    assert_eq!(t[0].id, "cmdr");
+    assert_eq!(t[1].parent.as_deref(), Some("cmdr"));
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(
+        main.contains(r#"["file"]="cupola.png""#) && main.contains(r#"["parent"]="cmdr""#),
+        "{main}"
+    );
+    let ids: Vec<String> =
+        crate::patch::vehicles::build_vehicle_patches(&[], std::slice::from_ref(&lf))
+            .iter()
+            .filter_map(|p| p.id().map(str::to_string))
+            .collect();
+    for want in [
+        "qm_vehicles_overlays_body",
+        "qm_vehicles_overlays_turret",
+        "qm_vehicles_overlays_top",
+    ] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["vehicles","vehicle_turrets"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[vehicles.sherman]
+turrets = [
+  { id = "cmdr", parent = "turret", file = "vehicles/cupola.png", aims = "target" },
+  { id = "cmdr_mg", parent = "cmdr", file = "vehicles/missing.png" },
+]
+"#,
+    );
+    put(&m, &["vehicles/cupola.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains("ExampleMod/vehicles/cupola.png")
+            && payload.contains(r#"["id"]="cmdr_mg""#),
+        "{payload}"
+    );
+    assert!(
+        !payload.contains("missing.png") && !payload.contains(r#"["file"]="#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    assert!(
+        ids.iter().any(|i| i == "qm_vehicles_overlays_body"),
+        "{ids:?}"
+    );
+}
+
+/// A faction vehicle's fires: its own [[ordnance]] under the faction's id, a mod's id as
+/// written, a muzzle with it; a mortar refused; and the shot hooks added.
+#[test]
+fn a_factions_vehicle_fires_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Guns");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "guns"
+name = "Guns"
+replaces = "allied"
+
+[[ordnance]]
+id = "javelin"
+sprite = "javelin.png"
+guided = { turn_rate = 120, top_attack = true }
+
+[[vehicles]]
+reskin = "m5"
+fires = "javelin"
+muzzle = [0, 30]
+
+[[vehicle_variants]]
+of = "sherman"
+id = "tow"
+fires = "other_mod:tow"
+"#,
+    );
+    write(&root, "javelin.png", "");
+    let lf = load_mod_faction("guns", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let v = &lf.faction.vehicles[0];
+    assert_eq!(v.fires.as_deref(), Some("guns:javelin"));
+    assert_eq!(v.muzzle, Some([0.0, 30.0]));
+    assert_eq!(
+        lf.faction.vehicle_variants[0].fires.as_deref(),
+        Some("other_mod:tow")
+    );
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(main.contains(r#"["fires"]="guns:javelin""#), "{main}");
+    let ids: Vec<String> =
+        crate::patch::vehicles::build_vehicle_patches(&[], std::slice::from_ref(&lf))
+            .iter()
+            .filter_map(|p| p.id().map(str::to_string))
+            .collect();
+    for want in [
+        "qm_vehicles_fired_explo",
+        "qm_vehicles_fired_tracer",
+        "qm_vehicles_fired_queued",
+        "qm_vehicles_fired_far",
+    ] {
+        assert!(ids.iter().any(|i| i == want), "{want}: {ids:?}");
+    }
+
+    // A mortar is not a gun's round.
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "guns"
+name = "Guns"
+replaces = "allied"
+
+[[ordnance]]
+id = "shell"
+kind = "mortar"
+
+[[vehicles]]
+reskin = "m5"
+fires = "shell"
+"#,
+    );
+    let report = qm_schema::faction::load_faction(&root);
+    assert!(report.faction.is_none());
+    assert!(
+        report.diagnostics.iter().any(|d| d
+            .message
+            .contains("vehicles[0] (m5).fires: [[ordnance]] shell is kind = \"mortar\"")),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+/// A faction's aircraft reach the data patch with their files.
+#[test]
+fn a_factions_aircraft_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Air");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "air"
+name = "Air"
+replaces = "allied"
+
+[[ordnance]]
+id = "blackhawk"
+kind = "lands"
+sprite = "heli.png"
+hover = 6
+soldiers = [{ unit = "para", count = 4 }]
+heal = { amount = "full", radius = 200 }
+wreck = "wreck.png"
+overlays = [{ file = "rotor.png", spin = 900 }]
+"#,
+    );
+    for f in ["heli.png", "wreck.png", "rotor.png"] {
+        write(&root, f, "");
+    }
+    let lf = load_mod_faction("air", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    let a = lf.faction.ordnance[0]
+        .aircraft
+        .clone()
+        .expect("aircraft keys");
+    assert_eq!((a.hover, a.soldiers.len()), (Some(6.0), 1));
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(
+        main.contains(r#"["kind"]="lands""#)
+            && main.contains(r#"["hover"]=6"#)
+            && main.contains(r#"["unit"]="para""#)
+            && main.contains("wreck.png")
+            && main.contains("rotor.png"),
+        "{main}"
+    );
+}
+
+/// qm.toml's aircraft reach the data patch, and a mod that lists `aircraft_ordnance` gets the
+/// drawing hook.
+#[test]
+fn qm_toml_aircraft_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["ordnance_tables","aircraft_ordnance"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[[ordnance]]
+id = "chinook"
+kind = "lands"
+sprite = "chinook.png"
+land = true
+contents = ["loot_ration"]
+cargo = 2
+overlays = [{ file = "rotor.png", spin = 600 }]
+"#,
+    );
+    put(&m, &["chinook.png", "rotor.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["kind"]="lands""#)
+            && payload.contains(r#"["land"]=true"#)
+            && payload.contains(r#"["cargo"]=2"#)
+            && payload.contains("rotor.png"),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    assert!(ids.iter().any(|i| i == "qm_ordnance_aircraft"), "{ids:?}");
+}
+
+/// A faction's civilians reach the game with their frames' files.
+#[test]
+fn a_factions_civilians_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Town");
+    write(
+        &root,
+        "faction.toml",
+        r#"schema = 1
+id = "town"
+name = "Town"
+replaces = "axis"
+
+[[civilians]]
+count = 6
+looks = [{ id = "man", folder = "civ/man" }]
+hidden = { unit = "volks", chance = 10 }
+"#,
+    );
+    for f in [
+        "civ/man/idle.png",
+        "civ/man/pinned.png",
+        "civ/man/walk1.png",
+    ] {
+        write(&root, f, "");
+    }
+    let lf = load_mod_faction("town", 50, &root)
+        .into_iter()
+        .next()
+        .expect("faction loads");
+    assert_eq!(lf.faction.civilians.len(), 1);
+    let patches = build_faction_patches(std::slice::from_ref(&lf), None);
+    let main = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("qm_factions") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("the faction's patch");
+    assert!(
+        main.contains(r#"["civilians"]="#)
+            && main.contains("civ/man/pinned.png")
+            && !main.contains("walk1")
+            && main.contains(r#"["unit"]="volks""#),
+        "{main}"
+    );
+}
+
+/// qm.toml's civilians reach the data patch with their files' full paths, and a mod that lists
+/// `civilians` gets the drawing hook.
+#[test]
+fn qm_toml_civilians_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["civilians"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[[civilians]]
+count = [3, 5]
+spawn = "anywhere"
+penalty = { xp = 10 }
+looks = [{ id = "man", folder = "civ/man" }, { id = "boy", frames = { idle = "civ/boy.png" } }]
+"#,
+    );
+    put(&m, &["civ/man/idle.png", "civ/man/dead.png", "civ/boy.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["civilians"]="#)
+            && payload.contains(r#"["spawn"]="anywhere""#)
+            && payload.contains(r#"["penalty_xp"]=10"#)
+            && payload.contains("ExampleMod/civ/man/dead.png")
+            && payload.contains("ExampleMod/civ/boy.png")
+            && !payload.contains(r#"["folder"]"#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    assert!(ids.iter().any(|i| i == "qm_civilians_draw"), "{ids:?}");
+}
+
+/// qm.toml's map types reach the data patch with their files' full paths and a type with an
+/// error left out, and a mod that lists `map_types` gets the map hooks.
+#[test]
+fn qm_toml_map_types_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["map_types"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[map_types.alleys]
+length = 9000
+sprites = { cobbleRoad = "art/asphalt.png" }
+roads = [{ kind = "cobble", count = 2 }]
+buildings = [{ object = "germanBuilding", count = 6, layout = "blocks" }]
+rooftops = { chance = 50, image = "art/roof.png" }
+objects = [{ object = "car", count = 4 }]
+
+[map_types.broken]
+buildings = [{ object = "castle" }]
+
+[map]
+types = [{ type = "alleys", weight = 2 }, { type = "game" }]
+"#,
+    );
+    put(&m, &["art/asphalt.png", "art/roof.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["map_types"]="#)
+            && payload.contains(r#"["alleys"]="#)
+            && !payload.contains(r#"["broken"]="#)
+            && payload.contains("ExampleMod/art/asphalt.png")
+            && payload.contains("ExampleMod/art/roof.png")
+            && payload.contains(r#"["image_key"]="example_mod:art/roof.png""#)
+            && payload.contains(r#"["types"]="#),
+        "{payload}"
+    );
+    let ids: Vec<String> = loaded
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    assert!(ids.iter().any(|i| i.starts_with("qm_map_")), "{ids:?}");
+}
+
+/// qm.toml's resources reach the data patch, a resource with an error left out, and an
+/// ability's cost and a buff's drain go with them.
+#[test]
+fn qm_toml_resources_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["resources"]}"#,
+    );
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[resources.battery]
+max = 60
+regen = -0.5
+classes = ["sniper"]
+
+[resources.command]
+scope = "commander"
+max = 10
+
+[resources.broken]
+scope = "squad"
+
+[buffs.nods]
+night_sight = 1
+drain = { battery = 1 }
+
+[abilities.cas]
+name = "CAS"
+reveal = 20
+cost = { command = 3 }
+"#,
+    );
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_mod_data") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("data patch: {errs:?}"));
+    assert!(
+        payload.contains(r#"["resources"]="#)
+            && payload.contains(r#"["battery"]="#)
+            && payload.contains(r#"["command"]="#)
+            && !payload.contains(r#"["broken"]="#)
+            && payload.contains(r#"["drain"]="#)
+            && payload.contains(r#"["cost"]="#),
+        "{payload}"
+    );
+}
+
+/// A mod of nothing but mod.json and structures.toml loads; its profiles reach the game as
+/// data, a file key under the mod's id, and a profile with an error or a missing file is left
+/// out on its own.
+#[test]
+fn structures_toml_reaches_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleStructures");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_structures","name":"Example","version":"1.0.0","qm_features":["structures"]}"#,
+    );
+    write(
+        &m,
+        "structures.toml",
+        r#"
+# The game's church.
+[church]
+floor_cover = { standing = 50, fortified = 75 }
+
+[[church.zones]]
+kind = "wall"
+line = [[-283, -110], [417, -110]]
+thickness = 10
+
+[["art/hut.png".zones]]
+cover = 40
+box = [-20, -20, 20, 20]
+
+[["art/missing.png".zones]]
+kind = "wall"
+box = [-5, -5, 5, 5]
+
+[[sandBags.zones]]
+kind = "wall"
+cover = 140
+box = [-5, -5, 5, 5]
+"#,
+    );
+    put(&m, &["art/hut.png"]);
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload = loaded
+        .iter()
+        .find_map(|(p, ..)| match p {
+            Patch::Pattern(pp) if pp.id.as_deref() == Some("example_structures_structures") => {
+                Some(pp.payload.clone())
+            }
+            _ => None,
+        })
+        .expect("structures patch");
+    assert!(payload.contains(r#"["church"]="#), "{payload}");
+    assert!(
+        payload.contains(r#"["example_structures:art/hut.png"]="#),
+        "{payload}"
+    );
+    assert!(!payload.contains("missing.png"), "{payload}");
+    assert!(!payload.contains("sandBags"), "{payload}");
+    assert!(errs.is_empty(), "{errs:?}");
 }

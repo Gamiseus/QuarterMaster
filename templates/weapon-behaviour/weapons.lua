@@ -6,7 +6,7 @@
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 
--- A kind: the IR StG 44's sight and the Sten Mk VI's quiet shots.
+-- A kind with the IR StG 44's night sight and the Sten Mk VI's quiet shots.
 QM.Weapons.kind("night_raider", { night_sight = true, suppressed = true, reveal_chance = 2 })
 
 -- The game's M1 Carbine and Sten get it.

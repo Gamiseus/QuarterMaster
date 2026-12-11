@@ -1,0 +1,121 @@
+-- QuarterMaster: a mod's lines on the screens after a battle (QM.Debrief, feature debrief_lines)
+--   QM.Debrief.add(owner, fn) -> id   fn(result) returns a line, a list of lines, or nil
+--   QM.Debrief.remove(id)             stops one
+--   QM.Debrief.lines(result)          -> every handler's lines, in the order they were added
+-- result is { won = true | false, how = <the battle_won or battle_lost reason, or nil> }. The
+-- lines are asked for once as the screen opens and shown while it stays open: under the title
+-- of the won battle's debrief (3 at most) and under the tip of the lost battle's screen (4 at
+-- most), in the game's outlined white. Two hooks in drawFiles.lua call __qm_debrief_draw.
+do
+  _G.QM = _G.QM or {}
+  if not _G.QM.Debrief then
+    local D = { handlers = {}, MAX = { won = 3, lost = 4 }, WIDTH = 900 }
+    _G.QM.Debrief = D
+    local next_id = 0
+    local how = nil            -- the last battle_won or battle_lost reason
+    local shown = nil          -- { kind, lines } of the screen now open
+    local last_draw = -1
+
+    local function warn(msg)
+      print("[QM] [WARN] QM.Debrief: " .. tostring(msg))
+    end
+
+    -- The result's reason comes from battle_won and battle_lost. Listening to them makes
+    -- QuarterMaster wrap the game's damage functions, so that waits for the first handler.
+    local listening = false
+    local function listen()
+      if listening then return end
+      local E = _G.QM.Events
+      if not (E and type(E.on) == "function") then return end
+      listening = true
+      E.on("battle_won", function(why) how = why shown = nil end, "qm:debrief")
+      E.on("battle_lost", function(why) how = why shown = nil end, "qm:debrief")
+      E.on("battle_start", function() how = nil shown = nil end, "qm:debrief")
+    end
+
+    function D.add(owner, fn)
+      if type(fn) ~= "function" then
+        warn(tostring(owner) .. ": add takes an owner and a function")
+        return nil
+      end
+      listen()
+      next_id = next_id + 1
+      D.handlers[#D.handlers + 1] = { id = next_id, owner = tostring(owner or "?"), fn = fn }
+      shown = nil
+      return next_id
+    end
+
+    function D.remove(id)
+      for i, h in ipairs(D.handlers) do
+        if h.id == id then
+          table.remove(D.handlers, i)
+          shown = nil
+          return true
+        end
+      end
+      return false
+    end
+
+    function D.lines(result)
+      local out = {}
+      for _, h in ipairs(D.handlers) do
+        local ok, r = pcall(h.fn, result)
+        if not ok then
+          warn(h.owner .. ": " .. tostring(r))
+        elseif type(r) == "string" or type(r) == "number" then
+          if tostring(r) ~= "" then out[#out + 1] = tostring(r) end
+        elseif type(r) == "table" then
+          for _, line in ipairs(r) do
+            if (type(line) == "string" or type(line) == "number") and tostring(line) ~= "" then
+              out[#out + 1] = tostring(line)
+            end
+          end
+        end
+      end
+      return out
+    end
+
+    local function now()
+      local t = _G.love and love.timer and love.timer.getTime
+      return t and t() or os.clock()
+    end
+
+    -- The lines of the screen now open: asked for again when a screen opens (no draw for a
+    -- moment before) or the other one is drawn.
+    local function current(kind)
+      local t = now()
+      if shown == nil or shown.kind ~= kind or t - last_draw > 0.5 then
+        local lines = D.lines({ won = kind == "won", how = how })
+        local max = D.MAX[kind] or 3
+        while #lines > max do table.remove(lines) end
+        shown = { kind = kind, lines = lines }
+      end
+      last_draw = t
+      return shown.lines
+    end
+
+    function _G.__qm_debrief_draw(kind)
+      if #D.handlers == 0 then return end
+      local lines = current(kind)
+      if #lines == 0 then return end
+      local g = _G.love and love.graphics
+      if not g then return end
+      local font = kind == "won" and rawget(_G, "cardFont") or rawget(_G, "tpFont")
+      local old = g.getFont()
+      if font then g.setFont(font) end
+      local a = (tonumber(rawget(_G, "uiFade")) or 255) / 255
+      local x = (1280 - D.WIDTH) / 2
+      local y, step = 86, 22
+      if kind ~= "won" then y, step = 470, 28 end
+      for i, line in ipairs(lines) do
+        local ly = y + (i - 1) * step
+        for _, o in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
+          g.printf({ { 0, 0, 0, a }, line }, x + o[1], ly + o[2], D.WIDTH, "center")
+        end
+        g.printf({ { 1, 1, 1, a }, line }, x, ly, D.WIDTH, "center")
+      end
+      if old then g.setFont(old) end
+    end
+
+  end
+end

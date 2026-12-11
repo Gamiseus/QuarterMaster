@@ -1,0 +1,75 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: resources.
+# The Allies' scouts and snipers carry infrared sniperscopes that run on a battery, every Allied
+# soldier has stamina for a sprint, gunners carry a count of rounds, and the commander spends
+# command points on an air recon. resources.lua gives the sprint and the rounds' cost.
+# mod.json lists "resources" and "events" in qm_features.
+# Change first: the numbers of each resource, and what costs what.
+# Wiki: https://gamiseus.github.io/wiki/resources/#resources-resources
+
+[manifest]
+version = "1.0.0"
+
+# A battery each scout and sniper carries, drained while his sniperscope is on.
+[resources.battery]
+label = "Battery"
+max = 60
+regen = 0.2
+colour = [120, 255, 120]
+classes = ["scout", "sniper"]
+side = "allied"
+
+# Stamina: every Allied soldier's, for the scouts' sprint.
+[resources.stamina]
+label = "Stamina"
+max = 100
+regen = 4
+colour = [255, 210, 90]
+side = "allied"
+
+# Rounds a gunner carries: each shot of his machine gun takes one (resources.lua).
+[resources.rounds]
+label = "Rounds"
+max = 300
+colour = [200, 200, 200]
+classes = ["gunner"]
+side = "allied"
+
+# Command points: the commander's, for abilities.
+[resources.command]
+label = "Command"
+scope = "commander"
+max = 10
+start = 3
+regen = 0.05
+
+# The sniperscope: held by scouts and snipers while the battery lasts (1 a second).
+[buffs.sniperscope]
+name = "Sniperscope"
+detect_bonus = 25
+held_by = { classes = ["scout", "sniper"], side = "allied" }
+drain = { battery = 1 }
+
+# An air recon for 4 command points: every enemy marked for 15 seconds.
+[abilities.air_recon]
+name = "Air Recon"
+text = "Every enemy marked for 15 seconds."
+reveal = 15
+cooldown = 120
+cost = { command = 4 }
+
+[[patches]]
+[patches.module]
+id = "example_mod:resources_module"
+source = "resources.lua"
+name = "includes/example_mod_resources"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:resources_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_resources"'

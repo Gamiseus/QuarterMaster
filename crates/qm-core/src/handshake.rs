@@ -742,6 +742,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path, file: &str) -> Result<
 /// Writes `path` through `<path>.tmp`: write, flush to disk, then rename over the old file.
 /// A crash leaves the old file or the new one, never a half-written one.
 pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    replace_file(path, data, true)
+}
+
+/// `write_file_atomic`, with the flush to disk only when `sync`: the rename alone already
+/// keeps a reader from seeing a half-written file.
+fn replace_file(path: &Path, data: &[u8], sync: bool) -> Result<(), String> {
     use std::io::Write as _;
     let mut tmp_name = path.as_os_str().to_os_string();
     tmp_name.push(".tmp");
@@ -750,7 +756,10 @@ pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.flush()?;
-        f.sync_all()
+        if sync {
+            f.sync_all()?;
+        }
+        Ok(())
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
@@ -1181,7 +1190,8 @@ impl PatchReport {
             .map_err(|e| format!("Failed to create {}: {e}", qm_dir.display()))?;
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize patch-report.json: {e}"))?;
-        write_file_atomic(&qm_dir.join("patch-report.json"), json.as_bytes())
+        // Rewritten for every patched file during game start: no disk sync each time.
+        replace_file(&qm_dir.join("patch-report.json"), json.as_bytes(), false)
     }
 }
 

@@ -1,5 +1,5 @@
 name = "Weapon behaviour"
-part = 5
+page = "Weapon behaviour"
 order = 6
 section = "Weapon behaviour: `QM.Weapons`"
 summary = "Game weapons given other behaviour with QM.Weapons: a quiet night-sight kind on the M1 Carbine and the Sten, the PzB 39 hitting like the Boys rifle, a bayonet on the M1, and an M1919 that damages armoured cars."

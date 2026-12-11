@@ -148,6 +148,7 @@ impl Service {
         self.ensure_not_running()?;
         self.ensure_no_install()?;
         let _install = self.lock_install();
+        let _edit = self.lock_profile_edit();
         // The profile as on disk, put back if a step after the import fails.
         let before = self.active_profile()?;
         let (p, raw) = self.ledger_profile()?;
@@ -210,7 +211,7 @@ impl Service {
                 })
         });
         if let Err(e) = std::fs::remove_dir_all(&dir) {
-            tracing::warn!("could not remove {}: {e}", dir.display());
+            log::warn!("could not remove {}: {e}", dir.display());
         }
         let summary = imported?;
         self.invalidate(Scope::Mods);
@@ -254,7 +255,7 @@ impl Service {
         fixes::push_journal(
             &mut q,
             JournalEntry {
-                at: jiff::Zoned::now().to_string(),
+                at: qm_core::time::LocalTime::now().to_string(),
                 op: "compat_export".to_string(),
                 label: format!("Saved as compatibility patch \"{}\"", preview.name),
                 removed: removed.iter().cloned().map(Lenient::Ok).collect(),
@@ -263,7 +264,7 @@ impl Service {
             },
         );
         self.ensure_not_running()?;
-        q.updated_at = jiff::Zoned::now().to_string();
+        q.updated_at = qm_core::time::LocalTime::now().to_string();
         self.save_profile(&q).or_kind(ErrorKind::Io)?;
         *saved = true;
         self.stage_profile(&q.id)?;
@@ -296,7 +297,7 @@ impl Service {
                 Err(format!("Invalid mod id '{id}'"))
             };
             if let Err(e) = removed {
-                tracing::warn!("could not remove {id} after a failed export: {e}");
+                log::warn!("could not remove {id} after a failed export: {e}");
                 failed.push(e);
             }
         }
@@ -306,7 +307,7 @@ impl Service {
                 .or_kind(ErrorKind::Io)
                 .and_then(|()| self.stage_profile(&before.id));
             if let Err(e) = put_back {
-                tracing::warn!("could not put the profile back after a failed export: {e}");
+                log::warn!("could not put the profile back after a failed export: {e}");
                 failed.push(e.message);
             }
         }

@@ -20,17 +20,22 @@ use qm_service::ops::engine::{
 };
 use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
+use qm_service::ops::map_types::MapTypesView;
 use qm_service::ops::modpacks::ModpackPreview;
 use qm_service::ops::release::{ReleaseInfo, ReleaseZip};
 use qm_service::ops::sprite_lineup::{
     SpriteCatalog, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteSource, SpriteUses,
 };
 use qm_service::ops::sprites::{RibbonInfo, SpriteKind};
+use qm_service::ops::structures::{
+    StructureOpened, StructureSaveRequest, StructureSaved, StructuresList,
+};
 use qm_service::ops::studio::{
     PatchDraft, StudioFileText, StudioGameFiles, StudioMatches, StudioPatchId, StudioPatchRef,
     StudioPatches, StudioPreview, StudioSaved,
 };
 use qm_service::ops::templates::{TemplateAddPreview, TemplateFileView};
+use qm_service::ops::wreck::{WreckInfo, WreckSaveRequest, WreckSaved};
 use qm_service::{
     AnchorCandidate, AppInfo, BisectPreview, BisectStatus, BisectView, CatalogQuery, CatalogResult,
     CompatChangesView, CompatExportPreview, CompatExportRequest, CompatExportResult,
@@ -59,7 +64,7 @@ async fn run<T: Send + 'static>(
     match tauri::async_runtime::spawn_blocking(move || f(&svc)).await {
         Ok(result) => result,
         Err(e) => {
-            tracing::error!("command task failed: {e}");
+            log::error!("command task failed: {e}");
             Err(QmError::new(ErrorKind::Internal, MSG_INTERNAL))
         }
     }
@@ -83,8 +88,45 @@ pub async fn settings_get(svc: Svc<'_>) -> Result<SettingsView, QmError> {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn settings_update(svc: Svc<'_>, patch: SettingsPatch) -> Result<SettingsView, QmError> {
-    run(&svc, move |s| s.settings_update(patch)).await
+pub async fn settings_update(
+    svc: Svc<'_>,
+    startup: State<'_, Startup>,
+    patch: SettingsPatch,
+) -> Result<SettingsView, QmError> {
+    update_and_rewatch(&svc, &startup, move |s| s.settings_update(patch)).await
+}
+
+/// The folders the file watcher reads from the settings only when it starts.
+fn watched_folders(s: &Service) -> (Option<PathBuf>, Option<PathBuf>) {
+    let st = s.paths().load_settings();
+    (st.save_dir_path, st.workspace_mods_dir)
+}
+
+/// Runs the settings change `update`; when it moved the save or workspace folder, a new
+/// watcher replaces the one startup made.
+async fn update_and_rewatch(
+    svc: &Service,
+    startup: &Startup,
+    update: impl FnOnce(&Service) -> QmResult<SettingsView> + Send + 'static,
+) -> QmResult<SettingsView> {
+    let (view, watch) = run(svc, move |s| {
+        let before = watched_folders(s);
+        let view = update(s)?;
+        let watch = (watched_folders(s) != before).then(|| s.start_watching());
+        Ok((view, watch))
+    })
+    .await?;
+    match watch {
+        Some(Ok(w)) => {
+            let mut report = startup.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(r) = report.as_mut() {
+                r.watch = Some(w);
+            }
+        }
+        Some(Err(e)) => log::warn!("file watching could not restart: {e}"),
+        None => {}
+    }
+    Ok(view)
 }
 
 #[tauri::command]
@@ -97,9 +139,10 @@ pub async fn paths_auto_detect(svc: Svc<'_>) -> Result<DetectedPaths, QmError> {
 #[specta::specta]
 pub async fn onboarding_complete(
     svc: Svc<'_>,
+    startup: State<'_, Startup>,
     patch: SettingsPatch,
 ) -> Result<SettingsView, QmError> {
-    run(&svc, move |s| s.onboarding_complete(patch)).await
+    update_and_rewatch(&svc, &startup, move |s| s.onboarding_complete(patch)).await
 }
 
 /// Open one of a fixed set of folders in Explorer.
@@ -117,6 +160,41 @@ pub async fn reveal(svc: Svc<'_>, kind: RevealKind) -> Result<(), QmError> {
             })
     })
     .await
+}
+
+/// The Windows open dialog over the window; the picked paths, empty when cancelled.
+#[tauri::command]
+#[specta::specta]
+pub async fn paths_pick(
+    window: tauri::WebviewWindow,
+    req: crate::shell::PickRequest,
+) -> Result<Vec<String>, QmError> {
+    let owner = owner_hwnd(&window);
+    match tauri::async_runtime::spawn_blocking(move || crate::shell::pick(owner, req)).await {
+        Ok(result) => result,
+        Err(e) => {
+            log::error!("file picker task failed: {e}");
+            Err(QmError::new(ErrorKind::Internal, MSG_INTERNAL))
+        }
+    }
+}
+
+/// The window's raw handle for dialogs it owns; 0 (no owner) when it has none.
+fn owner_hwnd(window: &tauri::WebviewWindow) -> isize {
+    window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+}
+
+/// Opens an https link in the default browser; any other link is refused.
+#[tauri::command]
+#[specta::specta]
+pub async fn url_open(url: String) -> Result<(), QmError> {
+    match tauri::async_runtime::spawn_blocking(move || crate::shell::open_url(&url)).await {
+        Ok(result) => result,
+        Err(e) => {
+            log::error!("open link task failed: {e}");
+            Err(QmError::new(ErrorKind::Internal, MSG_INTERNAL))
+        }
+    }
 }
 
 /// What an install by hand left in the game folder, if anything.
@@ -178,7 +256,7 @@ pub const STARTUP_FAILED: &str = "Startup failed. See the launcher log.";
 /// Runs `start`, turning a panic into a finished report that says startup failed.
 pub fn run_startup(start: impl FnOnce() -> StartupReport) -> StartupReport {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(start)).unwrap_or_else(|_| {
-        tracing::error!("startup panicked");
+        log::error!("startup panicked");
         StartupReport {
             recovered: Some(STARTUP_FAILED.to_string()),
             attached_pid: None,
@@ -238,11 +316,10 @@ pub async fn profile_diff(svc: Svc<'_>, a: String, b: String) -> Result<ProfileD
 #[tauri::command]
 #[specta::specta]
 pub async fn modpack_export(
-    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     svc: Svc<'_>,
     profile_id: String,
 ) -> Result<Option<JobId>, QmError> {
-    use tauri_plugin_dialog::DialogExt;
     let name = svc.profile_get(&profile_id)?.name;
     let safe: String = name
         .chars()
@@ -255,16 +332,13 @@ pub async fn modpack_export(
         })
         .collect();
     let file_name = format!("{}.qmpack", safe.trim());
+    let owner = owner_hwnd(&window);
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .add_filter("QuarterMaster modpack", &["qmpack"])
-            .set_file_name(&file_name)
-            .blocking_save_file()
+        crate::shell::save(owner, "QuarterMaster modpack", "qmpack", file_name)
     })
     .await
-    .map_err(|_| QmError::new(ErrorKind::Internal, MSG_INTERNAL))?;
-    let Some(dest) = picked.and_then(|p| p.into_path().ok()) else {
+    .map_err(|_| QmError::new(ErrorKind::Internal, MSG_INTERNAL))??;
+    let Some(dest) = picked else {
         return Ok(None);
     };
     run(&svc, move |s| s.modpack_export(&profile_id, dest).map(Some)).await
@@ -1037,6 +1111,16 @@ pub async fn save_cleanup(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn save_remove_mod_data(
+    svc: Svc<'_>,
+    id: String,
+    mod_id: String,
+) -> Result<qm_manager::save_cleanup::SaveCleanup, QmError> {
+    run(&svc, move |s| s.save_remove_mod_data(&id, &mod_id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn save_reset(svc: Svc<'_>, id: String) -> Result<(), QmError> {
     run(&svc, move |s| s.save_reset(&id)).await
 }
@@ -1062,11 +1146,10 @@ const MAX_DOSSIER_BYTES: usize = 1024 * 1024;
 #[tauri::command]
 #[specta::specta]
 pub async fn save_dossier_export(
-    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     slot_name: String,
     text: String,
 ) -> Result<Option<String>, QmError> {
-    use tauri_plugin_dialog::DialogExt;
     if text.len() > MAX_DOSSIER_BYTES {
         return Err(QmError::new(
             ErrorKind::InvalidInput,
@@ -1084,16 +1167,13 @@ pub async fn save_dossier_export(
         })
         .collect();
     let file_name = format!("{} dossier.txt", safe.trim());
+    let owner = owner_hwnd(&window);
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .add_filter("Text", &["txt"])
-            .set_file_name(&file_name)
-            .blocking_save_file()
+        crate::shell::save(owner, "Text", "txt", file_name)
     })
     .await
-    .map_err(|_| QmError::new(ErrorKind::Internal, MSG_INTERNAL))?;
-    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+    .map_err(|_| QmError::new(ErrorKind::Internal, MSG_INTERNAL))??;
+    let Some(path) = picked else {
         return Ok(None);
     };
     std::fs::write(&path, text.as_bytes()).map_err(|e| {
@@ -1255,6 +1335,16 @@ pub async fn file_view(svc: Svc<'_>, source: String, path: String) -> Result<Fil
 
 #[tauri::command]
 #[specta::specta]
+pub async fn mod_readme_image(
+    svc: Svc<'_>,
+    id: String,
+    path: String,
+) -> Result<Option<String>, QmError> {
+    run(&svc, move |s| s.mod_readme_image(&id, &path)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn mod_version_remove(svc: Svc<'_>, id: String, version: String) -> Result<(), QmError> {
     run(&svc, move |s| s.mod_version_remove(&id, &version)).await
 }
@@ -1389,6 +1479,18 @@ pub async fn engine_copy_to_workspace(
     run(&svc, move |s| s.engine_copy_to_workspace(&mod_id, &version)).await
 }
 
+// ---- Map types (Mod Engine) ----
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_types(
+    svc: Svc<'_>,
+    folder: String,
+    seed: i64,
+) -> Result<MapTypesView, QmError> {
+    run(&svc, move |s| s.engine_map_types(&folder, seed)).await
+}
+
 // ---- Sprite line-up (Mod Engine) ----
 
 #[tauri::command]
@@ -1436,6 +1538,48 @@ pub async fn engine_sprite_save(
     run(&svc, move |s| s.engine_sprite_save(&folder, req)).await
 }
 
+// ---- Structures (Mod Engine) ----
+
+/// The profiles of a workspace mod's structures.toml, and the game's buildings.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_structures(svc: Svc<'_>, folder: String) -> Result<StructuresList, QmError> {
+    run(&svc, move |s| s.engine_structures(&folder)).await
+}
+
+/// The profile key of an image.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_structure_key(
+    svc: Svc<'_>,
+    folder: String,
+    sprite: SpriteRef,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_structure_key(&folder, &sprite)).await
+}
+
+/// A structure to edit: its picture, the game's floors, its saved profile.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_structure_open(
+    svc: Svc<'_>,
+    folder: String,
+    key: String,
+) -> Result<StructureOpened, QmError> {
+    run(&svc, move |s| s.engine_structure_open(&folder, &key)).await
+}
+
+/// Saves a profile into the mod's structures.toml, or takes it out.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_structure_save(
+    svc: Svc<'_>,
+    folder: String,
+    req: StructureSaveRequest,
+) -> Result<StructureSaved, QmError> {
+    run(&svc, move |s| s.engine_structure_save(&folder, req)).await
+}
+
 /// The game's debris pieces for a vehicle (their sizes), for the debris maker.
 #[tauri::command]
 #[specta::specta]
@@ -1452,6 +1596,24 @@ pub async fn engine_debris_save(
     req: DebrisSaveRequest,
 ) -> Result<DebrisSaved, QmError> {
     run(&svc, move |s| s.engine_debris_save(&folder, req)).await
+}
+
+/// The game's wreck for a vehicle (its image, size, body and turret), for the wreck maker.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_wreck_info(svc: Svc<'_>, tag: String) -> Result<WreckInfo, QmError> {
+    run(&svc, move |s| s.engine_wreck_info(&tag)).await
+}
+
+/// Writes a wreck drawn in the launcher into a workspace mod.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_wreck_save(
+    svc: Svc<'_>,
+    folder: String,
+    req: WreckSaveRequest,
+) -> Result<WreckSaved, QmError> {
+    run(&svc, move |s| s.engine_wreck_save(&folder, req)).await
 }
 
 /// Opens a workspace mod's folder in Explorer; the folder is checked by the backend.

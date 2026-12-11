@@ -6,9 +6,10 @@
   import ModColourField from "./ModColourField.svelte";
   import InstalledVersions from "./InstalledVersions.svelte";
   import ModFiles from "./ModFiles.svelte";
-  import type { ModDetail } from "../../../lib/bindings";
+  import { call } from "../../../lib/api";
+  import { commands, type ModDetail } from "../../../lib/bindings";
   import { guardLinks, isHttpsUrl } from "../../../lib/external";
-  import { renderMarkdown } from "../../../lib/markdown";
+  import { renderMarkdown, showLocalImages } from "../../../lib/markdown";
   import { factionSide } from "../../../lib/modlist/status";
 
   interface Props {
@@ -26,6 +27,12 @@
 
   const readme = $derived(detail.readme_md ? renderMarkdown(detail.readme_md) : null);
   const changelog = $derived(detail.changelog_md ? renderMarkdown(detail.changelog_md) : null);
+  // A picture the mod's folder does not have stays a link: no error is shown.
+  const localImages = $derived(
+    showLocalImages((path) =>
+      call(commands.modReadmeImage(detail.summary.id, path), { expect: ["not_found", "invalid_input", "io"] }).catch(() => null),
+    ),
+  );
   const authors = $derived(detail.summary.authors.length > 0 ? detail.summary.authors.join(", ") : "Unknown");
   const links = $derived.by(() => {
     const m = detail.manifest;
@@ -85,7 +92,9 @@
   </div>
   <div class="read">
   {#if readme}
-    <div class="markdown" {@attach guardLinks}>{@html readme}</div>
+    {#key readme}
+      <div class="markdown" {@attach guardLinks} {@attach localImages}>{@html readme}</div>
+    {/key}
   {:else if !assetsOnly}
     <p class="qm-muted">This mod has no readme.</p>
   {/if}
@@ -190,6 +199,11 @@
 
   .markdown :global(:is(ul, ol)) {
     padding-left: var(--qm-space-5);
+  }
+
+  .markdown :global(img) {
+    max-width: 100%;
+    height: auto;
   }
 
   .markdown :global(pre) {

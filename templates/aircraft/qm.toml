@@ -1,0 +1,71 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: aircraft that land, in qm.toml, no Lua.
+# A commander ability sends a helicopter that comes down over the spot you click, heals the
+# soldiers around it, leaves a medic and flies back out. Another sets a transport down with six
+# paratroopers. A battle condition brings a supply helicopter to the front every few minutes,
+# which puts down two crates of rations and medical packs. The enemy's soldiers shoot at them
+# (their anti-aircraft guns more often); one shot down crashes, leaves its wreck and loses what
+# it carried. The images in aircraft/ are placeholders, drawn from above with the nose at the bottom, as a vehicle's.
+# mod.json lists "ordnance_tables" for [[ordnance]], "aircraft_ordnance" for the aircraft,
+# "ordnance" for the abilities and condition that call them in, and "condition_call_ins" for
+# call-ins through the battle.
+# Change first: what each one carries and how long it stays over the spot.
+# Wiki: https://gamiseus.github.io/wiki/guided-rounds-drones-and-aircraft/#aircraft-that-land-lands
+
+[manifest]
+version = "1.0.0"
+
+# A medical helicopter: heals the soldiers near the spot and leaves a medic.
+[[ordnance]]
+id = "example_air_ambulance"
+kind = "lands"
+sprite = "aircraft/example_air_ambulance.png"   # seen from above, its nose at the bottom
+size = [70, 110]                          # drawn at this size on the ground
+overlays = [{ file = "aircraft/example_rotor.png", size = [120, 120], offset = [0, 14], spin = 900 }]
+hover = 6                                 # seconds over the spot
+heal = { amount = "full", radius = 250 }
+soldiers = [{ class = "medic" }]
+wreck = "aircraft/example_wreck.png"      # left where it crashes
+
+# A transport that sets down with a squad.
+[[ordnance]]
+id = "example_air_landing"
+kind = "lands"
+sprite = "aircraft/example_transport.png"
+size = [80, 150]
+overlays = [
+  { file = "aircraft/example_rotor.png", size = [130, 130], offset = [0, -50], spin = 700 },
+  { file = "aircraft/example_rotor.png", size = [130, 130], offset = [0, 50], spin = -700 },
+]
+land = true                               # sets down instead of hovering
+hover = 4
+soldiers = [{ unit = "para", class = "rifle", count = 4 }, { unit = "para", class = "gunner", count = 2 }]
+health = 10                               # hits to bring it down
+wreck = "aircraft/example_wreck.png"
+
+# A supply helicopter: two crates of rations and medical packs.
+[[ordnance]]
+id = "example_resupply"
+kind = "lands"
+sprite = "aircraft/example_air_ambulance.png"
+size = [70, 110]
+overlays = [{ file = "aircraft/example_rotor.png", size = [120, 120], offset = [0, 14], spin = 900 }]
+land = true
+cargo = 2                                 # crates
+contents = ["loot_ration", "loot_medPack"]
+shots = 4                                 # items in each crate
+
+[abilities.example_air_ambulance]
+name = "Air ambulance"
+text = "A helicopter comes down over the spot you click, heals the soldiers around it and leaves a medic."
+ordnance = "example_air_ambulance"
+
+[abilities.example_air_landing]
+name = "Air landing"
+text = "A transport sets down on the spot you click with six paratroopers."
+ordnance = "example_air_landing"
+
+[conditions.example_air_bridge]
+title = "AIR BRIDGE"
+text = "A supply helicopter brings two crates to the front every few minutes."
+ordnance = [{ id = "example_resupply", every = [150, 240], first = 60, at = "front" }]

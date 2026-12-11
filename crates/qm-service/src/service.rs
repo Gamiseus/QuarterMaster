@@ -42,6 +42,9 @@ pub(crate) struct Inner {
     /// stamp's read, change and save; counts the writes, so a pass can tell that the profile
     /// changed since it started.
     pub profile_write: Mutex<u64>,
+    /// Held from reading the active profile to committing it (`lock_profile_edit`), so two
+    /// edits at once never drop one another. Taken before `profile_write`, after `install`.
+    pub profile_edit: Mutex<()>,
     /// One simulation preview at a time; a newer request supersedes a waiting one.
     pub preview: Mutex<()>,
     pub preview_seq: std::sync::atomic::AtomicU64,
@@ -113,6 +116,8 @@ pub(crate) struct BackgroundSlot {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Generations {
     pub mods: u32,
+    /// Bumped on every `Profiles` invalidation (no cache; the file watcher reads it).
+    pub profiles: u32,
     pub vanilla: u32,
     pub sim: u32,
     pub saves: u32,
@@ -154,6 +159,7 @@ impl Service {
                 sprite_cache: Mutex::new(HashMap::new()),
                 ribbon_cache: Mutex::new(None),
                 profile_write: Mutex::new(0),
+                profile_edit: Mutex::new(()),
                 preview: Mutex::new(()),
                 preview_seq: std::sync::atomic::AtomicU64::new(0),
                 restage_after_run: Mutex::new(None),
@@ -227,7 +233,10 @@ impl Service {
                 });
                 (&[Scope::Mods, Scope::LoadOrder], Some(JobKind::WarmMods))
             }
-            Scope::Profiles => (&[Scope::Profiles, Scope::LoadOrder], None),
+            Scope::Profiles => {
+                self.with_gens(|g| g.profiles = g.profiles.wrapping_add(1));
+                (&[Scope::Profiles, Scope::LoadOrder], None)
+            }
             Scope::LoadOrder => (&[Scope::LoadOrder], None),
             Scope::Saves => {
                 self.with_gens(|g| {
@@ -355,6 +364,24 @@ impl Service {
             .unwrap_or_else(|e| e.into_inner());
         *n = n.wrapping_add(1);
         f()
+    }
+
+    /// Every read, change and commit of the active profile runs under this guard.
+    pub(crate) fn lock_profile_edit(&self) -> MutexGuard<'_, ()> {
+        self.inner
+            .profile_edit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `lock_profile_edit` for background passes: None while an edit is in progress (it
+    /// commits after the pass began, so the pass leaves the profile to it).
+    pub(crate) fn try_lock_profile_edit(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.inner.profile_edit.try_lock() {
+            Ok(g) => Some(g),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     /// The number of profile writes so far (see `Inner::profile_write`).

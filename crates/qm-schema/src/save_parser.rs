@@ -40,14 +40,6 @@ impl SerTable {
         self.get_f64(key, memo).map(|n| n as i64)
     }
 
-    pub fn get_bool(&self, key: &str, memo: &HashMap<usize, SerTable>) -> Option<bool> {
-        match self.resolve(key, memo)? {
-            SerValue::Bool(b) => Some(*b),
-            SerValue::Number(n) => Some(*n != 0.0),
-            _ => None,
-        }
-    }
-
     pub fn get_table<'a>(
         &'a self,
         key: &str,
@@ -247,9 +239,13 @@ pub struct RootEntry {
     pub entry: Range<usize>,
 }
 
+/// Deeper tables are refused: the parser recurses, and a stack overflow cannot be caught.
+const MAX_TABLE_DEPTH: usize = 200;
+
 struct LineParser<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> LineParser<'a> {
@@ -257,6 +253,7 @@ impl<'a> LineParser<'a> {
         Self {
             bytes: input.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -276,6 +273,11 @@ impl<'a> LineParser<'a> {
             return Err("Expected '{'".to_string());
         }
         self.pos += 1;
+        // Not restored on an error: a failed parse is never resumed.
+        self.depth += 1;
+        if self.depth > MAX_TABLE_DEPTH {
+            return Err(format!("Tables nested deeper than {MAX_TABLE_DEPTH}"));
+        }
 
         let mut table = SerTable::default();
         loop {
@@ -328,6 +330,7 @@ impl<'a> LineParser<'a> {
             }
         }
 
+        self.depth -= 1;
         Ok(table)
     }
 
@@ -447,6 +450,9 @@ impl<'a> LineParser<'a> {
                         break;
                     }
                     self.pos += 1;
+                }
+                if self.pos == start {
+                    return Err(format!("Expected a value at byte {start}"));
                 }
                 let token = std::str::from_utf8(&self.bytes[start..self.pos])
                     .map_err(|_| "Invalid token".to_string())?;
@@ -671,7 +677,29 @@ pub struct SaveSummary {
     pub mod_options: HashMap<String, f64>,
     pub qm_meta: Option<SaveQmMeta>,
     pub unknown_mod_keys: Vec<String>,
+    /// Each mod's own data (`QM.Save`, the save's `mod_save_<mod id>` entries), by mod id.
+    #[serde(default)]
+    pub mod_data: Vec<ModSaveData>,
 }
+
+/// One mod's `QM.Save` data in a save: the root entry `mod_save_<mod_id>`.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModSaveData {
+    pub mod_id: String,
+    /// The save's field that holds it, `mod_save_<mod_id>`.
+    pub field: String,
+    /// Its keys, sorted.
+    pub keys: Vec<String>,
+}
+
+/// The save field of a mod's `QM.Save` data.
+pub fn mod_save_field(mod_id: &str) -> String {
+    format!("{MOD_SAVE_PREFIX}{mod_id}")
+}
+
+/// The start of every mod's `QM.Save` field.
+pub const MOD_SAVE_PREFIX: &str = "mod_save_";
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -957,6 +985,28 @@ impl SaveSummary {
         }
         summary.unknown_mod_keys.sort();
 
+        // Each mod's QM.Save data.
+        for (k, v) in &root.map {
+            let Some(mod_id) = k.strip_prefix(MOD_SAVE_PREFIX) else {
+                continue;
+            };
+            let table = match v {
+                SerValue::Ref(idx) => memo.get(idx),
+                SerValue::Table(t) => Some(t),
+                _ => None,
+            };
+            let Some(table) = table else { continue };
+            let mut keys: Vec<String> = table.map.keys().cloned().collect();
+            keys.extend((1..=table.array.len()).map(|i| i.to_string()));
+            keys.sort();
+            summary.mod_data.push(ModSaveData {
+                mod_id: mod_id.to_string(),
+                field: k.clone(),
+                keys,
+            });
+        }
+        summary.mod_data.sort_by(|a, b| a.mod_id.cmp(&b.mod_id));
+
         // Extract `_qm_meta` if stamped
         if let Some(qm_tbl) = root.get_table("_qm_meta", memo) {
             let mut mods = HashMap::new();
@@ -1115,68 +1165,6 @@ impl SaveSummary {
         }
         out
     }
-
-    pub fn to_markdown_dossier(&self, slot_id: &str) -> String {
-        let mut md = String::new();
-        md.push_str(&format!(
-            "# QuarterMaster Tactical Save Dossier — Slot `{slot_id}` (`{}`)\n\n",
-            self.file_name
-        ));
-        md.push_str(&format!(
-            "- **Area of Operations:** {} (Day {})\n",
-            self.area_of_operations, self.day
-        ));
-        md.push_str(&format!(
-            "- **Opposing German Commander:** {}\n",
-            self.german_commander
-        ));
-        md.push_str(&format!(
-            "- **Campaign Progress:** Rank {} | {} XP | {} TP ({} Total TP Spent) | {} Command Points\n",
-            self.rank, self.experience, self.tactical_points, self.total_tp_spent, self.command_points
-        ));
-        md.push_str(&format!(
-            "- **Combat Record:** {} Kills | {} KIA | Win Streak: {} | Missions: {}\n",
-            self.campaign_kills, self.campaign_casualties, self.win_streak, self.missions_completed
-        ));
-        md.push_str(&format!(
-            "- **Classic & Trench Mode:** Classic Rank {} (Max Wave {}, {} Kills) | Trench Rank {} ({} XP, {} Axis Kills)\n\n",
-            self.classic_rank,
-            self.classic_max_wave,
-            self.classic_total_kills,
-            self.trench_rank,
-            self.trench_xp,
-            self.trench_axis_kills
-        ));
-        md.push_str("## Deployed Squad Roster\n\n");
-        md.push_str("| Soldier | Age | Rank | Lvl | Weapon | Ammo | HP | Morale | Skill | Kills | Equipment |\n");
-        md.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
-        for s in &self.deployed_squad {
-            md.push_str(&format!(
-                "| **{}** | {} | {} | {} | `{}` ({} dmg, {}m) | {}/{} | {:.0}/{:.0} | {:.0}/{:.0} | {} | {} | {} |\n",
-                s.name,
-                s.age,
-                s.rank,
-                s.level,
-                s.weapon_tag,
-                s.weapon_damage,
-                s.weapon_range,
-                s.weapon_ammo,
-                s.weapon_max_ammo,
-                s.health,
-                s.max_health,
-                s.morale,
-                s.max_morale,
-                s.skill,
-                s.kills,
-                if s.equipment.is_empty() {
-                    "Standard".to_string()
-                } else {
-                    s.equipment.join(", ")
-                }
-            ));
-        }
-        md
-    }
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -1315,6 +1303,21 @@ pub fn compare_saves(older: &SaveSummary, newer: &SaveSummary) -> SaveComparison
 mod tests {
     use super::*;
 
+    /// A stray `]` or very deep nesting is an error, not an endless loop or a stack overflow.
+    #[test]
+    fn a_stray_bracket_or_deep_nesting_is_an_error() {
+        for bad in ["return {]}", "return {a=1]}"] {
+            assert!(SerDocument::parse(bad).is_err(), "{bad}");
+            assert!(SerDocument::root_entry_spans(bad).is_err(), "{bad}");
+        }
+        let deep = format!("return {}{}", "{".repeat(10_000), "}".repeat(10_000));
+        let e = SerDocument::parse(&deep).unwrap_err();
+        assert!(e.contains("nested deeper"), "{e}");
+        assert!(SerDocument::root_entry_spans(&deep).is_err());
+        let ok = format!("return {}{}", "{".repeat(50), "}".repeat(50));
+        assert!(SerDocument::parse(&ok).is_ok());
+    }
+
     #[test]
     fn parses_ser_lua_save_with_utf8_escapes_and_soldiers() {
         let sample = r#"local _={}
@@ -1335,6 +1338,39 @@ return {currentao="Omaha Beach",germCommanderName="A. M\195\188ller",dayz=4,rank
         assert!(summary
             .unknown_mod_keys
             .contains(&"option_safeDestinationEnabled".to_string()));
+    }
+
+    /// A save with two mods' QM.Save data, as ser.lua writes it: listed by mod, with keys.
+    #[test]
+    fn mod_save_data_is_listed_by_mod() {
+        let sample = "local _={}\n_[4]={1,2,3}\n_[3]={chain=_[4],name=\"Hamza\"}\n_[2]={cash=120,intel=_[3]}\n_[5]={\"mod_save_ir\"}\n_[1]={ir=_[5]}\n_[6]={n=1}\nreturn {rank=3,mod_save_ir=_[2],[\"mod_save_x-y\"]=_[6],_qm_meta={profile_id=\"p\",fields=_[1]}}";
+        let summary = SaveSummary::from_ser_str("saveMNB3.lua", sample).unwrap();
+        assert_eq!(
+            summary.mod_data,
+            vec![
+                ModSaveData {
+                    mod_id: "ir".into(),
+                    field: "mod_save_ir".into(),
+                    keys: vec!["cash".into(), "intel".into()],
+                },
+                ModSaveData {
+                    mod_id: "x-y".into(),
+                    field: "mod_save_x-y".into(),
+                    keys: vec!["n".into()],
+                },
+            ]
+        );
+        assert_eq!(
+            summary.qm_meta.unwrap().fields.get("ir"),
+            Some(&vec!["mod_save_ir".to_string()])
+        );
+        let keys: Vec<Option<String>> = SerDocument::root_entry_spans(sample)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.key)
+            .collect();
+        assert!(keys.contains(&Some("mod_save_x-y".to_string())));
+        assert_eq!(mod_save_field("ir"), "mod_save_ir");
     }
 
     #[test]

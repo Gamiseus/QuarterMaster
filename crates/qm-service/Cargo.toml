@@ -1,6 +1,6 @@
 [package]
 name = "qm-service"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 description = "Tauri-free application layer for QuarterMaster"
 authors = ["QuarterMaster Team"]
@@ -16,19 +16,19 @@ thiserror = "2"
 specta = { workspace = true }
 notify = "8"
 notify-debouncer-mini = "0.6"
-windows = { version = "0.54", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_UI_Shell"] }
-tracing = "0.1"
-sha2 = "0.10.8"
-jiff = { workspace = true }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_UI_Shell"] }
+log = "0.4.21"
 # Reads game sprites from the payload; qm-manager already links it.
 zip = { workspace = true }
-toml = "0.8.10"
+toml = "1.1"
 # Saves patches into qm.toml with its comments and layout kept; the version `toml` uses.
-toml_edit = "0.22.6"
+toml_edit = "0.25"
 # Stages a mod for the Patch Studio's previews; qm-manager already links it.
 tempfile = "3"
 # Reads the game's image globals for the sprite line-up; qm-core already links it.
-regex-lite = "0.1.5"
+regex = "1.10"
+# Checks the signature on QuarterMaster's own update zips (verification only).
+ed25519-compact = { version = "2.6", default-features = false }
 
 [dev-dependencies]
 qm-manager = { path = "../qm-manager", features = ["specta", "test-seams"] }

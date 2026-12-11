@@ -1,8 +1,8 @@
 name = "Faction weapon behaviour"
-part = 3
+page = "Weapon behaviour"
 order = 5
 section = "Weapon behaviour: `[weapon_kinds]`"
-summary = "New weapons that behave like others: an AT rifle that reloads and is fired lying down, a quiet SMG, a rocket launcher, a weapon in place of the Boys rifle loot, a rifle that fires the odd grenade, and a bayonet."
+summary = "New weapons that behave like others: an AT rifle that reloads and is fired lying down, a quiet SMG, a rocket launcher, a weapon in place of the Boys rifle loot, a rifle that fires the odd grenade, a bayonet, and a guided anti-tank missile."
 open = "faction.toml"
 try_next = ["Draw the rocket in weapons/ (it flies at the size of its image) and the launcher's art.", "Give the rocket its own blast with an [[explosions]] entry (template faction-grenades).", "Start a kind from another game weapon: like = \"shotgun\" brings its spread and close range."]
 [[examples]]
@@ -19,5 +19,9 @@ block = 1
 file = "faction.toml"
 [[examples]]
 section = "Close combat: bayonets, knives, shields"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Guided rounds: `guided`"
 block = 1
 file = "faction.toml"

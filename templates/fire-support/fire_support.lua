@@ -1,4 +1,4 @@
--- Example Mod: a mortar, a barrage, an air strike and a supply drop. Loaded by qm.toml.
+-- Example Mod: a mortar, a barrage, an air strike, a supply drop and commander abilities. Loaded by qm.toml.
 -- In a Campaign battle the riflemen's third skill fires four heavy mortar rounds where you click,
 -- and Axis mortar men fire them too. With all three skills, an officer calls in eight heavy
 -- shells, a radio operator three heavy bombs, and a medic a crate of med packs and rations,

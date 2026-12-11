@@ -15,7 +15,7 @@ use qm_manager::templates::{self, TemplateInfo, TemplateNames};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
-use toml_edit::{ArrayOfTables, Document as DocumentMut, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 /// A template file as the catalog shows it, with the template's own names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -199,7 +199,7 @@ fn module_name(key: &str, t: &Table) -> Option<String> {
 }
 
 /// The highest document position of any table in `t` (tables keep their order by it).
-fn max_position(t: &Table) -> usize {
+fn max_position(t: &Table) -> isize {
     let mut max = t.position().unwrap_or(0);
     for (_, item) in t.iter() {
         match item {
@@ -217,8 +217,8 @@ fn max_position(t: &Table) -> usize {
 
 /// Gives `t` and the tables in it positions from `next` on, so a table copied from another
 /// file lands after the mod's own instead of among them.
-fn renumber(t: &mut Table, next: &mut usize) {
-    t.set_position(*next);
+fn renumber(t: &mut Table, next: &mut isize) {
+    t.set_position(Some(*next));
     *next += 1;
     for (_, item) in t.iter_mut() {
         match item {
@@ -299,7 +299,7 @@ fn merge_doc(
         };
         if !mine.contains_key(key) {
             let mut fresh = Table::new();
-            fresh.set_position(next);
+            fresh.set_position(Some(next));
             next += 1;
             mine.insert(key, Item::Table(fresh));
         }
@@ -340,7 +340,7 @@ fn faction_entry_key(t: &Table) -> Option<String> {
 /// The state of one merge into `faction.toml`.
 struct FactionMerge<'a> {
     template: &'a str,
-    next: usize,
+    next: isize,
     commented: bool,
     added: Vec<String>,
     clashes: Vec<String>,

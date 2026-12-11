@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "One faction for both sides: a German side with its own rifle, names and tank name, and a grenade both sides throw.",
+  "description": "One faction for both sides: a German side with its own rifle, names and tank name, an Allied M20 with a wreck of its own, and a grenade both sides throw.",
   "category": "Content",
   "game_version": ">=0.5.3",
   "qm_features": [

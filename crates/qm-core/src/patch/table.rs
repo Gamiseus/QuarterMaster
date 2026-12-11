@@ -287,6 +287,8 @@ struct InnerApply {
     lines: LineMap,
     /// Per journal edit, the lines it removed (only with a journal).
     removed: Vec<Vec<Removed>>,
+    /// Variable interpolation changed the line count, so `lines` no longer fits `text`.
+    vars_moved_lines: bool,
 }
 
 impl Default for PatchTable {
@@ -979,8 +981,15 @@ impl PatchTable {
     ) -> Result<BufferApply, String> {
         let inner =
             self.apply_patches_inner(&self.fitting(prep), target, BufferIn::prepared(buf), None)?;
+        // No line is blamed on a patch when a variable's newlines moved the lines.
+        let line_records = if inner.vars_moved_lines {
+            warn!("variable interpolation changed the line count of '{target}'; no crash line is attributed to a patch");
+            Vec::new()
+        } else {
+            inner.lines.line_records()
+        };
         Ok(BufferApply {
-            line_records: inner.lines.line_records(),
+            line_records,
             text: inner.text,
             debug: inner.debug,
             records: inner.records,
@@ -1585,8 +1594,11 @@ impl PatchTable {
         let mut patched = rope.to_string();
         let raw_text = journal.is_some().then(|| patched.clone());
 
+        let mut vars_moved_lines = false;
         if !self.vars.is_empty() {
+            let before = patched.matches('\n').count();
             vars::apply_var_interp(&mut patched, &self.vars);
+            vars_moved_lines = patched.matches('\n').count() != before;
         }
 
         if patch_count == 1 {
@@ -1602,6 +1614,7 @@ impl PatchTable {
             records,
             lines,
             removed: removed_log,
+            vars_moved_lines,
         })
     }
 
@@ -2665,6 +2678,38 @@ match_indent = true
             .unwrap();
         assert_eq!(traced.lines.line_records(), a.line_records);
         assert_eq!(traced.text, a.text);
+    }
+
+    #[test]
+    fn a_variable_with_a_newline_blames_no_line() {
+        let mut t = line_table(vec![line_patch(
+            "a:1",
+            "first",
+            InsertPosition::After,
+            "{{qm:two}}\nz",
+            None,
+            OnFailurePolicy::Warn,
+        )]);
+        t.vars.insert("two".into(), "x\ny".into());
+        let prep = t.prepare();
+        let buf = crate::prepare::PreparedBuffer {
+            text: "first\nlast\n".to_string(),
+            ..Default::default()
+        };
+        let a = t.apply_prepared_buffer(&prep, "main.lua", &buf).unwrap();
+        assert_eq!(a.text, "first\nx\ny\nz\nlast\n");
+        assert!(a.line_records.is_empty(), "{:?}", a.line_records);
+    }
+
+    #[test]
+    fn an_empty_target_names_no_file() {
+        for empty in ["", "./", "@"] {
+            let t = Target::Single(empty.to_string());
+            assert!(!t.can_apply("main.lua"), "{empty:?}");
+            assert!(!t.can_apply("@urb_engine.lua"), "{empty:?}");
+        }
+        assert!(Target::Single("./main.lua".into()).can_apply("@main.lua"));
+        assert!(Target::Multi(vec!["".into(), "main.lua".into()]).can_apply("main.lua"));
     }
 
     #[test]

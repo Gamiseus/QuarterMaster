@@ -15,10 +15,8 @@ use std::time::Instant;
 
 use log::*;
 
-use getargs::{Arg, Options};
-use itertools::Itertools;
 use patch::{ModulePatch, Patch};
-use regex_lite::Regex;
+use regex::Regex;
 
 use sys::{check_lua_string, LuaFunc, LuaLib, LuaState, LuaStateTrait, LUA};
 
@@ -43,6 +41,14 @@ pub mod lua_scan;
 pub mod patch;
 pub mod prepare;
 pub mod sys;
+pub mod time;
+
+/// `%APPDATA%`, the roaming application data folder.
+pub fn appdata_dir() -> Option<PathBuf> {
+    env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
 
 #[cfg(test)]
 mod dll_tests;
@@ -145,6 +151,21 @@ do
         local qm_skills = rawget(_G, "QM") and rawget(_G, "QM").Skills
         if type(qm_skills) == "table" and type(qm_skills.install) == "function" then
           pcall(qm_skills.install)
+        end
+        -- QM.AI: the fix to the game's gunner targets, and a hook given before the game's
+        -- functions were there.
+        local qm_ai = rawget(_G, "QM") and rawget(_G, "QM").AI
+        if type(qm_ai) == "table" and type(qm_ai.fix_gunners) == "function" then
+          pcall(qm_ai.fix_gunners)
+        end
+        if type(qm_ai) == "table" and type(qm_ai.install) == "function"
+            and (#qm_ai.hooks > 0 or #qm_ai.vhooks > 0 or next(qm_ai.orders) ~= nil) then
+          pcall(qm_ai.install)
+        end
+        -- QM.Resources: resources defined before the game's functions were there.
+        local qm_res = rawget(_G, "QM") and rawget(_G, "QM").Resources
+        if type(qm_res) == "table" and type(qm_res.install) == "function" and #qm_res.list > 0 then
+          pcall(qm_res.install)
         end
         -- QM.Events watches the game once a frame.
         local qm_events = rawget(_G, "QM") and rawget(_G, "QM").Events
@@ -821,7 +842,7 @@ fn load_for_init(
         load_errors.extend(mods_folder_error);
         let report = PatchReport {
             qm_version: QM_VERSION.to_string(),
-            timestamp: jiff::Zoned::now().to_string(),
+            timestamp: crate::time::LocalTime::now().to_string(),
             profile_id: profile_id.clone(),
             order_cycles: ordered.cycles.clone(),
             load_errors,
@@ -843,7 +864,7 @@ fn load_for_init(
         prepared: None,
         report: PatchReport {
             qm_version: QM_VERSION.to_string(),
-            timestamp: jiff::Zoned::now().to_string(),
+            timestamp: crate::time::LocalTime::now().to_string(),
             profile_id,
             launch_config_error,
             ..Default::default()
@@ -1000,6 +1021,29 @@ impl FileDebug {
     )
 )]
 impl QuarterMaster {
+    /// `--mod-dir <dir>` (or `--mod-dir=<dir>`) and `--vanilla` from the game's arguments;
+    /// anything else is the game's own, and `--` ends the options.
+    fn read_cli_args(
+        args: impl IntoIterator<Item = String>,
+        mut mod_dir: PathBuf,
+    ) -> (PathBuf, bool) {
+        let mut vanilla = false;
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--" => break,
+                "--vanilla" => vanilla = true,
+                "--mod-dir" => mod_dir = args.next().map_or(mod_dir, PathBuf::from),
+                _ => {
+                    if let Some(dir) = arg.strip_prefix("--mod-dir=") {
+                        mod_dir = PathBuf::from(dir);
+                    }
+                }
+            }
+        }
+        (mod_dir, vanilla)
+    }
+
     /// Locate the active `Mods` directory prior to full initialization.
     pub fn resolve_default_mod_dir() -> PathBuf {
         if let Some(env_path) = env::var_os("QM_MOD_DIR") {
@@ -1019,7 +1063,7 @@ impl QuarterMaster {
                 .file_stem()
                 .map(|s| s.to_string_lossy().replace('.', "_"))
                 .unwrap_or_else(|| "mnb".to_string());
-            match dirs::data_dir() {
+            match appdata_dir() {
                 Some(data) => data.join(game_name).join("Mods"),
                 None => local_mods,
             }
@@ -1037,32 +1081,11 @@ impl QuarterMaster {
 
         let start = Instant::now();
 
-        let args = std::env::args().skip(1).collect_vec();
-        let mut opts = Options::new(args.iter().map(String::as_str));
-
-        let mut mod_dir = Self::resolve_default_mod_dir();
-        let mut cli_vanilla = false;
-        let mut arg_error = None;
-
-        loop {
-            match opts.next_arg() {
-                Ok(Some(opt)) => match opt {
-                    Arg::Long("mod-dir") => {
-                        mod_dir = opts.value().map(PathBuf::from).unwrap_or(mod_dir)
-                    }
-                    Arg::Long("vanilla") => cli_vanilla = true,
-                    _ => (),
-                },
-                Ok(None) => break,
-                Err(e) => {
-                    arg_error = Some(e.to_string());
-                    break;
-                }
-            }
-        }
+        let (mod_dir, cli_vanilla) =
+            Self::read_cli_args(std::env::args().skip(1), Self::resolve_default_mod_dir());
 
         let (launch_config, launch_config_error) = read_launch_config(&mod_dir);
-        let all_args = std::env::args().collect_vec();
+        let all_args: Vec<String> = std::env::args().collect();
         let debug = launch_config.debug || handshake::launch_flag(&all_args, "debug", "QM_DEBUG");
         let dev = launch_config.dev_commands || handshake::launch_flag(&all_args, "dev", "QM_DEV");
         let effective_dump_all = dump_all || launch_config.dump_all || debug;
@@ -1094,9 +1117,6 @@ impl QuarterMaster {
         info!("========================================================");
         if lua_already_set {
             warn!("The Lua library bindings were already set; keeping them.");
-        }
-        if let Some(e) = arg_error {
-            warn!("Stopped reading the command line at an invalid argument: {e}");
         }
 
         let (qm, panic) = Self::start_runtime(
@@ -1326,7 +1346,14 @@ impl QuarterMaster {
         // The `Prepared` built for the order dump is kept, as `init` does.
         let (table, prep) =
             PatchTable::load_strict_prepared(&self.mod_dir).map_err(|e| format!("{e:?}"))?;
-        let mut runtime = self.runtime.write().unwrap_or_else(PoisonError::into_inner);
+        // A `load_now` module calling this runs under this thread's read lock: waiting would hang.
+        let mut runtime = match self.runtime.try_write() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                return Err("cannot reload while a file is loading".to_string())
+            }
+        };
         *runtime = Runtime::with_prepared(table, prep);
         Ok(())
     }
@@ -1338,8 +1365,8 @@ impl QuarterMaster {
         error_message: &str,
         traceback: &str,
     ) -> CrashReport {
-        let now = jiff::Zoned::now();
-        let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S").to_string();
+        let now = crate::time::LocalTime::now();
+        let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S");
         let crash_id = format!("crash-{ts_slug}");
 
         // Parse the first `file.lua:line:` occurrence from error_message or traceback
@@ -1478,6 +1505,10 @@ impl QuarterMaster {
         name_ptr: *const u8,
         mode_ptr: *const u8,
     ) -> u32 {
+        // LuaJIT takes a null name (shown as "?"); reading it here would fault past the guard.
+        if name_ptr.is_null() || buf_ptr.is_null() {
+            return (self.loadbuffer)(state, buf_ptr, size, name_ptr, mode_ptr);
+        }
         let first =
             guard::guarded(|| self.apply_buffer_patches(state, buf_ptr, size, name_ptr, mode_ptr));
         let message = match first {
@@ -1953,7 +1984,11 @@ impl Target {
     /// (D44, D45), so `./main.lua` and `@main.lua` name `main.lua`.
     pub fn can_apply(&self, target: &str) -> bool {
         let target = prepare::canonical_path(target);
-        let names = |t: &String| target.ends_with(prepare::canonical_path(t).as_str());
+        // As `needs_patching`: an empty target names no file, not every file.
+        let names = |t: &String| {
+            let t = prepare::canonical_path(t);
+            t == target || (!t.is_empty() && target.ends_with(t.as_str()))
+        };
         match self {
             Self::Single(t) => names(t),
             Self::Multi(ts) => ts.iter().any(names),

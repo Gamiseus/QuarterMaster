@@ -1,12 +1,16 @@
 name = "Game events"
-part = 5
+page = "Events, saves and the AI"
 order = 2
 section = "Game events: `QM.Events`"
-summary = "Code that answers a battle starting, a new wave, a save, a load and a vehicle arriving, without patching the game's lines, and the vehicles the game sends changed."
+summary = "Lua that answers the game's events without patching its lines: a battle starting, a new wave, a save, a load, a vehicle arriving, kills, promotions and the battle's result. Also the vehicles the game sends changed (one with a wreck of its own) and a fog condition."
 open = "events.lua"
-try_next = ["Answer battle_end too, and tidy up what your mod made in the battle.", "Send your mod's own event with QM.Events.emit(\"example_mod:<event>\")."]
+try_next = ["Answer battle_end too, and tidy up what your mod made in the battle.", "Pay for kills: count soldier_killed by killer and weapon, and give the total at battle_won.", "Send your mod's own event with QM.Events.emit(\"example_mod:<event>\")."]
 [[examples]]
 section = "Game events: `QM.Events`"
+block = 1
+file = "events.lua"
+[[examples]]
+section = "Kills, promotions and battle results"
 block = 1
 file = "events.lua"
 [[examples]]
@@ -14,7 +18,15 @@ section = "Vehicles: `QM.Vehicles`"
 block = 1
 file = "events.lua"
 [[examples]]
-section = "Every vehicle, from any mod"
+section = "Vehicle numbers: `[vehicles]`"
+block = 2
+file = "qm.toml"
+[[examples]]
+section = "Soldiers who ride in it: `dismounts`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A vehicle's own wreck"
 block = 1
 file = "qm.toml"
 [[examples]]

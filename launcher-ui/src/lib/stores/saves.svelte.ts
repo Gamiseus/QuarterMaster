@@ -112,6 +112,11 @@ class SavesStore {
     return call(commands.saveCleanup(id, fields));
   }
 
+  /** Takes one mod's QM.Save data out of the slot's save; a backup is made first. */
+  removeModData(id: string, modId: string): Promise<SaveCleanup> {
+    return call(commands.saveRemoveModData(id, modId));
+  }
+
   async setLock(id: string, locked: boolean): Promise<void> {
     await call(commands.saveLockSet(id, locked));
   }

@@ -6,9 +6,11 @@
   import { engine, type EngineTarget } from "../../lib/stores/engine.svelte";
   import EditorPane from "./EditorPane.svelte";
   import FileTree from "./FileTree.svelte";
+  import MapsView from "./maps/MapsView.svelte";
   import ProjectList from "./ProjectList.svelte";
   import ReleaseView from "./ReleaseView.svelte";
   import SpriteView from "./sprites/SpriteView.svelte";
+  import StructuresView from "./structures/StructuresView.svelte";
   import StudioView from "./studio/StudioView.svelte";
   import TemplateDialog from "./TemplateDialog.svelte";
   import TestPanel from "./TestPanel.svelte";
@@ -69,6 +71,8 @@
         <button type="button" title="Edit the mod's files" aria-pressed={engine.view === "files"} onclick={() => (engine.view = "files")}>Files</button>
         <button type="button" title="Build a patch to the game's code and preview the result" aria-pressed={engine.view === "studio"} onclick={() => (engine.view = "studio")}>Patch Studio</button>
         <button type="button" title="Line a sprite up against the game's image it replaces" aria-pressed={engine.view === "sprites"} onclick={() => (engine.view = "sprites")}>Sprites</button>
+        <button type="button" title="Draw walls, windows, doors and cover zones on a building or map object" aria-pressed={engine.view === "structures"} onclick={() => (engine.view = "structures")}>Structures</button>
+        <button type="button" title="Sketch the mod's map types: where a seed puts the roads, buildings and rooftops" aria-pressed={engine.view === "maps"} onclick={() => (engine.view = "maps")}>Maps</button>
         <button type="button" title="Pack the mod and open its release page" aria-pressed={engine.view === "release"} onclick={() => (engine.view = "release")}>Release</button>
       </div>
       <Button size="sm" variant="primary" disabled={game.isBusy} title={engine.testPlan?.message ?? undefined} onclick={test}>Test in game</Button>
@@ -103,6 +107,14 @@
       {:else if engine.target?.kind === "workspace" && engine.view === "sprites"}
         <div class="studio-col">
           <SpriteView folder={engine.target.folder} />
+        </div>
+      {:else if engine.target?.kind === "workspace" && engine.view === "structures"}
+        <div class="studio-col">
+          <StructuresView folder={engine.target.folder} />
+        </div>
+      {:else if engine.target?.kind === "workspace" && engine.view === "maps"}
+        <div class="studio-col">
+          <MapsView folder={engine.target.folder} />
         </div>
       {:else if engine.target?.kind === "workspace" && engine.view === "release"}
         <div class="studio-col">

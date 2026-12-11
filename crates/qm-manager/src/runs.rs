@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use qm_core::handshake::{
     write_file_atomic, CrashReport, Diagnostics, FixBinding, GlobalChange, HookCalls, LaunchConfig,
     LoadError, LoadOrderPlan, SaveStamp,
 };
 use qm_core::lenient::Lenient;
 use qm_core::patch::table::PatchTable;
+use qm_core::time::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -318,7 +318,7 @@ pub fn problem_came_back(original: RunOutcome, run: &RunEntry) -> Option<bool> {
 
 /// Parses a report or entry time: RFC 3339, with or without a time zone annotation.
 fn parse_time(s: &str) -> Option<Timestamp> {
-    s.parse::<Timestamp>().ok()
+    Timestamp::parse(s)
 }
 
 /// `at` lies within the run, from its start to `end`. The DLL takes its times from the same

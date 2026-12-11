@@ -1162,9 +1162,12 @@ return "ok"
         let dir = tempfile::tempdir().unwrap();
         let sprites = dir.path().join("moda/assets/sprites");
         std::fs::create_dir_all(&sprites).unwrap();
-        for f in ["top_m1.png", "side_m1.png", "top_thin.png"] {
+        for f in ["top_m1.png", "side_m1.png", "top_thin.png", "bg.png"] {
             std::fs::write(sprites.join(f), b"PNG").unwrap();
         }
+        let faction_map = dir.path().join("fac/map");
+        std::fs::create_dir_all(&faction_map).unwrap();
+        std::fs::write(faction_map.join("bgBrest.png"), b"PNG").unwrap();
         let root = dir.path().to_string_lossy().replace('\\', "/");
 
         let mut rules = std::collections::BTreeMap::new();
@@ -1224,12 +1227,28 @@ return "ok"
                 ..Default::default()
             },
         );
+        // A turret the game never draws: warned, the rule kept.
+        drawn.insert(
+            "m5Turret".to_string(),
+            crate::patch::SpriteRule {
+                draw_size: Some([10.0, 5.0]),
+                ..Default::default()
+            },
+        );
         let (one, w) = crate::patch::loader::sprite_rules_lua(&drawn);
         assert!(
-            one.contains("a = { draw_size = { 10, 5 } }") && !one.contains("b ="),
+            one.contains("a = { draw_size = { 10, 5 } }")
+                && !one.contains("b =")
+                && one.contains("m5Turret = { draw_size = { 10, 5 } }"),
             "{one}"
         );
-        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            w.iter().any(|m| m.starts_with(
+                "[sprites.m5Turret]: m5 has no turret in the game, so m5Turret never shows."
+            )),
+            "{w:?}"
+        );
         let (patch, _) = crate::patch::loader::build_sprite_rules_patch("moda", &rules, 0);
         let patch = patch.expect("five rules are usable");
         assert_eq!(patch.id(), Some("moda_sprite_sizes"));
@@ -1247,11 +1266,20 @@ getmetatable(proto).__index = {
 }
 local game_sizes = { ["sprites/top_m1.png"] = { 100, 40 }, ["sprites/side_m1.png"] = { 60, 30 },
   ["sprites/top_big.png"] = { 300, 300 }, ["sprites/top_half.png"] = { 400, 200 }, ["sprites/top_copy.png"] = { 10, 10 },
-  ["sprites/top_thin.png"] = { 6, 21 } }
-local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 }, ["top_thin.png"] = { 8, 27 } }
+  ["sprites/top_thin.png"] = { 6, 21 }, ["ui/icon17.png"] = { 49, 46 } }
+local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 }, ["top_thin.png"] = { 8, 27 },
+  ["icon_sq.png"] = { 92, 92 }, ["bg.png"] = { 2564, 1440 }, ["bgBrest.png"] = { 2560, 1440 } }
+-- Files of the game's the sources load only later (the battle's ground), read by their PNG header.
+local later_files = { ["sprites/bg.png"] = { 1282, 720 }, ["sprites/bgBrest.png"] = { 1280, 720 } }
 love = { audio = {}, graphics = {}, filesystem = {} }
 love.audio.newSource = function(a) return { from = a } end
 love.filesystem.newFileData = function(bytes, name) return { name = name } end
+love.filesystem.read = function(path, n)
+  local s = later_files[path]
+  if not s then return nil, "no such file" end
+  local function be(v) return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256) end
+  return ("\137PNG\r\n\26\n" .. be(13) .. "IHDR" .. be(s[1]) .. be(s[2])):sub(1, n or 24)
+end
 love.graphics.newImage = function(a)
   local size = type(a) == "string" and game_sizes[a] or mod_sizes[a.name]
   local img = newproxy(proto)
@@ -1382,6 +1410,35 @@ assert(QM.Sprites.setTransform(plain, nil) and QM.Sprites.transformOf(plain) == 
 local missing = false
 for _, line in ipairs(printed) do if line:find("no_such_image", 1, true) then missing = true end end
 assert(missing, "a rule for an image the game does not have is reported")
+-- An icon of another shape: whole inside the slot's box at its own proportions, centred, not reported.
+local slot = love.graphics.newImage("ui/icon17.png")
+local icon = love.graphics.newImage({{ name = "icon_sq.png" }})
+__qm_sprite_inherit(slot, icon, "playerSkillIcon17", true)
+assert(icon:getWidth() == 49 and icon:getHeight() == 46, "the box is the slot's")
+local it = QM.Sprites.transformOf(icon)
+assert(it and it.draw_size and it.draw_size[1] == 46 and it.draw_size[2] == 46, "fitted at 46x46")
+assert(it.offset[1] == 1.5 and it.offset[2] == 0, "centred in the 49x46 box")
+for _, line in ipairs(printed) do assert(not line:find("playerSkillIcon17", 1, true), "a fitted icon is not reported") end
+
+-- The battle's ground, which the game loads only when a battle starts: a replacement in assets/
+-- or a faction's is used then, at the game file's size.
+assert(rawget(_G, "bg") == nil)
+__qm_auto_asset_manifest("{root}/moda", row("assets/sprites/bg.png", "sprites", "bg"), "moda")
+assert(bg and bg:getWidth() == 1282 and bg:getHeight() == 720, "sized like the game's file")
+bg = love.graphics.newImage("sprites/bg.png")
+local gw, gh = bg:getDimensions()
+local grw, grh = QM.Sprites.rawSize(bg)
+assert(gw == 1282 and gh == 720 and grw == 2564 and grh == 1440, "the battle loads the mod's file, at the game's size")
+local brest = love.graphics.newImage({{ name = "bgBrest.png" }})
+__qm_asset_override("bgBrest", brest, "{root}/fac/map/bgBrest.png", "faction:fac", "sprites/bgbrest")
+assert(brest:getWidth() == 1280 and brest:getHeight() == 720, "the faction's file takes the game file's size")
+bg = love.graphics.newImage("sprites/bgBrest.png")
+grw = QM.Sprites.rawSize(bg)
+assert(bg:getWidth() == 1280 and bg:getHeight() == 720 and grw == 2560, "and the battle loads it")
+-- A name the game has no file for is left at its own size.
+local other = love.graphics.newImage({{ name = "icon_sq.png" }})
+__qm_asset_override("noSuchGround", other, "{root}/fac/x.png", "faction:fac", "sprites/nosuchground")
+assert(other:getWidth() == 92, "no file, no size")
 
 -- From code.
 assert(QM.Sprites.setScale(top_big, 1) and top_big:getWidth() == 300, "back at its pixels")
@@ -1626,6 +1683,7 @@ love = {{ filesystem = {{
     return s
   end,
   write = put,
+  remove = function(name) return os.remove(path(name)) ~= nil end,
   load = function(name)
     local s = slurp(name)
     if not s then return nil, "Could not open file " .. name end
@@ -1716,6 +1774,12 @@ assert(has("saveMNB2.lua could not be loaded: the file is missing"))
 fs.write("saveModSettings.lua", "return {}")
 fs.write("saveModSettings.lua", "return {a=1}")
 assert(slurp("saveModSettings.lua.prev") == nil)
+
+-- A save the game removes (Reset Classic) stays gone: its previous copy goes with it.
+fs.write("saveMNB2.lua", save(6))
+assert(slurp("saveMNB2.lua.prev") ~= nil)
+assert(fs.remove("saveMNB2.lua"))
+assert(fs.getInfo("saveMNB2.lua") == nil and slurp("saveMNB2.lua.prev") == nil)
 return "ok"
 "#;
         let chunk = format!(

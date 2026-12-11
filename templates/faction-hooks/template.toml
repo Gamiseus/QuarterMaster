@@ -1,5 +1,5 @@
 name = "Faction code hooks"
-part = 3
+page = "Faction mods"
 order = 9
 section = "Code: `[hooks]`"
 summary = "A faction's Lua for what the file can't express: run once, and on every soldier, weapon and vehicle made."

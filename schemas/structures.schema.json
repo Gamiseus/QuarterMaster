@@ -1,0 +1,163 @@
+{
+  "$id": "https://gamiseus.github.io/schemas/structures.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": {
+    "additionalProperties": false,
+    "description": "A profile for the structure drawn with this image: a building's base name (church), a map object's image (sandBags, ruins1, church_destroyed), a file of the mod (\"art/hut.png\") or another mod's (\"other_mod:art/hut.png\").",
+    "properties": {
+      "floor_cover": {
+        "description": "A building's floors' cover, 0 to 100: one value, or { standing, fortified }.",
+        "oneOf": [
+          {
+            "type": "number"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fortified": {
+                "description": "Fortified.",
+                "type": "number"
+              },
+              "standing": {
+                "description": "Standing.",
+                "type": "number"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "zones": {
+        "description": "The structure's parts; the first that holds a soldier decides the soldier's cover.",
+        "items": {
+          "additionalProperties": false,
+          "description": "One part of the structure: exactly one shape (line, box, circle or poly), in the picture's frame (the game's pixels at size 10, centred on the image).",
+          "properties": {
+            "box": {
+              "description": "A box: [x1, y1, x2, y2].",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            },
+            "circle": {
+              "description": "A circle: [x, y, radius].",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "cover": {
+              "description": "Cover for a soldier in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written.",
+              "type": "number"
+            },
+            "facing": {
+              "description": "Which shooters the cover holds against: all (the default), out or in (from the structure's middle), left or right of a line (from its first point to its second).",
+              "enum": [
+                "all",
+                "out",
+                "in",
+                "left",
+                "right"
+              ],
+              "type": "string"
+            },
+            "kind": {
+              "description": "wall: blocks sight and movement. window: sight passes, movement doesn't. door: both pass (sight = false closes it). closed_door: movement passes, sight doesn't. opening: both pass. cover (the default): both pass, cover only.",
+              "enum": [
+                "wall",
+                "window",
+                "door",
+                "closed_door",
+                "opening",
+                "cover"
+              ],
+              "type": "string"
+            },
+            "line": {
+              "description": "A segment: [[x1, y1], [x2, y2]], thickness wide.",
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "move": {
+              "description": "true: soldiers can pass; false: they can't. Wins over the kind. QuarterMaster only reports it; a mod that moves soldiers enforces it.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "A name to tell the zone by.",
+              "type": "string"
+            },
+            "poly": {
+              "description": "A polygon: three or more [x, y] points.",
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            "resist": {
+              "description": "Taken off the shooter's penetration for a soldier in the zone, 0 to 100: a thick wall keeps its cover against rounds that go through sandbags.",
+              "type": "number"
+            },
+            "sight": {
+              "description": "true: sight passes; false: it is blocked. Wins over the kind.",
+              "type": "boolean"
+            },
+            "thickness": {
+              "description": "A line's width, in the game's pixels (8 unless set).",
+              "type": "number"
+            },
+            "when": {
+              "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set.",
+              "oneOf": [
+                {
+                  "enum": [
+                    "standing",
+                    "fortified",
+                    "destroyed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "standing",
+                      "fortified",
+                      "destroyed"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "description": "Walls, windows, doors and cover zones for the structures a mod knows, keyed by the image each is drawn with. Needs \"structures\" in qm_features. See the modding wiki's Structures page: https://gamiseus.github.io/wiki/structures/",
+  "title": "structures.toml",
+  "type": "object"
+}

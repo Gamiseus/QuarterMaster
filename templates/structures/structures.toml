@@ -1,0 +1,65 @@
+#:schema https://gamiseus.github.io/schemas/structures.schema.json
+# Example Mod: walls, windows and cover for the game's buildings, no Lua.
+# A profile gives the church stone walls that block sight, a window and its east door that let
+# sight through, and an altar and pews that give cover; the window covers only against shooters
+# outside. The ruins get broken walls to crouch behind that block nothing.
+# The points are the game's pixels on the picture, 0, 0 its middle: the Mod Engine's
+# Structures view draws them on it, so you can drag them into place.
+# mod.json lists "structures".
+# Change first: the zones' points, in the Structures view.
+# Wiki: https://gamiseus.github.io/wiki/structures/#structures-structurestoml
+# The game's church: stone walls with windows and a door in them, and the altar and pews to hide behind.
+[church]
+floor_cover = 40
+
+[[church.zones]]
+name = "north wall"
+kind = "wall"
+line = [[-300, -115.5], [414, -115.5]]
+thickness = 12
+
+[[church.zones]]
+name = "north window"
+kind = "window"
+line = [[22, -115.5], [81, -115.5]]
+thickness = 14
+cover = 60
+facing = "out"
+
+[[church.zones]]
+name = "east wall"
+kind = "wall"
+line = [[406.5, -121], [406.5, 181]]
+thickness = 16
+
+[[church.zones]]
+name = "east door"
+kind = "door"
+line = [[406.5, 10], [406.5, 70]]
+thickness = 18
+
+[[church.zones]]
+name = "altar"
+box = [-349, -24, -289, 77]
+cover = 65
+move = false
+
+[[church.zones]]
+name = "pews"
+box = [-200, -95, 340, 0]
+cover = 55
+
+# The game's ruins: broken walls to crouch behind that block nothing.
+[[ruins1.zones]]
+name = "north wall"
+line = [[-95, -84], [95, -84]]
+thickness = 22
+cover = 50
+facing = "out"
+
+[[ruins1.zones]]
+name = "east wall"
+line = [[84, -95], [84, 95]]
+thickness = 22
+cover = 50
+facing = "out"

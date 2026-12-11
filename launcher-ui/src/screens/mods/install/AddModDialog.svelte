@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { open as openPicker } from "@tauri-apps/plugin-dialog";
   import { untrack } from "svelte";
   import { Button, Callout, Dialog, Skeleton } from "../../../components/ui";
   import { call, QmCommandError } from "../../../lib/api";
   import { commands, type ArchiveModCandidate } from "../../../lib/bindings";
   import { buildRequests, type Choice } from "../../../lib/install/plan";
   import { installs } from "../../../lib/stores/installs.svelte";
-  import { toasts } from "../../../lib/stores/toasts.svelte";
   import CandidateList from "./CandidateList.svelte";
 
   interface Props {
@@ -85,16 +83,18 @@
   });
 
   async function browse(directory: boolean) {
-    let picked: string | string[] | null;
+    let paths: string[];
     try {
-      picked = directory
-        ? await openPicker({ directory: true, multiple: true })
-        : await openPicker({ multiple: true, filters: [{ name: "Mod archive", extensions: ["zip"] }] });
-    } catch (e) {
-      toasts.error("Could not open the file picker.", e instanceof Error ? e.message : String(e));
+      paths = await call(
+        commands.pathsPick({
+          folders: directory,
+          multiple: true,
+          filter: directory ? null : { name: "Mod archive", extensions: ["zip"] },
+        }),
+      );
+    } catch {
       return;
     }
-    const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
     if (paths.length > 0) void run(paths);
   }
 

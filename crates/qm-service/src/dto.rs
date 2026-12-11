@@ -639,7 +639,7 @@ where
         .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)))
 }
 
-// ---- Updates (mirrors `check_for_updates`) ----
+// ---- Updates (mirrors `check_for_updates_with`) ----
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(default)]
@@ -681,7 +681,7 @@ pub struct ModUpdateInfo {
     pub download_url: Option<String>,
 }
 
-// ---- Catalog (mirrors `get_community_catalog`) ----
+// ---- Catalog ----
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(default)]

@@ -1,4 +1,4 @@
-import type { DebrisInfo, DebrisSaveRequest, DebrisSaved, SpriteCatalog, SpriteItem, SpritePlace, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteUse, SpriteUses } from "../../bindings";
+import type { DebrisInfo, DebrisSaveRequest, DebrisSaved, WreckInfo, WreckSaveRequest, WreckSaved, SpriteCatalog, SpriteItem, SpritePlace, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteUse, SpriteUses } from "../../bindings";
 import { mods, settings } from "../fixtures";
 import { fail, type Handlers } from "../state";
 import { mockFileText, mockWorkspace, mockWriteFile } from "./engine";
@@ -15,6 +15,34 @@ const GAME: [string, number, number][] = [
   ["sprites/rank_1.png", 18, 22],
 ];
 
+/** The game's vehicle images the wreck maker reads (not in the image lists). */
+const VEHICLE_IMAGES: [string, number, number][] = [
+  ["sprites/shermanBody.png", 200, 400],
+  ["sprites/shermanTurret.png", 110, 190],
+  ["sprites/sherman_husk.png", 210, 410],
+  ["sprites/greyHound_husk.png", 90, 160],
+  ["sprites/m20_husk.png", 80, 150],
+  ["sprites/m20Body.png", 70, 140],
+];
+
+/** The game's building and map object pictures the Structures view reads (not in the lists). */
+const STRUCTURE_IMAGES: [string, number, number][] = [
+  ["sprites/church_floor.png", 720, 300],
+  ["sprites/fortified_church.png", 720, 300],
+  ["sprites/church_destroyed.png", 700, 280],
+  ["sprites/smallHouse_floor.png", 260, 220],
+  ["sprites/sandBags.png", 40, 40],
+];
+
+/** The globals of the mock's structure pictures. */
+export const STRUCTURE_GLOBALS: Record<string, string> = {
+  church_floor: "sprites/church_floor.png",
+  fortified_church_floor: "sprites/fortified_church.png",
+  church_destroyed: "sprites/church_destroyed.png",
+  smallHouse_floor: "sprites/smallHouse_floor.png",
+  sandBags: "sprites/sandBags.png",
+};
+
 const stemOf = (path: string) => (path.split("/").pop() ?? path).replace(/\.[^.]+$/, "");
 const isImage = (path: string) => /\.(png|jpe?g|bmp)$/i.test(path);
 
@@ -25,7 +53,7 @@ function hue(text: string): number {
 }
 
 /** A stand-in picture: a body and a head, so a misplaced one shows. */
-function picture(key: string, w: number, h: number): string {
+export function picture(key: string, w: number, h: number): string {
   const c = hue(key);
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
@@ -36,8 +64,8 @@ function picture(key: string, w: number, h: number): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
-function gameItem(path: string): SpriteItem | null {
-  const g = GAME.find(([p]) => p === path);
+export function gameItem(path: string): SpriteItem | null {
+  const g = GAME.find(([p]) => p === path) ?? VEHICLE_IMAGES.find(([p]) => p === path) ?? STRUCTURE_IMAGES.find(([p]) => p === path);
   return g ? { sprite: { source: "game", owner: "", path }, name: stemOf(path), width: g[1], height: g[2] } : null;
 }
 
@@ -155,7 +183,7 @@ function keys(p: SpritePlace, bw: number, bh: number): [string, string][] {
   return out;
 }
 
-function addFeature(folder: string, feature: string): boolean {
+export function addFeature(folder: string, feature: string): boolean {
   const text = mockFileText(folder, "mod.json");
   if (!text || text.includes(`"${feature}"`)) return false;
   const next = text.includes('"qm_features"')
@@ -236,6 +264,8 @@ export const handlers: Handlers = {
   engine_sprite_save: (args) => save(String(args.folder), args.req as SpriteSaveRequest),
   engine_debris_info: (args) => debrisInfo(String(args.tag)),
   engine_debris_save: (args) => debrisSave(String(args.folder), args.req as DebrisSaveRequest),
+  engine_wreck_info: (args) => wreckInfo(String(args.tag)),
+  engine_wreck_save: (args) => wreckSave(String(args.folder), args.req as WreckSaveRequest),
 };
 
 /** The game's debris in the mock: the Sherman's thirteen and the Panzer IV's first three. */
@@ -263,5 +293,32 @@ function debrisSave(folder: string, req: DebrisSaveRequest): DebrisSaved {
   return {
     files,
     message: `Wrote ${files.length} pieces (${prefix}1.png to ${prefix}${files.length}.png). A vehicle reskin or variant in faction.toml takes them with debris = "${prefix}".`,
+  };
+}
+
+/** The vehicles with a wreck in the mock: their own husk (if the game loads one) and the one left. */
+const WRECKS: Record<string, { left: string; husk: string; body?: string; turret?: string }> = {
+  sherman: { left: "sherman_husk", husk: "sprites/sherman_husk.png", body: "sprites/shermanBody.png", turret: "sprites/shermanTurret.png" },
+  m20: { left: "greyHound_husk", husk: "sprites/m20_husk.png", body: "sprites/m20Body.png" },
+  greyHound: { left: "greyHound_husk", husk: "sprites/greyHound_husk.png" },
+};
+
+function wreckInfo(tag: string): WreckInfo {
+  const vehicles = Object.keys(WRECKS);
+  const w = WRECKS[tag] ?? fail("not_found", `The game leaves no wreck for '${tag}'. Vehicles with a wreck: ${vehicles.join(", ")}.`);
+  const item = (p?: string) => (p ? gameItem(p) : null);
+  return { tag, husk: item(w.husk) as SpriteItem, left: w.left, body: item(w.body), turret: item(w.turret), vehicles };
+}
+
+function wreckSave(folder: string, req: WreckSaveRequest): WreckSaved {
+  let path = req.path.trim().replace(/\\/g, "/");
+  if (!path || path.endsWith("/")) fail("invalid_input", "Give the wreck a name: a folder and a file name, such as vehicles/t34/wreck.png.");
+  if (path.split("/").some((p) => p === "..")) fail("invalid_input", `'${path}' is not a path inside the mod.`);
+  if (!/\.png$/i.test(path)) path += ".png";
+  if (!req.image.startsWith("data:image/png;base64,")) fail("invalid_input", "The wreck is not a PNG image.");
+  mockWriteFile(folder, path, "PNG 100x100");
+  return {
+    file: path,
+    message: `Wrote ${path}. A ${req.tag} reskin or variant in faction.toml takes it with husk = "${path}"; any mod's qm.toml with [vehicles.${req.tag}] wreck = "${path}" (and "vehicle_wrecks" in qm_features).`,
   };
 }

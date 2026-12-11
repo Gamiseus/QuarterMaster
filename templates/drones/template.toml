@@ -1,0 +1,12 @@
+name = "Drones"
+page = "Guided rounds, drones and aircraft"
+order = 6
+section = "Drones: `loiter`"
+summary = "Drones without Lua: a loitering munition that circles a clicked spot and dives on the nearest vehicle, a quadcopter on the radio operators' fourth skill that drops grenades, and the enemy's FPV drones over the squad all through a battle."
+open = "qm.toml"
+aliases = ["drones", "loiter", "loitering-munition", "uav"]
+try_next = ["Draw the drones in drones/ from above, nose up (32 by 32 for a quadcopter, 40 by 40 for a winged one).", "Make the enemy's drones harder to bring down: health = 3 on example_fpv.", "Send two loitering munitions at once: shots = 2 on example_loiter.", "Let the quadcopter drop another of the mod's rounds: drops = { id = \"<another id>\", count = 2, every = 3 }."]
+[[examples]]
+section = "Drones: `loiter`"
+block = 1
+file = "qm.toml"

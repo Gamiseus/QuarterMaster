@@ -15,7 +15,7 @@ pub fn appdata_root() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("QM_LEGACY_DATA_DIR").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    dirs::data_dir().map(|d| d.join("QuarterMaster"))
+    qm_core::appdata_dir().map(|d| d.join("QuarterMaster"))
 }
 
 /// A short Windows version, such as `Windows 24H2 (build 26200)`.

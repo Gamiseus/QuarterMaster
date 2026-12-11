@@ -1,0 +1,26 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: values kept in the save.
+# save.lua counts the squad's kills and the battles it wins, and keeps both in the save with
+# QM.Save, so they last from battle to battle and come back when the game loads the save.
+# mod.json lists "events", "combat_events" and "mod_save" in qm_features.
+# Change first: what the mod counts, and the names of its values.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#mod-data-in-the-save-qmsave
+
+[manifest]
+version = "1.0.0"
+
+[[patches]]
+[patches.module]
+id = "example_mod:save_module"
+source = "save.lua"
+name = "includes/example_mod_save"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:save_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_save"'

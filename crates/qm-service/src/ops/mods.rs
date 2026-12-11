@@ -114,6 +114,7 @@ impl Service {
     pub fn mod_set_enabled(&self, id: &str, enabled: bool) -> QmResult<ModSummary> {
         self.ensure_not_running()?;
         let m = self.installed_mod(id)?;
+        let _edit = self.lock_profile_edit();
         let mut profile = self.active_profile()?;
         if enabled {
             if !profile.enabled_mods.iter().any(|x| x == id) {
@@ -303,7 +304,12 @@ impl Service {
         let was_enabled = self
             .active_profile()
             .is_ok_and(|p| p.enabled_mods.iter().any(|m| m == id));
-        self.paths().uninstall_mod(id).or_kind(ErrorKind::Io)?;
+        {
+            // It rewrites every profile: no install job or profile edit may run alongside.
+            let _install = self.lock_install();
+            let _edit = self.lock_profile_edit();
+            self.paths().uninstall_mod(id).or_kind(ErrorKind::Io)?;
+        }
         self.invalidate(Scope::Mods);
         let restaged = if was_enabled {
             let active = self.paths().load_settings().active_profile_id;
@@ -340,7 +346,7 @@ impl Service {
                     && self.ensure_not_running().is_ok()
                 {
                     if let Err(e) = self.stage_profile(&settings.active_profile_id) {
-                        tracing::warn!("staging after a workspace change failed: {}", e.message);
+                        log::warn!("staging after a workspace change failed: {}", e.message);
                     }
                 }
                 linked
@@ -348,7 +354,7 @@ impl Service {
                 self.paths().seed_library_from_workspace(ws).map(drop)
             };
             if let Err(e) = done {
-                tracing::warn!("workspace mod sync from {} failed: {e}", ws.display());
+                log::warn!("workspace mod sync from {} failed: {e}", ws.display());
             }
         }
         ctx.progress(0.5, "Scanning mod library");
@@ -426,7 +432,7 @@ impl Service {
             .or_kind(ErrorKind::Io)?;
         if let Some(dir) = self.paths().load_settings().save_dir_path {
             if let Err(e) = store.save_to_path(&dir.join(SETTINGS_FILE)) {
-                tracing::warn!("mirroring mod settings to the save folder failed: {e}");
+                log::warn!("mirroring mod settings to the save folder failed: {e}");
             }
         }
         Ok(())

@@ -97,7 +97,7 @@ cd ..\crates\qm-launcher
 cargo tauri build
 ```
 
-`tools\build-release.ps1` builds the installer, the portable zip and its checksum into `target\release\dist`. [TESTING.md](TESTING.md) has the test commands.
+`tools\build-release.ps1` builds the installer, the portable zip and its checksum into `target\release\dist`. Official releases also carry a signature made with the project's release key; a build without it works the same, but launchers only take updates that carry that signature. [TESTING.md](TESTING.md) has the test commands.
 
 | Folder | What it is |
 |---|---|

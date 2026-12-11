@@ -6,7 +6,17 @@
 //!
 //! Design: `docs/specs/2026-11-07-faction-framework-design.md`.
 
+pub mod campaign;
+pub mod civilians;
+pub mod maps;
+pub mod resources;
 pub mod vanilla;
+pub mod waves;
+
+pub use campaign::{CampaignDef, MapDef, ResolvedCampaign, ResolvedMap, ResolvedWhere, Where};
+pub use civilians::{CiviliansDef, ResolvedCivilians};
+pub use resources::ResourceDef;
+pub use waves::{ResolvedWave, WaveDef};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -96,6 +106,9 @@ pub struct FactionFile {
     pub explosions: Vec<ExplosionDef>,
     #[serde(default)]
     pub ordnance: Vec<OrdnanceDef>,
+    /// Launchers drawn over the soldier, in the frames that have a hold point.
+    #[serde(default)]
+    pub launchers: BTreeMap<String, LauncherDef>,
     #[serde(default)]
     pub skills: Vec<SkillDef>,
     pub ranks: Option<RanksDef>,
@@ -114,6 +127,17 @@ pub struct FactionFile {
     /// Battle conditions drawn for a Campaign battle: the game's changed, and new ones.
     #[serde(default)]
     pub conditions: BTreeMap<String, ConditionDef>,
+    /// The Campaign's maps: the builder of its steps, snow, images while a map holds.
+    pub campaign: Option<CampaignDef>,
+    /// The enemy's soldiers and vehicles by Classic wave and Campaign battle: an Axis faction's.
+    #[serde(default)]
+    pub waves: Vec<WaveDef>,
+    /// People of neither side on the battle map, while the faction is played.
+    #[serde(default)]
+    pub civilians: Vec<CiviliansDef>,
+    /// Amounts kept for each soldier or for the commander, which costs and drains take.
+    #[serde(default)]
+    pub resources: BTreeMap<String, ResourceDef>,
     /// The Allied side, when the file `replaces` the Axis: that side's own keys.
     pub allied: Option<SideHalf>,
     /// The Axis side, when the file `replaces` the Allies: that side's own keys.
@@ -209,6 +233,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "perks",
     "abilities",
     "conditions",
+    "resources",
     "pools",
     "text",
     "strings",
@@ -216,6 +241,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "sounds",
     "explosions",
     "ordnance",
+    "launchers",
     "hooks",
     "allied",
     "axis",
@@ -225,13 +251,18 @@ pub const SHARED_KEYS: &[&str] = &[
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntroDef {
-    /// The date over the landing (the game's "June 6, 1944"). The Allies' only.
+    /// The date over the landing, or on black as a first battle on another map starts (the
+    /// game's "June 6, 1944"). The Allies' only.
     pub date: Option<String>,
     /// The unit line under it (the game's "Company C, 116th Regiment, 29th div"). The Allies' only.
     pub unit: Option<String>,
     /// Lines shown on the first screen, under "URB and the MNB community presents".
     #[serde(default)]
     pub lines: Vec<String>,
+    /// The war's years, in place of the game's 1944 and 1945 on a fallen soldier's text and in
+    /// the memorial: `[2016]`, or `[2016, 2017]` for the second from the game's late sectors on.
+    /// The Allies' only.
+    pub years: Option<Vec<i64>>,
 }
 
 /// A `[sprites]` entry: an image file, or a table with the file and the size it is shown at.
@@ -270,6 +301,39 @@ pub struct SpriteTable {
     pub flip: Option<String>,
     /// Draws the picture at this size inside its box, in the game's pixels.
     pub draw_size: Option<[f64; 2]>,
+    /// A new image of the mod's, not one of the game's: the check doesn't look for the name
+    /// among the game's images.
+    #[serde(default)]
+    pub new: bool,
+    /// Images a map object drawn with this image may have instead, one picked for each object
+    /// as it first appears.
+    #[serde(default)]
+    pub variants: Vec<SpriteVariant>,
+    /// The game's own image's chance against the variants (0: every object gets a variant).
+    pub weight: Option<f64>,
+}
+
+/// One image a map object may be drawn with in place of the game's: `[sprites] car =
+/// { variants = [{ file = "props/sedan.png", destroyed = "props/sedan_burnt.png" }] }`. A
+/// building takes `floor` and `roof` in place of `file`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteVariant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<String>,
+    /// The image it leaves when a blast destroys it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroyed: Option<String>,
+    /// Its chance against the others (1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    /// Where in the Campaign it can be picked.
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<Where>,
 }
 
 /// `[ranks]`: the rank names the game shows on soldiers of the faction's side.
@@ -323,6 +387,8 @@ pub struct SkillDef {
     pub buff_radius: Option<f64>,
     /// With `buff_radius`: "allies" (the default), "enemies" or "all".
     pub buff_targets: Option<String>,
+    /// What using it costs: `{ <resource> = n }`, from the soldier's resources.
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 /// `game = 2` or `game = "light:3"`.
@@ -368,9 +434,10 @@ pub struct OrdnanceDef {
     pub pack_sprite: Option<String>,
     /// A reskin: the image of its loot on the ground.
     pub loot_sprite: Option<String>,
-    /// `"thrown"` (a hand grenade, the default), `"rifle"` (a rifle grenade), `"mortar"` (a
-    /// soldier's mortar rounds), `"artillery"` (a barrage), `"airstrike"` (a plane's run) or
-    /// `"drop"` (a supply crate by parachute).
+    /// `"thrown"` (a hand grenade, the default), `"rifle"` (a rifle grenade), `"launcher"` (a
+    /// launcher's round, fired as the game's bazooka), `"mortar"` (a soldier's mortar rounds),
+    /// `"artillery"` (a barrage), `"airstrike"` (a plane's run), `"drop"` (a supply crate by
+    /// parachute), `"loiter"` (a drone) or `"lands"` (an aircraft that lands).
     pub kind: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
@@ -390,6 +457,9 @@ pub struct OrdnanceDef {
     /// A thrown or rifle grenade: how fast it flies (the game's grenades fly at 500, its
     /// contact grenade at 600).
     pub speed: Option<f64>,
+    /// A launcher: the soldier's own frames while he aims and fires it, `<pose>_bazooka` and
+    /// `<pose>_bazookaFired`, where his unit, variant or class look has them.
+    pub pose: Option<String>,
     /// What of the game's it stands in for: one of `vanilla::GAME_ORDNANCE`'s names, a list of
     /// them, or a table of name = side.
     pub replaces: Option<Replaces>,
@@ -406,6 +476,11 @@ pub struct OrdnanceDef {
     pub shots: Option<u32>,
     /// How far each round or shell lands from the last spot.
     pub spread: Option<f64>,
+    /// A barrage, an air strike or a drop: seconds from the call to the first shell, hit or
+    /// plane (the game's wait, at random, unless set).
+    pub delay: Option<f64>,
+    /// A barrage or an air strike: seconds between its shells or hits.
+    pub interval: Option<f64>,
     #[serde(default)]
     pub replaces_mortar: bool,
     #[serde(default)]
@@ -424,12 +499,481 @@ pub struct OrdnanceDef {
     /// A thrown or rifle grenade: how far off a throw lands, as a share of its distance; or
     /// `[a soldier with no experience, one with 100]`.
     pub scatter: Option<Scatter>,
+    /// What its explosion does to a vehicle: a multiplier by vehicle variant, tag or armour
+    /// level (`armor_1` ...), or `default`; 1 is the explosion's own damage.
+    pub vehicle_damage: Option<BTreeMap<String, f64>>,
+    /// A thrown or rifle grenade that steers itself onto an enemy near where it was aimed; for
+    /// a drone, how it dives.
+    pub guided: Option<GuidedDef>,
+    /// A drone (`kind = "loiter"`): seconds it circles the spot before it dives.
+    pub loiter: Option<f64>,
+    /// A drone: how far from the spot it circles.
+    pub radius: Option<f64>,
+    /// A drone: a grenade it drops on the spot instead of diving: `{ id, count, every }`.
+    pub drops: Option<DropsDef>,
+    /// A drone: the hits that bring it down.
+    pub health: Option<f64>,
+    /// A drone: each enemy soldier in range's chance in 100, each second, to hit it.
+    pub shot_chance: Option<f64>,
+    /// An aircraft (`kind = "lands"`): seconds it hovers over the spot (or stands on it, with
+    /// `land`) before it flies back out.
+    pub hover: Option<f64>,
+    /// An aircraft: it sets down on the spot instead of hovering over it.
+    #[serde(default)]
+    pub land: bool,
+    /// An aircraft: `[width, height]` it is drawn at, in game pixels (its image's own size).
+    pub size: Option<[f64; 2]>,
+    /// An aircraft: the soldiers it brings, `[{ unit, class, count }]`.
+    #[serde(default)]
+    pub soldiers: Vec<ReinforcementDef>,
+    /// An aircraft: the supply crates it puts down (1 when it has `contents`), each holding
+    /// `shots` items.
+    pub cargo: Option<u32>,
+    /// An aircraft: the player's soldiers near the spot it heals, `{ amount, radius }`.
+    pub heal: Option<HealDef>,
+    /// An aircraft: an image file, the wreck it leaves when it is shot down.
+    pub wreck: Option<String>,
+    /// An aircraft: images drawn on it, such as a rotor (`file`, `size`, `offset`, `pivot`,
+    /// `spin`).
+    pub overlays: Option<Vec<OverlayDef>>,
     #[serde(default)]
     pub replaces_bombing: bool,
     #[serde(default)]
     pub replaces_strafing: bool,
     #[serde(default)]
     pub replaces_drop: bool,
+}
+
+/// `guided`: `true` for every default, or a table.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum GuidedDef {
+    On(bool),
+    Keys(GuidedKeys),
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuidedKeys {
+    /// The most it turns, in degrees a second.
+    pub turn_rate: Option<f64>,
+    /// How far from where it was aimed it looks for a target.
+    pub seek: Option<f64>,
+    /// `vehicles`, `soldiers` or `both`.
+    pub targets: Option<String>,
+    /// It dives onto the target, so a vehicle's glancing blows never turn it aside.
+    #[serde(default)]
+    pub top_attack: bool,
+}
+
+/// A drone's `drops`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DropsDef {
+    /// A thrown or rifle `[[ordnance]]` id: the mod's own, or another mod's full id.
+    pub id: String,
+    /// How many it drops (1).
+    pub count: Option<u32>,
+    /// Seconds between them (2).
+    pub every: Option<f64>,
+}
+
+/// A drone's `drops`, its id in full.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResolvedDrops {
+    pub id: String,
+    pub count: u32,
+    pub every: f64,
+}
+
+/// A drone's own keys, checked; the runtime fills in what is unset.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedDrone {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loiter: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drops: Option<ResolvedDrops>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shot_chance: Option<f64>,
+}
+
+/// A drone's numbers when they are unset: loiter seconds, radius, speed, health, shot chance.
+pub const DRONE_DEFAULTS: (f64, f64, f64, u32, f64) = (20.0, 150.0, 150.0, 1, 2.0);
+
+/// Checks a drone's keys. `prefix` makes a local `drops` id full; `all` is the file's
+/// ordnance, where a local id must be a thrown or rifle grenade. None when one has an error.
+pub fn resolve_drone(
+    label: &str,
+    g: &OrdnanceDef,
+    prefix: &str,
+    all: &[OrdnanceDef],
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedDrone> {
+    let mut ok = true;
+    let mut err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+        ok = false;
+    };
+    if g.loiter
+        .is_some_and(|v| !v.is_finite() || v <= 0.0 || v > 600.0)
+    {
+        err(
+            diags,
+            format!("{label}.loiter: seconds it circles, more than 0 and no more than 600."),
+        );
+    }
+    if g.radius
+        .is_some_and(|v| !v.is_finite() || !(20.0..=1000.0).contains(&v))
+    {
+        err(
+            diags,
+            format!("{label}.radius: how far from the spot it circles, from 20 to 1000."),
+        );
+    }
+    let health = match g.health {
+        Some(h) if !h.is_finite() || h.fract() != 0.0 || !(1.0..=100.0).contains(&h) => {
+            err(
+                diags,
+                format!(
+                    "{label}.health: the hits that bring it down, a whole number from 1 to 100."
+                ),
+            );
+            None
+        }
+        Some(h) => Some(h as u32),
+        None => None,
+    };
+    if g.shot_chance
+        .is_some_and(|v| !v.is_finite() || !(0.0..=100.0).contains(&v))
+    {
+        err(
+            diags,
+            format!("{label}.shot_chance: a chance in 100, from 0 to 100."),
+        );
+    }
+    let mut drops = None;
+    if let Some(d) = &g.drops {
+        let count = d.count.unwrap_or(1);
+        if !(1..=50).contains(&count) {
+            err(diags, format!("{label}.drops.count: from 1 to 50."));
+        }
+        let every = d.every.unwrap_or(2.0);
+        if !every.is_finite() || every <= 0.0 || every > 600.0 {
+            err(
+                diags,
+                format!(
+                    "{label}.drops.every: seconds between them, more than 0 and no more than 600."
+                ),
+            );
+        }
+        let id = if d.id.contains(':') {
+            Some(d.id.clone())
+        } else {
+            match all.iter().find(|o| o.reskin.is_none() && o.id == d.id) {
+                Some(o) if matches!(o.kind.as_deref().unwrap_or("thrown"), "thrown" | "rifle") => {
+                    Some(format!("{prefix}:{}", d.id))
+                }
+                Some(o) => {
+                    err(diags, format!(
+                        "{label}.drops: \"{}\" is a {} ordnance; a drone drops a thrown or rifle grenade.",
+                        d.id,
+                        o.kind.as_deref().unwrap_or("thrown")
+                    ));
+                    None
+                }
+                None => {
+                    err(diags, format!(
+                        "{label}.drops: there is no [[ordnance]] \"{}\" here; name one of this file's, or another mod's by its full id (<mod id>:<id>).",
+                        d.id
+                    ));
+                    None
+                }
+            }
+        };
+        if let Some(id) = id {
+            drops = Some(ResolvedDrops { id, count, every });
+        }
+        if g.loiter.is_some() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}: loiter is how long a drone circles before it dives; one with drops drops them and flies home. loiter is left out."
+            )));
+        }
+    }
+    ok.then(|| ResolvedDrone {
+        loiter: if g.drops.is_some() { None } else { g.loiter },
+        radius: g.radius,
+        drops,
+        health,
+        shot_chance: g.shot_chance,
+    })
+}
+
+/// An aircraft's own keys, checked; the runtime fills in what is unset. Its wreck and
+/// overlays are files the caller resolves.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedAircraft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub land: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub soldiers: Vec<ReinforcementDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cargo: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heal: Option<HealDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wreck: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<ResolvedOverlay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shot_chance: Option<f64>,
+}
+
+/// An aircraft's numbers when they are unset: speed, hover seconds, health, shot chance.
+pub const AIRCRAFT_DEFAULTS: (f64, f64, u32, f64) = (150.0, 8.0, 6, 2.0);
+
+/// The keys only an aircraft (`kind = "lands"`) takes.
+pub const AIRCRAFT_KEYS: &str = "hover, land, size, soldiers, cargo, heal, wreck and overlays";
+
+/// Checks an aircraft's keys (all but its files). `sides` are the sides that may call it in:
+/// its soldiers are units of one of them. None when one has an error.
+pub fn resolve_aircraft(
+    label: &str,
+    g: &OrdnanceDef,
+    sides: &[Side],
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedAircraft> {
+    let mut ok = true;
+    let mut err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+        ok = false;
+    };
+    if g.hover
+        .is_some_and(|v| !v.is_finite() || !(0.0..=600.0).contains(&v))
+    {
+        err(
+            diags,
+            format!("{label}.hover: seconds over the spot, from 0 to 600."),
+        );
+    }
+    if g.size
+        .is_some_and(|s| !s[0].is_finite() || !s[1].is_finite() || s[0] <= 0.0 || s[1] <= 0.0)
+    {
+        err(
+            diags,
+            format!("{label}.size: [width, height], both more than 0."),
+        );
+    }
+    let health = match g.health {
+        Some(h) if !h.is_finite() || h.fract() != 0.0 || !(1.0..=100.0).contains(&h) => {
+            err(
+                diags,
+                format!(
+                    "{label}.health: the hits that bring it down, a whole number from 1 to 100."
+                ),
+            );
+            None
+        }
+        Some(h) => Some(h as u32),
+        None => None,
+    };
+    if g.shot_chance
+        .is_some_and(|v| !v.is_finite() || !(0.0..=100.0).contains(&v))
+    {
+        err(
+            diags,
+            format!("{label}.shot_chance: a chance in 100, from 0 to 100."),
+        );
+    }
+    if g.cargo.is_some_and(|c| !(1..=10).contains(&c)) {
+        err(
+            diags,
+            format!("{label}.cargo: the supply crates it puts down, from 1 to 10."),
+        );
+    }
+    let mut heal = g.heal.clone();
+    if let Some(h) = &mut heal {
+        match &h.amount {
+            Some(HealAmount::Word(w)) if w != "full" => err(
+                diags,
+                format!("{label}.heal.amount is \"full\" or health points, not \"{w}\"."),
+            ),
+            Some(HealAmount::Points(n)) if !(*n > 0.0 && *n <= 1000.0) => err(
+                diags,
+                format!("{label}.heal.amount is health points, more than 0 and up to 1000."),
+            ),
+            _ => {}
+        }
+        if h.radius.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+            err(
+                diags,
+                format!("{label}.heal.radius is a distance more than 0."),
+            );
+        }
+        if h.at.take().is_some() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.heal.at: an aircraft heals around the spot it comes to; at is left out."
+            )));
+        }
+        if !sides.contains(&Side::Allied) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.heal: an aircraft heals the player's soldiers, so the Axis's heals no one."
+            )));
+        }
+    }
+    let mut total = 0;
+    for (i, e) in g.soldiers.iter().enumerate() {
+        let at = format!("{label}.soldiers[{}]", i + 1);
+        let count = e.count.unwrap_or(1);
+        if !(1..=20).contains(&count) {
+            err(diags, format!("{at}.count is from 1 to 20."));
+        }
+        total += count.max(0);
+        if let Some(u) = &e.unit {
+            if !sides.iter().any(|s| vanilla::variant_tag(*s, u).is_some()) {
+                let mut units: Vec<&str> = Vec::new();
+                for s in sides {
+                    units.extend(vanilla::variants(*s).iter().map(|(v, _)| *v));
+                }
+                let other = sides.len() == 1 && vanilla::variant_tag(sides[0].other(), u).is_some();
+                let why = if other {
+                    format!(
+                        "a unit of the {}; this aircraft brings soldiers of the {}",
+                        sides[0].other().label(),
+                        sides[0].label()
+                    )
+                } else {
+                    "not a unit".to_string()
+                };
+                err(
+                    diags,
+                    format!("{at}.unit: \"{u}\" is {why} ({}).", units.join(", ")),
+                );
+            }
+        }
+        if let Some(c) = &e.class {
+            if !vanilla::is_spec(c) {
+                let all: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
+                err(
+                    diags,
+                    format!("{at}.class: \"{c}\" is not a class ({}).", all.join(", ")),
+                );
+            }
+        }
+    }
+    if total > MOST_REINFORCEMENTS {
+        err(
+            diags,
+            format!("{label}.soldiers: {total} soldiers; {MOST_REINFORCEMENTS} at most."),
+        );
+    }
+    for (i, o) in g.overlays.iter().flatten().enumerate() {
+        if o.follows.is_some()
+            || o.layer.is_some()
+            || o.when.is_some()
+            || o.gun.is_some()
+            || o.flash.is_some()
+            || o.range.is_some()
+            || o.turn_rate.is_some()
+        {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.overlays[{i}]: follows, layer, when, gun, flash, range and turn_rate are for a vehicle's overlay; an aircraft's turns with it. They are left out."
+            )));
+        }
+    }
+    let cargo = g
+        .cargo
+        .or(g.contents.as_ref().filter(|c| !c.is_empty()).map(|_| 1));
+    if g.soldiers.is_empty() && cargo.is_none() && heal.is_none() {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}: the aircraft carries nothing; give it soldiers, cargo (or contents) or heal."
+        )));
+    }
+    ok.then(|| ResolvedAircraft {
+        hover: g.hover,
+        land: g.land,
+        size: g.size,
+        soldiers: g.soldiers.clone(),
+        cargo: g.cargo,
+        heal,
+        wreck: None,
+        overlays: Vec::new(),
+        health,
+        shot_chance: g.shot_chance,
+    })
+}
+
+/// What a guided round goes for.
+pub const GUIDED_TARGETS: &[&str] = &["vehicles", "soldiers", "both"];
+
+/// A guided round's numbers when they are unset: turn rate, seek.
+pub const GUIDED_DEFAULTS: (f64, f64) = (120.0, 250.0);
+
+/// A guided round, checked, with its defaults filled in.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResolvedGuided {
+    pub turn_rate: f64,
+    pub seek: f64,
+    pub targets: String,
+    pub top_attack: bool,
+}
+
+/// Checks `guided`; None when it is off or has an error (reported).
+pub fn resolve_guided(
+    label: &str,
+    g: &GuidedDef,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedGuided> {
+    let keys = match g {
+        GuidedDef::On(false) => return None,
+        GuidedDef::On(true) => GuidedKeys::default(),
+        GuidedDef::Keys(k) => k.clone(),
+    };
+    let mut ok = true;
+    if let Some(r) = keys.turn_rate {
+        if !r.is_finite() || r <= 0.0 || r > 3600.0 {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.turn_rate: degrees a second, more than 0 and no more than 3600."
+            )));
+            ok = false;
+        }
+    }
+    if let Some(r) = keys.seek {
+        if !r.is_finite() || !(0.0..=5000.0).contains(&r) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.seek: how far from where it was aimed it looks, from 0 to 5000."
+            )));
+            ok = false;
+        }
+    }
+    let targets = keys.targets.unwrap_or_else(|| "vehicles".into());
+    if !GUIDED_TARGETS.contains(&targets.as_str()) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.targets: one of {}.",
+            GUIDED_TARGETS.join(", ")
+        )));
+        ok = false;
+    }
+    if keys.top_attack && targets == "soldiers" {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}: top_attack changes only how a vehicle is hit; a round for soldiers only never uses it."
+        )));
+    }
+    ok.then(|| ResolvedGuided {
+        turn_rate: keys.turn_rate.unwrap_or(GUIDED_DEFAULTS.0),
+        seek: keys.seek.unwrap_or(GUIDED_DEFAULTS.1),
+        targets,
+        top_attack: keys.top_attack,
+    })
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -457,6 +1001,78 @@ pub struct UnitDef {
     #[serde(default)]
     pub frames: BTreeMap<String, String>,
     pub copy_from: Option<String>,
+    /// The game's art for this unit, not the faction's `base` frames it would fall back to.
+    #[serde(default)]
+    pub keep_game: bool,
+    /// Each frame drawn at its file's own size, centred where the game's frame is, instead of
+    /// in the game frame's box.
+    #[serde(default)]
+    pub own_size: bool,
+    /// Other looks of the unit: each soldier is drawn with one of them, picked as he is first
+    /// drawn and kept.
+    #[serde(default)]
+    pub variants: Vec<UnitVariantDef>,
+    /// How often the unit comes as itself among its variants (0 unless set).
+    pub weight: Option<f64>,
+    /// Frame -> where its launcher is held, for `[launchers]`.
+    #[serde(default)]
+    pub hold: BTreeMap<String, HoldValue>,
+}
+
+/// `[[units.<unit>.variants]]`: another look of a unit.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitVariantDef {
+    pub id: String,
+    pub weight: Option<f64>,
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub frames: BTreeMap<String, String>,
+    /// Where in the Campaign it comes.
+    pub r#where: Option<campaign::Where>,
+    /// Frame -> where its launcher is held; the unit's unless set.
+    #[serde(default)]
+    pub hold: BTreeMap<String, HoldValue>,
+}
+
+/// `[launchers.<id>]`: a launcher as held, drawn over the soldier in each frame that has a
+/// hold point.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherDef {
+    /// As he aims it.
+    pub image: String,
+    /// After the shot; `image` unless set.
+    pub fired: Option<String>,
+    /// The pixel of the image held at the hold point; its centre unless set.
+    pub grip: Option<Vec<f64>>,
+}
+
+/// A hold point as written: `[x, y]` or `[x, y, turn]`, or `false` for none.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum HoldValue {
+    Point(Vec<f64>),
+    Off(bool),
+}
+
+/// A hold point, checked: `[x, y, turn]` (turn in degrees), or `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ResolvedHold {
+    Point([f64; 3]),
+    Off(bool),
+}
+
+/// `[launchers.<id>]`, checked, under the id the runtime knows it by (a launcher round's is
+/// `<faction id>:<id>`).
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedLauncher {
+    pub image: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fired: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grip: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -514,6 +1130,8 @@ pub struct WeaponDef {
     pub melee_defense: Option<f64>,
     pub vehicle_damage: Option<BTreeMap<String, Dice>>,
     pub buff: Option<BuffRef>,
+    /// What each shot costs: `{ <resource> = n }`, from the soldier's resources.
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 impl WeaponDef {
@@ -545,6 +1163,7 @@ impl WeaponDef {
             melee_defense: self.melee_defense,
             vehicle_damage: self.vehicle_damage.clone(),
             buff: self.buff.clone(),
+            cost: self.cost.clone(),
         }
     }
 }
@@ -580,6 +1199,8 @@ pub struct WeaponKindDef {
     pub melee_defense: Option<f64>,
     pub vehicle_damage: Option<BTreeMap<String, Dice>>,
     pub buff: Option<BuffRef>,
+    /// What each shot costs: `{ <resource> = n }`, from the soldier's resources.
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 impl WeaponKindDef {
@@ -611,6 +1232,7 @@ impl WeaponKindDef {
             melee_defense: self.melee_defense,
             vehicle_damage: self.vehicle_damage.clone(),
             buff: self.buff.clone(),
+            cost: self.cost.clone(),
         }
     }
 }
@@ -729,6 +1351,9 @@ pub struct WeaponBehaviour {
     /// Held while the weapon is in hand. Resolved to a buff's id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buff: Option<BuffRef>,
+    /// Paid for each shot. Resolved to full resource ids.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 /// A buff a weapon, skill or class names: a buff's name, or a table defining one right there.
@@ -736,11 +1361,11 @@ pub struct WeaponBehaviour {
 #[serde(untagged)]
 pub enum BuffRef {
     Name(String),
-    Inline(BuffDef),
+    Inline(Box<BuffDef>),
 }
 
 /// `[buffs.<name>]`: a soldier modifier, starting from a game buff (`like`), with any of the
-/// game's buff numbers (`vanilla::BUFF_STATS`).
+/// game's buff numbers (`vanilla::BUFF_STATS`) and QuarterMaster's (`vanilla::QM_BUFF_STATS`).
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 pub struct BuffDef {
     pub like: Option<String>,
@@ -749,9 +1374,63 @@ pub struct BuffDef {
     pub time: Option<BuffTime>,
     /// false: given again while it is on, it starts over instead of adding a second one.
     pub stack: Option<bool>,
+    /// Whoever holds the buff gives it to the soldiers around him while they are in range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aura: Option<AuraDef>,
+    /// Held by every soldier (or vehicle) that matches: a class, a unit, a rank, a side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<HeldByDef>,
+    /// Taken each second while it is on: `{ <resource> = n }`. Short, the buff comes off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drain: Option<BTreeMap<String, f64>>,
     #[serde(flatten)]
     pub stats: BTreeMap<String, toml::Value>,
 }
+
+/// `aura = { radius, targets, self }`: the buff reaches the soldiers within `radius` of its
+/// holder while they are there.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AuraDef {
+    /// In the game's units (the officer's Tactical skill reaches 200).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// "allies" (the default), "enemies", "squad" (the player's soldiers) or "all".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<String>,
+    /// false: the holder gives it but goes without it himself (true unless set).
+    #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
+    pub self_: Option<bool>,
+}
+
+/// `held_by = { classes, units, ranks, vehicles, side }`: who holds the buff. A soldier holds it
+/// when he matches every list given; `vehicles` makes vehicles of those tags hold it (they give
+/// its aura); `side` alone means every soldier of that side.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HeldByDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classes: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ranks: Option<Vec<RankRef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicles: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+}
+
+/// A rank, 0 to 3, or `"recruit"`: no rank yet (a Recruit or a Cadet).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum RankRef {
+    Num(i64),
+    Word(String),
+}
+
+/// Who an aura reaches, from its holder.
+pub const AURA_TARGETS: &[&str] = &["allies", "enemies", "squad", "all"];
 
 /// Seconds, or `"lasting"`: on until the battle ends.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -771,6 +1450,12 @@ pub struct ResolvedBuff {
     pub time: Option<BuffTime>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aura: Option<AuraDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<HeldByDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drain: Option<BTreeMap<String, f64>>,
     #[serde(flatten)]
     pub stats: BTreeMap<String, f64>,
 }
@@ -810,16 +1495,29 @@ pub fn resolve_buff(
     }
     let mut stats = BTreeMap::new();
     for (k, v) in &def.stats {
-        if !vanilla::BUFF_STATS.contains(&k.as_str()) {
+        let own = vanilla::QM_BUFF_STATS.iter().find(|(n, ..)| n == k);
+        if !vanilla::BUFF_STATS.contains(&k.as_str()) && own.is_none() {
+            let qm: Vec<&str> = vanilla::QM_BUFF_STATS.iter().map(|(n, ..)| *n).collect();
             diags.push(ManifestDiagnostic::error(format!(
-                "{label}.{k}: not a buff number; use like, name, time, stack or one of: {}.",
-                vanilla::BUFF_STATS.join(", ")
+                "{label}.{k}: not a buff number; use like, name, time, stack, one of the game's ({}) or one of QuarterMaster's ({}).",
+                vanilla::BUFF_STATS.join(", "),
+                qm.join(", ")
             )));
             ok = false;
             continue;
         }
         match v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) {
             Some(n) => {
+                if let Some((_, lo, hi, whole)) = own {
+                    if n < *lo || n > *hi || (*whole && n.fract() != 0.0) {
+                        let what = if *whole { "a whole number" } else { "a number" };
+                        diags.push(ManifestDiagnostic::error(format!(
+                            "{label}.{k} is {what} from {lo} to {hi}."
+                        )));
+                        ok = false;
+                        continue;
+                    }
+                }
                 stats.insert(k.clone(), n);
             }
             None => {
@@ -835,13 +1533,143 @@ pub fn resolve_buff(
             "{label}: sets no numbers; the buff does nothing but show its name."
         )));
     }
+    if let Some(a) = &def.aura {
+        ok &= check_aura(label, a, diags);
+    }
+    if let Some(h) = &def.held_by {
+        ok &= check_held_by(label, h, def.aura.is_some(), diags);
+    }
+    ok &= amounts_ok(&format!("{label}.drain"), def.drain.as_ref(), diags);
     ok.then(|| ResolvedBuff {
         like: def.like.clone(),
         name: def.name.clone().unwrap_or_else(|| name.to_string()),
         time: def.time.clone(),
         stack: def.stack,
+        aura: def.aura.clone(),
+        held_by: def.held_by.clone(),
+        drain: def.drain.clone(),
         stats,
     })
+}
+
+/// A buff's `aura`, checked: a radius above 0 and a known target.
+fn check_aura(label: &str, a: &AuraDef, diags: &mut Vec<ManifestDiagnostic>) -> bool {
+    let mut ok = true;
+    match a.radius {
+        Some(r) if r > 0.0 => {}
+        Some(_) => {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.aura.radius is a distance more than 0 (the officer's Tactical skill reaches 200)."
+            )));
+            ok = false;
+        }
+        None => {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.aura needs a radius: how far it reaches, more than 0 (the officer's Tactical skill reaches 200)."
+            )));
+            ok = false;
+        }
+    }
+    if let Some(t) = &a.targets {
+        if !AURA_TARGETS.contains(&t.as_str()) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.aura.targets: \"{t}\" is not one of {}.",
+                AURA_TARGETS.join(", ")
+            )));
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// A buff's `held_by`, checked: classes, units, ranks and the side the game knows; vehicles a
+/// warning when not the game's (a mod may add them), and only with an aura.
+fn check_held_by(
+    label: &str,
+    h: &HeldByDef,
+    aura: bool,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> bool {
+    let mut ok = true;
+    let mut err = |diags: &mut Vec<ManifestDiagnostic>, msg: String| {
+        diags.push(ManifestDiagnostic::error(msg));
+        ok = false;
+    };
+    let empty = |l: &Option<Vec<_>>| l.as_ref().is_none_or(|v: &Vec<_>| v.is_empty());
+    if empty(&h.classes)
+        && empty(&h.units)
+        && h.ranks.as_ref().is_none_or(|v| v.is_empty())
+        && empty(&h.vehicles)
+        && h.side.is_none()
+    {
+        err(
+            diags,
+            format!(
+                "{label}.held_by names no one: give classes, units, ranks, vehicles or a side."
+            ),
+        );
+    }
+    for c in h.classes.iter().flatten() {
+        if !vanilla::is_spec(c) {
+            let all: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
+            err(
+                diags,
+                format!(
+                    "{label}.held_by.classes: \"{c}\" is not a class ({}).",
+                    all.join(", ")
+                ),
+            );
+        }
+    }
+    for u in h.units.iter().flatten() {
+        if !vanilla::ALL_VARIANTS.contains(&u.as_str()) {
+            err(
+                diags,
+                format!(
+                    "{label}.held_by.units: \"{u}\" is not a unit ({}).",
+                    vanilla::ALL_VARIANTS.join(", ")
+                ),
+            );
+        }
+    }
+    for r in h.ranks.iter().flatten() {
+        let good = match r {
+            RankRef::Num(n) => (0..=3).contains(n),
+            RankRef::Word(w) => w == "recruit",
+        };
+        if !good {
+            let shown = match r {
+                RankRef::Num(n) => n.to_string(),
+                RankRef::Word(w) => format!("\"{w}\""),
+            };
+            err(
+                diags,
+                format!("{label}.held_by.ranks: {shown} is not a rank; 0 to 3, or \"recruit\" for no rank yet."),
+            );
+        }
+    }
+    if let Some(s) = &h.side {
+        if s != "allied" && s != "axis" {
+            err(
+                diags,
+                format!("{label}.held_by.side: \"{s}\" is not a side; \"allied\" or \"axis\"."),
+            );
+        }
+    }
+    if !empty(&h.vehicles) && !aura {
+        err(
+            diags,
+            format!("{label}.held_by.vehicles: a vehicle wears no buffs; give the buff an aura for its vehicles to give."),
+        );
+    }
+    for v in h.vehicles.iter().flatten() {
+        if vanilla::vehicle_side(v).is_none() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.held_by.vehicles: \"{v}\" is not one of the game's vehicles; it has to be one a mod adds."
+            )));
+        }
+    }
+    ok
 }
 
 /// `[perks.<id>]`: a new perk a promoted soldier can draw, or one of the game's (by its name)
@@ -978,6 +1806,46 @@ pub struct ConditionDef {
     pub loot: Vec<ConditionLoot>,
     #[serde(default)]
     pub ordnance: Vec<ConditionOrdnance>,
+    /// Game image -> the image shown in its place while the condition holds, as a `[sprites]`
+    /// entry (a file, or a table with the file, a size and a place).
+    #[serde(default)]
+    pub sprites: BTreeMap<String, SpriteEntry>,
+    /// Where in the Campaign it is drawn: steps, sectors (a weight or "always" there), not_in.
+    pub r#where: Option<Where>,
+    /// The game's battle-condition numbers (`vanilla::BC_MODS`), added while it holds.
+    #[serde(default)]
+    pub bc_mods: BTreeMap<String, f64>,
+    /// 0 to 1: the battle drawn dark, 1 as the game's night.
+    pub darkness: Option<f64>,
+    /// Call-ins refused while it holds (`vanilla::CALL_IN_KINDS`): a list for the Allies', or
+    /// `allied`, `axis` and `both` lists.
+    pub blocks: Option<ConditionBlocks>,
+    /// Objects put on the map as the battle starts.
+    #[serde(default)]
+    pub place: Vec<PlaceDef>,
+    /// What the squad has to do in its battle, and the XP it pays.
+    pub objective: Option<ObjectiveDef>,
+    /// Conditions never drawn on the same card as this one: the game's by name, the same file's
+    /// by key, another mod's as `<mod id>:<key>`.
+    #[serde(default)]
+    pub not_with: Vec<String>,
+}
+
+/// A condition's `blocks`: the Allies' call-ins, or each side's.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ConditionBlocks {
+    Allied(Vec<String>),
+    Sides(BTreeMap<String, Vec<String>>),
+}
+
+/// A condition's image while it holds: its file (relative to the mod folder until the faction
+/// compile or the loader resolves it) and the size and place it is shown at.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedConditionSprite {
+    pub file: String,
+    #[serde(flatten)]
+    pub rule: ResolvedSpriteSize,
 }
 
 /// One game condition, or several, by name or number.
@@ -1006,7 +1874,7 @@ pub struct ConditionLoot {
     pub at: String,
 }
 
-/// Ordnance called in as the battle starts.
+/// Ordnance called in as the battle starts, or through the battle with `every`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConditionOrdnance {
@@ -1015,6 +1883,26 @@ pub struct ConditionOrdnance {
     pub count: u32,
     #[serde(default = "enemy")]
     pub at: String,
+    /// Seconds between call-ins, or `[min, max]` for a random wait: it comes again and again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub every: Option<Seconds>,
+    /// Seconds before the first (the first wait of `every` unless set; 0: as the battle starts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<f64>,
+    /// How many times it comes, at most (every battle long unless set).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub times: Option<u32>,
+    /// Whose it is: "allied" (the player's side, the default) or "axis" (the enemy's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+/// Seconds: a number, or `[min, max]` for a random one between.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Seconds {
+    Fixed(f64),
+    Range([f64; 2]),
 }
 
 fn one() -> u32 {
@@ -1025,6 +1913,602 @@ fn start() -> String {
 }
 fn enemy() -> String {
     "enemy".into()
+}
+
+/// One `place` entry: objects put on the map (on a condition as its battle starts, by an
+/// ability where it is used, by `qm.toml`'s `[map]` at every battle's start).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceDef {
+    /// One of the game's map objects (`vanilla::GAME_OBJECTS`); `prop` when only an image is given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    /// A new image for it: a file in the mod (a game image's name in `qm.toml` too).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// The image it leaves when it is destroyed, as `image`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destroyed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// A place (`vanilla::PLACE_AT`) or `[x, y]` on the map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<PlaceAt>,
+    /// How far from the place they are scattered (150 for more than one, else 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spread: Option<f64>,
+    /// One under another, `gap` apart, instead of scattered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// Its cover: a value, `false` for none, or a table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<PlaceCover>,
+    /// A buff it gives those near it while it stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aura: Option<PlaceAura>,
+    /// Its size, as the game's (10 is the image's own size).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// Degrees.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// Whose it is, for its aura: "allied" (the default) or "axis".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    /// A map type's objects only: true puts them all on its roads, turned along them; false keeps
+    /// them off. Unset, things a street has (vehicles, carts, crates, barrels, barricades, sandbags,
+    /// rubble, props) stand on a road a third of the time; the rest keep off. They always keep
+    /// off buildings and each other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_roads: Option<bool>,
+    /// `[map]` only: where in the Campaign it is put down.
+    #[serde(skip_serializing)]
+    pub r#where: Option<Where>,
+}
+
+/// A condition's `objective`: what the squad has to do in its battle, and the XP it pays (a
+/// multiplier when it is met, another when it is not), as the game's own objective conditions.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectiveDef {
+    /// `vanilla::OBJECTIVE_KINDS`.
+    pub kind: String,
+    /// A place, `[x, y]`, or a place entry: the object put down there is the marker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<ObjectiveTarget>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// The time it has, from the start of the battle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<f64>,
+    /// hold: how long the spot is held, in all; clear: how long it stays clear.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+    /// The battle's XP multiplied by this when it is met (2 unless set).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reward: Option<f64>,
+    /// ... and by this when it is not (0 unless set).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fail: Option<f64>,
+    /// The line on screen as it begins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub met_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_text: Option<String>,
+    /// carry: where the crate lies; escort: where the escort starts. `start` unless set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<PlaceAt>,
+    /// escort: the soldier's unit (`base` unless set) ...
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// ... or a vehicle instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicle: Option<String>,
+    /// escort: the soldier's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// An objective's target: a place, `[x, y]`, or an object put down for it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ObjectiveTarget {
+    Point([f64; 2]),
+    Named(String),
+    Object(Box<PlaceDef>),
+}
+
+/// Where a `place` entry's objects go.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PlaceAt {
+    Point([f64; 2]),
+    Named(String),
+}
+
+/// A placed object's cover.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum PlaceCover {
+    Off(bool),
+    Value(f64),
+    Shape(CoverShape),
+}
+
+/// Cover laid as the game lays it: `sides` (two boxes either side, covering from across the
+/// map), `box` (one box, every way) or `round` (a circle).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoverShape {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+}
+
+/// A placed object's aura: a buff held by the soldiers near it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceAura {
+    pub buff: BuffRef,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// allies (the default), enemies or all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<String>,
+}
+
+/// Which table a `place` list is on: what `at` and `where` may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceOn {
+    Condition,
+    Ability,
+    Map,
+}
+
+/// A `place` list, checked: objects from the catalogue, places, counts, cover and auras.
+pub fn check_place(
+    label: &str,
+    list: &[PlaceDef],
+    on: PlaceOn,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> bool {
+    let mut ok = true;
+    for (i, p) in list.iter().enumerate() {
+        if !check_place_entry(&format!("{label}.place[{i}]"), p, on, diags) {
+            ok = false;
+        }
+        if p.on_roads.is_some() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.place[{i}].on_roads: only a map type's objects are put on its roads; this one goes where at says."
+            )));
+        }
+    }
+    ok
+}
+
+/// One place entry, checked; `at` names it in the messages.
+pub fn check_place_entry(
+    at: &str,
+    p: &PlaceDef,
+    on: PlaceOn,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> bool {
+    let mut ok = true;
+    let err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+    };
+    let object = match (&p.object, &p.image) {
+        (Some(o), _) => match vanilla::game_object(o) {
+            Some(g) => Some(g),
+            None => {
+                err(
+                    diags,
+                    format!(
+                        "{at}.object: \"{o}\" is not one of the game's map objects ({}).",
+                        vanilla::GAME_OBJECTS
+                            .iter()
+                            .map(|g| g.name)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                ok = false;
+                None
+            }
+        },
+        (None, Some(_)) => vanilla::game_object("prop"),
+        (None, None) => {
+            err(
+                diags,
+                format!("{at}: give an object (one of the game's map objects) or an image."),
+            );
+            ok = false;
+            None
+        }
+    };
+    if let Some(g) = object {
+        if p.image.is_some() && g.list == "buildings" {
+            err(diags, format!(
+                "{at}.image: a building is drawn as its floor and roof; change those with [sprites] instead."
+            ));
+            ok = false;
+        }
+        if p.destroyed.is_some() && g.list != "placeables" {
+            err(diags, format!(
+                "{at}.destroyed: the game never destroys a {} ({}); only standing objects can be destroyed.",
+                g.name, g.list
+            ));
+            ok = false;
+        }
+        if p.cover.is_some() && g.build.is_some() && !g.cover {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}.cover: the game's {} gives no cover to change; it is left out.",
+                g.name
+            )));
+        }
+    }
+    for (k, v) in [("image", &p.image), ("destroyed", &p.destroyed)] {
+        if let Some(v) = v {
+            if v.trim().is_empty() {
+                err(diags, format!("{at}.{k}: empty."));
+                ok = false;
+            }
+        }
+    }
+    if p.count == Some(0) {
+        err(diags, format!("{at}.count: at least 1."));
+        ok = false;
+    } else if p.count.is_some_and(|c| c > 200) {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{at}.count: {} objects is a lot for one battle.",
+            p.count.unwrap_or(0)
+        )));
+    }
+    match &p.at {
+        Some(PlaceAt::Named(n)) => {
+            let allowed: Vec<&str> = vanilla::PLACE_AT
+                .iter()
+                .copied()
+                .filter(|a| *a != "click" || on == PlaceOn::Ability)
+                .collect();
+            if !allowed.contains(&n.as_str()) {
+                err(
+                    diags,
+                    format!("{at}.at: one of {}, or [x, y].", allowed.join(", ")),
+                );
+                ok = false;
+            }
+        }
+        Some(PlaceAt::Point([x, y])) if !x.is_finite() || !y.is_finite() => {
+            err(diags, format!("{at}.at: [x, y], two numbers."));
+            ok = false;
+        }
+        _ => {}
+    }
+    for (k, v) in [("spread", p.spread), ("size", p.size)] {
+        if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            err(diags, format!("{at}.{k}: a number, 0 or more."));
+            ok = false;
+        }
+    }
+    if p.size == Some(0.0) {
+        err(diags, format!("{at}.size: more than 0."));
+        ok = false;
+    }
+    if p.gap.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+        err(diags, format!("{at}.gap: more than 0."));
+        ok = false;
+    }
+    if p.gap.is_some() && !p.line {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{at}.gap: is for line = true; scattered objects use spread."
+        )));
+    }
+    if p.line && p.spread.is_some() {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{at}.spread: a line is laid one under another; spread is left out."
+        )));
+    }
+    match &p.cover {
+        Some(PlaceCover::Off(true)) => {
+            err(
+                diags,
+                format!("{at}.cover: false for none, or its value (0 to 100), or a table."),
+            );
+            ok = false;
+        }
+        Some(PlaceCover::Value(v)) if !(0.0..=100.0).contains(v) => {
+            err(diags, format!("{at}.cover: a value from 0 to 100."));
+            ok = false;
+        }
+        Some(PlaceCover::Shape(s)) => {
+            let shape =
+                s.shape
+                    .as_deref()
+                    .unwrap_or(if s.radius.is_some() { "round" } else { "sides" });
+            if !["sides", "box", "round"].contains(&shape) {
+                err(diags, format!("{at}.cover.shape: sides, box or round."));
+                ok = false;
+            }
+            if s.value.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                err(diags, format!("{at}.cover.value: 0 to 100."));
+                ok = false;
+            }
+            for (k, v) in [
+                ("width", s.width),
+                ("length", s.length),
+                ("radius", s.radius),
+                ("gap", s.gap),
+            ] {
+                if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+                    err(diags, format!("{at}.cover.{k}: a number, 0 or more."));
+                    ok = false;
+                }
+            }
+            if shape == "round" && (s.width.is_some() || s.length.is_some() || s.gap.is_some()) {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{at}.cover: round cover has a radius; width, length and gap are left out."
+                )));
+            }
+            if shape != "round" && s.radius.is_some() {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{at}.cover: radius is for round cover; it is left out."
+                )));
+            }
+        }
+        _ => {}
+    }
+    if let Some(a) = &p.aura {
+        if a.radius.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+            err(diags, format!("{at}.aura.radius: more than 0."));
+            ok = false;
+        }
+        if let Some(t) = &a.targets {
+            if !["allies", "enemies", "all"].contains(&t.as_str()) {
+                err(diags, format!("{at}.aura.targets: allies, enemies or all."));
+                ok = false;
+            }
+        }
+    }
+    if let Some(s) = &p.side {
+        if s != "allied" && s != "axis" {
+            err(diags, format!("{at}.side: allied or axis."));
+            ok = false;
+        }
+    }
+    if p.r#where.is_some() && on != PlaceOn::Map {
+        err(
+            diags,
+            format!(
+            "{at}.where: is for [map] place; a condition's or an ability's objects come with it."
+        ),
+        );
+        ok = false;
+    }
+    ok
+}
+
+/// A condition's `objective`, checked: its kind, and the keys that kind needs and takes.
+pub fn check_objective(label: &str, o: &ObjectiveDef, diags: &mut Vec<ManifestDiagnostic>) -> bool {
+    let at = format!("{label}.objective");
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let kind = o.kind.as_str();
+    if !vanilla::OBJECTIVE_KINDS.contains(&kind) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{at}.kind: one of {}.",
+            vanilla::OBJECTIVE_KINDS.join(", ")
+        )));
+        return false;
+    }
+    let places = vanilla::OBJECTIVE_AT;
+    let check_at = |k: &str, a: &PlaceAt, errors: &mut Vec<String>| match a {
+        PlaceAt::Named(n) if !places.contains(&n.as_str()) => errors.push(format!(
+            "{at}.{k}: one of {}, or [x, y].",
+            places.join(", ")
+        )),
+        PlaceAt::Point([x, y]) if !x.is_finite() || !y.is_finite() => {
+            errors.push(format!("{at}.{k}: [x, y], two numbers."))
+        }
+        _ => {}
+    };
+    // The target.
+    let needs_target = matches!(kind, "reach" | "hold" | "destroy" | "escort" | "clear");
+    match &o.target {
+        None if needs_target => errors.push(format!(
+            "{at}.target: {kind} needs a target: a place, [x, y], or an object put down there ({{ object, at }})."
+        )),
+        Some(_) if kind == "timer" => warnings.push(format!(
+            "{at}.target: a timer is the battle won in time; the target is left out."
+        )),
+        Some(ObjectiveTarget::Named(n)) => {
+            check_at("target", &PlaceAt::Named(n.clone()), &mut errors)
+        }
+        Some(ObjectiveTarget::Point(p)) => check_at("target", &PlaceAt::Point(*p), &mut errors),
+        Some(ObjectiveTarget::Object(p)) => {
+            let mut d = Vec::new();
+            if !check_place_entry(&format!("{at}.target"), p, PlaceOn::Condition, &mut d) {
+                errors.push(String::new());
+            }
+            diags.extend(d);
+            if p.count.is_some_and(|c| c != 1) {
+                errors.push(format!("{at}.target.count: a target is one object."));
+            }
+            if p.line || p.gap.is_some() || p.spread.is_some() {
+                warnings.push(format!(
+                    "{at}.target: one object; line, gap and spread are left out."
+                ));
+            }
+            if let Some(PlaceAt::Named(n)) = &p.at {
+                if !places.contains(&n.as_str()) {
+                    errors.push(format!(
+                        "{at}.target.at: one of {}, or [x, y].",
+                        places.join(", ")
+                    ));
+                }
+            }
+        }
+        None => {}
+    }
+    if kind == "destroy" {
+        match &o.target {
+            Some(ObjectiveTarget::Object(p)) => {
+                let g = p
+                    .object
+                    .as_deref()
+                    .map(vanilla::game_object)
+                    .unwrap_or_else(|| vanilla::game_object("prop"));
+                if let Some(g) = g {
+                    if g.list != "placeables" && g.list != "buildings" {
+                        errors.push(format!(
+                            "{at}.target.object: the game never destroys a {} ({}); destroy needs a standing object or a building.",
+                            g.name, g.list
+                        ));
+                    }
+                }
+            }
+            Some(_) => errors.push(format!(
+                "{at}.target: destroy needs an object to destroy ({{ object, at }}), not a place."
+            )),
+            None => {}
+        }
+    }
+    // Times.
+    match kind {
+        "timer" if o.minutes.is_none() => errors.push(format!(
+            "{at}.minutes: a timer needs the minutes the battle has to be won in."
+        )),
+        "hold" | "clear" if o.seconds.is_none() => errors.push(format!(
+            "{at}.seconds: {kind} needs the seconds the spot is {}.",
+            if kind == "hold" {
+                "held, in all"
+            } else {
+                "kept clear"
+            }
+        )),
+        "hold" | "clear" => {}
+        _ if o.seconds.is_some() => warnings.push(format!(
+            "{at}.seconds: is for hold and clear; it is left out."
+        )),
+        _ => {}
+    }
+    for (k, v) in [
+        ("minutes", o.minutes),
+        ("seconds", o.seconds),
+        ("radius", o.radius),
+    ] {
+        if v.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+            errors.push(format!("{at}.{k}: more than 0."));
+        }
+    }
+    for (k, v) in [("reward", o.reward), ("fail", o.fail)] {
+        if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            errors.push(format!(
+                "{at}.{k}: the battle's XP is multiplied by it: 0 or more."
+            ));
+        }
+    }
+    // Where the crate or the escort starts.
+    if let Some(f) = &o.from {
+        if kind == "carry" || kind == "escort" {
+            check_at("from", f, &mut errors);
+        } else {
+            warnings.push(format!(
+                "{at}.from: is where carry's crate lies or escort's escort starts; it is left out."
+            ));
+        }
+    }
+    // The escort.
+    if kind == "escort" {
+        if o.unit.is_some() && o.vehicle.is_some() {
+            errors.push(format!(
+                "{at}: an escort is a soldier (unit) or a vehicle, not both."
+            ));
+        }
+        if let Some(u) = &o.unit {
+            if vanilla::variant_tag(Side::Allied, u).is_none() {
+                errors.push(format!(
+                    "{at}.unit: \"{u}\" is not one of the player's side's units ({}).",
+                    vanilla::variants(Side::Allied)
+                        .iter()
+                        .map(|(v, _)| *v)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        if let Some(t) = &o.vehicle {
+            if vanilla::vehicle_spawn(t).is_none() {
+                errors.push(format!(
+                    "{at}.vehicle: \"{t}\" is not a vehicle the game spawns."
+                ));
+            } else if vanilla::vehicle_side(t) != Some(Side::Allied) {
+                errors.push(format!(
+                    "{at}.vehicle: \"{t}\" is an Axis vehicle; the squad escorts its own side's."
+                ));
+            }
+        }
+        if o.name.is_some() && o.vehicle.is_some() {
+            warnings.push(format!(
+                "{at}.name: is the escorted soldier's; a vehicle keeps its own."
+            ));
+        }
+    } else {
+        for (k, v) in [
+            ("unit", o.unit.is_some()),
+            ("vehicle", o.vehicle.is_some()),
+            ("name", o.name.is_some()),
+        ] {
+            if v {
+                warnings.push(format!("{at}.{k}: is for escort; it is left out."));
+            }
+        }
+    }
+    for (k, v) in [
+        ("text", &o.text),
+        ("met_text", &o.met_text),
+        ("failed_text", &o.failed_text),
+    ] {
+        if v.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            errors.push(format!("{at}.{k}: empty; leave it out for none."));
+        }
+    }
+    let ok = errors.is_empty();
+    diags.extend(
+        errors
+            .into_iter()
+            .filter(|e| !e.is_empty())
+            .map(ManifestDiagnostic::error),
+    );
+    diags.extend(warnings.into_iter().map(ManifestDiagnostic::warning));
+    ok
+}
+
+/// A `qm.toml` place list's auras written in place, checked as buffs (a faction's are checked
+/// as it names them).
+fn check_place_buffs(label: &str, list: &[PlaceDef], diags: &mut Vec<ManifestDiagnostic>) {
+    for (i, p) in list.iter().enumerate() {
+        if let Some(PlaceAura {
+            buff: BuffRef::Inline(b),
+            ..
+        }) = &p.aura
+        {
+            let _ = resolve_buff(&format!("{label}.place[{i}].aura.buff"), "aura", b, diags);
+        }
+    }
 }
 
 /// A battle condition, checked.
@@ -1056,6 +2540,89 @@ pub struct ResolvedCondition {
     /// With full ordnance ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ordnance: Vec<ConditionOrdnance>,
+    /// Game image -> the condition's image while it holds.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sprites: BTreeMap<String, ResolvedConditionSprite>,
+    /// Where in the Campaign it is drawn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<ResolvedWhere>,
+    /// Name (as `vanilla::BC_MODS`) -> the number added.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bc_mods: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub darkness: Option<f64>,
+    /// Side (`allied`, `axis`) -> the call-ins refused.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocks: BTreeMap<String, Vec<String>>,
+    /// Objects put on the map as the battle starts (image files resolved by the faction).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub place: Vec<PlaceDef>,
+    /// What the squad has to do in its battle (a target object's images resolved by the faction).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objective: Option<ObjectiveDef>,
+    /// Conditions never drawn with it: the game's by name, the rest by full id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_with: Vec<String>,
+}
+
+/// Images shown while something holds (a condition, a Campaign map): game global -> a file and
+/// the size and place `[sprites]` takes. None, with errors, when one is wrong.
+pub fn resolve_held_sprites(
+    label: &str,
+    what: &str,
+    sprites: &BTreeMap<String, SpriteEntry>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<BTreeMap<String, ResolvedConditionSprite>> {
+    let mut ok = true;
+    let mut out = BTreeMap::new();
+    for (global, entry) in sprites {
+        let at = format!("{label}.sprites.{global}");
+        if !is_identifier(global) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}: \"{global}\" is not a valid game global name."
+            )));
+            ok = false;
+            continue;
+        }
+        let Some(file) = entry.file() else {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}: needs a file, the image shown while {what} holds."
+            )));
+            ok = false;
+            continue;
+        };
+        if matches!(entry, SpriteEntry::Table(t) if t.new) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: new is for [sprites]; an image shown while {what} holds stands in for one of the game's."
+            )));
+        } else if !vanilla::is_image(global) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: {}, so nothing would show this one.",
+                vanilla::no_such_image(global)
+            )));
+        } else if let Some(note) = vanilla::undrawn_turret_note(global) {
+            diags.push(ManifestDiagnostic::warning(format!("{at}: {note}")));
+        }
+        let rule = match entry {
+            SpriteEntry::File(_) => Some(ResolvedSpriteSize::default()),
+            SpriteEntry::Table(t) => {
+                check_sprite_table(&at, global, t, true, diags).map(|r| r.unwrap_or_default())
+            }
+        };
+        match rule {
+            Some(rule) => {
+                out.insert(
+                    global.clone(),
+                    ResolvedConditionSprite {
+                        file: file.to_string(),
+                        rule,
+                    },
+                );
+            }
+            None => ok = false,
+        }
+    }
+    ok.then_some(out)
 }
 
 /// A condition's keys apart from its icon, buffs and ordnance ids. None when it has an error.
@@ -1164,14 +2731,93 @@ pub fn resolve_condition(
         }
     }
     for (i, o) in def.ordnance.iter().enumerate() {
+        let at = format!("{label}.ordnance[{i}]");
         if !vanilla::CONDITION_PLACES.contains(&o.at.as_str()) {
             diags.push(ManifestDiagnostic::error(format!(
-                "{label}.ordnance[{i}].at: one of {}.",
+                "{at}.at: one of {}.",
                 vanilla::CONDITION_PLACES.join(", ")
             )));
             ok = false;
         }
+        match o.every {
+            Some(Seconds::Fixed(s)) if !s.is_finite() || s < 5.0 => {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.every: 5 seconds or more between call-ins."
+                )));
+                ok = false;
+            }
+            Some(Seconds::Range([a, b]))
+                if !a.is_finite() || !b.is_finite() || a < 5.0 || b < a =>
+            {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.every: [min, max] with 5 <= min <= max seconds."
+                )));
+                ok = false;
+            }
+            _ => {}
+        }
+        if o.first.is_some_and(|f| !f.is_finite() || f < 0.0) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}.first: seconds, 0 or more."
+            )));
+            ok = false;
+        }
+        if o.times == Some(0) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}.times: at least 1 (leave the entry out for none)."
+            )));
+            ok = false;
+        }
+        if o.every.is_none() && (o.times.is_some() || o.first.is_some()) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: first and times go with every; without it the ordnance comes once, as the battle starts."
+            )));
+        }
+        if o.by
+            .as_deref()
+            .is_some_and(|b| b != "allied" && b != "axis")
+        {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}.by: \"allied\" (the player's side) or \"axis\" (the enemy's)."
+            )));
+            ok = false;
+        }
     }
+    // Where in the Campaign it is drawn.
+    let r#where = match &def.r#where {
+        Some(w) => match campaign::resolve_where(&format!("{label}.where"), w, diags) {
+            Some(w) => Some(w),
+            None => {
+                ok = false;
+                None
+            }
+        },
+        None => None,
+    };
+    let bc_mods = check_bc_mods(label, &def.bc_mods, diags, &mut ok);
+    if def.darkness.is_some_and(|d| !(0.0..=1.0).contains(&d)) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.darkness is from 0 (day) to 1 (as dark as the game's night)."
+        )));
+        ok = false;
+    }
+    let blocks = check_blocks(label, def.blocks.as_ref(), diags, &mut ok);
+    if !check_place(label, &def.place, PlaceOn::Condition, diags) {
+        ok = false;
+    }
+    if let Some(o) = &def.objective {
+        if !check_objective(label, o, diags) {
+            ok = false;
+        }
+    }
+    // Images shown while it holds: a file each, and the size and place [sprites] takes.
+    let sprites = match resolve_held_sprites(label, "the condition", &def.sprites, diags) {
+        Some(s) => s,
+        None => {
+            ok = false;
+            BTreeMap::new()
+        }
+    };
     if !ok {
         return None;
     }
@@ -1187,19 +2833,175 @@ pub fn resolve_condition(
         vehicle_swap,
         loot: def.loot.clone(),
         ordnance: def.ordnance.clone(),
+        sprites,
+        r#where,
+        bc_mods,
+        darkness: def.darkness,
+        blocks,
+        place: def.place.clone(),
+        objective: def.objective.clone(),
+        not_with: def.not_with.clone(),
     })
 }
 
+/// A condition's `bc_mods`, checked: names from `vanilla::BC_MODS`, a flag 0 or 1.
+fn check_bc_mods(
+    label: &str,
+    mods: &BTreeMap<String, f64>,
+    diags: &mut Vec<ManifestDiagnostic>,
+    ok: &mut bool,
+) -> BTreeMap<String, f64> {
+    let mut out = BTreeMap::new();
+    for (name, v) in mods {
+        let at = format!("{label}.bc_mods.{name}");
+        if let Some((_, _, why)) = vanilla::BC_MODS_UNUSED.iter().find(|(n, ..)| n == name) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}: a condition cannot use it; {why}."
+            )));
+            *ok = false;
+            continue;
+        }
+        let Some((_, _, flag, _)) = vanilla::BC_MODS.iter().find(|(n, ..)| n == name) else {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}: not one of the game's battle-condition numbers (the wiki lists them)."
+            )));
+            *ok = false;
+            continue;
+        };
+        if !v.is_finite() || (*flag && *v != 0.0 && *v != 1.0) {
+            let what = if *flag { "1 (on) or 0" } else { "a number" };
+            diags.push(ManifestDiagnostic::error(format!("{at} is {what}.")));
+            *ok = false;
+            continue;
+        }
+        out.insert(name.clone(), *v);
+    }
+    out
+}
+
+/// A condition's `blocks`, checked: a list is the Allies'; sides are allied, axis or both
+/// (both goes to each); kinds from `vanilla::CALL_IN_KINDS`.
+fn check_blocks(
+    label: &str,
+    blocks: Option<&ConditionBlocks>,
+    diags: &mut Vec<ManifestDiagnostic>,
+    ok: &mut bool,
+) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let lists: Vec<(String, &Vec<String>)> = match blocks {
+        None => Vec::new(),
+        Some(ConditionBlocks::Allied(l)) => vec![("allied".to_string(), l)],
+        Some(ConditionBlocks::Sides(m)) => m.iter().map(|(k, v)| (k.clone(), v)).collect(),
+    };
+    for (side, list) in lists {
+        let sides: &[&str] = match side.as_str() {
+            "allied" => &["allied"],
+            "axis" => &["axis"],
+            "both" => &["allied", "axis"],
+            _ => {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.blocks.{side}: allied, axis or both."
+                )));
+                *ok = false;
+                continue;
+            }
+        };
+        for kind in list {
+            if !vanilla::CALL_IN_KINDS.contains(&kind.as_str()) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.blocks: \"{kind}\" is not a call-in; one of {}.",
+                    vanilla::CALL_IN_KINDS.join(", ")
+                )));
+                *ok = false;
+                continue;
+            }
+            if kind == "supply" && side == "axis" {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.blocks.axis: the Germans call in no supply drops; \"supply\" refuses nothing there."
+                )));
+            }
+            for s in sides {
+                let l = out.entry(s.to_string()).or_default();
+                if !l.contains(kind) {
+                    l.push(kind.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `[conditions]` in a mod's `qm.toml`, checked. Buffs written in place are checked as buffs.
+/// `qm.toml`'s `[[waves]]`, checked as a faction's.
+pub fn check_waves(list: &[WaveDef]) -> Vec<ManifestDiagnostic> {
+    let mut diags = Vec::new();
+    waves::resolve_waves("waves", list, None, &mut diags);
+    diags
+}
+
+/// `qm.toml`'s `[[civilians]]`, checked as a faction's; `root` is the mod folder.
+pub fn check_civilians(list: &[CiviliansDef], root: &Path) -> Vec<ManifestDiagnostic> {
+    let mut diags = Vec::new();
+    let exists = |rel: &str| root.join(rel).is_file();
+    civilians::resolve_civilians("civilians", list, &exists, &mut diags);
+    diags
+}
+
+/// `qm.toml`'s `[campaign]`, checked as a faction's (its image files are checked by the caller);
+/// `types` are the keys of the file's `[map_types]`.
+pub fn check_campaign(def: &CampaignDef, types: &[String]) -> Vec<ManifestDiagnostic> {
+    let mut diags = Vec::new();
+    campaign::resolve_campaign("[campaign]", def, Some(types), &[], &mut diags);
+    diags
+}
+
 pub fn check_conditions(conditions: &BTreeMap<String, ConditionDef>) -> Vec<ManifestDiagnostic> {
     let mut diags = Vec::new();
+    let mut wheres = Vec::new();
     for (key, def) in conditions {
         let label = format!("conditions.{key}");
-        let _ = resolve_condition(&label, key, def, &mut diags);
+        for name in &def.not_with {
+            if let Some(d) = not_with_name(&label, name, conditions) {
+                diags.push(d);
+            }
+        }
+        if let Some(w) = resolve_condition(&label, key, def, &mut diags).and_then(|r| r.r#where) {
+            wheres.push((key.clone(), w));
+        }
         for (side, b) in &def.buffs {
             if let BuffRef::Inline(b) = b {
                 let _ = resolve_buff(&format!("{label}.buffs.{side}"), key, b, &mut diags);
             }
+        }
+        check_place_buffs(&label, &def.place, &mut diags);
+    }
+    diags.extend(campaign::check_always(
+        "conditions",
+        wheres.iter().map(|(k, w)| (k.as_str(), w)),
+    ));
+    diags
+}
+
+/// `qm.toml`'s `[map]`: objects put on the map at the start of every battle (`place`, each
+/// entry with a `where` block of its own if it should be only in some of the Campaign).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QmMapDef {
+    #[serde(default)]
+    pub place: Vec<PlaceDef>,
+    /// Classic's maps: map types drawn by weight in place of the game's field.
+    #[serde(default)]
+    pub types: Vec<maps::MapTypePick>,
+}
+
+pub fn check_map(def: &QmMapDef, types: &[String]) -> Vec<ManifestDiagnostic> {
+    let mut diags = Vec::new();
+    maps::check_map_picks("map", &def.types, types, &mut diags);
+    check_place("map", &def.place, PlaceOn::Map, &mut diags);
+    check_place_buffs("map", &def.place, &mut diags);
+    for (i, p) in def.place.iter().enumerate() {
+        if let Some(w) = &p.r#where {
+            let _ = campaign::resolve_where(&format!("map.place[{i}].where"), w, &mut diags);
         }
     }
     diags
@@ -1220,7 +3022,8 @@ pub struct AbilityDef {
     pub remove: bool,
     /// Seconds before it can be used again (the game's: 1800).
     pub cooldown: Option<f64>,
-    /// An ordnance of kind artillery, airstrike or drop, called in on a clicked spot.
+    /// An ordnance of kind artillery, airstrike, drop or loiter (a drone), called in on a clicked
+    /// spot, or a guided round fired in at it from the side's edge of the screen.
     pub ordnance: Option<String>,
     /// A vehicle sent in, for `minutes`.
     pub vehicle: Option<String>,
@@ -1232,10 +3035,74 @@ pub struct AbilityDef {
     pub sound: Option<String>,
     /// Shown when it is used.
     pub announce: Option<String>,
-    /// shots, minutes, cooldown, time: added for each rarity tier above the first.
+    /// shots, minutes, cooldown, time, reveal, heal: added for each rarity tier above the first.
     #[serde(default)]
     pub per_rarity: BTreeMap<String, f64>,
+    /// Seconds every enemy soldier and vehicle is marked, as the spotter plane does.
+    pub reveal: Option<f64>,
+    /// The player's soldiers healed around a spot.
+    pub heal: Option<HealDef>,
+    /// Soldiers sent in, led by the AI.
+    pub reinforce: Option<ReinforceDef>,
+    /// How many times it can be used in a battle.
+    pub uses: Option<i64>,
+    /// Objects put on the map: at the clicked spot (at = "click", the default) or a place.
+    #[serde(default)]
+    pub place: Vec<PlaceDef>,
+    /// What using it costs: `{ <resource> = n }`, from the commander's resources.
+    pub cost: Option<BTreeMap<String, f64>>,
 }
+
+/// An ability's `heal`: how much, how far and where.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HealDef {
+    /// "full" (the default) or health points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<HealAmount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// click (the default), all, or a place: start, front, squad, line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// A heal's amount: `"full"` or a number.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum HealAmount {
+    Points(f64),
+    Word(String),
+}
+
+/// An ability's `reinforce`: the soldiers and where they come.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReinforceDef {
+    #[serde(default)]
+    pub soldiers: Vec<ReinforcementDef>,
+    /// start (the default), front, squad, line or click.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+/// Soldiers of one unit and class.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReinforcementDef {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+}
+
+/// Where an ability heals, and where its reinforcements come.
+pub const HEAL_PLACES: &[&str] = &["click", "all", "start", "front", "squad", "line"];
+pub const REINFORCE_PLACES: &[&str] = &["start", "front", "squad", "line", "click"];
+/// The most soldiers one ability sends in.
+pub const MOST_REINFORCEMENTS: i64 = 40;
 
 /// An ability, checked.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1273,6 +3140,20 @@ pub struct ResolvedAbility {
     pub announce: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub per_rarity: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reveal: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heal: Option<HealDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reinforce: Option<ReinforceDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uses: Option<i64>,
+    /// Objects put on the map (image files resolved by the faction).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub place: Vec<PlaceDef>,
+    /// Resource -> amount, from the commander's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 /// An ability's keys apart from its icon, ordnance and buff names: a game ability by name, or
@@ -1289,6 +3170,10 @@ pub fn resolve_ability(
         def.ordnance.is_some(),
         def.vehicle.is_some(),
         def.buff.is_some(),
+        def.reveal.is_some(),
+        def.heal.is_some(),
+        def.reinforce.is_some(),
+        !def.place.is_empty(),
     ]
     .iter()
     .filter(|e| **e)
@@ -1316,14 +3201,15 @@ pub fn resolve_ability(
         }
         if effects == 0 {
             diags.push(ManifestDiagnostic::warning(format!(
-                "{label}: no ordnance, vehicle or buff, so using it does nothing unless a mod's Lua gives it a use (QM.Abilities)."
+                "{label}: no ordnance, vehicle, buff, reveal, heal, reinforce or place, so using it does nothing unless a mod's Lua gives it a use (QM.Abilities)."
             )));
         }
     }
-    if effects > 1 {
-        diags.push(ManifestDiagnostic::error(format!(
-            "{label}: one of ordnance, vehicle or buff per ability."
-        )));
+
+    if !check_ability_kinds(label, def, diags) {
+        ok = false;
+    }
+    if !check_place(label, &def.place, PlaceOn::Ability, diags) {
         ok = false;
     }
     for (k, v) in [
@@ -1381,6 +3267,7 @@ pub fn resolve_ability(
             ok = false;
         }
     }
+    ok &= amounts_ok(&format!("{label}.cost"), def.cost.as_ref(), diags);
     if !ok {
         return None;
     }
@@ -1400,7 +3287,130 @@ pub fn resolve_ability(
         sound: def.sound.clone(),
         announce: def.announce.clone(),
         per_rarity: def.per_rarity.clone(),
+        reveal: def.reveal,
+        heal: def.heal.clone(),
+        reinforce: def.reinforce.clone(),
+        uses: def.uses,
+        place: def.place.clone(),
+        cost: def.cost.clone(),
     })
+}
+
+/// A `cost` or `drain`: each amount more than 0. False, with an error, when one is not.
+pub fn amounts_ok(
+    at: &str,
+    cost: Option<&BTreeMap<String, f64>>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> bool {
+    let mut ok = true;
+    for (name, n) in cost.into_iter().flatten() {
+        if !n.is_finite() || *n <= 0.0 {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}.{name}: an amount more than 0."
+            )));
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// An ability's reveal, heal, reinforce and uses. False when one has an error.
+fn check_ability_kinds(label: &str, def: &AbilityDef, diags: &mut Vec<ManifestDiagnostic>) -> bool {
+    let mut ok = true;
+    let mut err = |m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+        ok = false;
+    };
+    if let Some(r) = def.reveal {
+        if !(r > 0.0 && r <= 600.0) {
+            err(format!(
+                "{label}.reveal is seconds, more than 0 and up to 600 (the spotter plane's are 30 to 50)."
+            ));
+        }
+    }
+    if let Some(u) = def.uses {
+        if !(1..=99).contains(&u) {
+            err(format!("{label}.uses is from 1 to 99 a battle."));
+        }
+    }
+    if let Some(h) = &def.heal {
+        match &h.amount {
+            Some(HealAmount::Word(w)) if w != "full" => err(format!(
+                "{label}.heal.amount is \"full\" or health points, not \"{w}\"."
+            )),
+            Some(HealAmount::Points(n)) if !(*n > 0.0 && *n <= 1000.0) => err(format!(
+                "{label}.heal.amount is health points, more than 0 and up to 1000."
+            )),
+            _ => {}
+        }
+        if h.radius.is_some_and(|r| r.is_nan() || r <= 0.0) {
+            err(format!("{label}.heal.radius is a distance more than 0."));
+        }
+        if let Some(at) = &h.at {
+            if !HEAL_PLACES.contains(&at.as_str()) {
+                err(format!(
+                    "{label}.heal.at: one of {}.",
+                    HEAL_PLACES.join(", ")
+                ));
+            }
+        }
+    }
+    if let Some(r) = &def.reinforce {
+        if r.soldiers.is_empty() {
+            err(format!(
+                "{label}.reinforce.soldiers names no one: give [{{ unit, class, count }}]."
+            ));
+        }
+        if let Some(at) = &r.at {
+            if !REINFORCE_PLACES.contains(&at.as_str()) {
+                err(format!(
+                    "{label}.reinforce.at: one of {}.",
+                    REINFORCE_PLACES.join(", ")
+                ));
+            }
+        }
+        let mut total = 0;
+        for (i, e) in r.soldiers.iter().enumerate() {
+            let at = format!("{label}.reinforce.soldiers[{}]", i + 1);
+            let count = e.count.unwrap_or(1);
+            if !(1..=20).contains(&count) {
+                err(format!("{at}.count is from 1 to 20."));
+            }
+            total += count.max(0);
+            if let Some(u) = &e.unit {
+                if vanilla::variant_tag(Side::Allied, u).is_none() {
+                    let allied: Vec<&str> = vanilla::variants(Side::Allied)
+                        .iter()
+                        .map(|(v, _)| *v)
+                        .collect();
+                    let why = if vanilla::variant_tag(Side::Axis, u).is_some() {
+                        "an Axis unit; reinforcements are the player's side"
+                    } else {
+                        "not a unit"
+                    };
+                    err(format!(
+                        "{at}.unit: \"{u}\" is {why} ({}).",
+                        allied.join(", ")
+                    ));
+                }
+            }
+            if let Some(c) = &e.class {
+                if !vanilla::is_spec(c) {
+                    let all: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
+                    err(format!(
+                        "{at}.class: \"{c}\" is not a class ({}).",
+                        all.join(", ")
+                    ));
+                }
+            }
+        }
+        if total > MOST_REINFORCEMENTS {
+            err(format!(
+                "{label}.reinforce sends {total} soldiers; {MOST_REINFORCEMENTS} at most."
+            ));
+        }
+    }
+    ok
 }
 
 /// `[abilities]` in a mod's `qm.toml`, checked. A buff written in place is checked as a buff.
@@ -1412,6 +3422,7 @@ pub fn check_abilities(abilities: &BTreeMap<String, AbilityDef>) -> Vec<Manifest
         if let Some(BuffRef::Inline(b)) = &def.buff {
             let _ = resolve_buff(&format!("{label}.buff"), key, b, &mut diags);
         }
+        check_place_buffs(&label, &def.place, &mut diags);
     }
     diags
 }
@@ -1496,6 +3507,7 @@ impl WeaponBehaviour {
                 .clone()
                 .or_else(|| self.vehicle_damage.clone()),
             buff: over.buff.clone().or_else(|| self.buff.clone()),
+            cost: over.cost.clone().or_else(|| self.cost.clone()),
         }
     }
 
@@ -1581,6 +3593,16 @@ pub struct ClassDef {
     pub icon: Option<String>,
     /// Held by every soldier of the class.
     pub buff: Option<BuffRef>,
+    /// The class's look: frames every soldier of the class is drawn with, ahead of his unit's.
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub frames: BTreeMap<String, String>,
+    /// The units the class's look is drawn on (and the units that wear their art); every unit
+    /// unless set.
+    pub units: Option<Vec<String>>,
+    /// Frame -> where the look's launcher is held; the soldier's unit's unless set.
+    #[serde(default)]
+    pub hold: BTreeMap<String, HoldValue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -1614,7 +3636,14 @@ pub struct NamesDef {
     pub vehicles: Option<Vec<String>>,
     pub vehicles_file: Option<String>,
     pub french: Option<NamePool>,
+    /// Names for one of the units, by its name (`grunt`, `para`, `french`); [`NAMED_UNITS`].
+    pub units: Option<BTreeMap<String, NamePool>>,
 }
+
+/// The Allied units the game names with a function of their own, so each can have its own
+/// names: `grunt` (createGrunt's firstNamer), `para` (batiseurAirborne) and `french`
+/// (frenchNamer). The base soldiers take `[names]` itself.
+pub const NAMED_UNITS: &[&str] = &["grunt", "para", "french"];
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1652,6 +3681,16 @@ pub struct VehicleDef {
     pub swap: Option<VehicleSwap>,
     /// With variants: how often the vehicle spawns as itself among them (0 unless set).
     pub weight: Option<f64>,
+    /// Images drawn on the vehicle over the game's own.
+    pub overlays: Option<Vec<OverlayDef>>,
+    /// The ordnance its main gun's shots leave as ("" for the game's gun).
+    pub fires: Option<String>,
+    /// `[x, y]` from the middle of the vehicle, as `offset`: where `fires` leaves the gun.
+    pub muzzle: Option<[f64; 2]>,
+    /// Turrets on its body, its turret or each other, which turn and fire on their own.
+    pub turrets: Option<Vec<TurretDef>>,
+    /// Soldiers who ride in it and get out at the front.
+    pub dismounts: Option<DismountsDef>,
 }
 
 /// `[[vehicle_variants]]`: another look and numbers for one of the side's vehicles, drawn by
@@ -1681,6 +3720,16 @@ pub struct VehicleVariantDef {
     pub scale: BTreeMap<String, f64>,
     pub deflect: Option<f64>,
     pub deflect_behind: Option<f64>,
+    /// Images drawn on the variant over the game's own, in place of its vehicle's.
+    pub overlays: Option<Vec<OverlayDef>>,
+    /// The ordnance its main gun's shots leave as ("" for the game's gun).
+    pub fires: Option<String>,
+    /// `[x, y]` from the middle of the vehicle: where `fires` leaves the gun.
+    pub muzzle: Option<[f64; 2]>,
+    /// Turrets in place of its vehicle's.
+    pub turrets: Option<Vec<TurretDef>>,
+    /// Soldiers who ride in it and get out at the front, in place of its vehicle's.
+    pub dismounts: Option<DismountsDef>,
 }
 
 /// A vehicle variant, checked: its images by the game sprite's part (`Body`, `_husk` ...).
@@ -1700,6 +3749,21 @@ pub struct ResolvedVehicleVariant {
     pub call_signs: Vec<String>,
     #[serde(flatten)]
     pub tweak: ResolvedVehicleTweak,
+    /// Its overlays, files relative to the faction's folder; `Some([])` takes its vehicle's away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlays: Option<Vec<ResolvedOverlay>>,
+    /// The ordnance its main gun's shots leave as: the faction's under its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fires: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muzzle: Option<[f64; 2]>,
+    /// Its turrets, parents first, files relative to the faction's folder and a gun's fires
+    /// resolved; `Some([])` takes its vehicle's away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turrets: Option<Vec<TurretDef>>,
+    /// Soldiers who ride in it and get out at the front.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dismounts: Option<ResolvedDismounts>,
 }
 
 /// What the game sends in place of a vehicle: one vehicle (or "none"), or several by weight.
@@ -1723,6 +3787,504 @@ pub struct VehicleTweak {
     pub deflect_behind: Option<f64>,
     pub swap: Option<VehicleSwap>,
     pub call_signs: Option<Vec<String>>,
+    /// qm.toml only: an image file in the mod, the wreck the vehicle leaves.
+    pub wreck: Option<String>,
+    /// Images drawn on the vehicle over the game's own.
+    pub overlays: Option<Vec<OverlayDef>>,
+    /// The ordnance its main gun's shots leave as ("" for the game's gun).
+    pub fires: Option<String>,
+    /// `[x, y]` from the middle of the vehicle, as `offset`: where `fires` leaves the gun.
+    pub muzzle: Option<[f64; 2]>,
+    /// Turrets on its body, its turret or each other, which turn and fire on their own.
+    pub turrets: Option<Vec<TurretDef>>,
+    /// Soldiers who ride in it and get out at the front.
+    pub dismounts: Option<DismountsDef>,
+}
+
+/// `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a remote
+/// weapon station that turns to its target, or a rotor.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OverlayDef {
+    /// An image file in the mod.
+    pub file: String,
+    /// [width, height] in game pixels (the file's own size).
+    pub size: Option<[f64; 2]>,
+    /// [x, y] game pixels from the middle of the vehicle's image, right and down as the image
+    /// lies: where the overlay's pivot sits.
+    pub offset: Option<[f64; 2]>,
+    /// [x, y] game pixels from the middle of the overlay: the point it turns about.
+    pub pivot: Option<[f64; 2]>,
+    /// Degrees a second it turns on its own (a rotor).
+    pub spin: Option<f64>,
+    /// body, turret or target.
+    pub follows: Option<String>,
+    /// above_body, above_turret or top.
+    pub layer: Option<String>,
+    /// always, moving, stopped or firing.
+    pub when: Option<String>,
+    /// firing: any, main or coax.
+    pub gun: Option<String>,
+    /// firing: the seconds it shows after a shot (0.15).
+    pub flash: Option<f64>,
+    /// target: how near an enemy it turns to (600).
+    pub range: Option<f64>,
+    /// target: degrees a second it turns (180).
+    pub turn_rate: Option<f64>,
+}
+
+/// An overlay, checked; `file` as the caller resolves it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedOverlay {
+    pub file: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spin: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gun: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flash: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_rate: Option<f64>,
+}
+
+/// What an overlay turns with.
+pub const OVERLAY_FOLLOWS: &[&str] = &["body", "turret", "target"];
+/// Where an overlay is drawn among the vehicle's images.
+pub const OVERLAY_LAYERS: &[&str] = &["above_body", "above_turret", "top"];
+/// When an overlay shows: manned and unmanned are while the vehicle's gunner is in, or out.
+pub const OVERLAY_WHEN: &[&str] = &[
+    "always", "moving", "stopped", "firing", "manned", "unmanned",
+];
+/// Which gun's shots a firing overlay shows for.
+pub const OVERLAY_GUNS: &[&str] = &["any", "main", "coax"];
+
+/// Checks a vehicle's `fires` and `muzzle` (the caller resolves the id): a muzzle is finite
+/// numbers and goes with `fires`. Returns them as kept.
+pub fn check_fires(
+    label: &str,
+    fires: Option<&str>,
+    muzzle: Option<[f64; 2]>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> (Option<String>, Option<[f64; 2]>) {
+    let mut muzzle = muzzle;
+    if muzzle.is_some_and(|m| m.iter().any(|n| !n.is_finite())) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.muzzle: [x, y] in game pixels."
+        )));
+        muzzle = None;
+    }
+    let fires = fires.map(|s| s.trim().to_string());
+    if fires.is_none() && muzzle.is_some() {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}.muzzle: it is where fires leaves the gun, and there is no fires; left out."
+        )));
+        muzzle = None;
+    }
+    (fires, muzzle)
+}
+
+/// Checks a vehicle's overlays (each file's name too; the caller checks it is there): the
+/// good ones, each with its place in the list.
+pub fn resolve_overlays(
+    label: &str,
+    list: &[OverlayDef],
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Vec<(usize, ResolvedOverlay)> {
+    let mut out = Vec::new();
+    for (i, o) in list.iter().enumerate() {
+        let at = format!("{label}.overlays[{i}]");
+        let mut ok = true;
+        let mut err = |m: String| {
+            diags.push(ManifestDiagnostic::error(m));
+            ok = false;
+        };
+        if !vanilla::IMAGE_EXTS
+            .iter()
+            .any(|e| o.file.to_ascii_lowercase().ends_with(&format!(".{e}")))
+        {
+            err(format!(
+                "{at}.file: \"{}\" is not an image file (png, jpg or bmp).",
+                o.file
+            ));
+        }
+        for (key, v, allowed) in [
+            ("follows", &o.follows, OVERLAY_FOLLOWS),
+            ("layer", &o.layer, OVERLAY_LAYERS),
+            ("when", &o.when, OVERLAY_WHEN),
+            ("gun", &o.gun, OVERLAY_GUNS),
+        ] {
+            if let Some(v) = v {
+                if !allowed.contains(&v.as_str()) {
+                    err(format!(
+                        "{at}.{key}: \"{v}\" is not one of {}.",
+                        allowed.join(", ")
+                    ));
+                }
+            }
+        }
+        if o.size
+            .is_some_and(|s| s[0].is_nan() || s[1].is_nan() || s[0] <= 0.0 || s[1] <= 0.0)
+        {
+            err(format!("{at}.size: [width, height], both more than 0."));
+        }
+        for (key, v) in [
+            ("flash", o.flash),
+            ("range", o.range),
+            ("turn_rate", o.turn_rate),
+        ] {
+            if v.is_some_and(|v| v.is_nan() || v <= 0.0) {
+                err(format!("{at}.{key}: more than 0."));
+            }
+        }
+        let numbers = [o.size, o.offset, o.pivot]
+            .iter()
+            .flatten()
+            .flatten()
+            .chain([o.spin, o.flash, o.range, o.turn_rate].iter().flatten())
+            .all(|v| v.is_finite());
+        if !numbers {
+            err(format!("{at}: a number is not a finite number."));
+        }
+        let target = o.follows.as_deref() == Some("target");
+        let firing = o.when.as_deref() == Some("firing");
+        if !target && (o.range.is_some() || o.turn_rate.is_some()) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: range and turn_rate are for follows = \"target\"; left unused."
+            )));
+        }
+        if !firing && (o.flash.is_some() || o.gun.is_some()) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: flash and gun are for when = \"firing\"; left unused."
+            )));
+        }
+        if ok {
+            out.push((
+                i,
+                ResolvedOverlay {
+                    file: o.file.clone(),
+                    size: o.size,
+                    offset: o.offset,
+                    pivot: o.pivot,
+                    spin: o.spin,
+                    follows: o.follows.clone(),
+                    layer: o.layer.clone(),
+                    when: o.when.clone(),
+                    gun: o.gun.clone(),
+                    flash: o.flash,
+                    range: o.range,
+                    turn_rate: o.turn_rate,
+                },
+            ));
+        }
+    }
+    out
+}
+
+/// `turrets`: a turret on a vehicle (on its body, on the game's turret or on another of its
+/// turrets) that travels with what it sits on and may turn and fire on its own. Checked, it is
+/// handed on as it is, with `file` as the caller resolves it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurretDef {
+    /// Its name among the vehicle's turrets, which a child's `parent` names.
+    pub id: String,
+    /// body (the default), turret (the game's) or another turret's id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// An image file in the mod; none for a bare mount.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// [width, height] in game pixels (the file's own size).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    /// [x, y] game pixels from its parent's pivot, in its parent's frame: where its pivot sits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 2]>,
+    /// [x, y] game pixels from the middle of its image: the point it turns about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 2]>,
+    /// Degrees from its parent's front it rests at (0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub facing: Option<f64>,
+    /// parent (the default: it points as its parent) or target (it turns to its own).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aims: Option<String>,
+    /// [from, to]: degrees from its rest it may turn within.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arc: Option<[f64; 2]>,
+    /// Degrees a second it turns (120).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_rate: Option<f64>,
+    /// How near an enemy it takes as a target (600).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<f64>,
+    /// any, soldiers or vehicles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<String>,
+    /// above_body, above_turret or top; its parent's unless set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// When its image shows: always (the default), manned or unmanned (while the vehicle's
+    /// gunner is in, or out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    /// A gun on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gun: Option<TurretGunDef>,
+}
+
+/// A turret's `gun`: an ordnance (`fires`), else a machine gun.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurretGunDef {
+    /// The ordnance each shot leaves as; none for a machine gun.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fires: Option<String>,
+    /// A machine gun's hit, in percent of the game's (100).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage: Option<f64>,
+    /// [min, max] rounds a burst.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub burst: Option<[u32; 2]>,
+    /// Seconds between rounds in a burst.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<f64>,
+    /// Seconds between bursts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reload: Option<f64>,
+    /// Rounds it carries; none for no limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ammo: Option<u32>,
+    /// [x, y] from its turret's pivot, in the turret's frame: where the rounds leave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muzzle: Option<[f64; 2]>,
+    /// Degrees its target must be within of where it points for it to fire (10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cone: Option<f64>,
+    /// A game sound's name (a mod's new sound is one); the game's machine-gun sounds unless set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+}
+
+/// How a turret points.
+pub const TURRET_AIMS: &[&str] = &["parent", "target"];
+/// What a turret takes as a target.
+pub const TURRET_TARGETS: &[&str] = &["any", "soldiers", "vehicles"];
+/// When a turret's image shows.
+pub const TURRET_WHEN: &[&str] = &["always", "manned", "unmanned"];
+/// The parents every vehicle has: its body and the game's turret.
+pub const TURRET_ROOTS: &[&str] = &["body", "turret"];
+
+/// Checks a vehicle's turrets (each file's name too; the caller checks it is there, and
+/// resolves a gun's `fires`): the good ones, parents before their children, each with its
+/// place in the list. A turret whose parent is left out is left out too.
+pub fn resolve_turrets(
+    label: &str,
+    list: &[TurretDef],
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Vec<(usize, TurretDef)> {
+    let mut good: Vec<(usize, TurretDef)> = Vec::new();
+    let mut ids = BTreeSet::new();
+    for (i, t) in list.iter().enumerate() {
+        let at = format!("{label}.turrets[{i}]");
+        let mut ok = true;
+        let mut err = |m: String| {
+            diags.push(ManifestDiagnostic::error(m));
+            ok = false;
+        };
+        let id = t.id.trim();
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            err(format!(
+                "{at}.id: \"{}\" is letters, digits, _ and - only.",
+                t.id
+            ));
+        } else if TURRET_ROOTS.contains(&id) {
+            err(format!(
+                "{at}.id: \"{id}\" names the vehicle's own body or turret; give the turret another id."
+            ));
+        } else if !ids.insert(id.to_string()) {
+            err(format!("{at}.id: \"{id}\" is used by another turret."));
+        }
+        if let Some(f) = &t.file {
+            if !vanilla::IMAGE_EXTS
+                .iter()
+                .any(|e| f.to_ascii_lowercase().ends_with(&format!(".{e}")))
+            {
+                err(format!(
+                    "{at}.file: \"{f}\" is not an image file (png, jpg or bmp)."
+                ));
+            }
+        }
+        for (key, v, allowed) in [
+            ("aims", &t.aims, TURRET_AIMS),
+            ("targets", &t.targets, TURRET_TARGETS),
+            ("layer", &t.layer, OVERLAY_LAYERS),
+            ("when", &t.when, TURRET_WHEN),
+        ] {
+            if let Some(v) = v {
+                if !allowed.contains(&v.as_str()) {
+                    err(format!(
+                        "{at}.{key}: \"{v}\" is not one of {}.",
+                        allowed.join(", ")
+                    ));
+                }
+            }
+        }
+        if t.size
+            .is_some_and(|s| s[0].is_nan() || s[1].is_nan() || s[0] <= 0.0 || s[1] <= 0.0)
+        {
+            err(format!("{at}.size: [width, height], both more than 0."));
+        }
+        for (key, v) in [("turn_rate", t.turn_rate), ("range", t.range)] {
+            if v.is_some_and(|v| v.is_nan() || v <= 0.0) {
+                err(format!("{at}.{key}: more than 0."));
+            }
+        }
+        if let Some([from, to]) = t.arc {
+            if from.is_nan() || to.is_nan() || from > to || to - from > 360.0 {
+                err(format!(
+                    "{at}.arc: [from, to] in degrees from where it rests, from no more than to, at most 360 apart."
+                ));
+            }
+        }
+        let numbers = [t.size, t.offset, t.pivot, t.arc]
+            .iter()
+            .flatten()
+            .flatten()
+            .chain([t.facing, t.turn_rate, t.range].iter().flatten())
+            .all(|v| v.is_finite());
+        if !numbers {
+            err(format!("{at}: a number is not a finite number."));
+        }
+        if let Some(g) = &t.gun {
+            let at = format!("{at}.gun");
+            if g.fires.as_deref().is_some_and(|f| f.trim().is_empty()) {
+                err(format!(
+                    "{at}.fires: an ordnance id; leave fires out for a machine gun."
+                ));
+            }
+            if g.burst.is_some_and(|[a, b]| a == 0 || a > b) {
+                err(format!(
+                    "{at}.burst: [min, max] rounds, at least 1, min no more than max."
+                ));
+            }
+            if g.ammo == Some(0) {
+                err(format!("{at}.ammo: at least 1; leave it out for no limit."));
+            }
+            for (key, v) in [
+                ("damage", g.damage),
+                ("interval", g.interval),
+                ("reload", g.reload),
+            ] {
+                if v.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+                    err(format!("{at}.{key}: a number more than 0."));
+                }
+            }
+            if g.cone
+                .is_some_and(|c| !c.is_finite() || c <= 0.0 || c > 180.0)
+            {
+                err(format!("{at}.cone: degrees, more than 0 and up to 180."));
+            }
+            if g.muzzle.is_some_and(|m| m.iter().any(|n| !n.is_finite())) {
+                err(format!("{at}.muzzle: [x, y] in game pixels."));
+            }
+            if g.sound.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                err(format!("{at}.sound: a game sound's name."));
+            }
+            if g.fires.is_some() && g.damage.is_some() {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{at}.damage: is a machine gun's; an ordnance does its own. Left unused."
+                )));
+            }
+        }
+        let target = t.aims.as_deref() == Some("target");
+        if !target && (t.arc.is_some() || t.turn_rate.is_some()) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: arc and turn_rate are for aims = \"target\"; left unused."
+            )));
+        }
+        if ok {
+            let mut t = t.clone();
+            t.id = id.to_string();
+            good.push((i, t));
+        }
+    }
+    // Parents first: a turret goes in once its parent is in. What is left has a parent that is
+    // not there, or is part of a loop.
+    let mut out: Vec<(usize, TurretDef)> = Vec::new();
+    let mut placed: BTreeSet<String> = TURRET_ROOTS.iter().map(|s| s.to_string()).collect();
+    loop {
+        let before = out.len();
+        good.retain(|(i, t)| {
+            let parent = t.parent.as_deref().unwrap_or("body");
+            if placed.contains(parent) {
+                placed.insert(t.id.clone());
+                out.push((*i, t.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        if out.len() == before {
+            break;
+        }
+    }
+    let left: BTreeSet<&str> = good.iter().map(|(_, t)| t.id.as_str()).collect();
+    for (i, t) in &good {
+        let parent = t.parent.as_deref().unwrap_or("body");
+        let why = if parent == t.id {
+            "is the turret itself".to_string()
+        } else if left.contains(parent) {
+            format!("\"{parent}\" sits on it, directly or through others (a loop)")
+        } else if list.iter().any(|o| o.id.trim() == parent) {
+            format!("\"{parent}\" is left out")
+        } else {
+            format!("\"{parent}\" is not body, turret or one of its turrets' ids")
+        };
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.turrets[{i}].parent: {why}; the turret is left out."
+        )));
+    }
+    for (i, t) in &out {
+        let parent_of = out
+            .iter()
+            .any(|(_, c)| c.parent.as_deref() == Some(t.id.as_str()));
+        if t.file.is_none() && t.gun.is_none() && !parent_of {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.turrets[{i}] ({}): no file, no gun and no turret on it, so it shows and does nothing.",
+                t.id
+            )));
+        }
+        // range and targets choose a target, and are handed down to the turrets on it.
+        if t.aims.as_deref() != Some("target")
+            && t.gun.is_none()
+            && !parent_of
+            && (t.range.is_some() || t.targets.is_some())
+        {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.turrets[{i}]: range and targets are for a turret that aims at a target, has a gun or has turrets on it; left unused."
+            )));
+        }
+    }
+    out
 }
 
 /// A vehicle's numbers and behaviour, checked.
@@ -1753,6 +4315,98 @@ impl ResolvedVehicleTweak {
 
 /// The keys `[vehicles.<tag>]` in qm.toml takes besides a tag.
 pub const VEHICLE_GROUPS: &[&str] = &["all", "allied", "axis"];
+
+/// `dismounts` on a vehicle: soldiers who ride in it and get out at the front, one at a time
+/// as it meets the enemy, as the game's trucks drop theirs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DismountsDef {
+    /// Their unit, as `[units.<unit>]` names it on the vehicle's side.
+    pub unit: String,
+    /// How many ride in it as it comes: a number, or `[min, max]`. Unset: as many as the game
+    /// puts in it (none in a vehicle the game fills with nobody).
+    pub count: Option<waves::WaveCount>,
+}
+
+/// `dismounts`, checked: the unit by its `[units]` name, the count as `[min, max]`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResolvedDismounts {
+    pub unit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<[u32; 2]>,
+}
+
+/// The Allied units that can ride and get out: the ones the game makes as soldiers of the AI
+/// (`base` the GIs, `grunt`, `para`, `french`). Every Axis unit can.
+pub const DISMOUNT_UNITS_ALLIED: &[&str] = &["base", "grunt", "para", "french"];
+
+/// Checks a vehicle's `dismounts` (`tag`, or all, allied, axis): a unit of the vehicle's side
+/// that the game makes soldiers of, and a count.
+pub fn check_dismounts(
+    label: &str,
+    tag: &str,
+    d: &DismountsDef,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedDismounts> {
+    let side = match tag {
+        "allied" => Some(Side::Allied),
+        "axis" => Some(Side::Axis),
+        _ => vanilla::vehicle_side(tag),
+    };
+    let allied = DISMOUNT_UNITS_ALLIED.contains(&d.unit.as_str());
+    let axis = vanilla::variants(Side::Axis)
+        .iter()
+        .any(|(n, _)| *n == d.unit);
+    let axis_names = || {
+        vanilla::variants(Side::Axis)
+            .iter()
+            .map(|(n, _)| *n)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let ok = match side {
+        Some(Side::Allied) => allied,
+        Some(Side::Axis) => axis,
+        None => allied || axis,
+    };
+    if !ok {
+        let names = match side {
+            Some(Side::Allied) => DISMOUNT_UNITS_ALLIED.join(", "),
+            Some(Side::Axis) => axis_names(),
+            None => format!("{}; {}", DISMOUNT_UNITS_ALLIED.join(", "), axis_names()),
+        };
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.dismounts.unit: \"{}\" is not a unit that rides in this vehicle; one of: {names}.",
+            d.unit
+        )));
+        return None;
+    }
+    let count = match d.count {
+        None => None,
+        Some(c) => {
+            let [lo, hi] = match c {
+                waves::WaveCount::One(n) => [n, n],
+                waves::WaveCount::Range(r) => r,
+            };
+            if lo < 0 || hi < lo || hi < 1 {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.dismounts.count: a number of 1 or more, or [min, max] with 0 <= min <= max and max of 1 or more."
+                )));
+                return None;
+            }
+            if hi > 20 {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.dismounts.count: more than 20 in one vehicle; the game's deuce carries up to 10."
+                )));
+            }
+            Some([lo as u32, hi.min(1000) as u32])
+        }
+    };
+    Some(ResolvedDismounts {
+        unit: d.unit.clone(),
+        count,
+    })
+}
 
 /// Checks stats, scale, deflect and swap for a vehicle (`tag`, or a group). `side` is the
 /// faction's, for a faction's vehicle.
@@ -1793,6 +4447,12 @@ pub fn resolve_vehicle_tweak(
         if lo < 0.0 {
             diags.push(ManifestDiagnostic::error(format!(
                 "{label}.stats.{k}: no less than 0."
+            )));
+            continue;
+        }
+        if hi > 100.0 && vanilla::VEHICLE_CHANCES.contains(&k.as_str()) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.stats.{k}: a chance in 100, so no more than 100."
             )));
             continue;
         }
@@ -1925,7 +4585,42 @@ pub fn check_vehicles(
             t.swap.as_ref(),
             &mut diags,
         );
-        if r.is_empty() && t.call_signs.as_ref().is_none_or(|c| c.is_empty()) {
+        if let Some(w) = &t.wreck {
+            if VEHICLE_GROUPS.contains(&tag.as_str()) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.wreck: a wreck is one vehicle's; set it on a vehicle's tag, not {tag}."
+                )));
+            } else if vanilla::wreck_left(tag).is_none() {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.wreck: the game leaves no wreck for {tag}, only debris, so this is never shown."
+                )));
+            } else if !vanilla::IMAGE_EXTS
+                .iter()
+                .any(|e| w.to_ascii_lowercase().ends_with(&format!(".{e}")))
+            {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.wreck: \"{w}\" is not an image file (png, jpg or bmp)."
+                )));
+            }
+        }
+        if let Some(list) = &t.overlays {
+            resolve_overlays(&label, list, &mut diags);
+        }
+        let (fires, _) = check_fires(&label, t.fires.as_deref(), t.muzzle, &mut diags);
+        if let Some(list) = &t.turrets {
+            resolve_turrets(&label, list, &mut diags);
+        }
+        if let Some(d) = &t.dismounts {
+            check_dismounts(&label, tag, d, &mut diags);
+        }
+        if r.is_empty()
+            && t.call_signs.as_ref().is_none_or(|c| c.is_empty())
+            && t.wreck.is_none()
+            && t.overlays.is_none()
+            && fires.is_none()
+            && t.turrets.is_none()
+            && t.dismounts.is_none()
+        {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{label}: sets nothing."
             )));
@@ -1945,6 +4640,42 @@ pub struct HooksDef {
 // Resolved form handed to the runtime
 // ---------------------------------------------------------------------------------------------
 
+/// A unit with variants: the game tags drawn with them (the unit's own, and the units left
+/// out that wear its art), its own weight among them and each variant.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedUnitArt {
+    pub unit: String,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    pub variants: Vec<ResolvedUnitVariant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedUnitVariant {
+    pub id: String,
+    pub weight: f64,
+    /// Frame -> image; a frame left out is the unit's own.
+    pub frames: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<campaign::ResolvedWhere>,
+    /// Frame -> hold point; a frame left out takes the unit's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hold: BTreeMap<String, ResolvedHold>,
+}
+
+/// Frame -> hold point.
+pub type Holds = BTreeMap<String, ResolvedHold>;
+
+/// A side's unit art: tag -> frame -> image, the own_size frames, the worn frames with the
+/// game frame each was made for, and tag -> hold points.
+type UnitArt = (
+    BTreeMap<String, BTreeMap<String, String>>,
+    BTreeSet<String>,
+    BTreeMap<String, String>,
+    BTreeMap<String, Holds>,
+);
+
 /// A checked faction with every path relative to the mod root (forward slashes) and every
 /// string the game shows already worked out.
 #[derive(Debug, Clone, Serialize)]
@@ -1956,6 +4687,31 @@ pub struct ResolvedFaction {
     pub description: Option<String>,
     /// Vanilla unit tag -> frame -> image.
     pub frames: BTreeMap<String, BTreeMap<String, String>>,
+    /// The frames (`<tag>_<frame>`) of units with `own_size`, drawn at their file's size.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub own_size: BTreeSet<String>,
+    /// Frames (`<tag>_<frame>`) a unit wears from another (left out, or `copy_from`), with the
+    /// frame of that unit they were made for: drawn at that frame's size.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub worn_from: BTreeMap<String, String>,
+    /// Units with variants: their looks, by weight.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unit_art: Vec<ResolvedUnitArt>,
+    /// Class slot -> frame -> image: the class's look.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub class_looks: BTreeMap<String, BTreeMap<String, String>>,
+    /// Class slot -> the unit tags its look is drawn on; a class not here: on every unit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub class_look_units: BTreeMap<String, Vec<String>>,
+    /// Vanilla unit tag -> frame -> where its launcher is held.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub holds: BTreeMap<String, Holds>,
+    /// Class slot -> frame -> where its look's launcher is held.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub class_look_holds: BTreeMap<String, Holds>,
+    /// Launcher id (the game's, or `<faction id>:<round>`) -> the launcher as held.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub launchers: BTreeMap<String, ResolvedLauncher>,
     pub weapons: Vec<ResolvedWeapon>,
     pub spawn_swap: BTreeMap<String, String>,
     /// Pool name -> weapons to add and remove.
@@ -1982,10 +4738,25 @@ pub struct ResolvedFaction {
     /// Condition key (a game condition's name, or a new one's id) -> the condition.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub conditions: BTreeMap<String, ResolvedCondition>,
+    /// `[campaign]`, with its image files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub campaign: Option<ResolvedCampaign>,
+    /// `[[waves]]`: the enemy's soldiers and vehicles, an Axis faction's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waves: Vec<ResolvedWave>,
+    /// `[[civilians]]`, their frames as files in the mod folder.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub civilians: Vec<ResolvedCivilians>,
+    /// `[resources]`, checked; `QM.Resources` names each `<faction id>:<key>`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub resources: BTreeMap<String, ResourceDef>,
     /// Game global -> image.
     pub sprites: BTreeMap<String, String>,
     /// Game global -> the size it is shown at, handed to the `[sprites]` size rules.
     pub sprite_sizes: BTreeMap<String, ResolvedSpriteSize>,
+    /// Game image -> the images a map object drawn with it may have instead.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sprite_variants: BTreeMap<String, ResolvedSpriteVariants>,
     /// Game global -> sound.
     pub sounds: BTreeMap<String, String>,
     pub vehicles: Vec<ResolvedVehicle>,
@@ -2008,6 +4779,9 @@ pub struct ResolvedIntro {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     pub lines: Vec<String>,
+    /// For the game's 1944 and 1945.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub years: Option<[i64; 2]>,
 }
 
 /// One of `size`, `scale` and `like`, and a place, as the size rules of `qm.toml` take them.
@@ -2031,6 +4805,152 @@ pub struct ResolvedSpriteSize {
 
 /// The `flip` values a sprite rule takes.
 pub const SPRITE_FLIPS: [&str; 3] = ["x", "y", "xy"];
+
+/// A `[sprites]` table's size and place, checked: `Some(None)` when it gives neither, `None`
+/// (with an error in `diags`) when it is wrong. `has_file`: the entry replaces the image.
+pub fn check_sprite_table(
+    label: &str,
+    global: &str,
+    t: &SpriteTable,
+    has_file: bool,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<Option<ResolvedSpriteSize>> {
+    let mut error = |m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+        None
+    };
+    let set = usize::from(t.size.is_some())
+        + usize::from(t.scale.is_some())
+        + usize::from(t.like.is_some());
+    if set > 1 {
+        return error(format!("{label}: give one of size, scale and like."));
+    }
+    let placed =
+        t.offset.is_some() || t.rotate.is_some() || t.flip.is_some() || t.draw_size.is_some();
+    if set == 0 && !placed && !has_file && t.variants.is_empty() {
+        return error(format!(
+            "{label}: needs a file, a size, a place (offset, rotate, flip, draw_size) or variants."
+        ));
+    }
+    let good = |n: f64| n.is_finite() && n > 0.0;
+    if t.size.is_some_and(|[w, h]| !good(w) || !good(h))
+        || t.scale.is_some_and(|k| !good(k))
+        || t.draw_size.is_some_and(|[w, h]| !good(w) || !good(h))
+    {
+        return error(format!("{label}: sizes and scales must be more than 0."));
+    }
+    if let Some(like) = &t.like {
+        if !is_identifier(like) || like == global {
+            return error(format!("{label}: like must name another image."));
+        }
+    }
+    if t.offset
+        .is_some_and(|[x, y]| !x.is_finite() || !y.is_finite())
+        || t.rotate.is_some_and(|r| !r.is_finite())
+    {
+        return error(format!("{label}: offset and rotate must be numbers."));
+    }
+    if let Some(flip) = &t.flip {
+        if !SPRITE_FLIPS.contains(&flip.as_str()) {
+            return error(format!(
+                "{label}: flip is \"x\", \"y\" or \"xy\", not \"{flip}\"."
+            ));
+        }
+    }
+    Some((set == 1 || placed).then(|| ResolvedSpriteSize {
+        size: t.size,
+        scale: t.scale,
+        like: t.like.clone(),
+        offset: t.offset,
+        rotate: t.rotate,
+        flip: t.flip.clone(),
+        draw_size: t.draw_size,
+    }))
+}
+
+/// Whether a `[sprites]` name is a building's: the game draws it as `<name>_floor` and
+/// `<name>_roof`, and has no image of the name itself.
+pub fn is_building_image(name: &str) -> bool {
+    !vanilla::is_image(name) && vanilla::is_image(&format!("{name}_floor"))
+}
+
+/// A `[sprites]` entry's `variants` and `weight`, checked: false (with errors in `diags`) when
+/// one is wrong. A building's variant takes `floor` and `roof`, any other's `file`.
+pub fn check_sprite_variants(
+    label: &str,
+    global: &str,
+    variants: &[SpriteVariant],
+    weight: Option<f64>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> bool {
+    let mut errs: Vec<String> = Vec::new();
+    let mut where_ok = true;
+    let mut error = |m: String| errs.push(m);
+    let fair = |w: f64| w.is_finite() && w >= 0.0;
+    if weight.is_some_and(|w| !fair(w)) {
+        error(format!("{label}.weight: a number, 0 or more."));
+    }
+    if weight.is_some() && variants.is_empty() {
+        error(format!(
+            "{label}.weight: the game's image's chance against variants, which it has none of."
+        ));
+    }
+    let building = is_building_image(global);
+    for (i, v) in variants.iter().enumerate() {
+        let at = format!("{label}.variants[{i}]");
+        if building {
+            if v.file.is_some() {
+                error(format!("{at}: {global} is a building, drawn as its floor and roof: give floor and roof in place of file."));
+            } else if v.floor.is_none() && v.roof.is_none() {
+                error(format!("{at}: needs floor or roof (or both)."));
+            }
+        } else {
+            if v.floor.is_some() || v.roof.is_some() {
+                error(format!(
+                    "{at}: floor and roof are a building's; {global} takes file."
+                ));
+            }
+            if v.file.is_none() {
+                error(format!("{at}: needs a file."));
+            }
+        }
+        if v.weight.is_some_and(|w| !fair(w)) {
+            error(format!("{at}.weight: a number, 0 or more."));
+        }
+        if let Some(w) = &v.r#where {
+            if campaign::resolve_where(&format!("{at}.where"), w, diags).is_none() {
+                where_ok = false;
+            }
+        }
+    }
+    let ok = errs.is_empty() && where_ok;
+    diags.extend(errs.into_iter().map(ManifestDiagnostic::error));
+    ok
+}
+
+/// A `[sprites]` entry's variants, their files made relative to the mod folder.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct ResolvedSpriteVariants {
+    /// The game's own image's chance (0 unless set).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    pub list: Vec<ResolvedSpriteVariant>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct ResolvedSpriteVariant {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roof: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destroyed: Option<String>,
+    pub weight: f64,
+    #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<ResolvedWhere>,
+}
 
 /// Rank names. A list holds ranks 0 to 3; a missing one keeps the game's.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -2068,6 +4988,9 @@ pub struct ResolvedSkill {
     pub buff_radius: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub buff_targets: Option<String>,
+    /// Resource -> amount, the faction's own as `<faction id>:<key>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<BTreeMap<String, f64>>,
 }
 
 /// An explosion for `QM.Explosions.register`: its id is `<faction id>:<id>`; the numbers use
@@ -2083,10 +5006,13 @@ pub struct ResolvedExplosion {
 pub const ORDNANCE_KINDS: &[(&str, &str)] = &[
     ("thrown", "frag"),
     ("rifle", "rifle_grenade"),
+    ("launcher", "faust"),
     ("mortar", "mortar"),
     ("artillery", "artillery"),
     ("airstrike", "bomb"),
     ("drop", ""),
+    ("loiter", "frag"),
+    ("lands", "bomb"),
 ];
 
 /// The keys that make ordnance stand in for the game's own: (key, its kind, what it replaces).
@@ -2144,7 +5070,8 @@ pub const OLD_REPLACES_KEYS: &[(&str, &str)] = &[
 pub struct ResolvedOrdnance {
     /// `<faction id>:<id>`.
     pub id: String,
-    /// `"thrown"`, `"rifle"`, `"mortar"`, `"artillery"`, `"airstrike"` or `"drop"`.
+    /// `"thrown"`, `"rifle"`, `"launcher"`, `"mortar"`, `"artillery"`, `"airstrike"`, `"drop"`,
+    /// `"loiter"` or `"lands"`.
     pub kind: String,
     /// Shown on a fourth skill's button.
     pub name: Option<String>,
@@ -2168,12 +5095,19 @@ pub struct ResolvedOrdnance {
     pub skill_sprite_icon: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<f64>,
+    /// A launcher's pose: the soldier's `<pose>_bazooka` and `<pose>_bazookaFired` frames.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pose: Option<String>,
     /// What of the game's it stands in for, by name, and for whom: `"allied"`, `"axis"` or
     /// `"both"`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub replaces: BTreeMap<String, String>,
     pub shots: Option<u32>,
     pub spread: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<f64>,
     /// The plane's image, relative to the mod folder.
     pub plane: Option<String>,
     pub contents: Vec<String>,
@@ -2185,6 +5119,16 @@ pub struct ResolvedOrdnance {
     pub wall_pass_range: Option<[f64; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scatter: Option<Scatter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicle_damage: Option<BTreeMap<String, f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guided: Option<ResolvedGuided>,
+    /// A drone's own keys.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub drone: Option<ResolvedDrone>,
+    /// An aircraft's own keys.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub aircraft: Option<ResolvedAircraft>,
 }
 
 /// How far off a throw lands, as a share of its distance (the game's skill throw: 0.125): one
@@ -2260,6 +5204,9 @@ pub struct ResolvedNames {
     pub soldiers: Option<ResolvedNamePool>,
     pub french: Option<ResolvedNamePool>,
     pub vehicles: Vec<String>,
+    /// `units` but `french` (which is `french` above): `grunt`, `para`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub units: BTreeMap<String, ResolvedNamePool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2291,6 +5238,21 @@ pub struct ResolvedVehicle {
     /// With variants: how often it spawns as itself among them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
+    /// Its overlays, files relative to the faction's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlays: Option<Vec<ResolvedOverlay>>,
+    /// The ordnance its main gun's shots leave as: the faction's under its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fires: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muzzle: Option<[f64; 2]>,
+    /// Its turrets, parents first, files relative to the faction's folder and a gun's fires
+    /// resolved; `Some([])` takes its vehicle's away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turrets: Option<Vec<TurretDef>>,
+    /// Soldiers who ride in it and get out at the front.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dismounts: Option<ResolvedDismounts>,
 }
 
 /// Result of reading one mod's `faction.toml`.
@@ -2392,6 +5354,7 @@ pub fn check_pools(
         buff_names: BTreeSet::new(),
         inline_buffs: BTreeMap::new(),
         variant_ids: BTreeSet::new(),
+        poses: BTreeSet::new(),
     };
     let known: BTreeSet<String> = vanilla::WEAPONS
         .iter()
@@ -2433,6 +5396,7 @@ pub fn check_faction(text: &str, mod_dir: &Path) -> FactionReport {
         buff_names: BTreeSet::new(),
         inline_buffs: BTreeMap::new(),
         variant_ids: BTreeSet::new(),
+        poses: BTreeSet::new(),
     };
     let (faction, other) = cx.resolve_file(&file);
     let report = FactionReport {
@@ -2449,6 +5413,101 @@ pub fn check_faction(text: &str, mod_dir: &Path) -> FactionReport {
     } else {
         report
     }
+}
+
+/// A mod's `qm.toml` `[[explosions]]` and `[[ordnance]]`, checked and compiled as a faction's
+/// are: ids become `<mod id>:<id>`, files are relative to the mod folder, and `replaces` with
+/// no `sides` stands in for both sides. A reskin of one of the game's grenades is a faction's;
+/// in `qm.toml` its images and text are replaced as files and `[strings]`.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ModOrdnance {
+    pub explosions: Vec<ResolvedExplosion>,
+    pub ordnance: Vec<ResolvedOrdnance>,
+}
+
+/// An `icon` that names a file (relative to the mod folder) rather than an image in the game:
+/// a path, or an image file's name. `qm.toml`'s perks, abilities and conditions take both.
+pub fn icon_is_file(icon: &str) -> bool {
+    let lower = icon.to_ascii_lowercase();
+    icon.contains('/')
+        || icon.contains('\\')
+        || [".png", ".jpg", ".jpeg"].iter().any(|e| lower.ends_with(e))
+}
+
+/// Checks a mod's `qm.toml` `[[explosions]]` and `[[ordnance]]` (each `None` when the file has
+/// none). Messages name `qm.toml`; with any error, nothing is returned.
+pub fn check_mod_ordnance(
+    mod_id: &str,
+    mod_dir: &Path,
+    explosions: Option<&toml::Value>,
+    ordnance: Option<&toml::Value>,
+) -> (Option<ModOrdnance>, Vec<ManifestDiagnostic>) {
+    let to_qm = |d: ManifestDiagnostic| ManifestDiagnostic {
+        message: match d.message.strip_prefix(&format!("{FACTION_FILE}: ")) {
+            Some(rest) => format!("qm.toml: {rest}"),
+            None => d.message.clone(),
+        },
+        ..d
+    };
+    let mut table = toml::Table::new();
+    table.insert("schema".into(), toml::Value::Integer(1));
+    table.insert("id".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("name".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("replaces".into(), toml::Value::String("allied".into()));
+    for (key, value) in [("explosions", explosions), ("ordnance", ordnance)] {
+        if let Some(v) = value {
+            table.insert(key.into(), v.clone());
+        }
+    }
+    let file: FactionFile = match toml::Value::Table(table).try_into() {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                None,
+                vec![ManifestDiagnostic::error(format!(
+                    "qm.toml [[ordnance]] / [[explosions]]: {}",
+                    e.to_string().trim_end()
+                ))],
+            )
+        }
+    };
+    let mut cx = Checker {
+        root: mod_dir,
+        diags: Vec::new(),
+        // Not a faction: a `replaces` with no `sides` is for both sides.
+        held: vec![Side::Allied, Side::Axis],
+        prefix: String::new(),
+        mute: false,
+        in_half: false,
+        fid: mod_id.to_string(),
+        buff_names: BTreeSet::new(),
+        inline_buffs: BTreeMap::new(),
+        variant_ids: BTreeSet::new(),
+        poses: BTreeSet::new(),
+    };
+    for (i, g) in file.ordnance.iter().enumerate() {
+        if let Some(r) = &g.reskin {
+            cx.error(format!(
+                "ordnance[{i}]: reskin = \"{r}\" is for a faction. In qm.toml, change a game grenade's look with image files in assets/ and its text with [strings]."
+            ));
+        }
+    }
+    let explosions = cx.explosions(&file);
+    let ordnance = cx.ordnance(&file, &explosions);
+    let diags: Vec<ManifestDiagnostic> = cx.diags.into_iter().map(to_qm).collect();
+    if diags
+        .iter()
+        .any(|d| matches!(d.severity, DiagnosticSeverity::Error))
+    {
+        return (None, diags);
+    }
+    (
+        Some(ModOrdnance {
+            explosions,
+            ordnance,
+        }),
+        diags,
+    )
 }
 
 /// `[allied]` or `[axis]` keys that belong at the top level, as errors.
@@ -2494,6 +5553,9 @@ struct Checker<'a> {
     inline_buffs: BTreeMap<String, ResolvedBuff>,
     /// The ids of the file's vehicle variants (both halves), which vehicle_damage may name.
     variant_ids: BTreeSet<String>,
+    /// The poses of the file's launchers: `<pose>_bazooka` and `<pose>_bazookaFired` are frames
+    /// a unit, variant or class look may have.
+    poses: BTreeSet<String>,
 }
 
 /// An id inside the faction: lowercase letters, digits and underscores.
@@ -2523,9 +5585,46 @@ fn is_identifier(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// A `not_with` name that is none of the game's conditions, the same file's or a full id: a
+/// warning, and it never matches.
+fn not_with_name(
+    label: &str,
+    name: &str,
+    own: &BTreeMap<String, ConditionDef>,
+) -> Option<ManifestDiagnostic> {
+    if vanilla::game_condition(name).is_some() || own.contains_key(name) {
+        return None;
+    }
+    if let Some((m, k)) = name.split_once(':') {
+        if !m.is_empty() && is_tag(k) {
+            return None;
+        }
+    }
+    Some(ManifestDiagnostic::warning(format!(
+        "{label}.not_with: \"{name}\" is none of the game's conditions or this file's; another mod's is written <mod id>:<key>."
+    )))
+}
+
+/// A `not_with` name as the runtime takes it: the game's by name, the faction's own by full id.
+fn not_with_full(faction: &str, name: &str) -> String {
+    if vanilla::game_condition(name).is_some() || name.contains(':') {
+        name.to_string()
+    } else {
+        format!("{faction}:{name}")
+    }
+}
+
 fn is_tag(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
+
+/// A launcher's pose: one word of letters and digits (its frames are `<pose>_bazooka`).
+pub fn is_pose_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The game frames a launcher's pose has its own of.
+pub const POSE_FRAMES: &[&str] = &["bazooka", "bazookaFired"];
 
 /// Splits `contact12` into `("contact", 12)`.
 fn split_number(stem: &str) -> Option<(&str, u32)> {
@@ -2595,6 +5694,16 @@ impl<'a> Checker<'a> {
         )));
     }
 
+    /// The table of `side.other()` for `key`: the other half's (`axis.vehicles`), or the top
+    /// level's while the other half is checked.
+    fn other_table(&self, side: Side, key: &str) -> String {
+        if self.in_half {
+            key.to_string()
+        } else {
+            format!("{}.{key}", side.other().as_str())
+        }
+    }
+
     /// Normalises a mod-relative path, or reports why it can't be used.
     fn rel(&mut self, what: &str, raw: &str) -> Option<String> {
         let norm = raw.trim().replace('\\', "/");
@@ -2638,6 +5747,37 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(rel)
+    }
+
+    /// A `place` list's image files, checked and made relative to the mod folder (a missing one
+    /// left out: the game's image stays), and its auras' buffs by their full names.
+    fn place_files(&mut self, label: &str, place: &mut [PlaceDef], inline_name: &str) {
+        for (i, p) in place.iter_mut().enumerate() {
+            self.place_file_entry(
+                &format!("{label}.place[{i}]"),
+                p,
+                &format!("{inline_name}_place{i}"),
+            );
+        }
+    }
+
+    /// One place entry's image files and aura buff; `at` names it in the messages.
+    fn place_file_entry(&mut self, at: &str, p: &mut PlaceDef, inline_name: &str) {
+        {
+            if let Some(raw) = p.image.take() {
+                p.image = self.file(&format!("{at}.image"), &raw, vanilla::IMAGE_EXTS);
+            }
+            if let Some(raw) = p.destroyed.take() {
+                p.destroyed = self.file(&format!("{at}.destroyed"), &raw, vanilla::IMAGE_EXTS);
+            }
+            if let Some(a) = p.aura.as_mut() {
+                let b = a.buff.clone();
+                match self.buff_ref(&format!("{at}.aura"), &b, inline_name) {
+                    Some(name) => a.buff = BuffRef::Name(name),
+                    None => p.aura = None,
+                }
+            }
+        }
     }
 
     fn folder(&mut self, what: &str, raw: &str) -> Option<String> {
@@ -2844,6 +5984,13 @@ impl<'a> Checker<'a> {
             .chain(f.axis.iter().flat_map(|h| h.vehicle_variants.iter()))
             .map(|v| v.id.clone())
             .collect();
+        self.poses = f
+            .ordnance
+            .iter()
+            .filter(|o| o.kind.as_deref() == Some("launcher"))
+            .filter_map(|o| o.pose.clone())
+            .filter(|p| is_pose_name(p))
+            .collect();
         let mut buffs = self.shared(|c| c.buffs(f));
         let weapons = self.shared(|c| c.weapons(f));
         let mut known: BTreeSet<String> = vanilla::WEAPONS
@@ -2854,7 +6001,10 @@ impl<'a> Checker<'a> {
             known.insert(w.tag.clone());
         }
 
-        let frames = self.units(f, side);
+        let (frames, own_size, worn_from, holds) = self.units(f, side);
+        let unit_art = self.unit_art(f, side);
+        let (class_looks, class_look_units, class_look_holds) = self.class_looks(f, side);
+        let launchers = self.shared(|c| c.launchers(f));
         let mut spawn_swap = self.spawn_swap(f, &known);
         // A pick-up replaced: the game's AT rifle becomes the faction's weapon for its side.
         for (w, _, _) in &weapons {
@@ -2885,11 +6035,24 @@ impl<'a> Checker<'a> {
                 text.insert(format!("weaponText_{}", w.tag), t.clone());
             }
         }
-        let weapons: Vec<ResolvedWeapon> = weapons.into_iter().map(|(w, _, _)| w).collect();
+        let mut weapons: Vec<ResolvedWeapon> = weapons.into_iter().map(|(w, _, _)| w).collect();
         let classes = self.classes(f, side, &known, &mut text);
         let names = self.names(f, side);
         let voices = self.voices(f, side);
-        let (mut sprites, sprite_sizes) = self.shared(|c| c.sprites(&f.sprites));
+        let (mut sprites, sprite_sizes, sprite_variants) = self.shared(|c| c.sprites(&f.sprites));
+        // A frame's own [sprites] rule is drawn as it says.
+        let ruled: Vec<&str> = own_size
+            .iter()
+            .filter(|n| sprite_sizes.contains_key(*n))
+            .map(|n| n.as_str())
+            .collect();
+        if !ruled.is_empty() {
+            self.warn(format!(
+                "units: {} {} a [sprites] rule, which is used in place of own_size.",
+                ruled.join(", "),
+                if ruled.len() == 1 { "has" } else { "have" }
+            ));
+        }
         let grenade_reskins = self.shared(|c| c.ordnance_reskins(f, &mut sprites, &mut text));
         let ranks = self.ranks(f.ranks.as_ref(), side);
         let intro = self.intro(f.intro.as_ref(), side);
@@ -2898,7 +6061,7 @@ impl<'a> Checker<'a> {
         let vehicle_variants = self.vehicle_variants(f, side);
         let explosions = self.shared(|c| c.explosions(f));
         let ordnance = self.shared(|c| c.ordnance(f, &explosions));
-        let skills = self.skills(f, side, &ordnance);
+        let mut skills = self.skills(f, side, &ordnance);
         let reskin_text: BTreeSet<String> = f
             .ordnance
             .iter()
@@ -2929,9 +6092,22 @@ impl<'a> Checker<'a> {
             .as_ref()
             .and_then(|h| self.file("hooks.lua", &h.lua, &["lua"]));
         let perks = self.shared(|c| c.perks(f, side));
-        let abilities = self.shared(|c| c.abilities(f, side, &ordnance));
+        let mut abilities = self.shared(|c| c.abilities(f, side, &ordnance));
         let conditions = self.shared(|c| c.conditions(f, side, &ordnance));
+        let campaign = self.shared(|c| c.campaign(f, side));
+        let waves = self.shared(|c| c.waves(f, side, &known));
+        let civilians = self.shared(|c| c.civilians(f));
+        let resources = self.shared(|c| c.resources(f));
         self.mute = was_mute;
+        buffs.extend(std::mem::take(&mut self.inline_buffs));
+        self.costs(
+            f,
+            &resources,
+            &mut skills,
+            &mut abilities,
+            &mut buffs,
+            &mut weapons,
+        );
 
         Some(ResolvedFaction {
             id: f.id.clone(),
@@ -2940,6 +6116,14 @@ impl<'a> Checker<'a> {
             side_name: f.side_name.clone(),
             description: f.description.clone(),
             frames,
+            own_size,
+            worn_from,
+            unit_art,
+            class_looks,
+            class_look_units,
+            holds,
+            class_look_holds,
+            launchers,
             weapons,
             spawn_swap,
             pools,
@@ -2951,12 +6135,14 @@ impl<'a> Checker<'a> {
             perks,
             abilities,
             conditions,
-            buffs: {
-                buffs.extend(std::mem::take(&mut self.inline_buffs));
-                buffs
-            },
+            campaign,
+            waves,
+            civilians,
+            resources,
+            buffs,
             sprites,
             sprite_sizes,
+            sprite_variants,
             sounds,
             vehicles,
             vehicle_variants,
@@ -3015,6 +6201,7 @@ impl<'a> Checker<'a> {
                 ("cooldown", g.cooldown.is_some()),
                 ("tension", g.tension.is_some()),
                 ("spin", g.spin.is_some()),
+                ("pose", g.pose.is_some()),
                 ("impact", g.impact),
                 ("skill", g.skill.is_some()),
                 ("replaces", g.replaces.is_some()),
@@ -3023,6 +6210,8 @@ impl<'a> Checker<'a> {
                 ("replaces_rifle_grenade", g.replaces_rifle_grenade),
                 ("shots", g.shots.is_some()),
                 ("spread", g.spread.is_some()),
+                ("delay", g.delay.is_some()),
+                ("interval", g.interval.is_some()),
                 ("replaces_mortar", g.replaces_mortar),
                 ("replaces_artillery", g.replaces_artillery),
                 ("plane", g.plane.is_some()),
@@ -3210,11 +6399,12 @@ impl<'a> Checker<'a> {
             // (kind, the game's explosion when left out, the swap key, what it stands in for)
             let Some(&(_, default_explosion)) = ORDNANCE_KINDS.iter().find(|k| k.0 == kind) else {
                 self.error(format!(
-                    "{label}: kind must be \"thrown\" (a hand grenade), \"rifle\" (a rifle grenade), \"mortar\", \"artillery\", \"airstrike\" or \"drop\", not \"{kind}\"."
+                    "{label}: kind must be \"thrown\" (a hand grenade), \"rifle\" (a rifle grenade), \"launcher\" (a launcher's round), \"mortar\", \"artillery\", \"airstrike\", \"drop\", \"loiter\" (a drone) or \"lands\" (an aircraft that lands), not \"{kind}\"."
                 ));
                 continue;
             };
             let is_drop = kind == "drop";
+            let is_lands = kind == "lands";
             let has_plane = kind == "airstrike" || is_drop;
             let plane = match &g.plane {
                 Some(p) if has_plane => {
@@ -3233,9 +6423,9 @@ impl<'a> Checker<'a> {
             };
             let mut contents: Vec<String> = Vec::new();
             if let Some(list) = &g.contents {
-                if !is_drop {
+                if !is_drop && !is_lands {
                     self.warn(format!(
-                        "{label}: contents are for a drop; they are left out."
+                        "{label}: contents are for a drop or an aircraft's cargo; they are left out."
                     ));
                 } else {
                     for item in list {
@@ -3253,15 +6443,28 @@ impl<'a> Checker<'a> {
                     "{label}: a drop has no explosion; explosion is left out."
                 ));
             }
-            let thrown_or_rifle = kind == "thrown" || kind == "rifle";
+            // Flies to where it is aimed, one at a time: a thrown or rifle grenade, a launcher's round.
+            let thrown_or_rifle = matches!(kind, "thrown" | "rifle" | "launcher");
+            let noun = match kind {
+                "launcher" => "launcher's round".to_string(),
+                k => format!("{k} grenade"),
+            };
+            let is_loiter = kind == "loiter";
             let sprite = match &g.sprite {
                 Some(s) => match self.file(&format!("{label}.sprite"), s, vanilla::IMAGE_EXTS) {
                     Some(p) => Some(p),
                     None => continue,
                 },
-                None if thrown_or_rifle => {
+                None if thrown_or_rifle || is_loiter || is_lands => {
+                    let what = if is_lands {
+                        "n aircraft".to_string()
+                    } else if is_loiter {
+                        " drone".to_string()
+                    } else {
+                        format!(" {noun}")
+                    };
                     self.error(format!(
-                        "{label}: a {kind} grenade needs a sprite, the image it flies as."
+                        "{label}: a{what} needs a sprite, the image it flies as."
                     ));
                     continue;
                 }
@@ -3276,13 +6479,50 @@ impl<'a> Checker<'a> {
                         "{label}: a drop lands on the spot; spread is left out."
                     ));
                 }
+                if is_loiter && g.spread.is_some() {
+                    self.warn(format!(
+                        "{label}: a drone circles the spot (radius); spread is left out."
+                    ));
+                }
+                if is_lands && g.spread.is_some() {
+                    self.warn(format!(
+                        "{label}: an aircraft comes down on the spot; spread is left out."
+                    ));
+                }
             } else if g.shots.is_some() || g.spread.is_some() {
                 self.warn(format!(
-                    "{label}: shots and spread are for a mortar, artillery or an air strike; a {kind} grenade is one at a time."
+                    "{label}: shots and spread are for a mortar, artillery or an air strike; a {noun} is one at a time."
                 ));
             }
             if g.spread.is_some_and(|v| !v.is_finite() || v < 0.0) {
                 self.error(format!("{label}: spread can't be negative."));
+            }
+            // The wait before a call-in comes, and between its shells or hits.
+            let has_delay = matches!(kind, "artillery" | "airstrike" | "drop");
+            let has_interval = matches!(kind, "artillery" | "airstrike");
+            for (key, value, fits, what) in [
+                (
+                    "delay",
+                    g.delay,
+                    has_delay,
+                    "a barrage, an air strike or a drop",
+                ),
+                (
+                    "interval",
+                    g.interval,
+                    has_interval,
+                    "a barrage or an air strike",
+                ),
+            ] {
+                match value {
+                    Some(_) if !fits => {
+                        self.warn(format!("{label}: {key} is for {what}; it is left out."))
+                    }
+                    Some(v) if !v.is_finite() || v < 0.0 => {
+                        self.error(format!("{label}: {key} can't be negative."))
+                    }
+                    _ => {}
+                }
             }
             // The faction's own explosion, a preset by name, or a game explosion tag; the
             // game's own for the kind when left out.
@@ -3334,6 +6574,17 @@ impl<'a> Checker<'a> {
                 self.warn(format!(
                     "{label}: spin is for a thrown grenade; a {kind} flies as the game's own, and spin is left out."
                 ));
+            }
+            if let Some(p) = &g.pose {
+                if kind != "launcher" {
+                    self.warn(format!(
+                        "{label}: pose is a launcher's; a {kind} is fired in the game's own frames, and pose is left out."
+                    ));
+                } else if !is_pose_name(p) {
+                    self.error(format!(
+                        "{label}: pose \"{p}\" is one word of letters and digits, such as \"at4\"."
+                    ));
+                }
             }
             let (mut skill_class, mut skill_slot, mut skill_unlock, mut skill_icon) =
                 (None, None, None, None);
@@ -3500,9 +6751,9 @@ impl<'a> Checker<'a> {
                 self.error(format!("{label}.speed must be more than 0."));
                 bad = true;
             }
-            if g.speed.is_some() && !thrown_or_rifle {
+            if g.speed.is_some() && !thrown_or_rifle && !is_loiter && !is_lands {
                 self.warn(format!(
-                    "{label}: speed is for a thrown or rifle grenade; a {kind} has none. It is left out."
+                    "{label}: speed is for a thrown or rifle grenade, a launcher's round, a drone or an aircraft; a {kind} has none. It is left out."
                 ));
             }
             if let Some(w) = g.wall_immune {
@@ -3545,8 +6796,129 @@ impl<'a> Checker<'a> {
                 || g.scatter.is_some();
             if walls && !thrown_or_rifle {
                 self.warn(format!(
-                    "{label}: wall_immune, wall_pass, wall_pass_range and scatter are for a thrown or rifle grenade; a {kind} has none. They are left out."
+                    "{label}: wall_immune, wall_pass, wall_pass_range and scatter are for a thrown or rifle grenade or a launcher's round; a {kind} has none. They are left out."
                 ));
+            }
+            let mut guided = None;
+            if let Some(gd) = &g.guided {
+                if is_loiter && g.drops.is_some() {
+                    self.warn(format!(
+                        "{label}: guided is how a drone dives; one with drops never dives. It is left out."
+                    ));
+                } else if thrown_or_rifle || is_loiter {
+                    let mut diags = Vec::new();
+                    guided = resolve_guided(&format!("{label}.guided"), gd, &mut diags);
+                    for d in diags {
+                        if d.severity == crate::manifest::DiagnosticSeverity::Error {
+                            bad = true;
+                        }
+                        self.report(d);
+                    }
+                } else {
+                    self.warn(format!(
+                        "{label}: guided is for a thrown or rifle grenade, a launcher's round or a drone; a {kind} goes where it is sent. It is left out."
+                    ));
+                }
+            }
+            let mut drone = None;
+            if is_loiter {
+                let mut diags = Vec::new();
+                drone = resolve_drone(&label, g, &f.id, &f.ordnance, &mut diags);
+                for d in diags {
+                    if d.severity == crate::manifest::DiagnosticSeverity::Error {
+                        bad = true;
+                    }
+                    self.report(d);
+                }
+                if g.drops.is_some() && g.explosion.is_some() {
+                    self.warn(format!(
+                        "{label}: a drone with drops has no warhead of its own (shot down, it only crashes); explosion is left out."
+                    ));
+                }
+            } else if is_lands {
+                if g.loiter.is_some() || g.radius.is_some() || g.drops.is_some() {
+                    self.warn(format!(
+                        "{label}: loiter, radius and drops are for a drone (kind = \"loiter\"); an aircraft has none. They are left out."
+                    ));
+                }
+            } else if g.loiter.is_some()
+                || g.radius.is_some()
+                || g.drops.is_some()
+                || g.health.is_some()
+                || g.shot_chance.is_some()
+            {
+                self.warn(format!(
+                    "{label}: loiter, radius, drops, health and shot_chance are for a drone (kind = \"loiter\") or an aircraft (kind = \"lands\"); a {kind} has none. They are left out."
+                ));
+            }
+            let mut aircraft = None;
+            if is_lands {
+                let mut diags = Vec::new();
+                let sides = self.held.clone();
+                let checked = resolve_aircraft(&label, g, &sides, &mut diags);
+                for d in diags {
+                    if d.severity == crate::manifest::DiagnosticSeverity::Error {
+                        bad = true;
+                    }
+                    self.report(d);
+                }
+                // Its files are checked even when a number is wrong, so every mistake shows.
+                let mut wreck = None;
+                if let Some(w) = &g.wreck {
+                    match self.file(&format!("{label}.wreck"), w, vanilla::IMAGE_EXTS) {
+                        Some(p) => wreck = Some(p),
+                        None => bad = true,
+                    }
+                }
+                let mut overlays = Vec::new();
+                if let Some(list) = &g.overlays {
+                    overlays = self.overlays(&label, list);
+                    if overlays.len() < list.len() {
+                        bad = true;
+                    }
+                }
+                if let Some(mut a) = checked {
+                    a.wreck = wreck;
+                    a.overlays = overlays;
+                    aircraft = Some(a);
+                }
+            } else if g.hover.is_some()
+                || g.land
+                || g.size.is_some()
+                || !g.soldiers.is_empty()
+                || g.cargo.is_some()
+                || g.heal.is_some()
+                || g.wreck.is_some()
+                || g.overlays.is_some()
+            {
+                self.warn(format!(
+                    "{label}: {AIRCRAFT_KEYS} are for an aircraft (kind = \"lands\"); a {kind} has none. They are left out."
+                ));
+            }
+            let mut vehicle_damage = None;
+            if let Some(map) = &g.vehicle_damage {
+                if is_drop {
+                    self.warn(format!(
+                        "{label}: vehicle_damage is for what explodes; a drop has no explosion. It is left out."
+                    ));
+                } else {
+                    let mut kept = BTreeMap::new();
+                    for (key, &m) in map {
+                        let at = format!("{label}.vehicle_damage");
+                        if key != "default" && !self.vehicle_key_ok(&at, key, true) {
+                            continue;
+                        }
+                        if !m.is_finite() || m < 0.0 {
+                            self.error(format!(
+                                "{at}.{key}: a multiplier, 0 or more (1 is the explosion's own damage, 0 none)."
+                            ));
+                            bad = true;
+                            continue;
+                        }
+                        kept.insert(key.clone(), m);
+                    }
+                    vehicle_damage = (!kept.is_empty()).then_some(kept);
+                }
             }
             if bad {
                 continue;
@@ -3569,20 +6941,35 @@ impl<'a> Checker<'a> {
                 skill_icon,
                 skill_backdrop,
                 skill_sprite_icon,
-                speed: if thrown_or_rifle { g.speed } else { None },
+                speed: if thrown_or_rifle || is_loiter || is_lands {
+                    g.speed
+                } else {
+                    None
+                },
+                pose: if kind == "launcher" && g.pose.as_deref().is_some_and(is_pose_name) {
+                    g.pose.clone()
+                } else {
+                    None
+                },
                 replaces: targets,
                 shots: if thrown_or_rifle { None } else { g.shots },
-                spread: if thrown_or_rifle || is_drop {
+                spread: if thrown_or_rifle || is_drop || is_lands {
                     None
                 } else {
                     g.spread
                 },
+                delay: g.delay.filter(|_| has_delay),
+                interval: g.interval.filter(|_| has_interval),
                 plane,
                 contents,
                 wall_immune: g.wall_immune.filter(|_| thrown_or_rifle),
                 wall_pass: g.wall_pass.filter(|_| thrown_or_rifle),
                 wall_pass_range: g.wall_pass_range.filter(|_| thrown_or_rifle),
                 scatter: g.scatter.filter(|_| thrown_or_rifle),
+                vehicle_damage,
+                guided,
+                drone,
+                aircraft,
             });
         }
         out
@@ -3790,15 +7177,25 @@ impl<'a> Checker<'a> {
                 buff_radius: buff.as_ref().and(s.buff_radius),
                 buff_targets: buff.as_ref().and(s.buff_targets.clone()),
                 buff,
+                cost: s.cost.clone(),
             });
         }
         out
     }
 
-    fn units(&mut self, f: &FactionFile, side: Side) -> BTreeMap<String, BTreeMap<String, String>> {
+    /// The unit frames by tag, and the frames (`<tag>_<frame>`) drawn at their file's size.
+    fn units(&mut self, f: &FactionFile, side: Side) -> UnitArt {
         let mut by_variant: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
         for (variant, def) in &f.units {
             if vanilla::variant_tag(side, variant).is_none() {
+                if vanilla::variant_tag(side.other(), variant).is_some() {
+                    self.error(format!(
+                        "units.{variant}: \"{variant}\" is a unit of the {}, so it goes in [{}.{variant}] instead.",
+                        side.other().label(),
+                        self.other_table(side, "units")
+                    ));
+                    continue;
+                }
                 let valid: Vec<&str> = vanilla::variants(side).iter().map(|(v, _)| *v).collect();
                 self.error(format!(
                     "units.{variant}: the {} have no \"{variant}\" unit; use one of: {}.",
@@ -3807,52 +7204,43 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             }
-            let known = vanilla::frames(side, variant);
-            let mut frames: BTreeMap<String, String> = BTreeMap::new();
-            if let Some(folder) = &def.folder {
-                if let Some(dir) = self.folder(&format!("units.{variant}.folder"), folder) {
-                    let mut ignored: Vec<String> = Vec::new();
-                    for (name, path) in self.list_dir(&dir) {
-                        if !vanilla::IMAGE_EXTS.contains(&ext_of(&name).as_str()) {
-                            continue;
-                        }
-                        let stem = stem_of(&name);
-                        match known.iter().find(|k| k.eq_ignore_ascii_case(stem)) {
-                            Some(frame) => {
-                                frames.insert(frame.to_string(), path);
-                            }
-                            None => ignored.push(name),
-                        }
-                    }
-                    if !ignored.is_empty() {
-                        self.warn(format!(
-                            "units.{variant}: these files don't match a frame and are ignored: {}.",
-                            ignored.join(", ")
-                        ));
-                    }
-                }
-            }
-            for (frame, raw) in &def.frames {
-                if !known.contains(&frame.as_str()) {
-                    self.error(format!(
-                        "units.{variant}.frames: \"{frame}\" is not a frame this unit has."
+            if def.keep_game {
+                if variant == "base" {
+                    self.warn(
+                        "units.base.keep_game: the base unit is the game's unless it has frames; leave [units.base] out to keep it."
+                            .to_string(),
+                    );
+                } else if def.folder.is_some()
+                    || !def.frames.is_empty()
+                    || def.copy_from.is_some()
+                    || def.own_size
+                {
+                    self.warn(format!(
+                        "units.{variant}: keep_game keeps the game's art, so folder, frames, copy_from and own_size are ignored."
                     ));
-                    continue;
                 }
-                if let Some(path) = self.file(
-                    &format!("units.{variant}.frames.{frame}"),
-                    raw,
-                    vanilla::IMAGE_EXTS,
-                ) {
-                    frames.insert(frame.clone(), path);
-                }
+                continue;
             }
+            let known = vanilla::frames(side, variant);
+            let frames = self.art_frames(
+                &format!("units.{variant}"),
+                def.folder.as_deref(),
+                &def.frames,
+                &known,
+                "this unit has",
+            );
             by_variant.insert(variant.clone(), frames);
         }
 
-        // copy_from fills gaps from another variant's faction frames (one level, no chains).
+        // copy_from fills gaps from another unit's faction frames as that unit is drawn: its own,
+        // then those it copies in turn, nearest first (a cycle stops at a unit already visited).
+        // A frame worn from another unit: (unit, frame) -> the unit it is that unit's frame of.
+        let mut worn: BTreeMap<(String, String), String> = BTreeMap::new();
         let snapshot = by_variant.clone();
         for (variant, def) in &f.units {
+            if def.keep_game {
+                continue;
+            }
             let Some(src) = &def.copy_from else { continue };
             if src == variant {
                 self.error(format!(
@@ -3867,30 +7255,146 @@ impl<'a> Checker<'a> {
                 ));
                 continue;
             }
-            let Some(source) = snapshot.get(src) else {
+            if !snapshot.contains_key(src) {
                 self.error(format!(
                     "units.{variant}.copy_from: \"{src}\" has no [units.{src}] section to copy from."
                 ));
                 continue;
-            };
+            }
             let known = vanilla::frames(side, variant);
-            if let Some(target) = by_variant.get_mut(variant) {
+            let mut visited = BTreeSet::from([variant.clone()]);
+            let mut next = Some(src.clone());
+            while let Some(from) = next.take() {
+                if !visited.insert(from.clone()) {
+                    break;
+                }
+                let (Some(source), Some(target)) =
+                    (snapshot.get(&from), by_variant.get_mut(variant))
+                else {
+                    break;
+                };
                 for (frame, path) in source {
-                    if known.contains(&frame.as_str()) && !target.contains_key(frame) {
+                    if (known.contains(&frame.as_str()) || over_of(frame, &known))
+                        && !target.contains_key(frame)
+                    {
                         target.insert(frame.clone(), path.clone());
+                        worn.insert((variant.clone(), frame.clone()), from.clone());
                     }
+                }
+                next = f
+                    .units
+                    .get(&from)
+                    .filter(|d| !d.keep_game)
+                    .and_then(|d| d.copy_from.clone());
+            }
+        }
+
+        // Hold points, each on a frame the unit has of the faction's (copied ones count).
+        let mut holds: BTreeMap<String, Holds> = BTreeMap::new();
+        for (variant, def) in &f.units {
+            if def.hold.is_empty() || vanilla::variant_tag(side, variant).is_none() {
+                continue;
+            }
+            if def.keep_game {
+                self.warn(format!(
+                    "units.{variant}.hold: keep_game keeps the game's art, whose launchers are drawn in; the hold points are ignored."
+                ));
+                continue;
+            }
+            let known = vanilla::frames(side, variant);
+            let have = by_variant.get(variant).cloned().unwrap_or_default();
+            let h = self.hold_points(
+                &format!("units.{variant}"),
+                &def.hold,
+                &known,
+                Some((
+                    &have,
+                    "the unit has no frame of yours by this name, so the game's is drawn, with its launcher drawn in: the launcher would show twice.",
+                )),
+            );
+            if !h.is_empty() {
+                holds.insert(variant.clone(), h);
+            }
+        }
+
+        // own_size: a unit's frames, and those a unit it dresses wears from it.
+        let own = |v: &str| f.units.get(v).is_some_and(|d| d.own_size && !d.keep_game);
+        let mut own_frames: BTreeSet<(String, String)> = BTreeSet::new();
+        for (variant, frames) in &by_variant {
+            if own(variant) {
+                for frame in frames.keys() {
+                    own_frames.insert((variant.clone(), frame.clone()));
                 }
             }
         }
 
+        // Units the faction leaves out wear its base art.
+        let base = by_variant.get("base").cloned().unwrap_or_default();
+        let mut dressed: Vec<&str> = Vec::new();
+        for (variant, _) in vanilla::variants(side) {
+            if *variant == "base" || f.units.contains_key(*variant) {
+                continue;
+            }
+            let known = vanilla::frames(side, variant);
+            let names: Vec<String> = known
+                .iter()
+                .map(|k| k.to_string())
+                .chain(
+                    vanilla::HOLD_FRAMES
+                        .iter()
+                        .filter(|k| known.contains(k))
+                        .map(|k| format!("{k}_over")),
+                )
+                .collect();
+            let frames: BTreeMap<String, String> = names
+                .iter()
+                .map(String::as_str)
+                .filter_map(|k| {
+                    let p = base.get(k)?;
+                    if own("base") {
+                        own_frames.insert((variant.to_string(), k.to_string()));
+                    }
+                    worn.insert((variant.to_string(), k.to_string()), "base".to_string());
+                    Some((k.to_string(), p.clone()))
+                })
+                .collect();
+            if !frames.is_empty() {
+                dressed.push(variant);
+                by_variant.insert(variant.to_string(), frames);
+            }
+        }
+        if !dressed.is_empty() {
+            let verb = if dressed.len() == 1 { "wears" } else { "wear" };
+            self.info(format!(
+                "units: {} {verb} your base art where base has the frame; keep_game = true in [units.<unit>] keeps the game's.",
+                dressed.join(", ")
+            ));
+        }
+
         let mut out = BTreeMap::new();
         for (variant, frames) in by_variant {
+            if dressed.contains(&variant.as_str()) {
+                if let Some(tag) = vanilla::variant_tag(side, &variant) {
+                    out.insert(tag.to_string(), frames);
+                }
+                continue;
+            }
+            // The game's frames only: pose and _over frames are extra.
             let total = vanilla::frames(side, &variant).len();
-            let missing = total.saturating_sub(frames.len());
+            let missing = vanilla::frames(side, &variant)
+                .into_iter()
+                .filter(|k| !frames.contains_key(*k))
+                .count();
+            // A section that only holds variants keeps the unit's own frames as they are.
+            let only_looks = f.units.get(&variant).is_some_and(|d| {
+                !d.variants.is_empty() && d.folder.is_none() && d.frames.is_empty()
+            });
             if frames.is_empty() {
-                self.warn(format!(
-                    "units.{variant}: no frames found, so this unit stays vanilla."
-                ));
+                if !only_looks {
+                    self.warn(format!(
+                        "units.{variant}: no frames found, so this unit stays vanilla."
+                    ));
+                }
             } else if missing > 0 {
                 let have: BTreeSet<&str> = frames.keys().map(|s| s.as_str()).collect();
                 let list: Vec<&str> = vanilla::frames(side, &variant)
@@ -3906,7 +7410,486 @@ impl<'a> Checker<'a> {
                 out.insert(tag.to_string(), frames);
             }
         }
+        let own_size: BTreeSet<String> = own_frames
+            .into_iter()
+            .filter_map(|(variant, frame)| {
+                let tag = vanilla::variant_tag(side, &variant)?;
+                out.get(tag)
+                    .is_some_and(|fr| fr.contains_key(&frame))
+                    .then(|| format!("{tag}_{frame}"))
+            })
+            .collect();
+        // A frame worn from another unit is held where that unit's is (a unit left out wears
+        // base's, which base may have copied from another).
+        let mut worn_holds: Vec<(String, String, ResolvedHold)> = Vec::new();
+        for ((variant, frame), from) in &worn {
+            let mut from = from;
+            for _ in 0..4 {
+                if let Some(p) = holds.get(from).and_then(|h| h.get(frame)) {
+                    worn_holds.push((variant.clone(), frame.clone(), *p));
+                    break;
+                }
+                match worn.get(&(from.clone(), frame.clone())) {
+                    Some(next) if next != from => from = next,
+                    _ => break,
+                }
+            }
+        }
+        for (variant, frame, p) in worn_holds {
+            holds.entry(variant).or_default().entry(frame).or_insert(p);
+        }
+        // Each worn frame is drawn at the size of the game's frame it was made for (the unit it
+        // was worn from), centred in this unit's: the game cuts some units' frames to other sizes.
+        let worn_from = worn
+            .into_iter()
+            .filter_map(|((variant, frame), from)| {
+                let tag = vanilla::variant_tag(side, &variant)?;
+                let from_tag = vanilla::variant_tag(side, &from)?;
+                let name = format!("{tag}_{frame}");
+                (from_tag != tag
+                    && !own_size.contains(&name)
+                    && out.get(tag).is_some_and(|fr| fr.contains_key(&frame)))
+                .then(|| (name, format!("{from_tag}_{frame}")))
+            })
+            .collect();
+        let holds = holds
+            .into_iter()
+            .filter_map(|(variant, h)| Some((vanilla::variant_tag(side, &variant)?.to_string(), h)))
+            .collect();
+        (out, own_size, worn_from, holds)
+    }
+
+    /// `<pose>_bazooka` or `<pose>_bazookaFired` for one of the file's launcher poses, when the
+    /// unit has that game frame: the name as the runtime keeps it (the pose as written).
+    fn pose_frame(&self, stem: &str, known: &[&str]) -> Option<String> {
+        let (pose, frame) = stem.split_once('_')?;
+        let pose = self.poses.iter().find(|p| p.eq_ignore_ascii_case(pose))?;
+        let frame = POSE_FRAMES
+            .iter()
+            .find(|f| f.eq_ignore_ascii_case(frame) && known.contains(f))?;
+        Some(format!("{pose}_{frame}"))
+    }
+
+    /// `<frame>_over` for a frame the soldier holds a launcher in (or a launcher round's pose
+    /// frame), when the unit has that frame: drawn over the launcher.
+    fn over_frame(&self, stem: &str, known: &[&str]) -> Option<String> {
+        let cut = stem.len().checked_sub("_over".len())?;
+        if !stem.is_char_boundary(cut) || !stem[cut..].eq_ignore_ascii_case("_over") {
+            return None;
+        }
+        let base = &stem[..cut];
+        if let Some(k) = vanilla::HOLD_FRAMES
+            .iter()
+            .find(|k| k.eq_ignore_ascii_case(base) && known.contains(k))
+        {
+            return Some(format!("{k}_over"));
+        }
+        self.pose_frame(base, known).map(|p| format!("{p}_over"))
+    }
+
+    /// A look's `hold`: frame -> the pixel of its frame file where the launcher's grip goes and
+    /// its turn, or false for none. `have`: the frames the look has of its own, and what a hold
+    /// on a frame it lacks means.
+    fn hold_points(
+        &mut self,
+        label: &str,
+        hold: &BTreeMap<String, HoldValue>,
+        known: &[&str],
+        have: Option<(&BTreeMap<String, String>, &str)>,
+    ) -> Holds {
+        let mut out = BTreeMap::new();
+        for (frame, v) in hold {
+            let name = if let Some(k) = vanilla::HOLD_FRAMES
+                .iter()
+                .find(|k| k.eq_ignore_ascii_case(frame) && known.contains(k))
+            {
+                k.to_string()
+            } else if let Some(p) = self.pose_frame(frame, known) {
+                p
+            } else {
+                let frames: Vec<&str> = vanilla::HOLD_FRAMES
+                    .iter()
+                    .copied()
+                    .filter(|k| known.contains(k))
+                    .collect();
+                self.error(format!(
+                    "{label}.hold.{frame}: a hold point goes on a frame the soldier holds a launcher in ({}) or a launcher round's pose frame.",
+                    frames.join(", ")
+                ));
+                continue;
+            };
+            let point = match v {
+                HoldValue::Off(false) => ResolvedHold::Off(false),
+                HoldValue::Point(p)
+                    if (p.len() == 2 || p.len() == 3) && p.iter().all(|n| n.is_finite()) =>
+                {
+                    ResolvedHold::Point([p[0], p[1], p.get(2).copied().unwrap_or(0.0)])
+                }
+                _ => {
+                    self.error(format!(
+                        "{label}.hold.{frame}: [x, y], the pixel of the frame's file where the launcher's grip goes; [x, y, turn] to turn the launcher by turn degrees; or false for none."
+                    ));
+                    continue;
+                }
+            };
+            if let (Some((have, lacks)), ResolvedHold::Point(_)) = (have, point) {
+                if !have.contains_key(&name) {
+                    self.warn(format!("{label}.hold.{frame}: {lacks}"));
+                }
+            }
+            out.insert(name, point);
+        }
         out
+    }
+
+    /// `[launchers.<id>]`: each launcher as held, under the id the runtime knows it by.
+    fn launchers(&mut self, f: &FactionFile) -> BTreeMap<String, ResolvedLauncher> {
+        let mut out = BTreeMap::new();
+        let rounds: Vec<&str> = f
+            .ordnance
+            .iter()
+            .filter(|o| o.kind.as_deref() == Some("launcher"))
+            .map(|o| o.id.as_str())
+            .collect();
+        for (id, def) in &f.launchers {
+            let label = format!("launchers.{id}");
+            let key = if vanilla::GAME_LAUNCHERS.contains(&id.as_str()) {
+                id.clone()
+            } else if rounds.contains(&id.as_str()) {
+                format!("{}:{id}", f.id)
+            } else {
+                let theirs = if rounds.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ", or one of the file's launcher rounds: {}",
+                        rounds.join(", ")
+                    )
+                };
+                self.error(format!(
+                    "{label}: \"{id}\" is not a launcher. The game's are {}{theirs}.",
+                    vanilla::GAME_LAUNCHERS.join(", ")
+                ));
+                continue;
+            };
+            let Some(image) = self.file(&format!("{label}.image"), &def.image, vanilla::IMAGE_EXTS)
+            else {
+                continue;
+            };
+            let fired = def
+                .fired
+                .as_ref()
+                .and_then(|r| self.file(&format!("{label}.fired"), r, vanilla::IMAGE_EXTS));
+            let grip = match &def.grip {
+                None => None,
+                Some(g) if g.len() == 2 && g.iter().all(|n| n.is_finite()) => Some([g[0], g[1]]),
+                Some(_) => {
+                    self.error(format!(
+                        "{label}.grip: [x, y], the pixel of the image held at the frame's hold point."
+                    ));
+                    None
+                }
+            };
+            out.insert(key, ResolvedLauncher { image, fired, grip });
+        }
+        let held = has_hold(f);
+        if !out.is_empty() && !held {
+            self.info(
+                "launchers: no frame has a hold point, so no launcher is drawn; give each frame drawn without its launcher a hold in [units.<unit>]."
+                    .to_string(),
+            );
+        } else if f.launchers.is_empty() && held {
+            self.warn(
+                "hold: frames have hold points but there is no [launchers.<id>], so nothing is drawn at them."
+                    .to_string(),
+            );
+        }
+        out
+    }
+
+    /// A folder of frames and single frames, by the frame names `known` lists (`owner` ends the
+    /// message for a name it lacks: "is not a frame <owner>").
+    fn art_frames(
+        &mut self,
+        label: &str,
+        folder: Option<&str>,
+        frames: &BTreeMap<String, String>,
+        known: &[&str],
+        owner: &str,
+    ) -> BTreeMap<String, String> {
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        if let Some(folder) = folder {
+            if let Some(dir) = self.folder(&format!("{label}.folder"), folder) {
+                let mut ignored: Vec<String> = Vec::new();
+                for (name, path) in self.list_dir(&dir) {
+                    if !vanilla::IMAGE_EXTS.contains(&ext_of(&name).as_str()) {
+                        continue;
+                    }
+                    let stem = stem_of(&name);
+                    match known.iter().find(|k| k.eq_ignore_ascii_case(stem)) {
+                        Some(frame) => {
+                            out.insert(frame.to_string(), path);
+                        }
+                        None => match self
+                            .pose_frame(stem, known)
+                            .or_else(|| self.over_frame(stem, known))
+                        {
+                            Some(frame) => {
+                                out.insert(frame, path);
+                            }
+                            None => ignored.push(name),
+                        },
+                    }
+                }
+                if !ignored.is_empty() {
+                    self.warn(format!(
+                        "{label}: these files don't match a frame and are ignored: {}.",
+                        ignored.join(", ")
+                    ));
+                }
+            }
+        }
+        for (frame, raw) in frames {
+            if !known.contains(&frame.as_str())
+                && self.pose_frame(frame, known).as_deref() != Some(frame.as_str())
+                && self.over_frame(frame, known).as_deref() != Some(frame.as_str())
+            {
+                self.error(format!(
+                    "{label}.frames: \"{frame}\" is not a frame {owner}."
+                ));
+                continue;
+            }
+            if let Some(path) =
+                self.file(&format!("{label}.frames.{frame}"), raw, vanilla::IMAGE_EXTS)
+            {
+                out.insert(frame.clone(), path);
+            }
+        }
+        out
+    }
+
+    /// `[[units.<unit>.variants]]`: each unit's other looks, and the game tags drawn with them.
+    fn unit_art(&mut self, f: &FactionFile, side: Side) -> Vec<ResolvedUnitArt> {
+        let mut out = Vec::new();
+        for (unit, def) in &f.units {
+            // An unknown unit is reported with its frames.
+            let Some(tag) = vanilla::variant_tag(side, unit) else {
+                continue;
+            };
+            if def.variants.is_empty() {
+                if def.weight.is_some() {
+                    self.warn(format!(
+                        "units.{unit}.weight: how often the unit comes as itself among its variants; it has none, so this does nothing."
+                    ));
+                }
+                continue;
+            }
+            if def.weight.is_some_and(|w| w.is_nan() || w < 0.0) {
+                self.error(format!("units.{unit}.weight: no less than 0."));
+                continue;
+            }
+            let known = vanilla::frames(side, unit);
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut variants = Vec::new();
+            for (i, v) in def.variants.iter().enumerate() {
+                let label = if v.id.trim().is_empty() {
+                    format!("units.{unit}.variants[{}]", i + 1)
+                } else {
+                    format!("units.{unit}.variants.{}", v.id)
+                };
+                if v.id.is_empty() || !v.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    self.error(format!(
+                        "{label}.id: a name of letters, digits and _ (it is kept in the save)."
+                    ));
+                    continue;
+                }
+                if !seen.insert(v.id.clone()) {
+                    self.error(format!(
+                        "{label}: two variants of units.{unit} have this id."
+                    ));
+                    continue;
+                }
+                let weight = v.weight.unwrap_or(1.0);
+                if weight.is_nan() || weight < 0.0 {
+                    self.error(format!("{label}.weight: no less than 0."));
+                    continue;
+                }
+                let r#where = match &v.r#where {
+                    Some(w) => {
+                        let mut diags = Vec::new();
+                        let r = campaign::resolve_where(&format!("{label}.where"), w, &mut diags);
+                        for d in diags {
+                            self.report(d);
+                        }
+                        match r {
+                            Some(w) => Some(w),
+                            None => continue,
+                        }
+                    }
+                    None => None,
+                };
+                let frames = self.art_frames(
+                    &label,
+                    v.folder.as_deref(),
+                    &v.frames,
+                    &known,
+                    "this unit has",
+                );
+                if frames.is_empty() {
+                    self.warn(format!(
+                        "{label}: no frames found, so it looks like the unit itself."
+                    ));
+                } else if known.iter().any(|k| !frames.contains_key(*k)) {
+                    let missing: Vec<&str> = known
+                        .iter()
+                        .copied()
+                        .filter(|k| !frames.contains_key(*k))
+                        .collect();
+                    self.info(format!(
+                        "{label}: {} of {} frames are the unit's own: {}.",
+                        missing.len(),
+                        known.len(),
+                        missing.join(", ")
+                    ));
+                }
+                let hold = self.hold_points(
+                    &label,
+                    &v.hold,
+                    &known,
+                    Some((
+                        &frames,
+                        "the variant has no frame by this name, so the unit's is drawn, held where the unit's is; this does nothing.",
+                    )),
+                );
+                variants.push(ResolvedUnitVariant {
+                    id: v.id.clone(),
+                    weight,
+                    frames,
+                    r#where,
+                    hold,
+                });
+            }
+            if variants.is_empty() {
+                continue;
+            }
+            // The units left out that wear this unit's art wear its variants too.
+            let tags = wearer_tags(f, side, unit, tag);
+            out.push(ResolvedUnitArt {
+                unit: unit.clone(),
+                tags,
+                weight: def.weight,
+                variants,
+            });
+        }
+        out
+    }
+
+    /// `[classes.<slot>] folder` and `frames`: each class's look, by any unit's frame names;
+    /// with `units`, the unit tags it is drawn on.
+    #[allow(clippy::type_complexity)]
+    fn class_looks(
+        &mut self,
+        f: &FactionFile,
+        side: Side,
+    ) -> (
+        BTreeMap<String, BTreeMap<String, String>>,
+        BTreeMap<String, Vec<String>>,
+        BTreeMap<String, Holds>,
+    ) {
+        let mut out = BTreeMap::new();
+        let mut on_units = BTreeMap::new();
+        let mut holds = BTreeMap::new();
+        // Classes are the Allied side's; [classes] on the Axis is reported with the classes.
+        if side == Side::Axis {
+            return (out, on_units, holds);
+        }
+        let mut known: Vec<&str> = Vec::new();
+        for (unit, _) in vanilla::variants(side) {
+            for k in vanilla::frames(side, unit) {
+                if !known.contains(&k) {
+                    known.push(k);
+                }
+            }
+        }
+        for (spec, def) in &f.classes {
+            if def.folder.is_none() && def.frames.is_empty() {
+                if def.units.is_some() {
+                    self.warn(format!(
+                        "classes.{spec}.units: the units the class's look is drawn on; it has no folder or frames, so this does nothing."
+                    ));
+                }
+                if !def.hold.is_empty() {
+                    self.warn(format!(
+                        "classes.{spec}.hold: hold points of the class's look; it has no folder or frames, so its soldiers are held where their unit's frames say."
+                    ));
+                }
+                continue;
+            }
+            if !vanilla::SPECS.iter().any(|(s, _)| s == spec) {
+                continue;
+            }
+            let label = format!("classes.{spec}");
+            let mut tags: Vec<String> = Vec::new();
+            if let Some(units) = &def.units {
+                if units.is_empty() {
+                    self.error(format!(
+                        "{label}.units: empty, so the look is drawn on nobody; leave it out for every unit."
+                    ));
+                    continue;
+                }
+                let mut bad = false;
+                for unit in units {
+                    let Some(tag) = vanilla::variant_tag(side, unit) else {
+                        let names: Vec<&str> =
+                            vanilla::variants(side).iter().map(|(u, _)| *u).collect();
+                        self.error(format!(
+                            "{label}.units: \"{unit}\" is not a unit of this side ({}).",
+                            names.join(", ")
+                        ));
+                        bad = true;
+                        continue;
+                    };
+                    for t in wearer_tags(f, side, unit, tag) {
+                        if !tags.contains(&t) {
+                            tags.push(t);
+                        }
+                    }
+                }
+                if bad {
+                    continue;
+                }
+            }
+            let frames = self.art_frames(
+                &label,
+                def.folder.as_deref(),
+                &def.frames,
+                &known,
+                "a soldier has",
+            );
+            if frames.is_empty() {
+                self.warn(format!(
+                    "{label}: no frames found, so the class has no look of its own."
+                ));
+                continue;
+            }
+            let hold = self.hold_points(
+                &label,
+                &def.hold,
+                &known,
+                Some((
+                    &frames,
+                    "the look has no frame by this name, so the soldier's own is drawn, held where his own is; this does nothing.",
+                )),
+            );
+            if !hold.is_empty() {
+                holds.insert(spec.clone(), hold);
+            }
+            out.insert(spec.clone(), frames);
+            if !tags.is_empty() {
+                on_units.insert(spec.clone(), tags);
+            }
+        }
+        (out, on_units, holds)
     }
 
     /// Each weapon with its squad UI text and the loot pools it joins.
@@ -4265,9 +8248,9 @@ impl<'a> Checker<'a> {
         }
         if let Some(id) = b.fires.clone() {
             match f.ordnance.iter().find(|o| o.id == id) {
-                Some(o) if o.kind.as_deref().is_some_and(|k| k != "thrown" && k != "rifle") => {
+                Some(o) if o.kind.as_deref().is_some_and(|k| !matches!(k, "thrown" | "rifle" | "launcher")) => {
                     self.error(format!(
-                        "{label}.fires: [[ordnance]] {id} is kind = \"{}\"; a weapon fires a thrown one (lobbed; impact = true makes it go off where it lands) or a rifle one (flies flat, as a rifle grenade).",
+                        "{label}.fires: [[ordnance]] {id} is kind = \"{}\"; a weapon fires a thrown one (lobbed; impact = true makes it go off where it lands), a rifle one or a launcher one (both fly flat, as a rifle grenade).",
                         o.kind.as_deref().unwrap_or_default()
                     ));
                     b.fires = None;
@@ -4302,21 +8285,8 @@ impl<'a> Checker<'a> {
         if let Some(map) = b.vehicle_damage.clone() {
             let mut kept = BTreeMap::new();
             for (key, d) in map {
-                let armour = key
-                    .strip_prefix("armor_")
-                    .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
-                let vehicle = vanilla::vehicles(Side::Allied).contains(&key.as_str())
-                    || vanilla::vehicles(Side::Axis).contains(&key.as_str());
-                if !armour && !vehicle && !self.variant_ids.contains(&key) {
-                    if !is_tag(&key) || key.starts_with("armor_") {
-                        self.error(format!(
-                            "{label}.vehicle_damage.{key}: a key is an armour level (armor_0, armor_1, armor_2), a game vehicle's tag (sherman, puma, ...) or a vehicle variant's id."
-                        ));
-                        continue;
-                    }
-                    self.warn(format!(
-                        "{label}.vehicle_damage.{key}: not an armour level, a game vehicle or one of this faction's vehicle variants; it has to be a variant another mod adds."
-                    ));
+                if !self.vehicle_key_ok(&format!("{label}.vehicle_damage"), &key, false) {
+                    continue;
                 }
                 if self.dice_ok(&format!("{label}.vehicle_damage.{key}"), d, false) {
                     kept.insert(key, d);
@@ -4325,6 +8295,35 @@ impl<'a> Checker<'a> {
             b.vehicle_damage = (!kept.is_empty()).then_some(kept);
         }
         b
+    }
+
+    /// A `vehicle_damage` key: an armour level, a game vehicle's tag or a vehicle variant's id
+    /// (a tag the faction doesn't know is a warning: another mod's variant). False, with an
+    /// error, for a key that can't be one. `default` is the caller's.
+    fn vehicle_key_ok(&mut self, at: &str, key: &str, default: bool) -> bool {
+        let armour = key
+            .strip_prefix("armor_")
+            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
+        let vehicle = vanilla::vehicles(Side::Allied).contains(&key)
+            || vanilla::vehicles(Side::Axis).contains(&key);
+        if armour || vehicle || self.variant_ids.contains(key) {
+            return true;
+        }
+        if !is_tag(key) || key.starts_with("armor_") {
+            let tail = if default {
+                ", a vehicle variant's id or default"
+            } else {
+                " or a vehicle variant's id"
+            };
+            self.error(format!(
+                "{at}.{key}: a key is an armour level (armor_0, armor_1, armor_2), a game vehicle's tag (sherman, puma, ...){tail}."
+            ));
+            return false;
+        }
+        self.warn(format!(
+            "{at}.{key}: not an armour level, a game vehicle or one of this faction's vehicle variants; it has to be a variant another mod adds."
+        ));
+        true
     }
 
     /// `[conditions]`: the game's changed by name, new ones with a title; icons as files, buffs
@@ -4348,8 +8347,42 @@ impl<'a> Checker<'a> {
                 self.report(d);
             }
             let Some(mut r) = r else { continue };
+            for name in &def.not_with {
+                if let Some(d) = not_with_name(&label, name, &f.conditions) {
+                    self.report(d);
+                }
+            }
+            r.not_with = def
+                .not_with
+                .iter()
+                .map(|n| not_with_full(&f.id, n))
+                .collect();
             if let Some(icon) = &def.icon {
                 r.icon = self.file(&format!("{label}.icon"), icon, vanilla::IMAGE_EXTS);
+            }
+            let globals: Vec<String> = r.sprites.keys().cloned().collect();
+            for g in globals {
+                let raw = r.sprites[&g].file.clone();
+                match self.file(&format!("{label}.sprites.{g}"), &raw, vanilla::IMAGE_EXTS) {
+                    Some(p) => {
+                        if let Some(s) = r.sprites.get_mut(&g) {
+                            s.file = p;
+                        }
+                    }
+                    None => {
+                        r.sprites.remove(&g);
+                    }
+                }
+            }
+            self.place_files(&label, &mut r.place, &format!("condition_{key}"));
+            if let Some(ObjectiveTarget::Object(p)) =
+                r.objective.as_mut().and_then(|o| o.target.as_mut())
+            {
+                self.place_file_entry(
+                    &format!("{label}.objective.target"),
+                    p,
+                    &format!("condition_{key}_objective"),
+                );
             }
             for (s, b) in &def.buffs {
                 if let Some(name) = self.buff_ref(
@@ -4364,12 +8397,16 @@ impl<'a> Checker<'a> {
             for (i, o) in r.ordnance.iter_mut().enumerate() {
                 let full = format!("{}:{}", f.id, o.id);
                 match ordnance.iter().find(|g| g.id == full) {
-                    Some(g) if ["artillery", "airstrike", "drop"].contains(&g.kind.as_str()) => {
+                    Some(g)
+                        if ["artillery", "airstrike", "drop", "loiter", "lands"]
+                            .contains(&g.kind.as_str())
+                            || g.guided.is_some() =>
+                    {
                         o.id = full;
                     }
                     Some(g) => {
                         self.error(format!(
-                            "{label}.ordnance[{i}]: \"{}\" is a {} ordnance; a condition calls in artillery, an air strike or a drop.",
+                            "{label}.ordnance[{i}]: \"{}\" is a {} ordnance; a condition calls in artillery, an air strike, a drop, a drone or an aircraft, or fires a guided round.",
                             o.id, g.kind
                         ));
                         bad = true;
@@ -4394,7 +8431,187 @@ impl<'a> Checker<'a> {
             }
             out.insert(key.clone(), r);
         }
+        let always = campaign::check_always(
+            "conditions",
+            out.iter()
+                .filter_map(|(k, r)| r.r#where.as_ref().map(|w| (k.as_str(), w))),
+        );
+        for d in always {
+            self.report(d);
+        }
         out
+    }
+
+    /// `[[waves]]`: the enemy's soldiers and vehicles. Waves are the Axis side's.
+    fn waves(
+        &mut self,
+        f: &FactionFile,
+        side: Side,
+        known: &BTreeSet<String>,
+    ) -> Vec<ResolvedWave> {
+        if f.waves.is_empty() {
+            return Vec::new();
+        }
+        if side == Side::Allied && !self.held.contains(&Side::Axis) {
+            self.warn(
+                "waves: the enemy's waves are the Axis side's; an Allied faction's are never used.",
+            );
+        }
+        let mut diags = Vec::new();
+        let r = waves::resolve_waves("waves", &f.waves, Some(known), &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        r.unwrap_or_default()
+    }
+
+    /// `[resources]`, checked: the ones without an error.
+    fn resources(&mut self, f: &FactionFile) -> BTreeMap<String, ResourceDef> {
+        if f.resources.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut diags = Vec::new();
+        let out = resources::check_resources("resources", &f.resources, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        out
+    }
+
+    /// Costs (skills, weapons, abilities) and drains (buffs), checked against `[resources]`:
+    /// each of the faction's own named `<faction id>:<key>`, as `QM.Resources` keeps it.
+    fn costs(
+        &mut self,
+        f: &FactionFile,
+        own: &BTreeMap<String, ResourceDef>,
+        skills: &mut [ResolvedSkill],
+        abilities: &mut BTreeMap<String, ResolvedAbility>,
+        buffs: &mut BTreeMap<String, ResolvedBuff>,
+        weapons: &mut [ResolvedWeapon],
+    ) {
+        use resources::{check_cost, CostOn};
+        let id = f.id.clone();
+        let mut diags = Vec::new();
+        let mut fix = |at: String, cost: &mut Option<BTreeMap<String, f64>>, on: CostOn| {
+            if let Some(c) = cost.as_ref() {
+                let kept = check_cost(&at, c, on, own, Some(&id), &mut diags);
+                *cost = (!kept.is_empty()).then_some(kept);
+            }
+        };
+        for s in skills.iter_mut() {
+            fix(
+                format!("skills (class {}, slot {}).cost", s.class, s.slot),
+                &mut s.cost,
+                CostOn::Soldier,
+            );
+        }
+        let mut shared = Vec::new();
+        let mut fix_shared = |at: String, cost: &mut Option<BTreeMap<String, f64>>, on: CostOn| {
+            if let Some(c) = cost.as_ref() {
+                let kept = check_cost(&at, c, on, own, Some(&id), &mut shared);
+                *cost = (!kept.is_empty()).then_some(kept);
+            }
+        };
+        for (key, a) in abilities.iter_mut() {
+            fix_shared(
+                format!("abilities.{key}.cost"),
+                &mut a.cost,
+                CostOn::Commander,
+            );
+        }
+        for (key, b) in buffs.iter_mut() {
+            fix_shared(
+                format!("buffs ({key}).drain"),
+                &mut b.drain,
+                CostOn::Soldier,
+            );
+        }
+        for w in weapons.iter_mut() {
+            fix_shared(
+                format!("weapons ({}).cost", w.tag),
+                &mut w.behaviour.cost,
+                CostOn::Soldier,
+            );
+        }
+        for d in diags {
+            self.report(d);
+        }
+        self.shared(|c| {
+            for d in shared {
+                c.report(d);
+            }
+        });
+    }
+
+    /// `[[civilians]]`: people of neither side, with their frames' files.
+    fn civilians(&mut self, f: &FactionFile) -> Vec<ResolvedCivilians> {
+        if f.civilians.is_empty() {
+            return Vec::new();
+        }
+        let root = self.root.to_path_buf();
+        let exists = |rel: &str| root.join(rel).is_file();
+        let mut diags = Vec::new();
+        let r = civilians::resolve_civilians("civilians", &f.civilians, &exists, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        r.unwrap_or_default()
+    }
+
+    /// `[campaign]`: the Campaign's maps, with image files. The Campaign is the Allied player's.
+    fn campaign(&mut self, f: &FactionFile, side: Side) -> Option<ResolvedCampaign> {
+        let def = f.campaign.as_ref()?;
+        if side == Side::Axis && !self.held.contains(&Side::Allied) {
+            self.warn("campaign: the Campaign's maps are the Allied player's; an Axis faction's are never used.");
+        }
+        // The mod's own map types (its qm.toml's [map_types]) are known by name.
+        let own: Vec<String> = std::fs::read_to_string(self.root.join("qm.toml"))
+            .ok()
+            .and_then(|t| t.trim_start_matches('\u{feff}').parse::<toml::Table>().ok())
+            .and_then(|t| t.get("map_types").and_then(|v| v.as_table()).cloned())
+            .map(|t| t.keys().cloned().collect())
+            .unwrap_or_default();
+        let mut diags = Vec::new();
+        let r = campaign::resolve_campaign("campaign", def, None, &own, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        let Some(mut r) = r else {
+            // The image files are checked too, so every problem shows at once.
+            for (i, m) in def.maps.iter().enumerate() {
+                for (g, s) in &m.sprites {
+                    if let Some(raw) = s.file() {
+                        let _ = self.file(
+                            &format!("campaign.maps[{i}].sprites.{g}"),
+                            raw,
+                            vanilla::IMAGE_EXTS,
+                        );
+                    }
+                }
+            }
+            return None;
+        };
+        for (i, m) in r.maps.iter_mut().enumerate() {
+            let globals: Vec<String> = m.sprites.keys().cloned().collect();
+            for g in globals {
+                let raw = m.sprites[&g].file.clone();
+                match self.file(
+                    &format!("campaign.maps[{i}].sprites.{g}"),
+                    &raw,
+                    vanilla::IMAGE_EXTS,
+                ) {
+                    Some(p) => {
+                        if let Some(s) = m.sprites.get_mut(&g) {
+                            s.file = p;
+                        }
+                    }
+                    None => {
+                        m.sprites.remove(&g);
+                    }
+                }
+            }
+        }
+        Some(r)
     }
 
     /// `[abilities]`: the game's changed by name, new ones with a name; icons as files, buffs as
@@ -4424,22 +8641,27 @@ impl<'a> Checker<'a> {
             if let Some(b) = &def.buff {
                 r.buff = self.buff_ref(&label, b, &format!("ability_{key}"));
             }
+            self.place_files(&label, &mut r.place, &format!("ability_{key}"));
             if let Some(o) = &def.ordnance {
                 let full = format!("{}:{o}", f.id);
                 match ordnance.iter().find(|g| g.id == full) {
-                    Some(g) if ["artillery", "airstrike", "drop"].contains(&g.kind.as_str()) => {
+                    Some(g)
+                        if ["artillery", "airstrike", "drop", "loiter", "lands"]
+                            .contains(&g.kind.as_str())
+                            || g.guided.is_some() =>
+                    {
                         r.ordnance = Some(full);
                     }
                     Some(g) => {
                         self.error(format!(
-                            "{label}.ordnance: \"{o}\" is a {} ordnance; an ability calls in artillery, an air strike or a drop.",
+                            "{label}.ordnance: \"{o}\" is a {} ordnance; an ability calls in artillery, an air strike, a drop, a drone or an aircraft, or fires a guided round.",
                             g.kind
                         ));
                         continue;
                     }
                     None if o.contains(':') => {
                         self.warn(format!(
-                            "{label}.ordnance: \"{o}\" is not this faction's; it has to be one a mod's Lua registers (artillery, an air strike or a drop)."
+                            "{label}.ordnance: \"{o}\" is not this faction's; it has to be one a mod's Lua registers (artillery, an air strike, a drop, a drone or a guided round)."
                         ));
                     }
                     None => {
@@ -4751,7 +8973,10 @@ impl<'a> Checker<'a> {
     ) -> BTreeMap<String, ResolvedClass> {
         let mut out = BTreeMap::new();
         if !f.classes.is_empty() && side == Side::Axis {
-            self.error("classes: only the Allied side has player classes; remove [classes] or set replaces = \"allied\".");
+            let table = self.other_table(side, "classes");
+            self.error(format!(
+                "classes: only the Allied side has player classes, so they go in [{table}] instead."
+            ));
             return out;
         }
         for (spec, def) in &f.classes {
@@ -4913,9 +9138,12 @@ impl<'a> Checker<'a> {
     fn names(&mut self, f: &FactionFile, side: Side) -> Option<ResolvedNames> {
         let n = f.names.as_ref()?;
         if side == Side::Axis
-            && (n.french.is_some() || n.vehicles.is_some() || n.vehicles_file.is_some())
+            && (n.french.is_some()
+                || n.units.is_some()
+                || n.vehicles.is_some()
+                || n.vehicles_file.is_some())
         {
-            self.warn("names: on the axis side only the soldier names are used (for the German commander); french and vehicles are ignored.");
+            self.warn("names: on the axis side only the soldier names are used (for the German commander); french, units and vehicles are ignored.");
         }
         let soldiers = self.name_pool(
             "names",
@@ -4927,15 +9155,37 @@ impl<'a> Checker<'a> {
                 format: n.format,
             },
         );
-        let french = n
+        let mut french = n
             .french
             .as_ref()
             .and_then(|p| self.name_pool("names.french", p));
+        let mut units = BTreeMap::new();
+        for (unit, pool) in n.units.iter().flatten() {
+            if !NAMED_UNITS.contains(&unit.as_str()) {
+                self.warn(format!(
+                    "names.units.{unit}: the game names only these units apart: {}. The base soldiers take [names] itself; this one is ignored.",
+                    NAMED_UNITS.join(", ")
+                ));
+                continue;
+            }
+            let Some(p) = self.name_pool(&format!("names.units.{unit}"), pool) else {
+                continue;
+            };
+            if unit == "french" {
+                if french.is_some() {
+                    self.warn("names: french and units.french both set; units.french is used.");
+                }
+                french = Some(p);
+            } else {
+                units.insert(unit.clone(), p);
+            }
+        }
         let vehicles = self.name_list("names.vehicles", &n.vehicles, &n.vehicles_file);
         Some(ResolvedNames {
             soldiers,
             french,
             vehicles,
+            units,
         })
     }
 
@@ -5057,9 +9307,11 @@ impl<'a> Checker<'a> {
     ) -> (
         BTreeMap<String, String>,
         BTreeMap<String, ResolvedSpriteSize>,
+        BTreeMap<String, ResolvedSpriteVariants>,
     ) {
         let mut files = BTreeMap::new();
         let mut sizes = BTreeMap::new();
+        let mut variants = BTreeMap::new();
         for (global, entry) in map {
             if !is_identifier(global) {
                 self.error(format!(
@@ -5068,6 +9320,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let label = format!("sprites.{global}");
+            let new = matches!(entry, SpriteEntry::Table(t) if t.new);
+            if !new && !vanilla::is_image(global) && !is_building_image(global) {
+                self.warn(format!(
+                    "{label}: {}. A new image of the mod's takes new = true: {global} = {{ file = \"...\", new = true }}.",
+                    vanilla::no_such_image(global)
+                ));
+            }
+            if let Some(note) = vanilla::undrawn_turret_note(global) {
+                self.warn(format!("{label}: {note}"));
+            }
             let file = match entry.file() {
                 Some(raw) => match self.file(&label, raw, vanilla::IMAGE_EXTS) {
                     Some(p) => Some(p),
@@ -5076,70 +9338,86 @@ impl<'a> Checker<'a> {
                 None => None,
             };
             if let SpriteEntry::Table(t) = entry {
-                let set = usize::from(t.size.is_some())
-                    + usize::from(t.scale.is_some())
-                    + usize::from(t.like.is_some());
-                if set > 1 {
-                    self.error(format!("{label}: give one of size, scale and like."));
-                    continue;
+                let mut d = Vec::new();
+                let rule = check_sprite_table(&label, global, t, file.is_some(), &mut d);
+                for x in d {
+                    self.report(x);
                 }
-                let placed = t.offset.is_some()
-                    || t.rotate.is_some()
-                    || t.flip.is_some()
-                    || t.draw_size.is_some();
-                if set == 0 && !placed && file.is_none() {
-                    self.error(format!("{label}: needs a file, a size or a place (offset, rotate, flip, draw_size)."));
-                    continue;
-                }
-                let good = |n: f64| n.is_finite() && n > 0.0;
-                if t.size.is_some_and(|[w, h]| !good(w) || !good(h))
-                    || t.scale.is_some_and(|k| !good(k))
-                    || t.draw_size.is_some_and(|[w, h]| !good(w) || !good(h))
-                {
-                    self.error(format!("{label}: sizes and scales must be more than 0."));
-                    continue;
-                }
-                if let Some(like) = &t.like {
-                    if !is_identifier(like) || like == global {
-                        self.error(format!("{label}: like must name another image."));
-                        continue;
+                match rule {
+                    None => continue,
+                    Some(Some(r)) => {
+                        sizes.insert(global.clone(), r);
                     }
+                    Some(None) => {}
                 }
-                if t.offset
-                    .is_some_and(|[x, y]| !x.is_finite() || !y.is_finite())
-                    || t.rotate.is_some_and(|r| !r.is_finite())
-                {
-                    self.error(format!("{label}: offset and rotate must be numbers."));
-                    continue;
-                }
-                if let Some(flip) = &t.flip {
-                    if !SPRITE_FLIPS.contains(&flip.as_str()) {
-                        self.error(format!(
-                            "{label}: flip is \"x\", \"y\" or \"xy\", not \"{flip}\"."
-                        ));
-                        continue;
-                    }
-                }
-                if set == 1 || placed {
-                    sizes.insert(
-                        global.clone(),
-                        ResolvedSpriteSize {
-                            size: t.size,
-                            scale: t.scale,
-                            like: t.like.clone(),
-                            offset: t.offset,
-                            rotate: t.rotate,
-                            flip: t.flip.clone(),
-                            draw_size: t.draw_size,
-                        },
-                    );
+                if let Some(v) = self.sprite_variants(&label, global, t) {
+                    variants.insert(global.clone(), v);
                 }
             }
             if let Some(p) = file {
                 files.insert(global.clone(), p);
             }
         }
-        (files, sizes)
+        (files, sizes, variants)
+    }
+
+    /// A `[sprites]` entry's variants, checked, with their files: None when it has none or one
+    /// is wrong. A variant whose file is missing is left out.
+    fn sprite_variants(
+        &mut self,
+        label: &str,
+        global: &str,
+        t: &SpriteTable,
+    ) -> Option<ResolvedSpriteVariants> {
+        if t.variants.is_empty() && t.weight.is_none() {
+            return None;
+        }
+        let mut d = Vec::new();
+        let ok = check_sprite_variants(label, global, &t.variants, t.weight, &mut d);
+        for x in d {
+            self.report(x);
+        }
+        if !ok {
+            return None;
+        }
+        let mut list = Vec::new();
+        for (i, v) in t.variants.iter().enumerate() {
+            let at = format!("{label}.variants[{i}]");
+            let mut file = |k: &str, raw: &Option<String>| -> Result<Option<String>, ()> {
+                match raw {
+                    Some(raw) => self
+                        .file(&format!("{at}.{k}"), raw, vanilla::IMAGE_EXTS)
+                        .map(Some)
+                        .ok_or(()),
+                    None => Ok(None),
+                }
+            };
+            let (Ok(f), Ok(floor), Ok(roof), Ok(destroyed)) = (
+                file("file", &v.file),
+                file("floor", &v.floor),
+                file("roof", &v.roof),
+                file("destroyed", &v.destroyed),
+            ) else {
+                continue;
+            };
+            let mut quiet = Vec::new();
+            let r#where = v
+                .r#where
+                .as_ref()
+                .and_then(|w| campaign::resolve_where(&at, w, &mut quiet));
+            list.push(ResolvedSpriteVariant {
+                file: f,
+                floor,
+                roof,
+                destroyed,
+                weight: v.weight.unwrap_or(1.0),
+                r#where,
+            });
+        }
+        Some(ResolvedSpriteVariants {
+            weight: t.weight,
+            list,
+        })
     }
 
     /// `[ranks]`: up to four names per list, none empty.
@@ -5233,6 +9511,21 @@ impl<'a> Checker<'a> {
                 out.unit = Some(v.clone());
             }
         }
+        if let Some(y) = &i.years {
+            if side == Side::Axis {
+                self.warn("intro.years: the memorial and the fallen are the Allies'; on the Axis side they are never shown.".to_string());
+            } else if y.is_empty() || y.len() > 2 || y.iter().any(|v| !(1..=9999).contains(v)) {
+                self.error(
+                    "intro.years: one or two years, such as [2016] or [2016, 2017].".to_string(),
+                );
+            } else {
+                let late = y.get(1).copied().unwrap_or(y[0]);
+                if late < y[0] {
+                    self.warn("intro.years: the second year comes before the first.".to_string());
+                }
+                out.years = Some([y[0], late]);
+            }
+        }
         if out.lines.len() > 4 {
             self.warn(format!(
                 "intro.lines: {} lines; the first screen has room for about 4 under the logo.",
@@ -5256,9 +9549,10 @@ impl<'a> Checker<'a> {
             if !vanilla::vehicles(side).contains(&v.of.as_str()) {
                 if vanilla::vehicles(side.other()).contains(&v.of.as_str()) {
                     self.error(format!(
-                        "{label}.of: \"{}\" belongs to the {}; a faction's variants are of its own side's vehicles.",
+                        "{label}.of: \"{}\" belongs to the {}, so this variant goes in [[{}]] instead.",
                         v.of,
-                        side.other().label()
+                        side.other().label(),
+                        self.other_table(side, "vehicle_variants")
                     ));
                 } else {
                     self.error(format!(
@@ -5319,10 +9613,22 @@ impl<'a> Checker<'a> {
                     ));
                     continue;
                 }
+                let global = format!("{}{suffix}", v.of);
+                if !vanilla::is_image(&global) {
+                    self.warn(format!(
+                        "{label}.parts.{suffix}: {}, so this part is never drawn.",
+                        vanilla::no_such_image(&global)
+                    ));
+                }
                 if let Some(p) =
                     self.file(&format!("{label}.parts.{suffix}"), raw, vanilla::IMAGE_EXTS)
                 {
                     parts.insert(suffix.clone(), p);
+                }
+            }
+            for suffix in parts.keys() {
+                if let Some(note) = vanilla::undrawn_turret_note(&format!("{}{suffix}", v.of)) {
+                    self.warn(format!("{label}: {note}"));
                 }
             }
             let debris = match &v.debris {
@@ -5348,6 +9654,17 @@ impl<'a> Checker<'a> {
             for d in diags {
                 self.report(d);
             }
+            let overlays = v.overlays.as_ref().map(|list| self.overlays(&label, list));
+            let (fires, muzzle) = self.vehicle_fires(f, &label, v.fires.as_deref(), v.muzzle);
+            let turrets = v.turrets.as_ref().map(|list| self.turrets(f, &label, list));
+            let dismounts = v.dismounts.as_ref().and_then(|d| {
+                let mut diags = Vec::new();
+                let r = check_dismounts(&label, &v.of, d, &mut diags);
+                for d in diags {
+                    self.report(d);
+                }
+                r
+            });
             out.push(ResolvedVehicleVariant {
                 of: v.of.clone(),
                 id: v.id.clone(),
@@ -5357,7 +9674,109 @@ impl<'a> Checker<'a> {
                 debris,
                 call_signs,
                 tweak,
+                overlays,
+                fires,
+                muzzle,
+                turrets,
+                dismounts,
             });
+        }
+        out
+    }
+
+    /// A vehicle's or variant's fires and muzzle, checked: the faction's own ordnance (a thrown
+    /// or rifle one) under the faction's id; an id with a colon (a mod's) or "" as written.
+    fn vehicle_fires(
+        &mut self,
+        f: &FactionFile,
+        label: &str,
+        fires: Option<&str>,
+        muzzle: Option<[f64; 2]>,
+    ) -> (Option<String>, Option<[f64; 2]>) {
+        let mut diags = Vec::new();
+        let (fires, muzzle) = check_fires(label, fires, muzzle, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        let Some(id) = fires else {
+            return (None, muzzle);
+        };
+        match self.gun_ordnance(f, label, id) {
+            Some(id) => (Some(id), muzzle),
+            None => (None, None),
+        }
+    }
+
+    /// A gun's `fires` id: the faction's own ordnance (a thrown, rifle or launcher one) under the
+    /// faction's id; an id with a colon (a mod's) or "" as written. None: left out.
+    fn gun_ordnance(&mut self, f: &FactionFile, label: &str, id: String) -> Option<String> {
+        if id.is_empty() || id.contains(':') {
+            return Some(id);
+        }
+        match f.ordnance.iter().find(|o| o.id == id) {
+            Some(o)
+                if o.kind
+                    .as_deref()
+                    .is_some_and(|k| !matches!(k, "thrown" | "rifle" | "launcher")) =>
+            {
+                self.error(format!(
+                    "{label}.fires: [[ordnance]] {id} is kind = \"{}\"; a gun fires a thrown one (lobbed; impact = true makes it go off where it lands), a rifle one or a launcher one (both fly flat).",
+                    o.kind.as_deref().unwrap_or_default()
+                ));
+                None
+            }
+            Some(_) => Some(format!("{}:{id}", f.id)),
+            None => {
+                self.warn(format!(
+                    "{label}.fires: \"{id}\" is not an [[ordnance]] id of this faction; give a mod's as \"<mod id>:<id>\", or the gun fires the game's shot."
+                ));
+                Some(id)
+            }
+        }
+    }
+
+    /// A vehicle's or variant's turrets: checked, parents first, each file in the faction's
+    /// folder (one that is not there leaves a bare mount) and each gun's fires resolved.
+    fn turrets(&mut self, f: &FactionFile, label: &str, list: &[TurretDef]) -> Vec<TurretDef> {
+        let mut diags = Vec::new();
+        let checked = resolve_turrets(label, list, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        let mut out = Vec::new();
+        for (i, mut t) in checked {
+            if let Some(file) = t.file.take() {
+                let at = format!("{label}.turrets[{i}].file");
+                t.file = self.file(&at, &file, vanilla::IMAGE_EXTS);
+            }
+            if let Some(g) = t.gun.as_mut() {
+                if let Some(id) = g.fires.take() {
+                    let at = format!("{label}.turrets[{i}].gun");
+                    g.fires = self.gun_ordnance(f, &at, id.trim().to_string());
+                    if g.fires.as_deref() == Some("") {
+                        g.fires = None;
+                    }
+                }
+            }
+            out.push(t);
+        }
+        out
+    }
+
+    /// A vehicle's or variant's overlays: checked, each file in the faction's folder.
+    fn overlays(&mut self, label: &str, list: &[OverlayDef]) -> Vec<ResolvedOverlay> {
+        let mut diags = Vec::new();
+        let checked = resolve_overlays(label, list, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        let mut out = Vec::new();
+        for (i, mut o) in checked {
+            let at = format!("{label}.overlays[{i}].file");
+            if let Some(p) = self.file(&at, &o.file, vanilla::IMAGE_EXTS) {
+                o.file = p;
+                out.push(o);
+            }
         }
         out
     }
@@ -5371,8 +9790,9 @@ impl<'a> Checker<'a> {
             if !vanilla::vehicles(side).contains(&tag.as_str()) {
                 if vanilla::vehicles(side.other()).contains(&tag.as_str()) {
                     self.error(format!(
-                        "{label}: \"{tag}\" belongs to the {}; a faction can only reskin its own side's vehicles.",
-                        side.other().label()
+                        "{label}: \"{tag}\" belongs to the {}, so its entry goes in [[{}]] instead.",
+                        side.other().label(),
+                        self.other_table(side, "vehicles")
                     ));
                 } else {
                     self.error(format!("{label}: \"{tag}\" is not a vanilla vehicle."));
@@ -5414,10 +9834,22 @@ impl<'a> Checker<'a> {
                     ));
                     continue;
                 }
+                let global = format!("{tag}{suffix}");
+                if !vanilla::is_image(&global) {
+                    self.warn(format!(
+                        "{label}.parts.{suffix}: {}, so this part is never drawn.",
+                        vanilla::no_such_image(&global)
+                    ));
+                }
                 if let Some(p) =
                     self.file(&format!("{label}.parts.{suffix}"), raw, vanilla::IMAGE_EXTS)
                 {
-                    parts.insert(format!("{tag}{suffix}"), p);
+                    parts.insert(global, p);
+                }
+            }
+            for global in parts.keys() {
+                if let Some(note) = vanilla::undrawn_turret_note(global) {
+                    self.warn(format!("{label}: {note}"));
                 }
             }
             let debris = match &v.debris {
@@ -5457,12 +9889,27 @@ impl<'a> Checker<'a> {
             if v.weight.is_some_and(|w| w < 0.0) {
                 self.error(format!("{label}.weight: no less than 0."));
             }
+            let overlays = v.overlays.as_ref().map(|list| self.overlays(&label, list));
+            let (fires, muzzle) = self.vehicle_fires(f, &label, v.fires.as_deref(), v.muzzle);
+            let turrets = v.turrets.as_ref().map(|list| self.turrets(f, &label, list));
+            let dismounts = v.dismounts.as_ref().and_then(|d| {
+                let mut diags = Vec::new();
+                let r = check_dismounts(&label, tag, d, &mut diags);
+                for d in diags {
+                    self.report(d);
+                }
+                r
+            });
             if parts.is_empty()
                 && debris.is_empty()
                 && v.name.is_none()
                 && call_signs.is_empty()
                 && tweak.is_empty()
                 && v.weight.is_none()
+                && overlays.is_none()
+                && fires.is_none()
+                && turrets.is_none()
+                && dismounts.is_none()
             {
                 self.warn(format!(
                     "{label}: sets nothing, so this vehicle stays vanilla."
@@ -5477,6 +9924,11 @@ impl<'a> Checker<'a> {
                 spawner,
                 tweak,
                 weight: v.weight,
+                overlays,
+                fires,
+                muzzle,
+                turrets,
+                dismounts,
             });
         }
         out
@@ -5514,6 +9966,41 @@ pub fn pick_active<T: Clone>(
         winners.into_values().map(|(_, m, t)| (m, t)).collect(),
         skipped,
     )
+}
+
+/// `<frame>_over` of a frame `known` has that a soldier holds a launcher in.
+fn over_of(frame: &str, known: &[&str]) -> bool {
+    frame
+        .strip_suffix("_over")
+        .is_some_and(|b| vanilla::HOLD_FRAMES.contains(&b) && known.contains(&b))
+}
+
+/// Whether any unit, variant or class look of the file (either half) has a hold point.
+fn has_hold(f: &FactionFile) -> bool {
+    let units = |u: &BTreeMap<String, UnitDef>| {
+        u.values()
+            .any(|d| !d.hold.is_empty() || d.variants.iter().any(|v| !v.hold.is_empty()))
+    };
+    let classes = |c: &BTreeMap<String, ClassDef>| c.values().any(|d| !d.hold.is_empty());
+    units(&f.units)
+        || classes(&f.classes)
+        || [&f.allied, &f.axis]
+            .into_iter()
+            .flatten()
+            .any(|h| units(&h.units) || classes(&h.classes))
+}
+
+/// A unit's tag and, for `base`, the tags of the units left out that wear its art.
+fn wearer_tags(f: &FactionFile, side: Side, unit: &str, tag: &str) -> Vec<String> {
+    let mut tags = vec![tag.to_string()];
+    if unit == "base" {
+        for (other, other_tag) in vanilla::variants(side) {
+            if *other != "base" && !f.units.contains_key(*other) {
+                tags.push(other_tag.to_string());
+            }
+        }
+    }
+    tags
 }
 
 #[cfg(test)]

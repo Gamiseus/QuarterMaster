@@ -7,9 +7,9 @@ use crate::game::GameStatus;
 use crate::ops::launch::{SuspectKind, TrialRequest, TrialSuspect, MSG_TRIAL_BREAKS_TAIL};
 use crate::ops::patch_tools::MSG_NOT_READY;
 use crate::service::Service;
-use jiff::Timestamp;
 use qm_core::handshake::CrashReport;
 use qm_core::patch::plan::GLUE_MOD;
+use qm_core::time::Timestamp;
 use qm_manager::fixes::{self, FixChange, FixEventKind, ProfileFix};
 use qm_manager::runs::{problem_came_back, RunEntry, RunOutcome, TrialChanges};
 use qm_manager::{LaunchMethod, VANILLA_ID};
@@ -403,7 +403,7 @@ fn crashed(o: RunOutcome) -> bool {
 }
 
 fn parse_time(s: &str) -> Option<Timestamp> {
-    s.parse::<Timestamp>().ok()
+    Timestamp::parse(s)
 }
 
 /// When `f` was last created, changed or resumed.

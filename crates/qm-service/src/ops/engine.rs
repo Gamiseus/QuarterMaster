@@ -587,6 +587,9 @@ impl Service {
             EngineFileKind::Toml if lower == qm_schema::faction::FACTION_FILE => {
                 faction_diagnostics(&shown, text, &dir)
             }
+            EngineFileKind::Toml if lower == qm_schema::structures::STRUCTURES_FILE => {
+                structures_diagnostics(&shown, text)
+            }
             EngineFileKind::Toml => toml_syntax(&shown, text, "toml"),
             EngineFileKind::Json if name == "mod.json" && lower == "mod.json" => {
                 manifest_diagnostics(&shown, text)
@@ -957,6 +960,75 @@ fn faction_diagnostics(path: &str, text: &str, dir: &Path) -> Vec<EngineDiagnost
         .collect()
 }
 
+fn structures_diagnostics(path: &str, text: &str) -> Vec<EngineDiagnostic> {
+    let syntax = toml_syntax(path, text, "toml");
+    if !syntax.is_empty() {
+        return syntax;
+    }
+    let prefix = format!("{}.", qm_schema::structures::STRUCTURES_FILE);
+    let keys: Vec<String> = text
+        .parse::<toml::Table>()
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    qm_schema::structures::read_structures(text)
+        .1
+        .iter()
+        .map(|d| {
+            let mut out = whole_file(path, d, "structures");
+            // "structures.toml.church.zones[2]: ..." names a profile and maybe a zone; point at
+            // the zone's [[church.zones]], else the profile's first table. Keys may hold dots.
+            if let Some(rest) = d.message.strip_prefix(&prefix) {
+                let key = keys
+                    .iter()
+                    .filter(|k| {
+                        rest.strip_prefix(k.as_str())
+                            .is_some_and(|after| after.starts_with([':', '.']))
+                    })
+                    .max_by_key(|k| k.len());
+                if let Some(key) = key {
+                    let after = &rest[key.len()..];
+                    let zone = after
+                        .strip_prefix(".zones[")
+                        .and_then(|z| z.split_once(']'))
+                        .and_then(|(n, _)| n.parse::<usize>().ok());
+                    if let Some(at) = find_structure(text, key, zone) {
+                        let (l, c) = line_col(text, at);
+                        out.line = Some(l);
+                        out.column = Some(c);
+                    }
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// The byte offset of a profile's table in a `structures.toml`: its `zone`th `[[key.zones]]`,
+/// else its `[key]` or first `[[key.zones]]`, the key bare or quoted.
+fn find_structure(text: &str, key: &str, zone: Option<usize>) -> Option<usize> {
+    let names = [key.to_string(), format!("\"{key}\"")];
+    let is_zone = |t: &str| names.iter().any(|n| t == format!("[[{n}.zones]]"));
+    let is_head = |t: &str| names.iter().any(|n| t == format!("[{n}]"));
+    let mut offset = 0;
+    let mut seen = 0;
+    let mut first = None;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim();
+        let at = offset + (line.len() - line.trim_start().len());
+        if is_zone(t) {
+            if zone == Some(seen) {
+                return Some(at);
+            }
+            seen += 1;
+            first = first.or(Some(at));
+        } else if is_head(t) && first.is_none() {
+            first = Some(at);
+        }
+        offset += line.len();
+    }
+    first
+}
+
 /// The byte offset of the `[key]` or `[[key]]` header in `text`.
 fn find_table(text: &str, key: &str) -> Option<usize> {
     let mut offset = 0;
@@ -1057,7 +1129,11 @@ fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnos
         out.path = Some(qm_schema::faction::FACTION_FILE.to_string());
         return out;
     }
-    if lower.contains("mod.json") || lower.starts_with("manifest") {
+    if lower.starts_with("structures.toml") {
+        out.path = Some(qm_schema::structures::STRUCTURES_FILE.to_string());
+        return out;
+    }
+    if lower.contains("mod.json") || lower.starts_with("manifest") || lower.starts_with("mod `") {
         out.path = Some("mod.json".to_string());
     }
     // "Patch 'name' (id) had 0 matches on 'file'.": find the patch's id or name in qm.toml.

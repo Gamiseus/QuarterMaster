@@ -1,8 +1,8 @@
 name = "Fire support"
-part = 5
+page = "Fire support"
 order = 4
 section = "Mortars and artillery"
-summary = "A heavy mortar for the riflemen and the Axis, and a barrage, a bomber run and a supply drop called in as fourth skills."
+summary = "A heavy mortar for the riflemen and the Axis; a barrage, a bomber run and a supply drop called in as fourth skills; and commander abilities: a rocket barrage, a radio check in Lua and the spotter plane offered more often."
 open = "fire_support.lua"
 aliases = ["mortar-and-artillery", "air-support"]
 try_next = ["Draw the barrage's icon in assets/sprites/ (46 by 46, as the game's skill icons).", "Call one in from your own code: QM.Ordnance.callIn(ExampleMod.barrage, x, y).", "Make a strafing run: an explosion based on \"strafe\", shots = 40, spread = 250."]

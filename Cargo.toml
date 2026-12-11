@@ -7,16 +7,24 @@ members = [
     "crates/qm-service",
     "crates/qm-launcher",
     "crates/qm-cli",
-    "crates/qm-app",
     "crates/qm-win",
-    "crates/minimal-minhook-reference",
-    "tools/qm-site-builder"
+    "tools/qm-site-builder",
+    "tools/qm-release-sign"
 ]
 
 [workspace.dependencies]
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json"] }
-jiff = { version = "0.2.35", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 zip = { version = "6.0.0" }
+
+# Debug and test builds: line numbers for backtraces, no full debug info (it was most of
+# target\debug's size and link time). Dependencies are optimized once, so tests that run
+# the patch engine over the game's files run fast; workspace crates stay quick to rebuild.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 opt-level = "s"

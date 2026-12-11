@@ -8,7 +8,7 @@
     )
 )]
 
-use jiff::Zoned;
+use crate::time::LocalTime;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ impl Log for QMLogger {
         let is_game = args.starts_with("[G]");
         let tag = if is_game { "" } else { " [QM]" };
 
-        let now = Zoned::now();
+        let now = LocalTime::now();
         let time_str = now.strftime("%H:%M:%S");
 
         let line = format!("[{time_str}] {} -{tag} {args}\n", record.level());
@@ -148,7 +148,7 @@ pub fn record_crash(panic_info: &str) {
         let _ = fs::create_dir_all(&crashes_dir);
     }
 
-    let now = Zoned::now();
+    let now = LocalTime::now();
     let timestamp = now.strftime("%Y.%m.%d-%H.%M.%S");
     let crash_file_path = crashes_dir.join(format!("crash-{timestamp}.log"));
 
@@ -205,14 +205,6 @@ fn prune_crashes(crashes_dir: &Path, max_count: usize) {
         for (path, _) in crash_files.into_iter().take(delete_count) {
             let _ = fs::remove_file(path);
         }
-    }
-}
-
-/// Record clean shutdown in latest.log
-pub fn record_clean_shutdown() {
-    info!("Clean shutdown complete.");
-    if let Some(logger) = LOGGER.get() {
-        logger.flush();
     }
 }
 

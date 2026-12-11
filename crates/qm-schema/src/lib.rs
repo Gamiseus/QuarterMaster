@@ -7,6 +7,7 @@ pub mod mod_index;
 pub mod publish;
 pub mod save_parser;
 pub mod security;
+pub mod structures;
 pub mod version;
 
 pub use config_schema::{
@@ -21,9 +22,9 @@ pub use manifest::{
 pub use mod_index::{IndexEntry, IndexFile, Listing, INDEX_SCHEMA_VERSION};
 pub use publish::{is_repo_name, PublishInfo};
 pub use save_parser::{
-    campaign_rank_title, classic_rank_title, compare_saves, soldier_rank_title, trench_rank_title,
-    ReinforcementCardSummary, SaveComparison, SaveQmMeta, SaveSummary, SerDocument, SerTable,
-    SerValue, SoldierSummary,
+    campaign_rank_title, classic_rank_title, compare_saves, mod_save_field, soldier_rank_title,
+    trench_rank_title, ModSaveData, ReinforcementCardSummary, SaveComparison, SaveQmMeta,
+    SaveSummary, SerDocument, SerTable, SerValue, SoldierSummary, MOD_SAVE_PREFIX,
 };
 pub use security::{
     sha256_hex, IntegrityManifest, IntegrityVerifyResult, SecurityCapability, SecurityFinding,

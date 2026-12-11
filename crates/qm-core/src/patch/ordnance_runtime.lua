@@ -1,5 +1,5 @@
 -- QuarterMaster: ordnance and explosions (QM.Ordnance, QM.Explosions): grenades, rifle
--- grenades, mortars, artillery, air strikes and supply drops
+-- grenades, mortars, artillery, air strikes, supply drops, drones and aircraft that land
 -- A mod registers an explosion and its ordnance from Lua; QuarterMaster hands out the game's
 -- numbers for them (grenadeType, mousePrompt) so two mods never pick the same one, and short
 -- hooks in the game's code (added when a mod lists "ordnance" in qm_features) call in:
@@ -9,10 +9,18 @@
 --   particlesSystem    a rifle grenade's impact (two places) -> QM.Ordnance.blast(particle, x, y)
 --   ai.lua             a mortar round fired (state mortar3) -> QM.Ordnance.mortarRound(soldier, action)
 --   urb_engine         createExplosion(tag)                 -> QM.Explosions.make(tag, x, y, dad)
+--   particlesSystem    a guided round or a drone in flight ("guided_ordnance", "loiter_ordnance")
+--                                                          -> QM.Ordnance.steer(particle, dt)
+-- A guided round (guided = { turn_rate, seek, targets, top_attack }) goes for the nearest enemy
+-- near where it was aimed; QM.Ordnance.seek(x, y, radius, targets, side) finds one and
+-- QM.Ordnance.home(particle, x, y, rate, dt) turns a flying particle towards a spot.
+-- A drone (kind = "loiter") is called in: it circles the spot, then dives or drops grenades;
+-- QM.Ordnance.drones() lists those in the air and QM.Ordnance.down(particle) shoots one down.
+-- An aircraft that lands (kind = "lands") is called in too, and flies as QM.Air's (air_runtime.lua).
 -- A class skill that uses ordnance is a QM.Skills skill (skills_runtime.lua). After
 -- love.load, rifling
 -- (the game's one function for firing a rifle grenade, the player's and the AI's) for rifle
--- grenades, and for what is called in (artillery, air strikes, supply drops) delayUpdate
+-- grenades, and for what is called in (artillery, air strikes, supply drops, aircraft) delayUpdate
 -- (QuarterMaster's own queue keeps time with the game's delayed actions), mapReset (a new
 -- battle drops it), and for a side's swap the game's alliedArtyIncoming and germanArtyIncoming
 -- (barrages), alliedBomb and stukaStrafe (bombing runs), alliedStrafe, p47Strafing and
@@ -165,12 +173,25 @@ do
       return G.nextNumber
     end
 
+    -- A mousePrompt number of its own for a click that is not an ordnance's (a commander
+    -- ability's heal or reinforcements on a clicked spot): the click goes to G.onAbilityClick.
+    function G.claimPrompt(stub)
+      local n = number()
+      stub.prompt = n
+      G.byPrompt[n] = stub
+      return n
+    end
+
     -- Each kind's defaults: the game's own for that weapon.
     KINDS = {
       thrown = { sprite = true, range = 1000, cooldown = 120, tension = 40, sound = "tossFrag",
         explosion = "mineExplosion" },
       rifle = { sprite = true, range = 1000, cooldown = 180, sound = "rifleGrenadeEquip",
         explosion = "rifleGrenadeExplosion" },
+      -- A launcher's round (a bazooka's, a rocket launcher's): a class skill fires it as the
+      -- game's bazooka; it flies flat, as a rifle grenade.
+      launcher = { sprite = true, range = 1000, cooldown = 300, sound = "rifleGrenadeEquip",
+        explosion = "faustExplosion" },
       mortar = { cooldown = 180, sound = "deployMortar", explosion = "mortarExplosion", shots = 6, spread = 150 },
       artillery = { cooldown = 300, sound = "barrage", sounds = 5, explosion = "artyExplosion", shots = 5,
         spread = 250, called = true },
@@ -178,7 +199,380 @@ do
         spread = 100, plane = "alliedPlaneSprite", called = true },
       drop = { cooldown = 300, sound = "callAccepted", shots = 3, plane = "alliedCargoSprite", called = true,
         noExplosion = true },
+      loiter = { sprite = true, cooldown = 240, sound = "callAccepted", explosion = "mineExplosion", shots = 1,
+        called = true },
+      -- An aircraft that lands: its shots are each crate's items, its explosion its crash.
+      lands = { sprite = true, cooldown = 300, sound = "callAccepted", explosion = "bombExplosion", shots = 3,
+        called = true },
     }
+
+    -- vehicle_damage as given: vehicle variant, tag, armor_<n> or default -> a multiplier of 0
+    -- or more. Anything else is left out, with a warning.
+    local function vehicle_table(def)
+      local t = def.vehicle_damage
+      if t == nil then return nil end
+      if type(t) ~= "table" then
+        warn("ordnance " .. def.id .. ": vehicle_damage takes { <vehicle tag or armor_1 ...> = multiplier, default = 1 }")
+        return nil
+      end
+      local out, any = {}, false
+      for k, v in pairs(t) do
+        local m = tonumber(v)
+        if type(k) == "string" and m and m >= 0 and m == m and m < math.huge then
+          out[k] = m
+          any = true
+        else
+          warn("ordnance " .. def.id .. ": vehicle_damage." .. tostring(k) .. " is not a multiplier of 0 or more; left out")
+        end
+      end
+      return any and out or nil
+    end
+
+    -- Guided rounds: guided = { turn_rate, seek, targets, top_attack } on a thrown or rifle
+    -- grenade (and so on a weapon's fires round). It locks on the nearest target within seek of
+    -- where it was aimed (the soldier or vehicle a weapon fired at, when it is one), turns
+    -- towards it no faster than turn_rate degrees a second, and goes off where it meets it.
+    G.GUIDED_TARGETS = { vehicles = true, soldiers = true, both = true }
+    -- The game's Lua has math.atan2; a newer Lua's math.atan takes two arguments.
+    local atan2 = math.atan2 or math.atan
+    G.guidedDefaults = { turn_rate = 120, seek = 250, targets = "vehicles" }
+
+    -- def.guided as the runtime keeps it, or nil.
+    function G.guidedOf(def, kind)
+      local d = def.guided
+      if d == nil or d == false then return nil end
+      if kind ~= "thrown" and kind ~= "rifle" and kind ~= "launcher" and kind ~= "loiter" then
+        warn("ordnance " .. tostring(def.id) .. ": guided is for a thrown or rifle grenade, a launcher's round or a drone; a " .. tostring(kind) .. " flies as the game's own")
+        return nil
+      end
+      if d == true then d = {} end
+      if type(d) ~= "table" then
+        warn("ordnance " .. tostring(def.id) .. ": guided takes { turn_rate, seek, targets, top_attack }")
+        return nil
+      end
+      local t = d.targets or G.guidedDefaults.targets
+      if not G.GUIDED_TARGETS[t] then
+        warn("ordnance " .. tostring(def.id) .. ": guided.targets is vehicles, soldiers or both; it is vehicles")
+        t = "vehicles"
+      end
+      return {
+        turn_rate = math.max(0, tonumber(d.turn_rate) or G.guidedDefaults.turn_rate),
+        seek = math.max(0, tonumber(d.seek) or G.guidedDefaults.seek),
+        targets = t,
+        top_attack = d.top_attack == true,
+      }
+    end
+
+    local function alive(d)
+      return type(d) == "table" and (tonumber(d.health) or 0) > 0 and d.dead ~= 1 and d.death ~= 1
+    end
+
+    local function enemyOf(side)
+      if side == "allied" then return "axis" end
+      if side == "axis" then return "allied" end
+      return nil
+    end
+
+    -- Whether e is something a round with these targets, fired by side, goes for.
+    function G.isTarget(e, targets, side)
+      if not alive(e) then return false end
+      local foe = enemyOf(side)
+      if foe and e.faction ~= foe then return false end
+      local isVehicle = false
+      for _, v in ipairs(player.deployedVehicles or {}) do
+        if v == e then isVehicle = true break end
+      end
+      if isVehicle then return targets ~= "soldiers" end
+      return targets ~= "vehicles"
+    end
+
+    -- The nearest of the enemy's soldiers or vehicles (targets) within radius of x, y.
+    function G.seek(x, y, radius, targets, side)
+      local foe = enemyOf(side)
+      local best, bd = nil, radius * radius
+      local function look(list)
+        for _, e in ipairs(list or {}) do
+          if alive(e) and (not foe or e.faction == foe) then
+            local dx, dy = (tonumber(e.x) or 0) - x, (tonumber(e.y) or 0) - y
+            local d = dx * dx + dy * dy
+            if d <= bd then best, bd = e, d end
+          end
+        end
+      end
+      if targets ~= "vehicles" then look(player.deployedTroops) end
+      if targets ~= "soldiers" then look(player.deployedVehicles) end
+      return best
+    end
+
+    -- Steering shared by everything QuarterMaster guides: turns part's flight towards tx, ty by
+    -- at most rate degrees a second. The game flies a grenade straight at its target point, so
+    -- the point goes ahead on the new heading, as far off as tx, ty is. Returns that distance.
+    function G.home(part, tx, ty, rate, dt)
+      local dx, dy = tx - part.x, ty - part.y
+      local d = math.sqrt(dx * dx + dy * dy)
+      local want = atan2(dy, dx)
+      local h = part.qmHeading or want
+      local diff = (want - h + math.pi) % (2 * math.pi) - math.pi
+      local step = math.rad(tonumber(rate) or 0) * (tonumber(dt) or 0)
+      if diff > step then diff = step elseif diff < -step then diff = -step end
+      h = h + diff
+      part.qmHeading = h
+      part.targetx, part.targety = part.x + math.cos(h) * d, part.y + math.sin(h) * d
+      return d
+    end
+
+    -- A guided round, each frame it flies (the game's particle update asks): find or keep its
+    -- target and turn towards it; a top-attack round climbs, then dives on the last stretch.
+    function G.steer(part, dt)
+      local g = G.byId[part.qmOrdnance]
+      if part.qmLoiter and g then return G.loiterStep(part, g, dt) end
+      local gd = g and g.guided
+      if not gd or part.bounce == 1 then return end
+      local side = type(part.qmBy) == "table" and part.qmBy.faction or nil
+      local lock = part.qmLock
+      if lock and not alive(lock) then
+        part.qmMarkX, part.qmMarkY = lock.x, lock.y
+        lock = nil
+      end
+      if not lock then
+        lock = G.seek(part.qmMarkX or part.targetx, part.qmMarkY or part.targety, gd.seek, gd.targets, side)
+        part.qmLock = lock
+      end
+      local tx, ty = part.qmMarkX or part.targetx, part.qmMarkY or part.targety
+      if lock then tx, ty = lock.x, lock.y end
+      local d = G.home(part, tx, ty, gd.turn_rate, dt)
+      if gd.top_attack then
+        -- Up while far off, down over the last 200 (the game draws a round bigger the higher
+        -- it is, 2 at most).
+        part.lob = 0
+        local scale = tonumber(part.scale) or 1
+        if d > 200 then
+          part.expand, part.shrink = 0.6, 0
+        elseif scale > 1 then
+          local v = math.max(1, tonumber(part.velocity) or 500)
+          part.expand, part.shrink = 0, (scale - 1) * v / math.max(d, 1)
+        else
+          part.expand, part.shrink = 0, 0
+        end
+      end
+    end
+
+    -- Whether an explosion going off now is a top-attack round's: it hits the top, so a
+    -- vehicle's glancing blows (front and back) are skipped.
+    function G.topAttackNow()
+      local g = G.now and G.now.g
+      return type(g) == "table" and type(g.guided) == "table" and g.guided.top_attack == true
+    end
+
+    -- Drones: kind = "loiter". It flies in from its side's edge, circles the spot for loiter
+    -- seconds at radius, then dives on what guided picks near the spot (or on the spot), or,
+    -- with drops = { id, count, every }, drops that grenade below it and flies home. The
+    -- enemy's soldiers in their weapon's range shoot at it: shot_chance in 100 each a second,
+    -- health hits to bring it down.
+    G.loiterDefaults = { loiter = 20, radius = 150, speed = 150, health = 1, shot_chance = 2 }
+    G.CRUISE = 1.6   -- how big it is drawn up there (the game draws what is higher bigger, 2 at most)
+
+    -- def's loiter keys as the runtime keeps them, on g (kind loiter only).
+    function G.loiterOf(def, g)
+      local D = G.loiterDefaults
+      local function num(k, lo, hi)
+        local v = tonumber(def[k])
+        if v == nil then return D[k] end
+        if v < lo or v > hi then
+          warn("ordnance " .. tostring(def.id) .. ": " .. k .. " is " .. lo .. " to " .. hi .. "; it is " .. tostring(D[k]))
+          return D[k]
+        end
+        return v
+      end
+      g.loiter = num("loiter", 0, 600)
+      g.radius = num("radius", 20, 1000)
+      g.speed = g.speed or D.speed
+      g.health = math.floor(num("health", 1, 100))
+      g.shot_chance = num("shot_chance", 0, 100)
+      local d = def.drops
+      if d ~= nil then
+        if type(d) ~= "table" or type(d.id) ~= "string" then
+          warn("ordnance " .. tostring(def.id) .. ": drops takes { id, count, every }; left out")
+        else
+          g.drops = { id = d.id, count = math.max(1, math.floor(tonumber(d.count) or 1)),
+            every = math.max(0.1, tonumber(d.every) or 2) }
+        end
+      end
+      -- A diver steers as a guided round (its turn rate, seek and targets) and always comes
+      -- down on top. A dropper has no warhead of its own.
+      if not g.drops then
+        g.guided = g.guided or G.guidedOf({ id = def.id, guided = true }, "thrown")
+        g.guided.top_attack = true
+      else
+        g.guided = nil
+      end
+    end
+
+    local function addPart(typez, x, y, rot)
+      local p = {}
+      addParticle(p, typez, x, y, rot or 0)
+      table.insert(player.particles, p)
+      return p
+    end
+
+    -- Drones in the air now: their particles.
+    function G.drones()
+      local out = {}
+      for _, p in ipairs(player.particles or {}) do
+        if p.qmLoiter and p.qmLoiter.state ~= "gone" then out[#out + 1] = p end
+      end
+      return out
+    end
+
+    -- g's drones sent at x, y for side, one a little behind the other. Returns them.
+    function G.loiterIn(g, x, y, side)
+      side = side or "allied"
+      local dir = side == "axis" and 1 or -1
+      local parts = {}
+      for i = 1, math.max(1, math.floor(tonumber(g.shots) or 1)) do
+        local sx, sy = x + dir * (900 + (i - 1) * 120), y + (i - 1) * 50 - 25 * (g.shots - 1)
+        local by = { x = sx, y = sy, faction = side, xp = 100, health = 100, rotation = 0, qmFiredIn = true }
+        local part = addPart("fragGrenade", sx, sy, 0)
+        part.sprite = g.sprite
+        local img = _G[g.sprite]
+        if img and img.getWidth then
+          part.xoffset, part.yoffset = img:getWidth() / 2, img:getHeight() / 2
+        end
+        part.qmOrdnance, part.qmBy, part.qmGuided = g.id, by, true
+        part.velocity, part.drag, part.spin, part.lob = g.speed, 0, 0, 0
+        part.scale, part.expand, part.shrink = G.CRUISE, 0, 0
+        part.lifeSpan, part.wallImmune = 10, 10
+        part.qmMarkX, part.qmMarkY = x, y
+        part.qmHeading = atan2(y - sy, x - sx)
+        part.targetx, part.targety = x, y
+        part.qmLoiter = { state = "in", t = 0, shotAt = 0, hits = 0, dropAt = 0, dropped = 0, side = side, dir = dir }
+        parts[#parts + 1] = part
+      end
+      return parts
+    end
+
+    -- Shot down: it falls where it is; a diver goes off there, a dropper only crashes.
+    function G.down(part)
+      local L = part.qmLoiter
+      if not L or L.state == "down" or L.state == "gone" then return false end
+      L.state = "down"
+      part.qmLock = nil
+      part.targetx, part.targety = part.x, part.y + 25
+      part.velocity, part.qmImpact = 60, true
+      local events = _G.QM.Events
+      if events and events.emit then events.emit("ordnance_downed", part.qmOrdnance, part.x, part.y, L.side) end
+      return true
+    end
+
+    -- The enemy's soldiers in range take their shots at it, once a second.
+    local function shotAt(part, g, L)
+      if g.shot_chance <= 0 then return end
+      local foe = L.side == "allied" and "axis" or "allied"
+      for _, d in ipairs(player.deployedTroops or {}) do
+        if d.faction == foe and (tonumber(d.health) or 0) > 10 and d.dead ~= 1 and d.death ~= 1 then
+          local range = tonumber(d.weapon and d.weapon.range) or 500
+          local dx, dy = d.x - part.x, d.y - part.y
+          if dx * dx + dy * dy <= range * range and randNbr(100) <= g.shot_chance then
+            L.hits = L.hits + 1
+            for _ = 1, 3 do addPart("muzzleSpark", part.x, part.y, randNbr(360)) end
+            if L.hits >= g.health then return G.down(part) end
+          end
+        end
+      end
+    end
+
+    -- Each frame a drone flies (the steering hook asks).
+    function G.loiterStep(part, g, dt)
+      local L = part.qmLoiter
+      part.lifeSpan, part.wallImmune, part.spin = 10, 10, 0
+      part.expand, part.shrink = 0, 0
+      local mx, my = part.qmMarkX, part.qmMarkY
+      local dx, dy = part.x - mx, part.y - my
+      local away = math.sqrt(dx * dx + dy * dy)
+      if L.state == "down" then
+        L.t = L.t + dt
+        part.scale = math.max(1, G.CRUISE - L.t * 1.5)
+        part.lifeSpan = 10
+        return
+      end
+      L.shotAt = L.shotAt + dt
+      if L.shotAt >= 1 then
+        L.shotAt = L.shotAt - 1
+        shotAt(part, g, L)
+        if L.state == "down" then return end
+      end
+      local rate = 180
+      if L.state == "in" then
+        G.home(part, mx, my, rate, dt)
+        if away <= g.radius + 20 then L.state, L.t = "circle", 0 end
+      elseif L.state == "circle" then
+        L.t = L.t + dt
+        -- Round the spot: towards a point on the circle a little ahead.
+        local a = atan2(dy, dx) - L.dir * 0.6
+        G.home(part, mx + math.cos(a) * g.radius, my + math.sin(a) * g.radius, rate, dt)
+        if g.drops then
+          L.dropAt = L.dropAt + dt
+          if L.dropAt >= g.drops.every and L.dropped < g.drops.count then
+            L.dropAt = 0
+            L.dropped = L.dropped + 1
+            G.dropFrom(part, g)
+          end
+          if L.dropped >= g.drops.count and L.dropAt >= 1 then L.state = "leave" end
+        elseif L.t >= g.loiter then
+          L.state = "dive"
+          part.qmLock = G.seek(mx, my, g.guided.seek, g.guided.targets, L.side)
+          part.qmImpact = true
+        end
+      elseif L.state == "dive" then
+        local lock = part.qmLock
+        if lock and not alive(lock) then
+          -- Its target is gone: the nearest other one near where it was.
+          lock = G.seek(lock.x, lock.y, g.guided.seek, g.guided.targets, L.side)
+          part.qmLock = lock
+        end
+        local tx, ty = mx, my
+        if lock then tx, ty = lock.x, lock.y end
+        -- It comes down on it from above, so it never circles it: it turns at least as fast as
+        -- it needs to reach it (twice its speed over the distance), and turn_rate is how
+        -- quickly it follows a target that moves.
+        local ex, ey = tx - part.x, ty - part.y
+        local near = math.max(1, math.sqrt(ex * ex + ey * ey))
+        local v = math.max(1, tonumber(part.velocity) or g.speed or 150)
+        local rate = math.max(g.guided.turn_rate, math.deg(2 * v / near))
+        local d = G.home(part, tx, ty, rate, dt)
+        part.scale = 1 + (G.CRUISE - 1) * math.min(1, d / 200)
+        part.innerRotation = part.qmHeading + math.pi * 1.5
+        return
+      elseif L.state == "leave" then
+        G.home(part, mx + L.dir * 2000, my, rate, dt)
+        if away > 1300 then
+          L.state = "gone"
+          part.lifeSpan = -1
+          return
+        end
+      end
+      -- Up there: never within 10 of where it goes (so the game never lands it), its nose ahead.
+      local h = part.qmHeading
+      part.targetx, part.targety = part.x + math.cos(h) * 60, part.y + math.sin(h) * 60
+      part.scale = G.CRUISE
+      part.innerRotation = h + math.pi * 1.5
+    end
+
+    -- A dropper lets its grenade go, from up there to the ground below.
+    function G.dropFrom(part, g)
+      local d = G.byId[g.drops.id] or G.find(g.drops.id, g.id:match("^(.-):"))
+      if not d then
+        warn("ordnance " .. g.id .. ": drops " .. g.drops.id .. " is not registered")
+        return nil
+      end
+      local by = { x = part.x, y = part.y, faction = part.qmLoiter.side, xp = 100, health = 100,
+        rotation = 0, qmFiredIn = true }
+      local p = G.launch(by, d, part.x, part.y + 20)
+      -- It falls 10 (a quarter of a second), getting smaller as it goes.
+      p.lob, p.drag, p.velocity = 0, 0, 40
+      p.scale, p.expand, p.shrink = G.CRUISE, 0, (G.CRUISE - 1) * 4
+      return p
+    end
 
     -- A grenade. Returns its table: id, type (its grenadeType), prompt (its mousePrompt).
     function G.register(def)
@@ -191,14 +585,16 @@ do
         return G.byId[def.id]
       end
       -- kind: "thrown" (a hand grenade, as the frag), "rifle" (fired from a rifle that can take
-      -- rifle grenades, as the game's rifle grenade), "mortar" (a soldier's mortar rounds, as
-      -- the game's mortar) or "artillery" (a barrage called on a spot).
-      -- "airstrike" (a plane's bombs or strafing on a spot) and "drop" (a supply crate by
-      -- parachute) are called in too.
+      -- rifle grenades, as the game's rifle grenade), "launcher" (a launcher's round, fired
+      -- as the game's bazooka), "mortar" (a soldier's mortar rounds, as the game's mortar) or
+      -- "artillery" (a barrage called on a spot).
+      -- "airstrike" (a plane's bombs or strafing on a spot), "drop" (a supply crate by
+      -- parachute), "loiter" (a drone) and "lands" (an aircraft that lands, QM.Air) are called
+      -- in too.
       local kind = def.kind or "thrown"
       local base = KINDS[kind]
       if not base then
-        warn("ordnance " .. def.id .. ": kind must be \"thrown\", \"rifle\", \"mortar\", \"artillery\", \"airstrike\" or \"drop\"; it is thrown")
+        warn("ordnance " .. def.id .. ": kind must be \"thrown\", \"rifle\", \"launcher\", \"mortar\", \"artillery\", \"airstrike\", \"drop\", \"loiter\" or \"lands\"; it is thrown")
         kind, base = "thrown", KINDS.thrown
       end
       if base.sprite and type(def.sprite) ~= "string" then
@@ -220,12 +616,14 @@ do
         -- A thrown grenade that goes off where it lands, as an impact fuse, instead of bouncing.
         impact = kind == "thrown" and def.impact == true or nil,
         -- How fast a thrown or rifle grenade flies (the game's 500 unless set).
-        speed = (kind == "thrown" or kind == "rifle") and tonumber(def.speed) and math.max(1, tonumber(def.speed)) or nil,
+        speed = (kind == "thrown" or kind == "rifle" or kind == "launcher" or kind == "loiter" or kind == "lands") and tonumber(def.speed) and math.max(1, tonumber(def.speed)) or nil,
         sound = def.sound or base.sound,
         sounds = tonumber(def.sounds) or (def.sound and 1 or base.sounds),
         -- What a throw uses up (frags unless set). The game's own code counts a rifle
         -- grenade or a mortar round.
         uses = kind == "thrown" and (def.uses == nil and "frags" or def.uses) or nil,
+        -- Who made it: "faction" for a faction's own, which a qm.toml replacement leaves alone.
+        source = def.source,
         shots = math.max(1, math.floor(tonumber(def.shots) or base.shots or 1)),
         spread = math.max(0, tonumber(def.spread) or base.spread or 0),
         delay = tonumber(def.delay),
@@ -250,7 +648,21 @@ do
         -- with 100 }; unset, as the game: 1/8 for a skill's throw, none for the AI's.
         scatter = base.sprite and (tonumber(def.scatter) or (type(def.scatter) == "table"
           and tonumber(def.scatter[1]) and tonumber(def.scatter[2]) and def.scatter)) or nil,
+        -- What its explosion does to a vehicle: a multiplier by the vehicle's variant, tag or
+        -- armour level (armor_1 ...), or default; 1 is the explosion's own damage.
+        vehicle_damage = not base.noExplosion and vehicle_table(def) or nil,
+        -- A thrown or rifle grenade that steers itself: { turn_rate, seek, targets, top_attack }.
+        guided = G.guidedOf(def, kind),
+        -- A launcher's pose: the soldier's frames while he aims and fires it are
+        -- <pose>_bazooka and <pose>_bazookaFired where he has them (QM.Art).
+        pose = kind == "launcher" and type(def.pose) == "string" and def.pose:match("^%w+$") or nil,
       }
+      if def.pose ~= nil and not g.pose then
+        warn("ordnance " .. def.id .. ": pose is a launcher's, one word of letters and digits; left out")
+      end
+      if base.noExplosion and def.vehicle_damage ~= nil then
+        warn("ordnance " .. def.id .. ": vehicle_damage is for what explodes; a " .. kind .. " has no explosion")
+      end
       if not base.sprite and (def.wall_immune or def.wall_pass or def.wall_pass_range or def.scatter) then
         warn("ordnance " .. def.id .. ": wall_immune, wall_pass and scatter are for thrown and rifle grenades; a " .. kind .. " has none")
       end
@@ -267,6 +679,15 @@ do
         g.explosion = base.explosion
       end
       if base.noExplosion then g.explosion = nil end
+      if kind == "loiter" then G.loiterOf(def, g) end
+      if kind == "lands" then
+        if _G.QM.Air and _G.QM.Air.of then
+          _G.QM.Air.of(def, g)
+        else
+          warn("ordnance " .. def.id .. ": aircraft need QM.Air; it is left out")
+          return nil
+        end
+      end
       g.type = number()
       g.prompt = number()
       G.byId[g.id] = g
@@ -293,6 +714,163 @@ do
       return g
     end
 
+    -- A file of a mod as an image: root is the mod's folder, rel the path inside it.
+    function G.image(root, rel)
+      local f = io.open(tostring(root) .. "/" .. tostring(rel), "rb")
+      if not f then
+        warn("missing file " .. tostring(root) .. "/" .. tostring(rel))
+        return nil
+      end
+      local bytes = f:read("*a")
+      f:close()
+      local ok, img = pcall(function()
+        return love.graphics.newImage(love.filesystem.newFileData(bytes, rel:match("[^/]+$") or rel))
+      end)
+      if ok and img then return img end
+      warn("can't load image " .. tostring(rel) .. ": " .. tostring(img))
+      return nil
+    end
+
+    -- One compiled [[ordnance]] entry (a faction's or a qm.toml's, checked by QuarterMaster) as
+    -- G.register's def. Its images load from root with image(root, rel) and become globals
+    -- named qmf_<id>; replaces is the name = side table to use; source marks whose it is.
+    function G.compiledDef(g, root, image, replaces, source)
+      local name = "qmf_" .. g.id:gsub("[^%w_]", "_")
+      -- A mortar round or an artillery shell may have no sprite: only its explosion shows.
+      local img = g.sprite and image(root, g.sprite) or nil
+      if img then _G[name] = img end
+      -- An air strike's or a drop's own plane.
+      local plane = nil
+      local planeImg = g.plane and image(root, g.plane) or nil
+      if planeImg then
+        plane = name .. "_plane"
+        _G[plane] = planeImg
+      end
+      -- An aircraft's wreck and overlays.
+      local wreck = nil
+      local wreckImg = g.wreck and image(root, g.wreck) or nil
+      if wreckImg then
+        wreck = name .. "_wreck"
+        _G[wreck] = wreckImg
+      end
+      local overlays = nil
+      if type(g.overlays) == "table" then
+        overlays = {}
+        for i, o in ipairs(g.overlays) do
+          local img = o.file and image(root, o.file) or nil
+          if img then
+            local n = name .. "_overlay" .. i
+            _G[n] = img
+            overlays[#overlays + 1] = { image = n, size = o.size, offset = o.offset, pivot = o.pivot, spin = o.spin }
+          end
+        end
+      end
+      local skill = nil
+      if g.skill_class and g.skill_slot then
+        skill = { class = g.skill_class, slot = g.skill_slot, unlock = g.skill_unlock,
+          sprite_icon = g.skill_sprite_icon or nil, backdrop = g.skill_backdrop or nil }
+        if g.skill_icon then
+          local icon = image(root, g.skill_icon)
+          if icon then
+            _G[name .. "_icon"] = icon
+            skill.icon, skill.icon_file = name .. "_icon", true
+          end
+        end
+      end
+      return {
+        id = g.id,
+        name = g.name,
+        description = g.description,
+        sprite = g.sprite and name or nil,
+        -- A drop has no explosion.
+        explosion = g.explosion ~= "" and g.explosion or nil,
+        plane = plane,
+        contents = g.contents,
+        range = g.range,
+        cooldown = g.cooldown,
+        tension = g.tension,
+        spin = g.spin,
+        speed = g.speed,
+        replaces = replaces,
+        impact = g.impact or nil,
+        skill = skill,
+        kind = g.kind,
+        shots = g.shots,
+        spread = g.spread,
+        delay = g.delay,
+        interval = g.interval,
+        wall_immune = g.wall_immune,
+        wall_pass = g.wall_pass,
+        wall_pass_range = g.wall_pass_range,
+        scatter = g.scatter,
+        vehicle_damage = g.vehicle_damage,
+        guided = g.guided,
+        pose = g.pose,
+        loiter = g.loiter,
+        radius = g.radius,
+        drops = g.drops,
+        health = g.health,
+        shot_chance = g.shot_chance,
+        hover = g.hover,
+        land = g.land,
+        size = g.size,
+        soldiers = g.soldiers,
+        cargo = g.cargo,
+        heal = g.heal,
+        wreck = wreck,
+        overlays = overlays,
+        source = source,
+      }
+    end
+
+    -- An ordnance by its id: as given, or else as mod_id's own ("<mod id>:<id>"), so a
+    -- qm.toml table names the mod's own [[ordnance]] by its short id.
+    function G.find(id, mod_id)
+      if type(id) ~= "string" then return nil end
+      return G.byId[id] or (mod_id and G.byId[tostring(mod_id) .. ":" .. id]) or nil
+    end
+
+    -- What stands in for one of the game's ordnance on a side now, if anything.
+    function G.holder(name, side)
+      local spec = REPLACES[name]
+      if not spec then return nil end
+      local list = G[spec.list]
+      if spec.throw then list = list[name] or {} end
+      return list[side]
+    end
+
+    -- qm.toml's [[explosions]] and [[ordnance]], compiled by the loader: { root, explosions,
+    -- list }. A replacement leaves a side alone where a faction's own ordnance stands in for
+    -- the same name; between mods, the later one in the load order wins.
+    function G.load(mod_id, t)
+      if type(t) ~= "table" then return end
+      for _, e in ipairs(t.explosions or {}) do
+        local def = { id = e.id, based_on = e.based_on }
+        for k, v in pairs(e.numbers or {}) do def[k] = v end
+        X.register(def)
+      end
+      for _, g in ipairs(t.list or {}) do
+        local replaces = nil
+        for gameName, word in pairs(g.replaces or {}) do
+          local sides = word == "both" and { "allied", "axis" } or { word }
+          local keep = {}
+          for _, side in ipairs(sides) do
+            local holder = G.holder(gameName, side)
+            if holder and holder.source == "faction" then
+              warn(tostring(mod_id) .. ": " .. g.id .. " leaves " .. gameName .. " on the " .. side .. " side to the faction's own " .. holder.id)
+            else
+              keep[#keep + 1] = side
+            end
+          end
+          if #keep > 0 then
+            replaces = replaces or {}
+            replaces[gameName] = #keep == 2 and "both" or keep[1]
+          end
+        end
+        G.register(G.compiledDef(g, t.root, G.image, replaces, "mod"))
+      end
+    end
+
     -- A class skill uses the ordnance: class is the soldier's spec ("light", "rifle", ...),
     -- slot its skill (1 to 3, the game's; 4 or more, new ones). opts: unlock (the skill level
     -- it comes with), icon (an image's name), name and description (its mouse-over text).
@@ -306,7 +884,7 @@ do
       opts = type(opts) == "table" and opts or {}
       G.skills[class .. ":" .. tonumber(slot)] = g
       S.set({ class = class, slot = tonumber(slot), ordnance = g, unlock = opts.unlock, icon = opts.icon,
-        backdrop = opts.backdrop, sprite_icon = opts.sprite_icon,
+        icon_file = opts.icon_file, backdrop = opts.backdrop, sprite_icon = opts.sprite_icon,
         name = opts.name, description = opts.description, cooldown = g.cooldown })
     end
 
@@ -393,6 +971,14 @@ do
             -- As the game's rifle grenade skill: the soldier raises his rifle.
             dude.state, dude.aim = "aim", 1
             own(g, dude)
+          elseif g.kind == "launcher" then
+            -- As the game's bazooka skill: the soldier shoulders the launcher, in its own pose
+            -- where it has one (QM.Art draws <pose>_bazooka, then <pose>_bazookaFired), and
+            -- holding it (QM.Art draws the launcher's own image where a frame has a hold point).
+            dude.state, dude.aim = "bazooka", 1
+            dude.qmPose = g.pose
+            dude.qmHeld = g.id
+            own(g, dude)
           end
         else
           no(dude)
@@ -409,11 +995,16 @@ do
     end
     local function hasRifle() return hasKind("rifle") end
 
+    -- Flies flat, as the game's rifle grenade: a rifle grenade and a launcher's round.
+    function G.flat(g)
+      return g ~= nil and (g.kind == "rifle" or g.kind == "launcher")
+    end
+
     -- After love.load (and again when something is registered later): the wraps the
     -- registered ordnance and skills need, each once.
     function G.install()
       G.ready = true
-      if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop")) then
+      if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop") or hasKind("lands")) then
         G.queueInstalled = true
         if type(delayUpdate) == "function" then
           local game = delayUpdate
@@ -428,6 +1019,7 @@ do
           local game = mapReset
           mapReset = function(...)
             G.queue, G.landing = {}, {}
+            if _G.QM.Air and _G.QM.Air.reset then _G.QM.Air.reset() end
             return game(...)
           end
         end
@@ -451,12 +1043,15 @@ do
               local list = player.delayedAction
               local n = #list
               local real = createExplosion
-              createExplosion = function(tag, ...) return real(g.explosion, ...) end
+              createExplosion = function(tag, x, y, dad) return G.explode(g, real, g.explosion, x, y, dad) end
               local r = { pcall(game, ...) }
               createExplosion = real
               for i = n + 1, #list do
                 local a = list[i]
-                if a and a.action == "createExplosion" then a.arg1 = g.explosion end
+                if a and a.action == "createExplosion" then
+                  a.arg1 = g.explosion
+                  G.markQueued(a, g)
+                end
               end
               if not r[1] then error(r[2], 0) end
               return (table.unpack or unpack)(r, 2)
@@ -490,6 +1085,7 @@ do
               local a = list[#list]
               if g and #list > n and a and a.action == "createExplosion" and a.arg1 == "artyExplosion" then
                 a.arg1 = g.explosion
+                G.markQueued(a, g)
               end
               return (table.unpack or unpack)(r)
             end
@@ -512,7 +1108,7 @@ do
             local n = #list
             local r = { game(i, gear, x, y, ...) }
             while #list > n do table.remove(list) end
-            if g.kind == "rifle" then G.launchFlat(dude, g, x, y) else G.launch(dude, g, x, y) end
+            if G.flat(g) then G.launchFlat(dude, g, x, y) else G.launch(dude, g, x, y) end
             local events = _G.QM.Events
             if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
             return (table.unpack or unpack)(r)
@@ -598,6 +1194,48 @@ do
       end
     end
 
+    -- The click after a launcher skill is armed, as the game's bazooka (mousePrompt 11) does
+    -- it: the game's shot (its sound, flash, back-blast, the soldier's pose) without its
+    -- rocket, and the ordnance's round in the air in its place. Without its own scatter it
+    -- strays as the game's rocket does, more the farther it goes.
+    local function clickLauncher(g, dude, x, y)
+      local wx, wy = x + player.screenx, y + player.screeny
+      local shot = distanceCheck(dude.x, dude.y, wx, wy)
+      if dude.death == 1 or dude.health <= 10 or shot >= g.range then
+        dude.state, dude.aim = "idle", 0
+        no(dude)
+        if shot >= g.range and player.textCue then
+          player.textCue[#player.textCue + 1] = { name = tooFarTxt, x = wx, y = wy, alpha = 255 }
+        end
+        return
+      end
+      local tx, ty = wx, wy
+      if not G.scatterOf(g, dude) then
+        local d = math.floor(shot / 10)
+        if d > 1 then
+          tx = tx + (d / 2 - randNbr(d)) * 2
+          ty = ty + (d / 2 - randNbr(d)) * 2
+        end
+      end
+      local keep = dude.skill1Timer
+      if type(zooking) == "function" then
+        local acts = player.delayedAction
+        local n = #acts
+        zooking(dude, wx, wy)
+        for i = #acts, n + 1, -1 do
+          if type(acts[i]) == "table" and acts[i].action == "bazookaHit" then table.remove(acts, i) end
+        end
+        dude.skill1Timer = keep
+      else
+        dude.rotation = atan2(dude.y - wy, dude.x - wx) + 1.5
+        dude.state, dude.aim = "bazookaFired", 0
+      end
+      G.launchFlat(dude, g, tx, ty)
+      local events = _G.QM.Events
+      if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
+      dude["skill" .. (G.armedSlot or 1) .. "Timer"] = g.cooldown
+    end
+
     local function blocked(fn, dude)
       return type(_G[fn]) == "function" and _G[fn](dude) == true
     end
@@ -638,6 +1276,7 @@ do
       local g = dude.qmMortar and G.byId[dude.qmMortar] or G.mortarSwaps[dude.faction]
       if not g then return false end
       action.arg1 = g.explosion
+      G.markQueued(action, g)
       if g.spread ~= 150 and dude.fragx and dude.fragy then
         local s = math.floor(g.spread)
         action.arg2 = dude.fragx + (s > 0 and (randNbr(s * 2) - s) or 0)
@@ -648,6 +1287,63 @@ do
       local events = _G.QM.Events
       if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
       return true
+    end
+
+    -- An ordnance's explosion: createExplosion (fn, or the game's) with the explosion marked
+    -- (qmOrdnance) as the ordnance's. While the game's code runs, G.now says which explosion is
+    -- the ordnance's (an explosion it sets off in turn, as a vehicle blowing up, is not), so
+    -- vehicle_damage scales what it does to the vehicles. Returns the explosion.
+    function G.explode(g, fn, tag, x, y, dad)
+      fn = fn or createExplosion
+      local list = player.explosions
+      local n = type(list) == "table" and #list or 0
+      local prev = G.now
+      G.now = { g = g, at = n + 1 }
+      local ok, err = pcall(fn, tag, x, y, dad)
+      G.now = prev
+      list = player.explosions
+      local e = type(list) == "table" and list[n + 1] or nil
+      if type(e) == "table" and e.qmOrdnance == nil then e.qmOrdnance = g.id end
+      if not ok then error(err, 0) end
+      return type(e) == "table" and e or nil
+    end
+
+    -- A queued createExplosion of the game's (player.delayedAction) that is now g's: run
+    -- through G.explode when it goes off, under a name of its own as the game passes the
+    -- action only its five arguments. Only for ordnance with vehicle_damage.
+    function G.markQueued(a, g)
+      if type(a) ~= "table" or not g or not g.vehicle_damage or a.action ~= "createExplosion" then return end
+      local name = "__qm_ord_boom " .. g.id
+      if rawget(_G, name) == nil then
+        _G[name] = function(tag, x, y, dad) return G.explode(g, nil, tag, x, y, dad) end
+      end
+      a.action = name
+    end
+
+    -- The multiplier g's vehicle_damage gives a vehicle: its variant, its tag, its armour
+    -- level, then default; nil for none.
+    function G.vehicleMultiplier(g, veh)
+      local t = type(g) == "table" and g.vehicle_damage
+      if type(t) ~= "table" or type(veh) ~= "table" then return nil end
+      local m = t[veh.qmVariant or ""] or t[veh.tag or ""] or t["armor_" .. tostring(veh.armor)]
+      if m == nil then m = t.default end
+      return tonumber(m)
+    end
+
+    -- The game rolled what an explosion (e) does to a vehicle: scaled by the vehicle_damage of
+    -- the ordnance the explosion is, rounded; as rolled for any other.
+    _G.__qm_ord_vehicle_scale = function(e, veh, dam)
+      local g
+      if type(e) == "table" then
+        if e.qmOrdnance then
+          g = G.byId[e.qmOrdnance]
+        elseif G.now and type(player.explosions) == "table" and player.explosions[G.now.at] == e then
+          g = G.now.g
+        end
+      end
+      local m = G.vehicleMultiplier(g, veh)
+      if not m then return dam end
+      return math.max(0, math.floor((tonumber(dam) or 0) * m + 0.5))
     end
 
     -- QuarterMaster's own delayed actions, run with the game's (delayUpdate).
@@ -670,15 +1366,19 @@ do
         if not ok then warn("something called in failed: " .. tostring(err)) end
       end
       G.land()
+      if _G.QM.Air and _G.QM.Air.update then _G.QM.Air.update(dt) end
     end
 
     -- A plane flies over, as the game's: kind is the game's plane it starts as; g.plane, when
-    -- the game has that image, is what it looks like.
+    -- the game has that image, is what it looks like. The Axis's come from the other side.
     local function flyOver(g, x, kind)
       if type(addPlane) ~= "function" or not player.planes then return end
       local part = {}
-      addPlane(part, kind, x - 1800, 0, 0)
-      if g.plane and g.plane ~= kind then
+      local axis = kind == "stukaSprite" or kind == "junkerSprite"
+      addPlane(part, kind, axis and x + 1800 or x - 1800, 0, 0)
+      -- The game's Allied planes are the default; the Axis's fly their own unless a plane is set.
+      local stock = g.plane == "alliedPlaneSprite" or g.plane == "alliedCargoSprite"
+      if g.plane and g.plane ~= kind and not (axis and stock) then
         local img = _G[g.plane]
         if img and img.getWidth then
           part.sprite = g.plane
@@ -690,28 +1390,46 @@ do
       table.insert(player.planes, part)
     end
 
+    -- A called-in shot going off: the game's explosion, marked with the ordnance and whose it
+    -- is (side: "allied" or "axis"), so code that reads the blast knows.
+    local function boom(g, x, y, side)
+      local e = G.explode(g, nil, g.explosion, x, y, nil)
+      if e then e.qmSide = side or "allied" end
+    end
+
     -- An air strike on (x, y): the plane's sound, the plane, then its shots, each up to
     -- spread from the spot, interval seconds apart (one bomb, as the game's bomber, unless
-    -- set otherwise).
-    local function airstrike(g, x, y)
+    -- set otherwise). The Axis's flies as the game's Stuka.
+    local function airstrike(g, x, y, side)
       local delay = g.delay or (randNbr(20) + 5)
       local s = math.floor(g.spread)
       local interval = g.interval or (1 / 15)
-      G.after(delay, function() sound("alliedPlane" .. randNbr(2)) end)
-      G.after(delay + 1, function() flyOver(g, x, "alliedPlaneSprite") end)
+      if side == "axis" then
+        G.after(delay, function()
+          sound("stukaSound")
+          -- As the game's Stuka: a soldier's warning (the French have their own).
+          local first = type(firstGuy) == "function" and player.deployedTroops[firstGuy()]
+          if first and first.tag == "french" then sound("frenchPlaneWarn" .. randNbr(2))
+          else sound("planeWarn" .. randNbr(8)) end
+        end)
+        G.after(delay + 1, function() flyOver(g, x, "stukaSprite") end)
+      else
+        G.after(delay, function() sound("alliedPlane" .. randNbr(2)) end)
+        G.after(delay + 1, function() flyOver(g, x, "alliedPlaneSprite") end)
+      end
       for i = 1, g.shots do
         local hx = x + (s > 0 and (randNbr(s * 2) - s) or 0)
         local hy = y + (s > 0 and (randNbr(s * 2) - s) or 0)
         if hy > 720 or hy < 0 then hy = randNbr(720) end
-        G.after(delay + 2 + (i - 1) * interval, function() createExplosion(g.explosion, hx, hy, nil) end)
+        G.after(delay + 2 + (i - 1) * interval, function() boom(g, hx, hy, side) end)
       end
     end
 
     -- A supply drop on (x, y): the cargo plane, then a parachute that lands as the game's
     -- supply crate; the crate is the drop's from then on.
-    local function drop(g, x, y)
+    local function drop(g, x, y, side)
       local delay = g.delay or (randNbr(10) + 5)
-      G.after(delay, function() flyOver(g, x, "alliedCargoSprite") end)
+      G.after(delay, function() flyOver(g, x, side == "axis" and "junkerSprite" or "alliedCargoSprite") end)
       G.after(delay + 2, function()
         local part = {}
         addParticle(part, "parachute", x, y, 0)
@@ -807,30 +1525,62 @@ do
     end
 
     -- Something called in on (x, y): an artillery barrage, an air strike or a supply drop.
-    -- dude, when given, is who called it.
-    function G.callIn(g, x, y, dude)
+    -- dude, when given, is who called it; side, whose it is ("allied", the default, or "axis").
+    function G.callIn(g, x, y, dude, side)
       if type(g) == "string" then g = G.byId[g] end
-      if not g or not (KINDS[g.kind] or {}).called then
-        warn("callIn needs artillery, an air strike or a drop")
+      local guidedIn = g and g.guided and (g.kind == "thrown" or G.flat(g))
+      if not g or not (guidedIn or (KINDS[g.kind] or {}).called) then
+        warn("callIn needs artillery, an air strike, a drop, a drone, an aircraft or a guided round")
+        return false
+      end
+      -- A battle condition may refuse this kind of call-in for this side.
+      local C = _G.QM.Conditions
+      local kind = C and C.ORDNANCE_KINDS and C.ORDNANCE_KINDS[g.kind]
+      local refused = kind and C.refuses and C.refuses(kind, side or "allied")
+      if refused then
+        C.refuse(kind)
         return false
       end
       if not G.queueInstalled then G.install() end
-      if g.kind == "artillery" then
-        G.barrage(g, x, y)
+      if guidedIn then
+        G.fireIn(g, x, y, side)
+      elseif g.kind == "loiter" then
+        G.loiterIn(g, x, y, side)
+      elseif g.kind == "lands" then
+        _G.QM.Air.call(g, x, y, side)
+      elseif g.kind == "artillery" then
+        G.barrage(g, x, y, side)
       elseif g.kind == "airstrike" then
-        airstrike(g, x, y)
+        airstrike(g, x, y, side)
       else
-        drop(g, x, y)
+        drop(g, x, y, side)
       end
       local events = _G.QM.Events
-      if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
+      if events and events.emit then events.emit("ordnance_fired", g.id, dude, side or "allied") end
       return true
+    end
+
+    -- A guided round fired in at x, y from the side's own edge of the screen, as from a drone or
+    -- a helicopter out of sight: its shots, one above the other. Returns the rounds.
+    function G.fireIn(g, x, y, side)
+      side = side or "allied"
+      local reach = math.min(900, (tonumber(g.range) or 1000) * 0.9)
+      local dir = side == "axis" and 1 or -1
+      local launch = G.flat(g) and G.launchFlat or G.launch
+      local parts = {}
+      for i = 1, math.max(1, math.floor(tonumber(g.shots) or 1)) do
+        local from = { x = x + dir * reach * 0.8, y = y - reach * 0.6 + (i - 1) * 40, faction = side,
+          xp = 100, health = 100, rotation = 0, qmFiredIn = true }
+        from.rotation = atan2(from.y - y, from.x - x) + math.pi / 2
+        parts[#parts + 1] = launch(from, g, x, y)
+      end
+      return parts
     end
 
     -- An artillery barrage on (x, y), as the game's: the shells walk from the spot by up to
     -- spread each, each one a far shot, its whistle 3 seconds later and its explosion 2
     -- seconds after that.
-    function G.barrage(g, x, y)
+    function G.barrage(g, x, y, side)
       local delay = g.delay or (randNbr(10) + 5)
       local s = math.floor(g.spread)
       local bx, by = x, y
@@ -844,7 +1594,7 @@ do
         local sx, sy = bx, by
         G.after(t, function() sound("farShot" .. randNbr(3)) end)
         G.after(t + 3, function() sound("incoming" .. randNbr(8)) end)
-        G.after(t + 5, function() createExplosion(g.explosion, sx, sy, nil) end)
+        G.after(t + 5, function() boom(g, sx, sy, side) end)
       end
     end
 
@@ -871,6 +1621,8 @@ do
       local dude = idx ~= -1 and player.deployedTroops[idx] or nil
       if dude and g.kind == "rifle" then
         clickRifle(g, dude, x, y)
+      elseif dude and g.kind == "launcher" then
+        clickLauncher(g, dude, x, y)
       elseif dude and g.kind == "mortar" then
         clickMortar(g, dude, x, y)
       elseif dude and (KINDS[g.kind] or {}).called then
@@ -963,22 +1715,29 @@ do
     -- A grenade's walls: how long it flies through them, and where it was thrown from.
     function G.walls(part, g, dude)
       if g.wall_immune then part.wallImmune = math.max(tonumber(part.wallImmune) or 0, g.wall_immune) end
-      if g.wall_pass and type(dude) == "table" then part.qmFromX, part.qmFromY = dude.x, dude.y end
+      -- The thrower's wall_pass_bonus (a buff number) goes with the grenade.
+      local B = _G.QM and _G.QM.Buffs
+      local bonus = B and B.total and type(dude) == "table" and B.total(dude, "wall_pass_bonus") or 0
+      if bonus ~= 0 then part.qmWallBonus = bonus end
+      if (g.wall_pass or bonus ~= 0) and type(dude) == "table" then part.qmFromX, part.qmFromY = dude.x, dude.y end
     end
 
     -- The game asks this each frame a flying grenade could meet a wall (inside: it is in a
     -- building's walls): true bounces it off, as the game does. A grenade with wall_pass may
-    -- go in, and once in, bounces back in when it meets a wall on the way out.
+    -- go in, and once in, bounces back in when it meets a wall on the way out. The thrower's
+    -- wall_pass_bonus is added to wall_pass (a grenade without wall_pass starts from 0).
     _G.__qm_wall_hit = function(p, inside)
       local g = type(p) == "table" and p.qmOrdnance and G.byId[p.qmOrdnance]
-      if not g or not g.wall_pass then return inside end
+      local bonus = g and tonumber(p.qmWallBonus) or 0
+      if not g or (not g.wall_pass and bonus == 0) then return inside end
       if p.qmInside then
         if inside then return false end
         p.qmInside = nil
         return true
       end
       if not inside then return false end
-      local chance = g.wall_pass
+      local chance = (g.wall_pass or 0) + bonus
+      if chance > 100 then chance = 100 end
       local r = g.wall_pass_range
       if r and p.qmFromX then
         local d = distanceCheck(p.qmFromX, p.qmFromY, p.x, p.y)
@@ -996,7 +1755,8 @@ do
     end
 
     -- The grenade in the air, from the soldier towards x, y, no farther than its range.
-    function G.launch(dude, g, x, y)
+    function G.launch(dude, g, x, y, lock)
+      local ax, ay = x, y
       local share = G.scatterOf(g, dude)
       if share then x, y = G.scattered(dude, share, x, y) end
       local range = tonumber(g.range)
@@ -1020,7 +1780,7 @@ do
       end
       if g.spin then
         part.spin = g.spin
-        -- No spin: it keeps the soldier's facing, the top of its image forward.
+        -- No spin: it keeps the soldier's facing; the bottom of its image (+Y) leads, as soldier images face.
         if g.spin == 0 then part.innerRotation = part.rotationz end
       end
       if g.impact then part.qmImpact = true end
@@ -1035,12 +1795,14 @@ do
         part.wallImmune = 0.3
       end
       G.walls(part, g, dude)
+      G.guide(part, g, dude, ax, ay, lock)
       return part
     end
 
     -- A rifle grenade in the air, flat, as the game's (its rifleGrenade particle, which the
     -- rifle-grenade hooks set off as the ordnance), from the soldier towards x, y.
-    function G.launchFlat(dude, g, x, y)
+    function G.launchFlat(dude, g, x, y, lock)
+      local ax, ay = x, y
       local share = G.scatterOf(g, dude)
       if share then x, y = G.scattered(dude, share, x, y) end
       local range = tonumber(g.range)
@@ -1067,7 +1829,25 @@ do
       part.qmOrdnance = g.id
       part.qmBy = dude
       G.walls(part, g, dude)
+      G.guide(part, g, dude, ax, ay, lock)
       return part
+    end
+
+    -- A guided round as it leaves: where it was aimed (before any scatter), its target when
+    -- it was fired at one it goes for, its heading, and a fuse long enough to turn. A thrown
+    -- one goes off where it meets its target, as an impact grenade (a rifle one does anyway).
+    function G.guide(part, g, dude, x, y, lock)
+      local gd = g.guided
+      if not gd then return end
+      part.qmGuided = true
+      part.qmMarkX, part.qmMarkY = x, y
+      local side = type(dude) == "table" and dude.faction or nil
+      if lock and G.isTarget(lock, gd.targets, side) then part.qmLock = lock end
+      part.qmHeading = atan2((part.targety or y) - part.y, (part.targetx or x) - part.x)
+      if g.kind == "thrown" then part.qmImpact = true end
+      local v = math.max(1, tonumber(part.velocity) or 500)
+      local flight = (tonumber(part.lob) or 0) / v
+      part.lifeSpan = math.max(tonumber(part.lifeSpan) or 4, 2 * flight + 1)
     end
 
     -- The grenade went off: its explosion, or the mod's own code. The explosion knows who
@@ -1075,13 +1855,19 @@ do
     function G.blast(particle, x, y)
       local g = particle and particle.qmOrdnance and G.byId[particle.qmOrdnance]
       if not g then return false end
+      -- A drone flown home, or a dropper shot down (it has no warhead): no explosion.
+      local L = particle.qmLoiter
+      if L and (L.state == "gone" or (L.state == "down" and g.drops)) then
+        if L.state == "down" then addPart("dustCloud", x, y, randNbr(360)) end
+        return true
+      end
       if type(g.on_blast) == "function" then
         local ok, err = pcall(g.on_blast, x, y, particle)
         if not ok then warn("ordnance " .. g.id .. ": on_blast failed: " .. tostring(err)) end
       elseif X.effects[g.explosion] and type(rawget(_G, X.effects[g.explosion])) == "function" then
         _G[X.effects[g.explosion]](x, y)
       else
-        createExplosion(g.explosion, x, y, particle.qmBy)
+        G.explode(g, nil, g.explosion, x, y, particle.qmBy)
       end
       if g.tension then player.tension = g.tension end
       local events = _G.QM.Events

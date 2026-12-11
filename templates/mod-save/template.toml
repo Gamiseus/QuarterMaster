@@ -1,0 +1,16 @@
+name = "Values kept in the save"
+page = "Events, saves and the AI"
+order = 7
+section = "Mod data in the save: `QM.Save`"
+summary = "A mod's own values kept in the save with QM.Save: a count of the squad's kills over every battle on the slot, and a record of the battles won and how, with the count shown after each battle with QM.Debrief."
+open = "save.lua"
+try_next = ["Keep a value per soldier: a table keyed by the soldier's name.", "Show the count on a Mod Operations card (template mod-operations).", "Read it all at once with QM.Save.all(\"example_mod\"), or start again with QM.Save.clear(\"example_mod\")."]
+[[examples]]
+section = "Mod data in the save: `QM.Save`"
+block = 1
+file = "save.lua"
+
+[[examples]]
+section = "Lines after a battle: `QM.Debrief`"
+block = 1
+file = "save.lua"

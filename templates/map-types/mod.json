@@ -1,0 +1,18 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Map types, without Lua: an old town of houses, city blocks with cobbled streets, rooftops that hold the high ground and ruins, fought on in Classic one battle in two and in the Campaign's Aachen battles.",
+  "category": "Content",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "map_types",
+    "campaign_maps",
+    "campaign_where"
+  ]
+}

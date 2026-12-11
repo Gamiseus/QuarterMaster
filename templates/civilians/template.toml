@@ -1,0 +1,12 @@
+name = "Civilians"
+page = "Civilians"
+order = 10
+section = "Civilians: `[[civilians]]`"
+summary = "Civilians, without Lua: townspeople in and around the map's buildings who run from gunfire and can be hit by stray shots and blasts, a penalty for killing one, and fighters hidden among them in the Aachen battles."
+open = "qm.toml"
+aliases = ["civilians", "civilian", "neutrals", "townspeople", "human-shields"]
+try_next = ["Draw your own frames in civilians/man and civilians/woman as you draw a soldier's: idle.png, scared.png and dead.png, and pinned.png to have them drop when gunfire is close.", "Make stray shots likelier: stray = 60 on the first entry.", "Fill the streets instead of the houses: spawn = \"anywhere\".", "Keep a score in Lua: QM.Events.on(\"civilian_killed\", function(c, by) ... end)."]
+[[examples]]
+section = "Civilians: `[[civilians]]`"
+block = 1
+file = "qm.toml"

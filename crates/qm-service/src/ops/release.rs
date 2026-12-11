@@ -9,7 +9,7 @@ use crate::ops::engine::{decode_text, encode_text, write_atomic};
 use crate::service::Service;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use toml_edit::{Document as DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, Value};
 
 /// Where the zips of a mod's releases go, inside the workspace folder.
 const RELEASES_DIR: &str = "_releases";
@@ -194,6 +194,15 @@ impl Service {
             return Err(invalid(format!(
                 "The check found problems, so nothing was packed: {}",
                 errors.join(" ")
+            )));
+        }
+        // Lint only warns about the id; a release must be one the site's mod list can take.
+        let id = read_json(&dir)
+            .and_then(|j| j.get("id")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        if let Some(problem) = qm_schema::manifest::unlisted_mod_id(&id) {
+            return Err(invalid(format!(
+                "Nothing was packed. {problem} Change it in mod.json."
             )));
         }
         let out = self.release_dir(folder)?;

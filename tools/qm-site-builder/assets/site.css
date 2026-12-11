@@ -133,6 +133,14 @@ main.wide { max-width: 1560px; }
 .side a[aria-current="page"] { color: var(--accent-text); font-weight: 600; }
 .side .num { display: inline-block; min-width: 1.7em; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .side .all { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.side .grp { margin-top: 2px; }
+.side .grp-name { display: block; padding: 5px 8px; border-radius: 4px; color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; list-style: none; }
+.side .grp-name::-webkit-details-marker { display: none; }
+.side .grp-name::before { content: ""; display: inline-block; width: 0; height: 0; margin: 0 8px 1px 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; transition: transform 0.15s; }
+.side .grp details[open] > .grp-name::before { transform: rotate(90deg); }
+.side .grp-name:hover { background: var(--raised); color: var(--text); }
+.side .grp details[open] > .grp-name { color: var(--text); }
+.side .grp .parts { margin: 0 0 6px 10px; }
 .side .secs { margin: 2px 0 8px 14px; border-left: 1px solid var(--border); }
 .side .secs a { padding: 2px 8px 2px 10px; border-radius: 0 4px 4px 0; color: var(--muted); font-size: 0.85rem; }
 .side .secs ol a { padding-left: 22px; }
@@ -185,6 +193,7 @@ pre.code .h { color: var(--accent-text); font-weight: 600; }
 
 ul.contents { list-style: none; padding: 0; }
 ul.contents li { margin: 0 0 12px; }
+h3.grp-head { margin: 22px 0 8px; color: var(--muted); font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; }
 ul.contents .part { font-weight: 600; }
 ul.contents p { margin: 2px 0 0; }
 

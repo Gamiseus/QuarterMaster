@@ -15,7 +15,6 @@ use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use itertools::Itertools;
 use libloading::Library;
 
 use log::info;
@@ -432,7 +431,7 @@ pub unsafe extern "C" fn override_print(state: *mut LuaState) -> c_int {
             lua_settop(state, -3);
         }
 
-        let msg = out.into_iter().join("\t");
+        let msg = Vec::from(out).join("\t");
 
         let lower = msg.to_lowercase();
         if lower.contains("error") || lower.contains("traceback") || lower.contains("attempt to ") {

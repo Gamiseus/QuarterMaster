@@ -1,6 +1,11 @@
+<script lang="ts" module>
+  /** Open dialogs, the last on top: Escape belongs to the top one. */
+  const openStack: HTMLDialogElement[] = [];
+</script>
+
 <script lang="ts">
-  import { Dialog } from "bits-ui";
-  import type { Snippet } from "svelte";
+  import { BitsConfig, Portal } from "bits-ui";
+  import { tick, type Snippet } from "svelte";
   import { IconClose } from "../icons";
   import IconButton from "./IconButton.svelte";
 
@@ -37,8 +42,9 @@
     children,
   }: Props = $props();
 
+  const uid = $props.id();
   let body = $state<HTMLElement | null>(null);
-  let content = $state<HTMLElement | null>(null);
+  let content = $state<HTMLDialogElement | null>(null);
 
   const FOCUSABLE =
     'a[href], input, select, textarea, button, [contenteditable]:not([contenteditable="false"]), [tabindex="0"]';
@@ -54,7 +60,7 @@
     return [...(content?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter((el) => usable(el) && el.tabIndex >= 0);
   }
 
-  /** Keeps Tab and Shift+Tab inside and wraps both ways (the library's own loop lets Shift+Tab on the first control escape). */
+  /** Keeps Tab and Shift+Tab inside and wraps both ways (a modal dialog alone lets Tab leave the page). */
   function onkeydown(e: KeyboardEvent) {
     if (e.key !== "Tab" || !content) return;
     const items = tabbables();
@@ -73,15 +79,31 @@
     }
   }
 
-  /** While not dismissible, Escape and an outside click do nothing. */
-  function holdOpen(e: Event) {
-    if (!dismissible || explicitClose) e.preventDefault();
+  function close() {
+    if (dismissible) open = false;
+  }
+
+  /** Escape closes the top dialog unless something inside (an open menu or list) already used it. Runs on the
+   * window, after bits-ui's own Escape handling on the document. */
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented || !content || openStack.at(-1) !== content) return;
+    // The browser's own close request would ignore dismissible and explicitClose.
+    e.preventDefault();
+    if (!explicitClose) close();
+  }
+
+  /** A press on the backdrop (the dialog element itself, outside its box) closes it; with a menu or list open
+   * inside, that press only closes the menu. */
+  function onpointerdown(e: PointerEvent) {
+    if (e.target !== content || !content || explicitClose) return;
+    const r = content.getBoundingClientRect();
+    const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+    if (!inside && !content.querySelector('[role="menu"], [role="listbox"]')) close();
   }
 
   /** Open focus goes to a usable `[data-autofocus]` control anywhere in the dialog, else the first usable control in
    * the body (or the dialog itself); never to Close, whose tooltip would pop up. */
-  function onOpenAutoFocus(e: Event) {
-    e.preventDefault();
+  function focusInitial() {
     const marked = [...(content?.querySelectorAll<HTMLElement>("[data-autofocus]") ?? [])].find(usable);
     const first =
       marked ??
@@ -92,67 +114,104 @@
     // A control that refused focus must not leave it outside the dialog.
     if (content && !content.contains(document.activeElement)) content.focus();
   }
+
+  function unstack(dialog: HTMLDialogElement) {
+    const i = openStack.indexOf(dialog);
+    if (i >= 0) openStack.splice(i, 1);
+  }
+
+  $effect(() => {
+    const dialog = content;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.showModal();
+      openStack.push(dialog);
+      // After the body's controls are mounted and bound.
+      void tick().then(focusInitial);
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  });
+
+  // A caller that unmounts the dialog while it is open must not leave it on the stack.
+  $effect(() => {
+    const dialog = content;
+    return () => {
+      if (dialog) unstack(dialog);
+    };
+  });
+
+  /** The dialog closed (by the effect above, or by the browser): drop it from the stack and report it. */
+  function onclose() {
+    if (content) unstack(content);
+    if (open) open = false;
+  }
 </script>
 
-<Dialog.Root
-  bind:open={() => open, (v) => {
-    if (v || dismissible) open = v;
-  }}
->
-  <Dialog.Portal>
-    <Dialog.Overlay class="qm-dialog-overlay" />
-    <Dialog.Content class={["qm-dialog", `qm-dialog-${size}`, { "qm-corners": corners }]} tabindex={-1} bind:ref={content}
-      onEscapeKeydown={holdOpen}
-      onInteractOutside={holdOpen}
-      {onOpenAutoFocus}
-      {onkeydown}
-    >
-      <header class="head">
-        <Dialog.Title class="qm-dialog-title">{title}</Dialog.Title>
-        <Dialog.Close>
-          {#snippet child({ props })}
-            <IconButton icon={IconClose} label="Close" {...props} disabled={!dismissible} />
-          {/snippet}
-        </Dialog.Close>
-      </header>
-      {#if description}
-        <Dialog.Description class="qm-dialog-description">{description}</Dialog.Description>
-      {/if}
-      {#if children}
-        <div class="body" bind:this={body}>{@render children()}</div>
-      {/if}
-      {#if footer}
-        <footer class="footer">{@render footer()}</footer>
-      {/if}
-    </Dialog.Content>
-  </Dialog.Portal>
-</Dialog.Root>
+<svelte:window onkeydown={onWindowKeydown} />
+
+<Portal to="body">
+  <!-- bits-ui menus turn pointer events off on the body while open; a dialog opened from one must still take clicks. -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <dialog
+    bind:this={content}
+    class={["qm-dialog", `qm-dialog-${size}`, { "qm-corners": corners }]}
+    style:pointer-events="auto"
+    tabindex={-1}
+    aria-labelledby="{uid}-title"
+    aria-describedby={description ? `${uid}-description` : undefined}
+    {onkeydown}
+    {onpointerdown}
+    {onclose}
+  >
+    {#if open}
+      <!-- Menus, lists and tooltips inside open in the dialog, so they stay above it and usable. -->
+      <BitsConfig defaultPortalTo={content ?? undefined}>
+        <header class="head">
+          <h2 id="{uid}-title" class="qm-dialog-title">{title}</h2>
+          <IconButton icon={IconClose} label="Close" disabled={!dismissible} onclick={close} />
+        </header>
+        {#if description}
+          <p id="{uid}-description" class="qm-dialog-description">{description}</p>
+        {/if}
+        {#if children}
+          <div class="body" bind:this={body}>{@render children()}</div>
+        {/if}
+        {#if footer}
+          <footer class="footer">{@render footer()}</footer>
+        {/if}
+      </BitsConfig>
+    {/if}
+  </dialog>
+</Portal>
 
 <style>
-  /* Dialog parts are portalled out of this component, so their rules are global. */
-  :global(.qm-dialog-overlay) {
-    position: fixed;
-    inset: 0;
-    z-index: var(--qm-z-overlay);
+  /* The dialog is portalled out of this component, so its rules are global. */
+  :global(.qm-dialog::backdrop) {
     background: color-mix(in srgb, var(--qm-canvas) 70%, transparent);
   }
 
   :global(.qm-dialog) {
-    position: fixed;
     top: 50%;
     left: 50%;
-    z-index: var(--qm-z-dialog);
-    display: flex;
     flex-direction: column;
     gap: var(--qm-space-3);
     width: min(calc(var(--qm-detail-w) * 1.5), calc(100vw - var(--qm-space-6)));
+    max-width: none;
     max-height: calc(100vh - var(--qm-space-6));
+    margin: 0;
     padding: var(--qm-space-5);
+    overflow: visible;
     transform: translate(-50%, -50%);
     border: 1px solid var(--qm-border);
     border-radius: var(--qm-radius-lg);
     background: var(--qm-popover);
     color: var(--qm-text);
+  }
+
+  /* Only while open: an author display would override the browser's hiding of a closed dialog. */
+  :global(.qm-dialog[open]) {
+    display: flex;
   }
 
   :global(.qm-dialog.qm-dialog-lg) {

@@ -1,0 +1,27 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: images on the game's vehicles in qm.toml, no Lua.
+# The Sherman gets an open hatch on its turret, a machine gun on its back deck that
+# turns to its targets by itself and flashes when it fires, and dust behind it while it moves.
+# The half-track gets a searchlight that sweeps round and round. The images in vehicles/ are
+# placeholders, drawn as the game draws vehicles: seen from above, the front at the bottom.
+# mod.json lists "vehicles" for [vehicles] and "vehicle_overlays" for overlays.
+# Change first: where each image sits (offset) and when it shows (when).
+# Wiki: https://gamiseus.github.io/wiki/vehicle-turrets-overlays-and-guns/#overlays-images-on-a-vehicle
+
+[manifest]
+version = "1.0.0"
+
+[vehicles.sherman]
+overlays = [
+  { file = "vehicles/sherman/hatch.png", follows = "turret", offset = [-14, -16], layer = "above_turret" },
+  { file = "vehicles/sherman/rws.png", follows = "target", offset = [-28, -40], pivot = [0, -8], range = 500 },
+  { file = "vehicles/sherman/rws_flash.png", follows = "target", offset = [-28, -40], pivot = [0, -36], range = 500, when = "firing", gun = "coax" },
+  { file = "vehicles/sherman/dust.png", when = "moving", offset = [0, -110], size = [90, 40] },
+]
+
+# A searchlight on the half-track's back that sweeps a full turn every 8 seconds, drawn over
+# every vehicle.
+[vehicles.halfTrack]
+overlays = [
+  { file = "vehicles/halftrack/searchlight.png", offset = [0, -50], pivot = [0, -30], spin = 45, layer = "top" },
+]

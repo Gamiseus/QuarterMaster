@@ -7,6 +7,14 @@ use std::sync::Arc;
 
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
+/// The ed25519 public key QuarterMaster's own update zips are signed with (`qm release-sign`).
+/// Its private key is kept outside every repository.
+/// Hex: 47bb776f2f2e28a324ad56800eff36a90c749f8256e38ad6c1550fa1daa77230.
+pub const RELEASE_PUBLIC_KEY: [u8; 32] = [
+    0x47, 0xbb, 0x77, 0x6f, 0x2f, 0x2e, 0x28, 0xa3, 0x24, 0xad, 0x56, 0x80, 0x0e, 0xff, 0x36, 0xa9,
+    0x0c, 0x74, 0x9f, 0x82, 0x56, 0xe3, 0x8a, 0xd6, 0xc1, 0x55, 0x0f, 0xa1, 0xda, 0xa7, 0x72, 0x30,
+];
+
 /// The mod index. Compiled in and not configurable, so a settings edit cannot point the
 /// launcher at another index.
 pub const INDEX_URL: &str = "https://gamiseus.github.io/api/v1/index.json";
@@ -38,6 +46,8 @@ pub struct NetPolicy {
     pub github_base: String,
     /// Downloads and the github.com release redirect.
     pub allow_download: AllowFn,
+    /// Verifies the launcher update's `<zip>.sig` (`RELEASE_PUBLIC_KEY` in production).
+    pub release_key: [u8; 32],
 }
 
 impl NetPolicy {
@@ -47,6 +57,7 @@ impl NetPolicy {
             allow_index: Arc::new(|u: &str| as_hop_result(check_index_url(u), u)),
             github_base: "https://github.com".to_string(),
             allow_download: Arc::new(|u: &str| as_hop_result(check_download_url(u), u)),
+            release_key: RELEASE_PUBLIC_KEY,
         }
     }
 
@@ -58,6 +69,7 @@ impl NetPolicy {
             allow_index: deny.clone(),
             github_base: "https://github.com".to_string(),
             allow_download: deny,
+            release_key: RELEASE_PUBLIC_KEY,
         }
     }
 }

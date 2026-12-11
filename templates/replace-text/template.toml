@@ -1,5 +1,5 @@
 name = "Replace text and fonts"
-part = 2
+page = "Replacing art and sound"
 order = 3
 section = "Text files"
 summary = "A game text (the M1's description) replaced by a .txt file, text written into the game's code replaced where it is drawn, and how to replace a font. No code."

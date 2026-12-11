@@ -1,0 +1,24 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: the AI hook.
+# ai.lua steers the Axis with QM.AI. mod.json lists "ai_hook" and "events" in qm_features.
+# Change first: who each hook picks and what it orders.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#the-ai-hook-qmai
+
+[manifest]
+version = "1.0.0"
+
+[[patches]]
+[patches.module]
+id = "example_mod:ai_module"
+source = "ai.lua"
+name = "includes/example_mod_ai"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:ai_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_ai"'

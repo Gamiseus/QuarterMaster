@@ -120,12 +120,12 @@ impl Service {
                 match self.restore_tolerating_unknown() {
                     Ok(_) => {
                         if let Err(ce) = self.clear_pending() {
-                            tracing::warn!("failed to clear journal after deploy rollback: {ce}");
+                            log::warn!("failed to clear journal after deploy rollback: {ce}");
                         }
                         Err(e)
                     }
                     Err(re) => {
-                        tracing::warn!("deploy rollback failed: {re}");
+                        log::warn!("deploy rollback failed: {re}");
                         let prior = e
                             .details
                             .clone()
@@ -150,7 +150,7 @@ impl Service {
             Ok(()) => self.commit(),
             Err(m) if is_unknown_dll(&m) => {
                 // The junction step ran; the folder is as clean as we may make it.
-                tracing::warn!("{m}");
+                log::warn!("{m}");
                 self.commit()?;
                 Err(unknown_dll().with_details(m))
             }
@@ -182,7 +182,7 @@ impl Service {
             Err(e) => {
                 // The copy is atomic, so the folder holds the old or the new DLL either way.
                 if let Err(ce) = self.clear_pending() {
-                    tracing::warn!("failed to clear journal after dll repair error: {ce}");
+                    log::warn!("failed to clear journal after dll repair error: {ce}");
                 }
                 Err(e)
             }
@@ -208,10 +208,10 @@ impl Service {
                 match paths.activate_save_profile_with(&current, false) {
                     Ok(()) => {
                         if let Err(ce) = self.clear_pending() {
-                            tracing::warn!("failed to clear journal after save rollback: {ce}");
+                            log::warn!("failed to clear journal after save rollback: {ce}");
                         }
                     }
-                    Err(re) => tracing::warn!("save switch rollback failed: {re}"),
+                    Err(re) => log::warn!("save switch rollback failed: {re}"),
                 }
                 Err(QmError::new(ErrorKind::Io, m))
             }
@@ -249,13 +249,13 @@ impl Service {
             KIND_DLL_REPAIR => {
                 let game_dir = self.game_dir()?;
                 if let Err(e) = self.check_game_dll(&game_dir) {
-                    tracing::warn!("dll_repair recovery skipped: {e}");
+                    log::warn!("dll_repair recovery skipped: {e}");
                     return Ok(e.kind == ErrorKind::Integrity);
                 }
                 let source = match source_dll_path() {
                     Ok(s) => s,
                     Err(e) => {
-                        tracing::warn!("dll_repair recovery skipped: {e}");
+                        log::warn!("dll_repair recovery skipped: {e}");
                         return Ok(false);
                     }
                 };
@@ -274,7 +274,7 @@ impl Service {
                 .map(|_| false)
                 .or_kind(ErrorKind::Io),
             other => {
-                tracing::warn!("unknown journal transaction kind '{other}'; clearing it");
+                log::warn!("unknown journal transaction kind '{other}'; clearing it");
                 Ok(false)
             }
         }
@@ -285,7 +285,7 @@ impl Service {
         match self.paths().restore_clean_game_dir(&self.known_hashes()) {
             Ok(()) => Ok(false),
             Err(m) if is_unknown_dll(&m) => {
-                tracing::warn!("{m}");
+                log::warn!("{m}");
                 Ok(true)
             }
             Err(m) => Err(QmError::new(ErrorKind::Io, m)),

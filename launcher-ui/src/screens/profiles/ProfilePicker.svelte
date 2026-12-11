@@ -12,7 +12,6 @@
   import NameDialog from "./NameDialog.svelte";
   import ModpackDialog from "./ModpackDialog.svelte";
   import ShareCodeDialog from "./ShareCodeDialog.svelte";
-  import { open as openPicker } from "@tauri-apps/plugin-dialog";
   import SwitchPreviewDialog from "./SwitchPreviewDialog.svelte";
 
   let previewOpen = $state(false);
@@ -24,11 +23,12 @@
   let modpackOpen = $state(false);
 
   async function pickModpack() {
-    let picked: string | null;
+    let picked: string | undefined;
     try {
-      picked = await openPicker({ filters: [{ name: "QuarterMaster modpack", extensions: ["qmpack"] }] });
-    } catch (e) {
-      toasts.error("Could not open the file picker.", e instanceof Error ? e.message : String(e));
+      [picked] = await call(
+        commands.pathsPick({ folders: false, multiple: false, filter: { name: "QuarterMaster modpack", extensions: ["qmpack"] } }),
+      );
+    } catch {
       return;
     }
     if (!picked) return;

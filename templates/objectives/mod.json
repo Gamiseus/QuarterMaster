@@ -1,0 +1,18 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Battle conditions with objectives: destroy a workshop, bring a wounded soldier back, hold a crossing, win in time and carry a supply crate, each for double experience.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "conditions",
+    "objectives",
+    "placed_objects"
+  ]
+}

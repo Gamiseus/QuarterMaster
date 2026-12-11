@@ -42,7 +42,7 @@ do
       night_sight = "boolean",
       reveal_chance = "number", vehicle_burst = "string", fires = "string", fires_chance = "number",
       fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
-      melee_defense = "number", vehicle_damage = "dice table", buff = "buff",
+      melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
     }
 
     -- A number, or { min, max }.
@@ -99,6 +99,18 @@ do
             if d then out[k] = d.id end
           else
             warn(where .. ": buff is a buff's name or a table of one; left out")
+          end
+        elseif want == "cost" then
+          -- Paid for each shot from the soldier's resources (QM.Resources).
+          local t, bad = {}, type(v) ~= "table"
+          for r, n in pairs(type(v) == "table" and v or {}) do
+            if type(r) == "string" and type(n) == "number" and n > 0 then t[r] = n else bad = true end
+          end
+          if bad then warn(where .. ": cost is { <resource> = amount }, each more than 0; wrong entries left out") end
+          if next(t) ~= nil then
+            out[k] = t
+            local R = _G.QM.Resources
+            if R and R.install then R.install() end
           end
         elseif want == "dice table" then
           local t, bad = {}, false
@@ -331,7 +343,8 @@ do
 
     -- Battles, counted: a weapon's own ordnance rounds (fires_ammo) are full again in each one.
     -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires.
-    W.battle = 0
+    -- Started from the clock so a count saved on a weapon in an earlier session never matches.
+    W.battle = os.time()
     local function watch_battles()
       if W.watching then return end
       local reset = rawget(_G, "mapReset")
@@ -391,7 +404,7 @@ do
         local dist = math.sqrt(dx * dx + dy * dy)
         if dist > range then tx, ty = d.x + dx * range / dist, d.y + dy * range / dist end
       end
-      if g.kind == "rifle" and G.launchFlat then G.launchFlat(d, g, tx, ty) else G.launch(d, g, tx, ty) end
+      if (g.kind == "rifle" or g.kind == "launcher") and G.launchFlat then G.launchFlat(d, g, tx, ty, target) else G.launch(d, g, tx, ty, target) end
       if left then
         d.weapon.qmRounds = left - 1
         -- The shot took a bullet from the magazine on its way here; the round paid for it.

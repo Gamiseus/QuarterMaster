@@ -127,6 +127,7 @@ impl Service {
 
     pub fn load_order_set(&self, update: LoadOrderUpdate) -> QmResult<LoadOrderResolution> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         p.mod_priorities = update.mod_priorities;
         p.user_load_after = update.user_load_after;
@@ -138,6 +139,7 @@ impl Service {
 
     pub fn patch_set_enabled(&self, patch_id: &str, enabled: bool) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.writable_profile()?;
         // A patch can be listed by its record id or its `<mod>:<name>` id; treat both as one.
         let table = self.inner.caches.patch_table.get();
@@ -199,6 +201,7 @@ impl Service {
             ConflictResolutionSuggestion::ApplyAs { .. }
                 | ConflictResolutionSuggestion::SkipHunk { .. }
         );
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = if ledger_only {
             self.ledger_profile()?
         } else {

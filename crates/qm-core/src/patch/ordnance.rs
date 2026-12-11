@@ -115,6 +115,63 @@ end",
     ),
 ];
 
+/// (id, target, pattern, payload, times): the game's menus draw class skill images as the icons
+/// of other things (MnB2's Vehicles button and its jeep and Stuart, mines, calls; the Trench
+/// pools; the vehicle and gear mouse-over cards; an empty ability slot). They ask
+/// `__qm_menu_icon` (loader), which gives the game's picture, or a mod's `menu_<name>` image, so
+/// a skill's own icon shows only on the skill.
+pub const MENU_SITES: [(&str, &str, &str, &str, usize); 7] = [
+    (
+        "qm_skills_menu_mnb2",
+        "includes/mnb2.lua",
+        r"love\.graphics\.draw\(([a-z]+_skill_[1-3]),",
+        r#"love.graphics.draw(__qm_menu_icon("${1}"),"#,
+        17,
+    ),
+    (
+        "qm_skills_menu_mnb2_abilities",
+        "includes/mnb2.lua",
+        r"love\.graphics\.draw\((playerSkillIcon[0-9]+),",
+        r#"love.graphics.draw(__qm_menu_icon("${1}"),"#,
+        21,
+    ),
+    (
+        "qm_skills_menu_cards",
+        "includes/urb_engine.lua",
+        r"love\.graphics\.draw\(([a-z]+_skill_[1-3]),",
+        r#"love.graphics.draw(__qm_menu_icon("${1}"),"#,
+        8,
+    ),
+    (
+        "qm_skills_menu_slot",
+        "includes/drawFiles.lua",
+        r"love\.graphics\.draw\(([a-z]+_skill_[1-3]),",
+        r#"love.graphics.draw(__qm_menu_icon("${1}"),"#,
+        1,
+    ),
+    (
+        "qm_skills_menu_pools_mnb2",
+        "includes/mnb2.lua",
+        r#"_G\[_G\[("(?:infantry|vehicle|things|calls)IconPool"\.\.\([a-zA-Z.\[]+\]?[a-zA-Z.]*(?:\+1)?\))\]\]"#,
+        "__qm_menu_icon(_G[${1}])",
+        5,
+    ),
+    (
+        "qm_skills_menu_pools_trench",
+        "includes/trench.lua",
+        r#"_G\[_G\[("(?:infantry|vehicle|things|calls)IconPool"\.\.\([a-zA-Z.\[]+\]?[a-zA-Z.]*(?:\+1)?\))\]\]"#,
+        "__qm_menu_icon(_G[${1}])",
+        5,
+    ),
+    (
+        "qm_skills_menu_pools_hud",
+        "includes/drawFiles.lua",
+        r#"_G\[_G\[("(?:infantry|vehicle|things|calls)IconPool"\.\.\([a-zA-Z.\[]+\]?[a-zA-Z.]*(?:\+1)?\))\]\]"#,
+        "__qm_menu_icon(_G[${1}])",
+        10,
+    ),
+];
+
 /// The hooks, when any loaded mod lists the feature or an active faction has ordnance or
 /// explosions; nothing otherwise.
 pub fn build_ordnance_patches(mods: &[ModMeta], faction_ordnance: bool) -> Vec<Patch> {
@@ -142,6 +199,28 @@ pub fn build_ordnance_patches(mods: &[ModMeta], faction_ordnance: bool) -> Vec<P
         .collect()
 }
 
+/// The menus that draw a class skill's or an ability's image as the icon of something else
+/// (MnB2's buttons and buy menu, the Trench pools, mouse-over cards) ask `__qm_menu_icon` for it.
+pub fn build_menu_icon_patches() -> Vec<Patch> {
+    MENU_SITES
+        .iter()
+        .map(|(id, target, pattern, payload, times)| {
+            crate::patch::faction::regex_patch_times(
+                id,
+                "QuarterMaster: menus draw the game's pictures, not a skill's or ability's new icon",
+                target,
+                pattern,
+                payload,
+                *times,
+            )
+        })
+        .collect()
+}
+
+/// The feature name for `[[ordnance]]` and `[[explosions]]` in `qm.toml`; it turns the hooks on
+/// as `ordnance` does.
+pub const TABLES_FEATURE: &str = "ordnance_tables";
+
 /// The feature name for the wall hook (`wall_pass`); the other wall and scatter keys need no
 /// hook.
 pub const WALLS_FEATURE: &str = "ordnance_walls";
@@ -155,6 +234,120 @@ pub const WALL_SITE: (&str, &str, &str, &str, usize) = (
     r"if(__qm_wall_hit(ticle, penetrateBunker(ticle) or penetrateHouse(ticle) or penetrateWoodBunker(ticle) or penetratePillBox(ticle))) then",
     1,
 );
+
+/// The feature name for `vehicle_damage` on ordnance: the hooks on the game's two rolls of an
+/// explosion's damage to a vehicle.
+pub const VEHICLE_FEATURE: &str = "ordnance_vehicle_damage";
+
+/// (id, target, pattern, payload, times): the roll of a hit inside the explosion's anti-tank
+/// radius (`ATdirectHit`, whose only caller is `createExplosion`, with the explosion as its
+/// first argument) and the roll of one inside its fragment radius, each scaled by
+/// `__qm_ord_vehicle_scale` (ordnance_runtime.lua) for the ordnance the explosion is.
+pub const VEHICLE_SITES: [(&str, &str, &str, &str, usize); 2] = [
+    (
+        "qm_ordnance_vehicle_at",
+        "includes/vehicleEngine.lua",
+        r"local dam = randNbr\(damage\)",
+        r"local dam = __qm_ord_vehicle_scale(veh, target, randNbr(damage))",
+        1,
+    ),
+    (
+        "qm_ordnance_vehicle_frag",
+        "includes/urb_engine.lua",
+        r"local dam = randNbr\(player\.explosions\[#player\.explosions\]\.fragDamage/2\)",
+        r"local dam = __qm_ord_vehicle_scale(player.explosions[#player.explosions], veh, randNbr(player.explosions[#player.explosions].fragDamage/2))",
+        1,
+    ),
+];
+
+/// The vehicle damage hooks, when a loaded mod lists `ordnance_vehicle_damage` or an active
+/// faction's ordnance has `vehicle_damage`.
+pub fn build_vehicle_damage_patches(mods: &[ModMeta], faction_vehicle_damage: bool) -> Vec<Patch> {
+    if !faction_vehicle_damage && !mods.iter().any(|m| m.features.contains(VEHICLE_FEATURE)) {
+        return Vec::new();
+    }
+    VEHICLE_SITES
+        .iter()
+        .map(|(id, target, pattern, payload, times)| {
+            crate::patch::faction::regex_patch_times(
+                id,
+                "QuarterMaster Ordnance: what an ordnance's explosion does to a vehicle (vehicle_damage)",
+                target,
+                pattern,
+                payload,
+                *times,
+            )
+        })
+        .collect()
+}
+
+/// (id, target, pattern, payload, times): each frame a grenade flies, the game turns it towards
+/// its target point; first `QM.Ordnance.steer` moves that point for a guided round.
+pub const GUIDED_SITE: (&str, &str, &str, &str, usize) = (
+    "qm_ordnance_guided",
+    "includes/particlesSystem.lua",
+    r"(\n[ \t]*)(if\(ticle\.targetx ~= nil and ticle\.bounce ~= 1\) then)",
+    "${1}if ticle.qmGuided and QM and QM.Ordnance and QM.Ordnance.steer then QM.Ordnance.steer(ticle, dt) end${1}${2}",
+    1,
+);
+
+/// The steering hook, when a loaded mod lists `guided_ordnance` or `loiter_ordnance`, or an
+/// active faction's ordnance is guided or a drone (which flies on the same hook).
+pub fn build_guided_patches(mods: &[ModMeta], faction_guided: bool) -> Vec<Patch> {
+    let features = [
+        qm_schema::faction::vanilla::GUIDED_FEATURE,
+        qm_schema::faction::vanilla::LOITER_FEATURE,
+    ];
+    if !faction_guided
+        && !mods
+            .iter()
+            .any(|m| features.iter().any(|f| m.features.contains(*f)))
+    {
+        return Vec::new();
+    }
+    let (id, target, pattern, payload, times) = GUIDED_SITE;
+    vec![crate::patch::faction::regex_patch_times(
+        id,
+        "QuarterMaster Ordnance: a guided round or a drone steers itself",
+        target,
+        pattern,
+        payload,
+        times,
+    )]
+}
+
+/// (id, target, pattern, payload, times): where the game draws its planes, aircraft that land
+/// (`QM.Air`) are drawn first. They fly on the ordnance queue's `delayUpdate` wrap, which the
+/// game calls right after `planeUpdate`, so they need no other hook.
+pub const AIR_SITE: (&str, &str, &str, &str, usize) = (
+    "qm_ordnance_aircraft",
+    "includes/drawFiles.lua",
+    r"(\r?\n)([ \t]*)(--planes\r?\n[ \t]*for i=1, #player\.planes, 1 do)",
+    "${1}${2}if __qm_air_draw then __qm_air_draw() end${1}${2}${3}",
+    1,
+);
+
+/// The aircraft drawing hook, when a loaded mod lists `aircraft_ordnance` or an active faction
+/// has an aircraft (`kind = "lands"`).
+pub fn build_air_patches(mods: &[ModMeta], faction_air: bool) -> Vec<Patch> {
+    if !faction_air
+        && !mods.iter().any(|m| {
+            m.features
+                .contains(qm_schema::faction::vanilla::AIRCRAFT_FEATURE)
+        })
+    {
+        return Vec::new();
+    }
+    let (id, target, pattern, payload, times) = AIR_SITE;
+    vec![crate::patch::faction::regex_patch_times(
+        id,
+        "QuarterMaster Ordnance: aircraft that land are drawn with the game's planes",
+        target,
+        pattern,
+        payload,
+        times,
+    )]
+}
 
 /// The wall hook, when a loaded mod lists `ordnance_walls` or an active faction's ordnance has
 /// `wall_pass`.
@@ -176,6 +369,99 @@ pub fn build_wall_patches(mods: &[ModMeta], faction_walls: bool) -> Vec<Patch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The steering hook goes in particleUpdate, before the game turns a grenade towards its
+    /// target point, once.
+    #[test]
+    fn the_guided_hook_fits_the_games_code() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        assert!(build_guided_patches(&[meta(&[])], false).is_empty());
+        let patches = build_guided_patches(&[meta(&["guided_ordnance"])], false);
+        assert_eq!(patches.len(), 1);
+        let target = GUIDED_SITE.1;
+        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+        let mut rope = crop::Rope::from(text.as_str());
+        let Patch::Regex(p) = &patches[0] else {
+            panic!("a regex patch")
+        };
+        let entry = p
+            .apply(target, &mut rope, std::path::Path::new("test"))
+            .unwrap();
+        assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
+        let out = rope.to_string();
+        let update = out.find("function particleUpdate(dt)").unwrap();
+        let hook = out
+            .find("if ticle.qmGuided and QM and QM.Ordnance and QM.Ordnance.steer then QM.Ordnance.steer(ticle, dt) end")
+            .unwrap();
+        let turn = out
+            .find("if(ticle.targetx ~= nil and ticle.bounce ~= 1) then")
+            .unwrap();
+        assert!(update < hook && hook < turn);
+        assert!(
+            out[hook..turn].lines().count() == 2,
+            "right before the game's turn"
+        );
+    }
+
+    /// The aircraft drawing hook goes right before the game's planes loop, once.
+    #[test]
+    fn the_aircraft_hook_fits_the_games_code() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        assert!(build_air_patches(&[meta(&[])], false).is_empty());
+        assert_eq!(build_air_patches(&[meta(&[])], true).len(), 1);
+        let patches = build_air_patches(&[meta(&["aircraft_ordnance"])], false);
+        assert_eq!(patches.len(), 1);
+        let target = AIR_SITE.1;
+        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+        let mut rope = crop::Rope::from(text.as_str());
+        let Patch::Regex(p) = &patches[0] else {
+            panic!("a regex patch")
+        };
+        let entry = p
+            .apply(target, &mut rope, std::path::Path::new("test"))
+            .unwrap();
+        assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
+        let out = rope.to_string();
+        let hook = out
+            .find("if __qm_air_draw then __qm_air_draw() end")
+            .unwrap();
+        let planes = out.find("--planes").unwrap();
+        assert!(hook < planes && out[hook..planes].lines().count() == 2);
+    }
+
+    /// Each vehicle damage hook matches the game's code as many times as it says.
+    #[test]
+    fn the_vehicle_damage_hooks_fit_the_games_code() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        assert!(build_vehicle_damage_patches(&[meta(&[])], false).is_empty());
+        let patches = build_vehicle_damage_patches(&[meta(&[])], true);
+        assert_eq!(patches.len(), VEHICLE_SITES.len());
+        for ((id, target, _, payload, times), patch) in VEHICLE_SITES.iter().zip(&patches) {
+            let Patch::Regex(p) = patch else {
+                panic!("a regex patch")
+            };
+            let text =
+                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+            let mut rope = crop::Rope::from(text.as_str());
+            let entry = p
+                .apply(target, &mut rope, std::path::Path::new("test"))
+                .unwrap();
+            assert_eq!(entry.matched_count, *times, "{id}: {:?}", entry.warnings);
+            assert!(rope.to_string().contains(payload), "{id}");
+        }
+    }
 
     /// The wall hook matches the game's wall check once.
     #[test]
@@ -239,6 +525,7 @@ mod tests {
             .arg(dir.join("src/patch/skills_runtime.lua"))
             .arg(dir.join("src/patch/ordnance_runtime.lua"))
             .arg(dir.join("src/patch/faction_runtime.lua"))
+            .arg(dir.join("src/patch/data_runtime.lua"))
             .output()
             .unwrap();
         let text = format!(
@@ -404,12 +691,12 @@ mod tests {
             .expect("createExplosion");
         let game = &game[from..];
         let runtime = include_str!("ordnance_runtime.lua");
-        let preset_re = regex_lite::Regex::new(r#"(?s)(\w+) = \{ tag = "(\w+)",(.*?)\}"#).unwrap();
-        let field_re = regex_lite::Regex::new(r"(\w+) = ([0-9.]+)").unwrap();
+        let preset_re = regex::Regex::new(r#"(?s)(\w+) = \{ tag = "(\w+)",(.*?)\}"#).unwrap();
+        let field_re = regex::Regex::new(r"(\w+) = ([0-9.]+)").unwrap();
         let game_field_re =
-            regex_lite::Regex::new(r"player\.explosions\[#player\.explosions\]\.(\w+) = ([0-9.]+)")
+            regex::Regex::new(r"player\.explosions\[#player\.explosions\]\.(\w+) = ([0-9.]+)")
                 .unwrap();
-        let else_re = regex_lite::Regex::new(r"\n[ \t]*else[ \t]*\r?\n").unwrap();
+        let else_re = regex::Regex::new(r"\n[ \t]*else[ \t]*\r?\n").unwrap();
         let mut seen = 0;
         for c in preset_re.captures_iter(runtime) {
             let (name, tag, body) = (&c[1], &c[2], &c[3]);
@@ -505,6 +792,20 @@ mod tests {
                 "{name}: the game has {func}"
             );
         }
+    }
+
+    #[test]
+    fn menu_sites_match_the_game() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !root.is_dir() {
+            return;
+        }
+        for (id, target, pattern, _, times) in MENU_SITES {
+            let game = std::fs::read_to_string(root.join(target)).unwrap();
+            let found = regex::Regex::new(pattern).unwrap().find_iter(&game).count();
+            assert_eq!(found, times, "{id}: {target}");
+        }
+        assert_eq!(build_menu_icon_patches().len(), MENU_SITES.len());
     }
 
     #[test]

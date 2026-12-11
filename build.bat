@@ -1,15 +1,17 @@
 @echo off
 rem Builds everything a release and local testing need, without clearing earlier builds first
 rem (clean-build.bat clears them, then runs this):
-rem   target\release\qm_winmm.dll, qm.exe, qm-launcher.exe, qm-launcher-legacy.exe, qm-site-builder.exe
+rem   target\release\qm_winmm.dll, qm.exe, qm-launcher.exe, qm-site-builder.exe
 rem   target\release\dist\  the installer, the portable zip and its .sha256 (tools\build-release.ps1)
-rem The loader, CLI and launchers are also copied here, and the loader into the game folder as
+rem The loader, CLI and launcher are also copied here, and the loader into the game folder as
 rem winmm.dll. Set QM_GAME_DIR to use another game folder.
 setlocal enabledelayedexpansion
-set RUSTC_BOOTSTRAP=1
 if not defined QM_GAME_DIR set "QM_GAME_DIR=D:\WindowsGames\SteamLibrary\steamapps\common\MudandBlood"
 
 pushd "%~dp0"
+
+rem Old builds pile up in target\ (see the script); clear them before building.
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\prune-target.ps1
 
 if not exist launcher-ui\node_modules (
     echo [INFO] Installing launcher UI packages ^(npm ci^)...
@@ -24,8 +26,10 @@ if not exist launcher-ui\node_modules (
     )
 )
 
-echo [INFO] Building loader (qm-win), CLI (qm-cli), legacy launcher (qm-app) and site builder (qm-site-builder)...
-cargo build --release --package qm-win --package qm-cli --package qm-app --package qm-site-builder
+rem The loader and the CLI are built by tools\build-release.ps1 below, each on its own as the
+rem release ships them; building them here too only compiled them twice.
+echo [INFO] Building site builder (qm-site-builder)...
+cargo build --release --package qm-site-builder
 if !ERRORLEVEL! neq 0 (
     set CARGO_ERR=!ERRORLEVEL!
     echo [ERROR] Cargo release build failed with exit code !CARGO_ERR!
@@ -43,7 +47,7 @@ if !ERRORLEVEL! neq 0 (
 )
 
 echo [INFO] Copying build outputs...
-for %%F in (qm_winmm.dll qm.exe qm-launcher.exe qm-launcher-legacy.exe) do (
+for %%F in (qm_winmm.dll qm.exe qm-launcher.exe) do (
     if exist target\release\%%F (
         copy /Y target\release\%%F . >nul
         if !ERRORLEVEL! neq 0 echo [WARN] Could not copy %%F here: is it running?
@@ -64,7 +68,6 @@ echo [OK] Build completed.
 if exist qm_winmm.dll echo   - Loader: qm_winmm.dll
 if exist qm.exe echo   - CLI: qm.exe
 if exist qm-launcher.exe echo   - Launcher: qm-launcher.exe
-if exist qm-launcher-legacy.exe echo   - Legacy launcher: qm-launcher-legacy.exe
 if exist target\release\qm-site-builder.exe echo   - Site builder: target\release\qm-site-builder.exe
 if exist target\release\dist (
     echo   - Release files in target\release\dist:

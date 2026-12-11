@@ -424,14 +424,8 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
     r
 }
 
-/// Whether a mod id is safe as a folder name on the site: what `mod.json`'s schema allows.
-pub fn plain_mod_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-}
+/// Whether a mod id is safe as a folder name on the site; QuarterMaster's lint and packing use the same rule.
+pub use qm_schema::manifest::plain_mod_id;
 
 #[cfg(test)]
 mod id_tests {

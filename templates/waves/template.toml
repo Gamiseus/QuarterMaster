@@ -1,0 +1,12 @@
+name = "Enemy waves"
+page = "Campaign maps and waves"
+order = 5
+section = "The enemy's waves: `[[waves]]`"
+summary = "The enemy's soldiers and vehicles by Classic wave and by Campaign sector: SS and Fallschirmjager in the middle waves, a Tiger late on, a forest held only by Jager and snipers, and Volkssturm in every wave and battle."
+open = "qm.toml"
+aliases = ["waves", "wave-tables", "enemy-waves", "spawns"]
+try_next = ["Make a sector's enemy all SS: where = { sectors = [\"aachen\"] }, mode = \"replace\", units = [{ unit = \"ss\", count = 30 }].", "Give the late waves more machine guns: units = [{ unit = \"base\", count = [2, 3], class = \"gunner\" }].", "Send half-tracks in Classic's early waves: wave = [1, 10], vehicles = [{ tag = \"sdkfz\" }], chance = 20.", "Leave the game's vehicles out of a wave range and send your own: mode = \"replace\" with only vehicles."]
+[[examples]]
+section = "The enemy's waves: `[[waves]]`"
+block = 1
+file = "qm.toml"

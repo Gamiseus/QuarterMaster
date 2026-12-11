@@ -135,12 +135,12 @@ impl Refresher {
             .name("qm-refresh-retry".into())
             .spawn(move || {
                 if !me.inner.jobs.wait_for(id, RETRY_WAIT) {
-                    tracing::warn!("job {} still running; retrying {kind:?} anyway", id.0);
+                    log::warn!("job {} still running; retrying {kind:?} anyway", id.0);
                 }
                 me.request(kind, body);
             });
         if let Err(e) = started {
-            tracing::error!("could not start refresh retry thread: {e}");
+            log::error!("could not start refresh retry thread: {e}");
         }
     }
 

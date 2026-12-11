@@ -5,21 +5,6 @@
   import { openExternal } from "../../lib/external";
   import { engine } from "../../lib/stores/engine.svelte";
 
-  /** The wiki's parts, as the catalog groups templates. */
-  const PARTS: Record<number, string> = {
-    1: "What a mod is",
-    2: "Art and sound",
-    3: "Factions",
-    4: "Changing game code",
-    5: "Your own Lua files",
-    6: "Settings, keybinds and menus",
-    7: "Working with other mods",
-    8: "Game reference",
-    9: "Tools",
-    10: "Testing and debugging",
-    11: "Packaging and publishing",
-    12: "The Mod Engine",
-  };
   /** Templates that are a whole mod: they make a new mod but add nothing to one. */
   const MOD_ONLY = new Set(["empty", "compat-patch"]);
   const CHANGE: Record<TemplateChangeKind, { tone: "ok" | "info" | "neutral"; text: string }> = {
@@ -52,11 +37,12 @@
     );
   });
   const groups = $derived.by(() => {
-    const out: { part: number; items: TemplateInfo[] }[] = [];
+    // Templates come in the wiki's page order; each run of one group of pages is a group here.
+    const out: { title: string; items: TemplateInfo[] }[] = [];
     for (const t of shown) {
       const last = out[out.length - 1];
-      if (last?.part === t.part) last.items.push(t);
-      else out.push({ part: t.part, items: [t] });
+      if (last?.title === t.part_title) last.items.push(t);
+      else out.push({ title: t.part_title, items: [t] });
     }
     return out;
   });
@@ -186,8 +172,8 @@
         <p class="qm-muted none">No template matches "{query}".</p>
       {:else}
         <div class="list" aria-label="Templates">
-          {#each groups as g (g.part)}
-            {@const label = `${g.part}. ${PARTS[g.part] ?? "Other"}`}
+          {#each groups as g (g.title)}
+            {@const label = g.title}
             <p class="qm-stencil part" aria-hidden="true">{label}</p>
             <ul aria-label={label}>
               {#each g.items as t (t.id)}

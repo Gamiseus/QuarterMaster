@@ -822,6 +822,7 @@ impl Service {
     /// seen (D3). The UI previews it first (`PreviewChanges.stacking`).
     pub fn stacking_set(&self, mode: StackMode) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         p.stacking = Some(mode);
         p.mark_notice_seen(NOTICE_STACKING);
@@ -832,6 +833,7 @@ impl Service {
     /// `false` keeps the older ones. The notice counts as seen.
     pub fn line_rules_set(&self, on: bool) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         p.line_rules_v2 = Some(on);
         p.mark_notice_seen(NOTICE_LINE_RULES);
@@ -875,6 +877,7 @@ impl Service {
         let (base, prio, _) = &table.patches[i];
         let base_id = base.id().unwrap_or(base_patch_id).to_string();
         let base_name = base.name().unwrap_or(&base_id).to_string();
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.writable_profile()?;
         // A copy of a copy names the older copy as its base: the engine stops the older copy
         // and binds the newer one to the first copy's base, as that base's mod (D59). The older
@@ -1007,6 +1010,7 @@ impl Service {
     /// Removes a glue patch and re-enables its base patch unless another glue still replaces it.
     pub fn glue_patch_remove(&self, glue_id: &str) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, _) = self.writable_profile()?;
         if !fixes::op_glue_remove(&mut p, glue_id) {
             return Err(QmError::new(
@@ -1026,6 +1030,7 @@ impl Service {
                 "An order rule needs a patch and at least one patch to run before or after.",
             ));
         }
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.writable_profile()?;
         fixes::op_order_set(
             &mut p,
@@ -1039,6 +1044,7 @@ impl Service {
     /// Removes the active profile's order rule for `patch_id`.
     pub fn patch_order_reset(&self, patch_id: &str) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, _) = self.writable_profile()?;
         fixes::op_order_reset(&mut p, patch_id);
         self.commit_active_profile(p).map(|_| ())
@@ -1075,6 +1081,7 @@ impl Service {
 
     pub fn patch_set_enabled_many(&self, ids: &[String], enabled: bool) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.writable_profile()?;
         let table = self.sim_table().ok();
         for id in ids {

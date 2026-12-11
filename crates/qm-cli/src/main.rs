@@ -41,8 +41,8 @@ MAKING A MOD
   pack <mod_dir> [--out <folder>]
         Build the release zip (<ModFolder>.zip) and print its SHA-256 entry.
   schema [--out <folder>]
-        Write the editor schemas mod.schema.json, qm.schema.json and faction.schema.json
-        (default folder: schemas).
+        Write the editor schemas mod.schema.json, qm.schema.json, faction.schema.json and
+        structures.schema.json (default folder: schemas).
 
 TESTING MODS TOGETHER
   validate [--mod-dir <folder>] [--json]
@@ -933,6 +933,9 @@ fn cmd_save(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
             if !summary.unknown_mod_keys.is_empty() {
                 println!("Mod Option Keys in Save: {:?}", summary.unknown_mod_keys);
             }
+            for d in &summary.mod_data {
+                println!("Mod data (QM.Save) of {}: {}", d.mod_id, d.keys.join(", "));
+            }
             Ok(())
         }
         "backup" => {
@@ -1113,8 +1116,12 @@ fn cmd_schema(args: &[String]) -> Result<(), String> {
         qm_schema::faction::FACTION_JSON_SCHEMA,
     )
     .map_err(|e| e.to_string())?;
+    let structures =
+        serde_json::to_string_pretty(&qm_schema::structures::structures_schema()).unwrap();
+    std::fs::write(out_dir.join("structures.schema.json"), structures)
+        .map_err(|e| e.to_string())?;
     println!(
-        "Wrote mod.schema.json, qm.schema.json and faction.schema.json to {}",
+        "Wrote mod.schema.json, qm.schema.json, faction.schema.json and structures.schema.json to {}",
         out_dir.display()
     );
     Ok(())
@@ -1166,6 +1173,7 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                 for (tag, frames) in f.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                     println!("  unit art for '{tag}': {} frames", frames.len());
                 }
+                print_looks(f);
                 let reskins = f.weapons.iter().filter(|w| w.mode == "reskin").count();
                 let new = f.weapons.len() - reskins;
                 if !f.weapons.is_empty() {
@@ -1263,6 +1271,7 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                     for (tag, frames) in o.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                         println!("  unit art for '{tag}': {} frames", frames.len());
                     }
+                    print_looks(o);
                     if !o.spawn_swap.is_empty() {
                         let swaps: Vec<String> = o
                             .spawn_swap
@@ -1434,5 +1443,29 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("not available yet"), "{text}");
+    }
+}
+
+/// A faction's unit variants and class looks, for `qm faction check`.
+fn print_looks(f: &qm_schema::faction::ResolvedFaction) {
+    for ua in &f.unit_art {
+        let ids: Vec<&str> = ua.variants.iter().map(|v| v.id.as_str()).collect();
+        println!(
+            "  variants of {}: {} (drawn on {})",
+            ua.unit,
+            ids.join(", "),
+            ua.tags.join(", ")
+        );
+    }
+    if !f.class_looks.is_empty() {
+        let names: Vec<String> = f
+            .class_looks
+            .keys()
+            .map(|c| match f.class_look_units.get(c) {
+                Some(tags) => format!("{c} (on {})", tags.join(", ")),
+                None => c.clone(),
+            })
+            .collect();
+        println!("  class looks: {}", names.join(", "));
     }
 }
