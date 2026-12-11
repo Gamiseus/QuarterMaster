@@ -1,0 +1,144 @@
+# Builds qm-site-builder.exe and publishes it as a pre-release, for the site repository
+# (Gamiseus/gamiseus.github.io) to pin. A pre-release never becomes this repository's latest
+# release, which is what the launcher's own updater reads.
+#
+# Started by pushing a tag qm-site-builder-v<version> (release-site-builder.bat does that), or by
+# hand from the Actions tab with a version. The version must be the one in
+# tools/qm-site-builder/Cargo.toml.
+name: Site builder release
+
+on:
+  push:
+    tags:
+      - "qm-site-builder-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (e.g. 1.2.3). Must match tools/qm-site-builder/Cargo.toml; the tag is made on the chosen branch."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-builder-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish qm-site-builder.exe
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Work out the version and check it
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if ($env:EVENT_NAME -eq "workflow_dispatch") { $version = $env:INPUT_VERSION.Trim().TrimStart("v") }
+          else { $version = $env:REF_NAME -replace "^qm-site-builder-v", "" }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Not a version: '$version'" }
+          $cargo = Get-Content tools/qm-site-builder/Cargo.toml -Raw
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "No version in tools/qm-site-builder/Cargo.toml" }
+          if ($Matches[1] -ne $version) {
+            throw "The release is $version but tools/qm-site-builder/Cargo.toml says $($Matches[1]). Raise the version there first."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=qm-site-builder-v$version" >> $env:GITHUB_OUTPUT
+
+      - name: Make sure the release does not exist yet
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          gh release view $env:TAG --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { throw "A release $env:TAG already exists. Raise the version for a new builder." }
+          $global:LASTEXITCODE = 0
+
+      # rust-toolchain.toml asks for nightly, as the rest of the workspace builds with.
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo --version
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: site-builder-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: site-builder-${{ runner.os }}-
+
+      - name: Test
+        run: cargo test --locked -p qm-site-builder
+
+      - name: Build
+        run: cargo build --locked --release -p qm-site-builder
+
+      - name: Hash and notes
+        id: hash
+        shell: pwsh
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target/release/qm-site-builder.exe out/qm-site-builder.exe
+          $hash = (Get-FileHash out/qm-site-builder.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  qm-site-builder.exe" | Set-Content -NoNewline -Encoding ascii out/qm-site-builder.exe.sha256
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          $notes = @(
+            "qm-site-builder $env:VERSION, built from $env:GITHUB_SHA.",
+            "",
+            "To use it, set these in the site repository's build.yml and check-registration.yml, in one commit:",
+            "",
+            '```yaml',
+            "  BUILDER_TAG: $env:TAG",
+            "  BUILDER_SHA256: $hash",
+            '```'
+          )
+          $notes -join "`n" | Set-Content -Encoding utf8 out/notes.md
+          Write-Host "SHA-256: $hash"
+
+      - name: Publish the pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          gh release create $env:TAG out/qm-site-builder.exe out/qm-site-builder.exe.sha256 `
+            --repo $env:GITHUB_REPOSITORY `
+            --target $env:GITHUB_SHA `
+            --title "qm-site-builder $env:VERSION" `
+            --notes-file out/notes.md `
+            --prerelease `
+            --latest=false
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+
+      - name: Summary
+        shell: pwsh
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA256: ${{ steps.hash.outputs.sha256 }}
+        run: |
+          @(
+            "### qm-site-builder released",
+            "",
+            "Pin it in the site repository's build.yml and check-registration.yml:",
+            "",
+            '```yaml',
+            "  BUILDER_TAG: $env:TAG",
+            "  BUILDER_SHA256: $env:SHA256",
+            '```'
+          ) -join "`n" >> $env:GITHUB_STEP_SUMMARY
