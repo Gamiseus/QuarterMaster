@@ -125,6 +125,11 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.875em; overf
 /* The wiki: a sidebar of parts beside the text. */
 main.wide { max-width: 1560px; }
 .docs { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 8px 48px; align-items: start; }
+/* On wide screens an empty column the sidebar's width balances it, so the text sits on the page's centre line. */
+@media (min-width: 1500px) {
+  main.wide { max-width: 1880px; }
+  .docs { grid-template-columns: 270px minmax(0, 1fr) 270px; }
+}
 .side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; font-size: 0.925rem; }
 .side > summary { display: none; }
 .side ol { list-style: none; margin: 0; padding: 0; }
