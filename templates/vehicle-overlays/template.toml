@@ -4,7 +4,7 @@ order = 2
 section = "Overlays: images on a vehicle"
 summary = "Images on the game's vehicles without Lua: an open hatch on the Sherman's turret, a machine gun on its back deck that turns to its targets by itself and flashes when it fires, dust behind it while it moves, and a searchlight that sweeps round on the half-track."
 open = "qm.toml"
-aliases = ["vehicle-overlays", "overlays", "vehicle-parts", "hatches", "rws"]
+aliases = ["vehicle-overlays", "overlays", "vehicle-parts", "hatches"]
 try_next = ["Draw the images in vehicles/ from above, the front at the bottom as the game's turret images are.", "Have the machine gun flash for the main gun too: gun = \"any\" on its flash.", "Put a hatch on every Allied vehicle: overlays on [vehicles.allied].", "Make the searchlight sweep the other way: spin = -45."]
 [[examples]]
 section = "Overlays: images on a vehicle"

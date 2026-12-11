@@ -56,7 +56,7 @@ copy_from = "sarge"                               # First Div drawn as your serg
 folder = "units/medic"                    # every medic, whatever his unit
 
 [classes.gunner]
-folder = "units/saw_gunner"
+folder = "units/gunner"
 units = ["base", "sarge"]                 # only these units' gunners (and the paratroopers, who wear
                                           # base's art); the Free French gunners keep the game's look
 
@@ -72,7 +72,7 @@ rank_1 = { file = "misc/rank_1.png", size = [18, 22] }   # the game's is 32 by 2
 allied_fire = { offset = [2, -1] }                       # the soldier firing, 2 pixels right and 1 up
 
 [sounds]
-airStrike1 = "misc/plane.wav"
+b17Flyby = "misc/plane.wav"
 
 [[vehicles]]
 reskin = "sherman"

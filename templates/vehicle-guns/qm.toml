@@ -13,11 +13,11 @@
 [manifest]
 version = "1.0.0"
 
-# A guided anti-tank missile: it turns at most 90 degrees a second and dives on the top.
+# A guided missile: it turns at most 90 degrees a second and dives on the top.
 [[ordnance]]
-id = "example_atgm"
+id = "example_guided_rocket"
 kind = "rifle"
-sprite = "ordnance/example_atgm.png"
+sprite = "ordnance/example_guided_rocket.png"
 explosion = "rifle_grenade"
 speed = 350
 range = 1200
@@ -34,7 +34,7 @@ range = 900
 scatter = 0.08
 
 [vehicles.m5]
-fires = "example_atgm"
+fires = "example_guided_rocket"
 muzzle = [0, 30]                        # 30 in front of the middle of the gun
 
 [vehicles.pak38]

@@ -3801,8 +3801,8 @@ pub struct VehicleTweak {
     pub dismounts: Option<DismountsDef>,
 }
 
-/// `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a remote
-/// weapon station that turns to its target, or a rotor.
+/// `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a
+/// machine gun that turns to its target, or a rotor.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OverlayDef {

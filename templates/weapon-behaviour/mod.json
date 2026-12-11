@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Game weapons given other behaviour with QM.Weapons: a quiet night-sight kind on the M1 Carbine and the Sten, the PzB 39 hitting like the Boys rifle, a bayonet on the M1, and an M1919 that damages armoured cars.",
+  "description": "Game weapons given other behaviour with QM.Weapons: a quiet night-sight kind on the M1 Carbine and the Sten, the PzB 39 bursting like the Boys rifle, a bayonet on the M1, and an M1919 that damages armoured cars.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [

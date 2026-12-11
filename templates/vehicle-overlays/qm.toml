@@ -14,8 +14,8 @@ version = "1.0.0"
 [vehicles.sherman]
 overlays = [
   { file = "vehicles/sherman/hatch.png", follows = "turret", offset = [-14, -16], layer = "above_turret" },
-  { file = "vehicles/sherman/rws.png", follows = "target", offset = [-28, -40], pivot = [0, -8], range = 500 },
-  { file = "vehicles/sherman/rws_flash.png", follows = "target", offset = [-28, -40], pivot = [0, -36], range = 500, when = "firing", gun = "coax" },
+  { file = "vehicles/sherman/mg.png", follows = "target", offset = [-28, -40], pivot = [0, -8], range = 500 },
+  { file = "vehicles/sherman/mg_flash.png", follows = "target", offset = [-28, -40], pivot = [0, -36], range = 500, when = "firing", gun = "coax" },
   { file = "vehicles/sherman/dust.png", when = "moving", offset = [0, -110], size = [90, 40] },
 ]
 

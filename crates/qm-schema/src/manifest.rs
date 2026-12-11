@@ -1292,7 +1292,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "wreck": { "type": "string", "description": "An image file in the mod, such as vehicles/m20/wreck.png: the wreck this vehicle leaves, shown in the box of the game's wreck for it. One vehicle's tag, not all, allied or axis. Needs \"vehicle_wrecks\" in qm_features." },
                         "overlays": {
                             "type": "array",
-                            "description": "Images drawn on the vehicle over the game's own: a hatch, a weapon station that turns to its target, a rotor. The most specific entry that sets overlays gives the vehicle all of its own; [] takes them away. Needs \"vehicle_overlays\" in qm_features.",
+                            "description": "Images drawn on the vehicle over the game's own: a hatch, a machine gun that turns to its target, a rotor. The most specific entry that sets overlays gives the vehicle all of its own; [] takes them away. Needs \"vehicle_overlays\" in qm_features.",
                             "items": {
                                 "type": "object",
                                 "required": ["file"],

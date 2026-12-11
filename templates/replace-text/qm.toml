@@ -14,6 +14,6 @@
 version = "1.0.0"
 
 [strings]
-"OMAHA BEACH" = "DNIEPER CROSSING"      # wherever it appears in a text
+"OMAHA BEACH" = "EXAMPLE BEACH"         # wherever it appears in a text
 "DDAY + " = "DAY "
-"Berlin" = { to = "Moscow", whole = true }   # only a text that is exactly "Berlin"
+"Berlin" = { to = "Example Town", whole = true }   # only a text that is exactly "Berlin"

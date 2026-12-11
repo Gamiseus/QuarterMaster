@@ -15,7 +15,7 @@ QM.Skills.add({
   cost = { stamina = 40 },
 })
 
--- Each shot of an Allied machine gun takes one of the gunner's rounds; out of rounds, he
+-- Each shot of these Allied machine guns takes one of the gunner's rounds; out of rounds, he
 -- does not fire.
 for _, tag in ipairs({ "bar", "bren", "m1919", "johnson" }) do
   QM.Weapons.set(tag, { cost = { rounds = 1 } })

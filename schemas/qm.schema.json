@@ -1197,7 +1197,7 @@
       ]
     },
     "heavy_hits": {
-      "description": "The Boys rifle's hits: a shot smashes the light cover it strikes, and a hit on a vehicle bursts. Needs \"weapon_traits\" in qm_features.",
+      "description": "The Boys rifle's heavy rounds: a shot smashes the light cover it strikes, and one miss in four bursts on the ground by the target. Needs \"weapon_traits\" in qm_features.",
       "type": "boolean"
     },
     "hold": {
@@ -2715,7 +2715,7 @@
       "type": "array"
     },
     "vehicle_overlays": {
-      "description": "Images drawn on the vehicle over the game's own: a hatch, a weapon station that turns to its target, a rotor. [] takes away those of a less specific entry. Needs \"vehicle_overlays\" in qm_features.",
+      "description": "Images drawn on the vehicle over the game's own: a hatch, a machine gun that turns to its target, a rotor. [] takes away those of a less specific entry. Needs \"vehicle_overlays\" in qm_features.",
       "items": {
         "additionalProperties": false,
         "properties": {
@@ -3512,7 +3512,7 @@
           "type": "number"
         },
         "gibs": {
-          "description": "A kill can blow the target apart. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
+          "description": "A hit that cover doesn't stop kills an Axis soldier outright and blows him apart; an Allied one, (difficulty + 1) times in 10. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
         "heavy_hits": {
@@ -3549,7 +3549,7 @@
           "type": "number"
         },
         "miss_morale": {
-          "description": "A miss shakes the target's morale. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
+          "description": "Three misses in four shake the target's morale once more. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
         "name": {
@@ -3572,7 +3572,7 @@
           "type": "array"
         },
         "prone": {
-          "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle picked up as loot. false keeps a picked-up AT rifle standing. Needs \"weapon_prone\" in qm_features.",
+          "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
           "type": "boolean"
         },
         "replaces_pickup": {
@@ -3622,7 +3622,7 @@
           "$ref": "#/definitions/tracer"
         },
         "vehicle_burst": {
-          "description": "The explosion a hit on a vehicle sets off: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
+          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
           "type": "string"
         },
         "vehicle_damage": {
@@ -3696,7 +3696,7 @@
           "type": "number"
         },
         "gibs": {
-          "description": "A kill can blow the target apart. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
+          "description": "A hit that cover doesn't stop kills an Axis soldier outright and blows him apart; an Allied one, (difficulty + 1) times in 10. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
         "heavy_hits": {
@@ -3719,7 +3719,7 @@
           "type": "number"
         },
         "miss_morale": {
-          "description": "A miss shakes the target's morale. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
+          "description": "Three misses in four shake the target's morale once more. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
         "night_sight": {
@@ -3731,7 +3731,7 @@
           "type": "boolean"
         },
         "prone": {
-          "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle picked up as loot. false keeps a picked-up AT rifle standing. Needs \"weapon_prone\" in qm_features.",
+          "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
           "type": "boolean"
         },
         "reveal_chance": {
@@ -3744,7 +3744,7 @@
           "$ref": "#/definitions/tracer"
         },
         "vehicle_burst": {
-          "description": "The explosion a hit on a vehicle sets off: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
+          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
           "type": "string"
         },
         "vehicle_damage": {
@@ -7644,7 +7644,7 @@
             "type": "array"
           },
           "overlays": {
-            "description": "Images drawn on the vehicle over the game's own: a hatch, a weapon station that turns to its target, a rotor. The most specific entry that sets overlays gives the vehicle all of its own; [] takes them away. Needs \"vehicle_overlays\" in qm_features.",
+            "description": "Images drawn on the vehicle over the game's own: a hatch, a machine gun that turns to its target, a rotor. The most specific entry that sets overlays gives the vehicle all of its own; [] takes them away. Needs \"vehicle_overlays\" in qm_features.",
             "items": {
               "additionalProperties": false,
               "properties": {

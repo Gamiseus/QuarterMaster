@@ -2,10 +2,10 @@ name = "Aircraft"
 page = "Guided rounds, drones and aircraft"
 order = 7
 section = "Aircraft that land: `lands`"
-summary = "Aircraft that land, without Lua: an air ambulance helicopter that heals the soldiers around a clicked spot and leaves a medic, a transport that sets down with six paratroopers, and a supply helicopter that brings two crates to the front through a battle."
+summary = "Aircraft that land, without Lua: a medical aircraft that heals the soldiers around a clicked spot and leaves a medic, a transport that sets down with six paratroopers, and a supply aircraft that brings two crates to the front through a battle."
 open = "qm.toml"
-aliases = ["aircraft", "lands", "helicopter", "air-ambulance", "air-landing"]
-try_next = ["Draw the aircraft in aircraft/ from above, nose at the bottom, and set size to how big each is on the ground.", "Let the air ambulance set down instead of hovering: land = true on example_air_ambulance.", "Make the transport harder to bring down: health = 20, shot_chance = 1.", "Send the enemy's transport over your squad: ordnance = [{ id = \"example_air_landing\", every = 180, by = \"axis\", at = \"squad\" }] on a condition, with Axis units in its soldiers."]
+aliases = ["aircraft", "lands", "helicopter", "air-landing"]
+try_next = ["Draw the aircraft in aircraft/ from above, nose at the bottom, and set size to how big each is on the ground.", "Let the medical flight set down instead of hovering: land = true on example_medical_flight.", "Make the transport harder to bring down: health = 20, shot_chance = 1.", "Send the enemy's transport over your squad: ordnance = [{ id = \"example_air_landing\", every = 180, by = \"axis\", at = \"squad\" }] on a condition, with Axis units in its soldiers."]
 [[examples]]
 section = "Aircraft that land: `lands`"
 block = 1

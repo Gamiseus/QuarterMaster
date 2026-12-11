@@ -13,7 +13,7 @@ QM.Weapons.kind("night_raider", { night_sight = true, suppressed = true, reveal_
 QM.Weapons.set("m1Carbine", { kind = "night_raider" })
 QM.Weapons.set("sten", { kind = "night_raider", tracer = "red" })
 
--- The PzB 39 smashes cover, and its hits on vehicles burst like the Boys rifle's.
+-- The PzB 39 smashes cover, and its misses burst with the Boys rifle's explosion.
 QM.Weapons.set("pz39", { heavy_hits = true, vehicle_burst = "flakExplosion" })
 
 -- The M1's bayonet, and an M1919 that hurts armoured cars: 4 to 12 a hit on armour 1, 2 on a Puma.

@@ -1,8 +1,8 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: drones in qm.toml, no Lua.
-# A commander ability sends a loitering munition that circles the spot you click and dives on
-# the nearest enemy vehicle. The radio operators' fourth skill sends a quadcopter that drops
-# three grenades on the spot and flies home. A battle condition sends the enemy's FPV drones
+# A commander ability sends a drone that circles the spot you click and dives on
+# the nearest enemy vehicle. The radio operators' fourth skill sends a drone that drops
+# three grenades on the spot and flies home. A battle condition sends the enemy's diving drones
 # over your squad all through the battle: they dive on soldiers or vehicles, and your soldiers
 # shoot at them. The images in drones/ are placeholders, drawn from above with the nose up.
 # mod.json lists "ordnance_tables" for [[ordnance]], "loiter_ordnance" for the drones,
@@ -14,7 +14,7 @@
 [manifest]
 version = "1.0.0"
 
-# A loitering munition, called in by a commander ability.
+# A drone that circles and dives, called in by a commander ability.
 [[ordnance]]
 id = "example_loiter"
 kind = "loiter"
@@ -24,30 +24,30 @@ speed = 200
 loiter = 15                             # seconds round the spot, then it dives
 guided = { seek = 400, targets = "vehicles" }   # what it dives on
 
-# A quadcopter that drops grenades, on the radio operators' fourth skill.
+# A drone that drops grenades, on the radio operators' fourth skill.
 [[ordnance]]
 id = "example_drop"
 sprite = "drones/example_drop.png"
 impact = true                           # goes off where it lands
 
 [[ordnance]]
-id = "example_quadcopter"
+id = "example_dropper"
 kind = "loiter"
-sprite = "drones/example_quadcopter.png"
+sprite = "drones/example_dropper.png"
 radius = 80
 drops = { id = "example_drop", count = 3, every = 4 }
 health = 2
 name = "Drone drop"
-description = "A quadcopter drops three grenades on the spot."
+description = "A drone drops three grenades on the spot."
 range = 2000                            # how far from the operator the spot can be
 cooldown = 240
 skill = { class = "comms", slot = 4 }
 
-# The enemy's FPV drones: they dive on soldiers as well as vehicles.
+# The enemy's drones: they dive on soldiers as well as vehicles.
 [[ordnance]]
-id = "example_fpv"
+id = "example_diver"
 kind = "loiter"
-sprite = "drones/example_fpv.png"
+sprite = "drones/example_diver.png"
 explosion = "frag"
 speed = 250
 loiter = 6
@@ -55,12 +55,12 @@ radius = 100
 guided = { seek = 300, targets = "both" }
 shot_chance = 4                         # in 100, for each of your soldiers in range, each second
 
-[abilities.example_loitering_munition]
-name = "Loitering munition"
+[abilities.example_circling_drone]
+name = "Circling drone"
 text = "A drone circles the spot you click, then dives on the nearest vehicle."
 ordnance = "example_loiter"
 
 [conditions.example_drones_overhead]
 title = "DRONES OVERHEAD"
-text = "Enemy FPV drones hunt your squads all battle long."
-ordnance = [{ id = "example_fpv", every = [60, 120], first = 45, by = "axis", at = "squad" }]
+text = "Enemy drones hunt your squads all battle long."
+ordnance = [{ id = "example_diver", every = [60, 120], first = 45, by = "axis", at = "squad" }]

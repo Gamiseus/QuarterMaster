@@ -233,6 +233,7 @@ Versions are `Major.Minor.Patch`.
 - fixed: a new release seen in Browse was not offered as an update until the next update check, and one found by the update check was not in Browse until it was refreshed
 - fixed: a unit's `copy_from` now includes the frames its source copies from another unit
 - fixed: a battle condition's `loot` was laid again each time a mission was tried again after a retreat, on top of what was left; it is laid once for each draw of the conditions, as the game's own start gun crate is
+- fixed: `miss_morale` (the AT rifles' extra morale hit on a miss) went to whichever soldier the game had last aimed at, as in the game itself; it now goes to the soldier shot at
 - factions: a save loaded with a faction active is brought up to date: a weapon its side holds whose tag `spawn_swap` maps becomes the swap's weapon, and a weapon the faction defines takes its current numbers. A save read after the game starts (another mode's, or the Campaign's again) gets the faction's class unlocks too
 - schemas: faction.schema.json's `place` lists have the 13 buildings faction `place` takes (`church`, `bigHouse`, `manor` and the rest), which editors underlined
 

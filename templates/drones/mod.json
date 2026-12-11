@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Drones without Lua: a loitering munition that circles a clicked spot and dives on the nearest vehicle, a quadcopter on the radio operators' fourth skill that drops grenades, and the enemy's FPV drones over the squad all through a battle.",
+  "description": "Drones without Lua: a drone that circles a clicked spot and dives on the nearest vehicle, a drone on the radio operators' fourth skill that drops grenades, and the enemy's diving drones over the squad all through a battle.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [

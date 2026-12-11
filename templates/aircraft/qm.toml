@@ -1,8 +1,8 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: aircraft that land, in qm.toml, no Lua.
-# A commander ability sends a helicopter that comes down over the spot you click, heals the
+# A commander ability sends an aircraft that comes down over the spot you click, heals the
 # soldiers around it, leaves a medic and flies back out. Another sets a transport down with six
-# paratroopers. A battle condition brings a supply helicopter to the front every few minutes,
+# paratroopers. A battle condition brings a supply aircraft to the front every few minutes,
 # which puts down two crates of rations and medical packs. The enemy's soldiers shoot at them
 # (their anti-aircraft guns more often); one shot down crashes, leaves its wreck and loses what
 # it carried. The images in aircraft/ are placeholders, drawn from above with the nose at the bottom, as a vehicle's.
@@ -15,11 +15,11 @@
 [manifest]
 version = "1.0.0"
 
-# A medical helicopter: heals the soldiers near the spot and leaves a medic.
+# A medical aircraft: heals the soldiers near the spot and leaves a medic.
 [[ordnance]]
-id = "example_air_ambulance"
+id = "example_medical_flight"
 kind = "lands"
-sprite = "aircraft/example_air_ambulance.png"   # seen from above, its nose at the bottom
+sprite = "aircraft/example_medical_flight.png"   # seen from above, its nose at the bottom
 size = [70, 110]                          # drawn at this size on the ground
 overlays = [{ file = "aircraft/example_rotor.png", size = [120, 120], offset = [0, 14], spin = 900 }]
 hover = 6                                 # seconds over the spot
@@ -43,11 +43,11 @@ soldiers = [{ unit = "para", class = "rifle", count = 4 }, { unit = "para", clas
 health = 10                               # hits to bring it down
 wreck = "aircraft/example_wreck.png"
 
-# A supply helicopter: two crates of rations and medical packs.
+# A supply aircraft: two crates of rations and medical packs.
 [[ordnance]]
 id = "example_resupply"
 kind = "lands"
-sprite = "aircraft/example_air_ambulance.png"
+sprite = "aircraft/example_medical_flight.png"
 size = [70, 110]
 overlays = [{ file = "aircraft/example_rotor.png", size = [120, 120], offset = [0, 14], spin = 900 }]
 land = true
@@ -55,10 +55,10 @@ cargo = 2                                 # crates
 contents = ["loot_ration", "loot_medPack"]
 shots = 4                                 # items in each crate
 
-[abilities.example_air_ambulance]
-name = "Air ambulance"
-text = "A helicopter comes down over the spot you click, heals the soldiers around it and leaves a medic."
-ordnance = "example_air_ambulance"
+[abilities.example_medical_flight]
+name = "Medical flight"
+text = "An aircraft comes down over the spot you click, heals the soldiers around it and leaves a medic."
+ordnance = "example_medical_flight"
 
 [abilities.example_air_landing]
 name = "Air landing"
@@ -67,5 +67,5 @@ ordnance = "example_air_landing"
 
 [conditions.example_air_bridge]
 title = "AIR BRIDGE"
-text = "A supply helicopter brings two crates to the front every few minutes."
+text = "A supply aircraft brings two crates to the front every few minutes."
 ordnance = [{ id = "example_resupply", every = [150, 240], first = 60, at = "front" }]

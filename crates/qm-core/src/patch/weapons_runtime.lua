@@ -259,7 +259,7 @@ do
       return (b and tonumber(b.reveal_chance)) or 5
     end
 
-    -- The explosion a hit on a vehicle sets off, or nil.
+    -- The explosion one miss in four sets off by the target, or nil.
     function _G.__qm_wk_burst(w)
       local b = of(w)
       if b and b.vehicle_burst then

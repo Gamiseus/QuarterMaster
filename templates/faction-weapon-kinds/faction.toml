@@ -4,7 +4,7 @@
 # like a rifle, is fired lying down, pierces cover and has its own damage against each vehicle,
 # a quiet SMG, a launcher whose every shot is a rocket, a weapon in place of the Boys rifle loot,
 # a rifle that now and then fires a grenade from rounds of its own, a rifle with a bayonet, and a
-# guided anti-tank missile.
+# guided missile.
 # The images in weapons/ are placeholders.
 # Change first: the names and the images, then the keys.
 # Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapon-behaviour-weapon_kinds
@@ -18,7 +18,7 @@ replaces = "allied"
 like = "boysRifle"                 # start from the Boys rifle: charges, heavy hits
 ammo = "magazine"                  # but fire from its own magazine, and reload
 prone = true                       # lie down to fire it
-vehicle_damage = { armor_1 = [20, 50], armor_2 = [1, 10], puma = [8, 18] }
+vehicle_damage = { armor_1 = [10, 40], armor_2 = [1, 5], puma = [5, 15] }
 buff = { penetration = 35 }        # held while in his hands: shots ignore 35% of cover
 
 [[weapons]]
@@ -27,7 +27,7 @@ based_on = "boysRifle"
 name = "Example AT Rifle"
 top_sprite = "weapons/example_rifle_top.png"
 side_sprite = "weapons/example_rifle_side.png"
-stats = { ammo = 5, maxAmmo = 5 }
+stats = { ammo = 4, maxAmmo = 4 }
 kind = "at_rifle"
 
 [[weapons]]
@@ -100,7 +100,7 @@ kind = "bayonet"
 # A guided missile: it goes for the vehicle the soldier fired at, turns towards it as it moves,
 # and dives onto its top, where the Tiger's armour never turns it aside.
 [[ordnance]]
-id = "example_atgm"
+id = "example_guided_rocket"
 kind = "rifle"                          # flies flat
 sprite = "weapons/example_missile.png"
 explosion = "faust"
@@ -110,15 +110,15 @@ guided = { turn_rate = 90, seek = 300, targets = "vehicles", top_attack = true }
 vehicle_damage = { default = 2 }
 
 [[weapons]]
-tag = "example_atgm_launcher"
+tag = "example_guided_launcher"
 based_on = "m1"
-name = "Example ATGM"
+name = "Example Guided Launcher"
 top_sprite = "weapons/example_launcher_top.png"
 side_sprite = "weapons/example_launcher_side.png"
 stats = { ammo = 1, maxAmmo = 1, range = 1500 }
-fires = "example_atgm"                  # each shot is the missile
+fires = "example_guided_rocket"         # each shot is the missile
 casing = "none"
 
 # The new weapons drop as Allied loot, so they turn up in a battle.
 [pools.allied]
-add = ["example_at_rifle", "example_quiet_smg", "example_launcher", "example_grenade_rifle", "example_bayonet_rifle", "example_atgm_launcher"]
+add = ["example_at_rifle", "example_quiet_smg", "example_launcher", "example_grenade_rifle", "example_bayonet_rifle", "example_guided_launcher"]
