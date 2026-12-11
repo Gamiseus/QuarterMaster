@@ -1375,7 +1375,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "pools": {
                 "type": "object",
-                "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki's Game data page: https://gamiseus.github.io/wiki/game-data/",
+                "description": "Random pools, for any mod: weapon pools (allied, allied_sniper, grunt, para, resistance, smg, axis, axis_crew) and item pools (loot: what a dead enemy drops; ammo_loot: the special ammo a loot_ammo drop becomes; supply: what a supply crate holds). Needs \"item_pools\" in qm_features. See the modding wiki's Loot and weapon pools page: https://gamiseus.github.io/wiki/loot-and-weapon-pools/",
                 "propertyNames": { "enum": ["allied", "allied_sniper", "grunt", "para", "resistance", "smg", "axis", "axis_crew", "loot", "ammo_loot", "supply"] },
                 "additionalProperties": {
                     "type": "object",

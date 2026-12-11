@@ -22,13 +22,16 @@ pub const WIKI_URL: &str = "https://gamiseus.github.io/wiki/";
 /// `<!-- group: ... -->` lines) and its label, the text of its `# ` heading without the `(file)`
 /// at the end. A template names its page by label; the catalog groups templates by the page's
 /// group, and the site names the page's folder after its label ([`wiki_anchor`]).
-pub const WIKI_PAGES: [(&str, &str); 35] = [
+pub const WIKI_PAGES: [(&str, &str); 37] = [
     ("Getting started", "What a mod is"),
     ("Getting started", "Replacing art and sound"),
     ("Getting started", "Game data"),
     ("Soldiers and the commander", "Buffs and perks"),
+    ("Soldiers and the commander", "Classes and skills"),
     ("Soldiers and the commander", "Commander abilities"),
     ("Soldiers and the commander", "Resources"),
+    ("Weapons and fire support", "Weapon behaviour"),
+    ("Weapons and fire support", "Loot and weapon pools"),
     ("Weapons and fire support", "Ordnance"),
     ("Weapons and fire support", "Fire support"),
     (
@@ -37,6 +40,7 @@ pub const WIKI_PAGES: [(&str, &str); 35] = [
     ),
     ("Vehicles", "Vehicle numbers"),
     ("Vehicles", "Vehicle turrets, overlays and guns"),
+    ("Vehicles", "Vehicle wrecks and debris"),
     ("Battles and the Campaign", "Campaign maps and waves"),
     ("Battles and the Campaign", "Battle conditions"),
     ("Battles and the Campaign", "Objectives"),
@@ -47,8 +51,6 @@ pub const WIKI_PAGES: [(&str, &str); 35] = [
     ("Faction mods", "Faction mods"),
     ("Faction mods", "Faction art and sound"),
     ("Faction mods", "Faction vehicles and weapons"),
-    ("Faction mods", "Weapon behaviour"),
-    ("Faction mods", "Classes and skills"),
     ("Code and Lua", "Changing game code"),
     ("Code and Lua", "Adding your own Lua files"),
     ("Code and Lua", "Events, saves and the AI"),

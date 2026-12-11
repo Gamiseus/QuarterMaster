@@ -27,8 +27,8 @@ section = "Battle conditions: `[conditions]`"
 block = 1
 file = "qm.toml"
 [[examples]]
-section = "Battle conditions: `[conditions]`"
-block = 2
+section = "Images while it holds: `sprites`"
+block = 1
 file = "qm.toml"
 [[examples]]
 section = "Where in the Campaign: `where`"
