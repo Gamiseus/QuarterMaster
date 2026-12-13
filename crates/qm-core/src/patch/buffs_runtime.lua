@@ -30,7 +30,7 @@ do
     _G.QM.Buffs = B
 
     local function warn(msg)
-      print("[QM][Buffs] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Buffs", tostring(msg)) else print("[QM][Buffs] " .. tostring(msg)) end
     end
 
     -- The buff numbers, as a mod writes them and as the game's fields are named.

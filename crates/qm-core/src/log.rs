@@ -36,8 +36,9 @@ impl Log for QMLogger {
 
     fn log(&self, record: &Record) {
         let args = format!("{}", record.args());
-        let is_game = args.starts_with("[G]");
-        let tag = if is_game { "" } else { " [QM]" };
+        // A game line has "[G]"; QuarterMaster's Lua lines have their own "[QM]..." tag.
+        let tagged = args.starts_with("[G]") || args.starts_with("[QM]");
+        let tag = if tagged { "" } else { " [QM]" };
 
         let now = LocalTime::now();
         let time_str = now.strftime("%H:%M:%S");
@@ -136,6 +137,22 @@ pub fn init(log_dir: &Path) -> Result<(), SetLoggerError> {
 
 pub fn get_log_path() -> Option<String> {
     LOGGER.get().map(|x| x.latest_path.clone())
+}
+
+/// The last `n` lines of latest.log (empty without a logger or a file).
+pub fn tail_lines(n: usize) -> Vec<String> {
+    let Some(logger) = LOGGER.get() else {
+        return Vec::new();
+    };
+    logger.flush();
+    let text = fs::read_to_string(logger.log_dir.join("latest.log")).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .get(lines.len().saturating_sub(n)..)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.to_string())
+        .collect()
 }
 
 /// Record a crash in the crashes/ subdirectory and prune oldest entries if > 10.

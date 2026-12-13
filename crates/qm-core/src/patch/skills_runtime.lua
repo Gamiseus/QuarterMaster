@@ -15,7 +15,7 @@ do
     _G.QM.Skills = S
 
     local function warn(msg)
-      print("[QM][Skills] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Skills", tostring(msg)) else print("[QM][Skills] " .. tostring(msg)) end
     end
 
     local function sound(name, dude, scale)

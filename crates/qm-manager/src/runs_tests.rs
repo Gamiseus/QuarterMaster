@@ -42,6 +42,7 @@ fn crash(id: &str, run_id: Option<&str>, profile: Option<&str>, timestamp: &str)
         run_id: run_id.map(str::to_string),
         suspected_fix_ids: Vec::new(),
         suspected_adjusted_copy: false,
+        ..CrashReport::default()
     }
 }
 

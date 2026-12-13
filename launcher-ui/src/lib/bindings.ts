@@ -1857,7 +1857,15 @@ export type CandidateSource =
 /**
  * A patch of a file the crash names.
  */
-"crash_file"
+"crash_file" | 
+/**
+ * A mod the crash report's findings name (its code ran, or its data held a value).
+ */
+"finding" | 
+/**
+ * An enabled mod, once nothing above is left to test.
+ */
+"mod"
 export type CatalogEntry = { id: string; name: string; repo_full_name: string; owner: string; description: string; stargazers_count: number; forks_count: number; updated_at: string; html_url: string; topics: string[]; license: string | null; source_type: string; latest_release_tag: string | null; download_url: string | null; download_asset_name: string | null; installed: boolean; installed_version: string | null; update_key: string | null; 
 /**
  * `registered` (submitted to the site) or `discovered` (found by topic); empty for Nexus.
@@ -2070,6 +2078,43 @@ export type CopyPatch = { position: CopyPosition; target: Target; sources: strin
 group?: string | null; name: string | null; priority: number | null; before?: string[]; after?: string[]; on_failure?: OnFailurePolicy }
 export type CopyPosition = "prepend" | "append"
 /**
+ * One thing a crash points at (`CrashReport::findings`).
+ */
+export type CrashFinding = { 
+/**
+ * "patch_on_line", "mod_frame", "mod_value", "qm_runtime" or "recent_warning".
+ */
+kind: string; 
+/**
+ * "high", "medium" or "low".
+ */
+confidence: string; mod_id: string | null; patch_id: string | null; patch_name: string | null; 
+/**
+ * One plain sentence.
+ */
+text: string }
+/**
+ * One frame of a crash's call stack.
+ */
+export type CrashFrame = { 
+/**
+ * As Lua names it: a game file, `[qm <module> "<file>"]` or `[C]`.
+ */
+file: string; line: number | null; function: string | null; 
+/**
+ * "game", "patch" (a mod's patch wrote the line), "mod" (a mod's module),
+ * "quartermaster" or "c".
+ */
+owner: string; mod_id: string | null; patch_id: string | null; 
+/**
+ * Where, as a reader wants it: `includes/ai.lua:12`, `QuarterMaster pools_runtime.lua:40`.
+ */
+label: string; 
+/**
+ * The frame whose line failed.
+ */
+crash: boolean }
+/**
  * Structured crash diagnostic report written to `Mods/qm/log/crashes/crash-{timestamp}.json`
  * whenever a Rust panic or in-game Lua `love.errorhandler` blue-screen occurs.
  */
@@ -2086,8 +2131,73 @@ suspected_fix_ids?: string[];
 /**
  * The suspected patch is an adjusted copy: its fix is the suspect, not its base mod.
  */
-suspected_adjusted_copy?: boolean }
+suspected_adjusted_copy?: boolean; 
+/**
+ * What the crash points at, strongest first (`crash.rs`). Empty in reports from an older
+ * DLL and for syntax errors and panics.
+ */
+findings?: CrashFinding[]; 
+/**
+ * The call stack from the frame that failed outwards, each frame with its owner.
+ */
+frames?: CrashFrame[]; 
+/**
+ * Values at the frame that failed: its locals, upvalues and the expressions on its line.
+ */
+values?: CrashValue[]; 
+/**
+ * The last lines of latest.log before the crash.
+ */
+recent_log?: string[]; 
+/**
+ * A stable id for the kind of error (`crash.rs` HINTS), for a translated hint later.
+ */
+hint_id?: string | null; 
+/**
+ * What the error usually means, in plain words.
+ */
+hint?: string | null; 
+/**
+ * How much the crash handler could read: "full", "partial" (no frame matched the
+ * error's line) or "none" (message only).
+ */
+evidence?: string | null; 
+/**
+ * The text added to the game's crash screen.
+ */
+summary?: string | null; 
+/**
+ * What each loaded mod gave the game besides text patches (`<mod id>: Lua module x, data
+ * tables (pools), faction.toml, files in assets/`): none of it shows as a patch on the
+ * line that failed.
+ */
+runtime_content?: string[] }
 export type CrashSnippetLine = { line_number: number; text: string; is_crash_line: boolean; attributed_mod_id: string | null; attributed_patch_id: string | null }
+/**
+ * A value the crash handler read at the frame that failed.
+ */
+export type CrashValue = { 
+/**
+ * The local or upvalue name, or the expression on the failing line.
+ */
+expr: string; 
+/**
+ * "local", "upvalue" or "expr".
+ */
+scope: string; 
+/**
+ * The Lua type.
+ */
+value_type: string; 
+/**
+ * Strings, numbers and booleans as they are (strings cut to 120 characters); a few
+ * naming fields of a table; otherwise empty.
+ */
+value: string; 
+/**
+ * Where a mod's data has this value: `<mod id>: <path>`.
+ */
+from?: string[] }
 export type DebrisInfo = { 
 /**
  * The vehicle's tag.
@@ -2815,7 +2925,19 @@ fix_bindings: FixBinding[];
  * The game could not use launch-config.json, loaded no mods and used its default save
  * identity (D65).
  */
-launch_config_error: string | null }
+launch_config_error: string | null; 
+/**
+ * Problems in the mods' files found as the game loaded them.
+ */
+load_warnings?: string[]; 
+/**
+ * What QuarterMaster's Lua code warned about while the game ran (`QM.Log`).
+ */
+runtime_warnings?: RuntimeWarning[]; 
+/**
+ * Warnings past the kept ones, counted only.
+ */
+runtime_warnings_dropped?: number }
 export type HealthReport = { dll_present: boolean; is_game_dir_modded: boolean; source_dll_ready: boolean; dll_sha256: string | null; source_dll_sha256: string | null; dll_matches_build: boolean; 
 /**
  * The game folder `winmm.dll` hash is a known QuarterMaster build (`false` when absent).
@@ -3645,7 +3767,19 @@ globals_trace?: GlobalChange[];
 /**
  * A diagnostic test run's count of who called the watched functions (D90).
  */
-hook_calls?: HookCalls[] }
+hook_calls?: HookCalls[]; 
+/**
+ * Problems in the mods' files found as the game loaded them.
+ */
+load_warnings?: string[]; 
+/**
+ * What QuarterMaster's Lua code warned about while the game ran (`QM.Log`).
+ */
+runtime_warnings?: RuntimeWarning[]; 
+/**
+ * Warnings past the kept ones, counted only.
+ */
+runtime_warnings_dropped?: number }
 /**
  * The text of a patch for drift diffs (D41). Kept in profile.json only, never in
  * load-order.json.
@@ -4173,6 +4307,26 @@ refused?: EditsRefusal | null;
  * "Runs as 3 insertions" or "Runs as one replacement (the lines are ambiguous)".
  */
 text: string }
+/**
+ * A warning QuarterMaster's Lua code logged while the game ran (`QM.Log.warn`).
+ */
+export type RuntimeWarning = { 
+/**
+ * "warn" or "error".
+ */
+level: string; 
+/**
+ * The part of QuarterMaster that logged it: "Pools", "Events", ...
+ */
+area: string; 
+/**
+ * The mod it is about: the one the code named, else the mod whose code it came from.
+ */
+mod_id: string | null; 
+/**
+ * Where that code is, as a reader wants it (`includes/ai.lua:12 (patch Name)`).
+ */
+at: string | null; text: string }
 /**
  * The line two patches both change (D49, §6.5), for the side-by-side view.
  */

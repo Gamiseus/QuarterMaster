@@ -566,11 +566,37 @@ fn regex_patch(id: &str, name: &str, target: &str, pattern: &str, payload: &str)
 /// Checks a mod's faction (if any) and returns it when it loads cleanly: one entry per side
 /// it holds (the side it `replaces`, then its `[allied]` or `[axis]` half). Logs everything.
 pub fn load_mod_faction(mod_id: &str, priority: Priority, root: &Path) -> Vec<LoadedFaction> {
+    load_mod_faction_noted(mod_id, priority, root, &mut Vec::new())
+}
+
+/// `load_mod_faction`, with its errors and warnings also added to `notes` as
+/// `<mod id>: faction.toml: <message>` (and the refusal when it has errors), for the patch
+/// report the launcher reads.
+pub fn load_mod_faction_noted(
+    mod_id: &str,
+    priority: Priority,
+    root: &Path,
+    notes: &mut Vec<String>,
+) -> Vec<LoadedFaction> {
     if !faction::has_faction_file(root) {
         return Vec::new();
     }
     let report = faction::load_faction(root);
     log_report(mod_id, &report);
+    if report.has_errors() {
+        notes.push(format!(
+            "{mod_id}: faction.toml was not loaded because of errors; the game runs without this faction"
+        ));
+    }
+    for d in report
+        .diagnostics
+        .iter()
+        .filter(|d| !matches!(d.severity, DiagnosticSeverity::Info))
+        .take(50)
+    {
+        let msg = d.message.trim_start_matches("faction.toml: ");
+        notes.push(format!("{mod_id}: faction.toml: {msg}"));
+    }
     let FactionReport { faction, other, .. } = report;
     faction
         .into_iter()

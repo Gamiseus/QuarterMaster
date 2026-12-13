@@ -49,7 +49,7 @@ do
       buringMan4 = { 104, 63 } }
 
     local function warn(msg)
-      print("[QM][Civilians] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Civilians", tostring(msg)) else print("[QM][Civilians] " .. tostring(msg)) end
     end
 
     local atan2 = math.atan2 or math.atan

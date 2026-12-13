@@ -415,29 +415,7 @@ impl QuarterMasterPaths {
         ));
 
         if let Some(latest_crash) = crashes.first() {
-            issue_md.push_str("### Most Recent Crash Attribution\n");
-            issue_md.push_str(&format!(
-                "- **Suspected Mod**: `{}`\n",
-                latest_crash
-                    .suspected_mod_id
-                    .as_deref()
-                    .unwrap_or("Unknown")
-            ));
-            issue_md.push_str(&format!(
-                "- **Suspected Patch**: `{}` (`{}`)\n",
-                latest_crash
-                    .suspected_patch_name
-                    .as_deref()
-                    .unwrap_or("N/A"),
-                latest_crash.suspected_patch_id.as_deref().unwrap_or("N/A")
-            ));
-            issue_md.push_str(&format!(
-                "- **Error**: `{}`\n",
-                redact(&latest_crash.error_message)
-            ));
-            issue_md.push_str("```text\n");
-            issue_md.push_str(&redact(&latest_crash.traceback));
-            issue_md.push_str("\n```\n");
+            issue_md.push_str(&crash_issue_md(latest_crash, &redact));
         } else {
             issue_md.push_str("_No crashes recorded in current session._\n");
         }
@@ -3464,8 +3442,101 @@ pub fn save_mod_file(mod_dir: &Path, file_path: &str, content: &str) -> Result<P
     Ok(target)
 }
 
+/// The crash part of the prefilled issue: the suspect, the error, what it means, the findings,
+/// the values on the failing line and the traceback, passed through `redact`.
+fn crash_issue_md(c: &CrashReport, redact: &dyn Fn(&str) -> String) -> String {
+    let mut md = String::new();
+    md.push_str("### Most Recent Crash Attribution\n");
+    md.push_str(&format!(
+        "- **Suspected Mod**: `{}`\n",
+        c.suspected_mod_id.as_deref().unwrap_or("Unknown")
+    ));
+    md.push_str(&format!(
+        "- **Suspected Patch**: `{}` (`{}`)\n",
+        c.suspected_patch_name.as_deref().unwrap_or("N/A"),
+        c.suspected_patch_id.as_deref().unwrap_or("N/A")
+    ));
+    md.push_str(&format!("- **Error**: `{}`\n", redact(&c.error_message)));
+    if let Some(hint) = &c.hint {
+        md.push_str(&format!("- **What it means**: {hint}\n"));
+    }
+    for f in &c.findings {
+        md.push_str(&format!(
+            "- **Finding ({})**: {}\n",
+            f.confidence,
+            redact(&f.text)
+        ));
+    }
+    for v in c.values.iter().filter(|v| v.scope == "expr").take(8) {
+        let from = if v.from.is_empty() {
+            String::new()
+        } else {
+            format!(" (in {})", v.from.join("; "))
+        };
+        md.push_str(&format!(
+            "- **Value**: `{} = {}` {}{}\n",
+            redact(&v.expr),
+            redact(&v.value),
+            v.value_type,
+            redact(&from)
+        ));
+    }
+    if !c.runtime_content.is_empty() {
+        md.push_str("- **Mods' content besides patches**:\n");
+        for line in &c.runtime_content {
+            md.push_str(&format!("  - {}\n", redact(line)));
+        }
+    }
+    md.push_str("```text\n");
+    md.push_str(&redact(&c.traceback));
+    md.push_str("\n```\n");
+    md
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// The issue text carries the crash's hint, findings and the values on its line.
+    #[test]
+    fn crash_issue_text_has_findings_and_values() {
+        use qm_core::handshake::{CrashFinding, CrashValue};
+        let c = CrashReport {
+            error_message: "x.lua:3: boom".into(),
+            hint: Some("What it means.".into()),
+            findings: vec![CrashFinding {
+                kind: "mod_value".into(),
+                confidence: "high".into(),
+                text: "example_mod gives that name.".into(),
+                ..CrashFinding::default()
+            }],
+            values: vec![
+                CrashValue {
+                    expr: "t[k]".into(),
+                    scope: "expr".into(),
+                    value_type: "nil".into(),
+                    ..CrashValue::default()
+                },
+                CrashValue {
+                    expr: "secret".into(),
+                    scope: "local".into(),
+                    value_type: "string".into(),
+                    value: "kept out".into(),
+                    ..CrashValue::default()
+                },
+            ],
+            traceback: "trace".into(),
+            runtime_content: vec!["example_mod: faction.toml".into()],
+            ..CrashReport::default()
+        };
+        let md = crash_issue_md(&c, &|s: &str| s.replace("boom", "[R]"));
+        assert!(md.contains("- **Error**: `x.lua:3: [R]`"), "{md}");
+        assert!(md.contains("- **What it means**: What it means."));
+        assert!(md.contains("- **Finding (high)**: example_mod gives that name."));
+        assert!(md.contains("- **Value**: `t[k] = ` nil"));
+        assert!(!md.contains("kept out"), "locals stay in the bundle only");
+        assert!(md.contains("  - example_mod: faction.toml\n"));
+        assert!(md.ends_with("```text\ntrace\n```\n"));
+    }
 
     /// A structures.toml: the feature asked for, and the file checked by lint.
     #[test]

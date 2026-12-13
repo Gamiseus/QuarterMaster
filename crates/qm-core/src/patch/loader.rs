@@ -1313,6 +1313,10 @@ end
 local prev_mt = getmetatable(_G) or {}
 local prev_index = prev_mt.__index
 local prev_newindex = prev_mt.__newindex
+-- Names a mod gave that QM.Check found missing (diag_runtime.lua): the first time the game
+-- looks one up, the log says where it came from.
+local __qm_missing_watch = {}
+rawset(_G, "__qm_missing_watch", __qm_missing_watch)
 
 setmetatable(_G, {
   __index = function(t, k)
@@ -1330,6 +1334,12 @@ setmetatable(_G, {
         local p = __qm_pools_by_prefix[pfx]
         return p[math.random(1, #p)]
       end
+    end
+    local watched = __qm_missing_watch[k]
+    if watched then
+      __qm_missing_watch[k] = nil
+      local L = rawget(_G, "QM") and rawget(_G, "QM").Log
+      if L then pcall(L.warn, "Check", "The game looked up \"" .. tostring(k) .. "\" and it is not there: " .. watched.text, watched.mod) end
     end
     if type(prev_index) == "function" then
       return prev_index(t, k)
@@ -1490,6 +1500,8 @@ do
   end
 end
 "#,
+    include_str!("diag_runtime.lua"),
+    "\n",
     include_str!("events_runtime.lua"),
     "\n",
     include_str!("combat_events_runtime.lua"),
@@ -1548,8 +1560,164 @@ end
     "\n",
     include_str!("debrief_runtime.lua"),
     "\n",
-    include_str!("save_guard.lua")
+    include_str!("save_guard.lua"),
+    "\n",
+    include_str!("diag_install.lua")
 );
+
+/// Newlines in `s`, at compile time (the texts are not kept for this).
+const fn newlines(s: &str) -> usize {
+    let mut b = s.as_bytes();
+    let mut n = 0;
+    while let [c, rest @ ..] = b {
+        if *c == b'\n' {
+            n += 1;
+        }
+        b = rest;
+    }
+    n
+}
+
+/// The runtime files of `STEAM_SAFETY_PAYLOAD`, in its order, with their newline counts: a
+/// crash in the startup code names the file and line (`prelude_label`). Keep in step with the
+/// list above (`prelude_label_finds_each_runtime_file` checks it).
+// Counting about 1 MB of text at compile time trips the lint; the loop always ends.
+#[allow(long_running_const_eval)]
+pub const RUNTIME_FILES: &[(&str, usize)] = &[
+    (
+        "diag_runtime.lua",
+        newlines(include_str!("diag_runtime.lua")),
+    ),
+    (
+        "events_runtime.lua",
+        newlines(include_str!("events_runtime.lua")),
+    ),
+    (
+        "combat_events_runtime.lua",
+        newlines(include_str!("combat_events_runtime.lua")),
+    ),
+    (
+        "save_runtime.lua",
+        newlines(include_str!("save_runtime.lua")),
+    ),
+    ("skill_blank.lua", newlines(include_str!("skill_blank.lua"))),
+    (
+        "skills_runtime.lua",
+        newlines(include_str!("skills_runtime.lua")),
+    ),
+    (
+        "ordnance_runtime.lua",
+        newlines(include_str!("ordnance_runtime.lua")),
+    ),
+    ("air_runtime.lua", newlines(include_str!("air_runtime.lua"))),
+    (
+        "weapons_runtime.lua",
+        newlines(include_str!("weapons_runtime.lua")),
+    ),
+    (
+        "where_runtime.lua",
+        newlines(include_str!("where_runtime.lua")),
+    ),
+    (
+        "images_runtime.lua",
+        newlines(include_str!("images_runtime.lua")),
+    ),
+    ("art_runtime.lua", newlines(include_str!("art_runtime.lua"))),
+    (
+        "data_runtime.lua",
+        newlines(include_str!("data_runtime.lua")),
+    ),
+    (
+        "pools_runtime.lua",
+        newlines(include_str!("pools_runtime.lua")),
+    ),
+    (
+        "strings_runtime.lua",
+        newlines(include_str!("strings_runtime.lua")),
+    ),
+    (
+        "buffs_runtime.lua",
+        newlines(include_str!("buffs_runtime.lua")),
+    ),
+    (
+        "vehicles_runtime.lua",
+        newlines(include_str!("vehicles_runtime.lua")),
+    ),
+    ("map_runtime.lua", newlines(include_str!("map_runtime.lua"))),
+    (
+        "structures_runtime.lua",
+        newlines(include_str!("structures_runtime.lua")),
+    ),
+    (
+        "perks_runtime.lua",
+        newlines(include_str!("perks_runtime.lua")),
+    ),
+    (
+        "abilities_runtime.lua",
+        newlines(include_str!("abilities_runtime.lua")),
+    ),
+    (
+        "conditions_runtime.lua",
+        newlines(include_str!("conditions_runtime.lua")),
+    ),
+    (
+        "objectives_runtime.lua",
+        newlines(include_str!("objectives_runtime.lua")),
+    ),
+    (
+        "waves_runtime.lua",
+        newlines(include_str!("waves_runtime.lua")),
+    ),
+    (
+        "civilians_runtime.lua",
+        newlines(include_str!("civilians_runtime.lua")),
+    ),
+    (
+        "campaign_runtime.lua",
+        newlines(include_str!("campaign_runtime.lua")),
+    ),
+    (
+        "maps_runtime.lua",
+        newlines(include_str!("maps_runtime.lua")),
+    ),
+    ("ai_runtime.lua", newlines(include_str!("ai_runtime.lua"))),
+    (
+        "resources_runtime.lua",
+        newlines(include_str!("resources_runtime.lua")),
+    ),
+    (
+        "debrief_runtime.lua",
+        newlines(include_str!("debrief_runtime.lua")),
+    ),
+    ("save_guard.lua", newlines(include_str!("save_guard.lua"))),
+    (
+        "diag_install.lua",
+        newlines(include_str!("diag_install.lua")),
+    ),
+];
+
+/// The lines of `STEAM_SAFETY_PAYLOAD`: main.lua's first lines are QuarterMaster's.
+// Counting about 1 MB of text at compile time trips the lint; the loop always ends.
+#[allow(long_running_const_eval)]
+pub const PRELUDE_LINES: usize = newlines(STEAM_SAFETY_PAYLOAD);
+
+/// Where line `line` (1-based) of main.lua's startup code comes from: `pools_runtime.lua:40`,
+/// or `startup code, line 12` for the part written in this file.
+pub fn prelude_label(line: usize) -> String {
+    let pieces: usize = RUNTIME_FILES.iter().map(|(_, n)| n + 1).sum::<usize>();
+    let head = (PRELUDE_LINES + 1).saturating_sub(pieces);
+    if line <= head {
+        return format!("startup code, line {line}");
+    }
+    let mut start = head + 1;
+    for (name, n) in RUNTIME_FILES {
+        if line <= start + n {
+            return format!("{name}:{}", line - start + 1);
+        }
+        start += n + 1;
+    }
+    "startup code".to_string()
+}
 
 /// Compare two file paths by their lowercase filenames (a path with no file name sorts as "")
 fn filename_cmp(first: &Path, second: &Path) -> Ordering {
@@ -4327,7 +4495,12 @@ fn load_mod(
     }
 
     if let Some(root) = faction_root {
-        faction = crate::patch::faction::load_mod_faction(ctx.mod_id, mod_base_priority, root);
+        faction = crate::patch::faction::load_mod_faction_noted(
+            ctx.mod_id,
+            mod_base_priority,
+            root,
+            &mut warnings,
+        );
     }
 
     let config = load_mod_config(ctx.base_path, ctx.mod_id, mod_base_priority);

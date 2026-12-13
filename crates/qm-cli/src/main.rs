@@ -352,6 +352,9 @@ fn cmd_status(paths: &QuarterMasterPaths) -> Result<(), String> {
             "  - [{}] {} | Suspected Mod: {:?}",
             c.id, c.error_message, c.suspected_mod_id
         );
+        if let Some(f) = c.findings.first() {
+            println!("      {} ({} confidence)", f.text, f.confidence);
+        }
     }
     Ok(())
 }

@@ -37,7 +37,7 @@ do
     _G.QM.Conditions = C
 
     local function warn(msg)
-      print("[QM][Conditions] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Conditions", tostring(msg)) else print("[QM][Conditions] " .. tostring(msg)) end
     end
 
     C.GAME = {

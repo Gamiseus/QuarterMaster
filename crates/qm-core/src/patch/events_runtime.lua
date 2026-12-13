@@ -17,6 +17,12 @@ do
     local E = { handlers = {}, timers = {}, nextId = 0, MAX_FAILURES = 3 }
     _G.QM.Events = E
 
+    -- A failed handler, logged with where it was written (QM.Log keeps it for the launcher).
+    local function failed(text, owner)
+      local L = _G.QM.Log
+      if L then L.warn("Events", text, nil, owner) else print("[QM][Events] " .. text) end
+    end
+
     -- Who a handler belongs to, for the log: the owner given, else where it was written.
     local function ownerOf(fn)
       if debug and debug.getinfo then
@@ -89,7 +95,7 @@ do
       end
       for i = #due, 1, -1 do
         local ok, err = pcall(due[i].fn)
-        if not ok then print("[QM][Events] after: " .. due[i].owner .. " failed: " .. tostring(err)) end
+        if not ok then failed("after: " .. due[i].owner .. " failed: " .. tostring(err), due[i].owner) end
       end
     end
 
@@ -105,11 +111,11 @@ do
           h.failures = 0
         else
           h.failures = h.failures + 1
-          print("[QM][Events] " .. name .. ": " .. h.owner .. " failed: " .. tostring(err))
+          failed(name .. ": " .. h.owner .. " failed: " .. tostring(err), h.owner)
           if h.failures >= E.MAX_FAILURES then
             E.off(h.id)
-            print("[QM][Events] " .. name .. ": " .. h.owner .. " failed " .. E.MAX_FAILURES
-              .. " times in a row and was removed")
+            failed(name .. ": " .. h.owner .. " failed " .. E.MAX_FAILURES
+              .. " times in a row and was removed", h.owner)
           end
         end
       end

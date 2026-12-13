@@ -23,7 +23,7 @@ import type {
 } from "../../bindings";
 import { emitMock } from "../../events";
 import { readTest } from "../../diagnostics/safelaunch";
-import { MockBisect, MSG_NOTHING, NOTE_RESTART, candidatesFor } from "../bisect";
+import { MockBisect, MSG_NOTHING, NOTE_RESTART, candidatesFor, modSuspect } from "../bisect";
 import { attentionReport, crashes, healthyReport, logLines, mismatchReport, moddedReport, sampleRun } from "../diagnostics-data";
 import { mods, profileDocs, ready } from "../fixtures";
 import { runMockJob } from "../jobs";
@@ -360,7 +360,12 @@ function bisectStart(runId: string): BisectView {
   const suspect = run.crashes[0] && reports.length > 0 ? suspectOf(run.crashes[0]) : null;
   const fileNames = reports.flatMap((c) => (c.crashing_file ? [c.crashing_file] : []));
   const snippet = reports.flatMap((c) => c.code_snippet.flatMap((l) => (l.attributed_patch_id ? [l.attributed_patch_id] : [])));
-  const list = candidatesFor({ suspect, fixes: p.fixes ?? [], lastClean, filePatches: filePatches(fileNames, snippet), cleared });
+  const findingMods = reports
+    .flatMap((c) => c.findings ?? [])
+    .filter((f) => f.confidence !== "low" && f.kind !== "patch_on_line" && f.mod_id !== null && p.enabled_mods.includes(f.mod_id))
+    .map((f) => modSuspect(f.mod_id as string, modName(f.mod_id as string)));
+  const allMods = p.enabled_mods.filter((m) => m !== GLUE_MOD).map((m) => modSuspect(m, modName(m)));
+  const list = candidatesFor({ suspect, fixes: p.fixes ?? [], lastClean, filePatches: filePatches(fileNames, snippet), findingMods, allMods, cleared });
   if (list.length === 0) fail("not_found", MSG_NOTHING);
   bisectCount++;
   if (bisect) markEnded(bisect, true);

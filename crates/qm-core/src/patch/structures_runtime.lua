@@ -38,7 +38,7 @@ do
     local unpack = rawget(_G, "unpack") or table.unpack
     local sqrt, cos, sin, rad, abs = math.sqrt, math.cos, math.sin, math.rad, math.abs
 
-    local function warn(msg) print("[QM][Structures] " .. msg) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Structures", tostring(msg)) else print("[QM][Structures] " .. tostring(msg)) end end
     local function pack(...) return { n = select("#", ...), ... } end
 
     local function wrap(name, make)

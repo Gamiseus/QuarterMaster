@@ -40,7 +40,7 @@ do
     _G.QM.Ordnance = G
 
     local function warn(msg)
-      print("[QM][Ordnance] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Ordnance", tostring(msg)) else print("[QM][Ordnance] " .. tostring(msg)) end
     end
     local KINDS
     -- The game's ordnance a registered one can stand in for, by name: the kinds that fit, and

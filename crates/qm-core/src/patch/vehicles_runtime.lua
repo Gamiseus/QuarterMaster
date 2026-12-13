@@ -56,7 +56,7 @@ do
     _G.QM.Vehicles = V
 
     local function warn(msg)
-      print("[QM][Vehicles] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Vehicles", tostring(msg)) else print("[QM][Vehicles] " .. tostring(msg)) end
     end
 
     local function warn_once(key, msg)

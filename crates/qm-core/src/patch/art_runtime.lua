@@ -41,7 +41,7 @@ do
       owned = {}, holdOwner = {} }
     _G.QM.Art = A
 
-    local function warn(msg) print("[QM][Art] " .. msg) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Art", tostring(msg)) else print("[QM][Art] " .. tostring(msg)) end end
 
     local function random(n)
       local lm = rawget(_G, "love") and love.math

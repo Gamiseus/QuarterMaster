@@ -236,6 +236,18 @@ Versions are `Major.Minor.Patch`.
 - fixed: `miss_morale` (the AT rifles' extra morale hit on a miss) went to whichever soldier the game had last aimed at, as in the game itself; it now goes to the soldier shot at
 - factions: a save loaded with a faction active is brought up to date: a weapon its side holds whose tag `spawn_swap` maps becomes the swap's weapon, and a weapon the faction defines takes its current numbers. A save read after the game starts (another mode's, or the Campaign's again) gets the faction's class unlocks too
 - schemas: faction.schema.json's `place` lists have the 13 buildings faction `place` takes (`church`, `bigHouse`, `manor` and the rest), which editors underlined
+- lint: a bare weapon tag in an item pool (`loot`, `ammo_loot`, `supply`) gets a warning that names its loot name (`side_<tag>`), since the game crashes when it draws that loot; `side_<tag>` of a faction's own weapon is no longer warned about
+- crash reports: a Lua crash is read where it happened: the call stack with the owner of each step (a mod's module or patch, QuarterMaster's own code with its file and line, the game), the values on the failing line, and which mod's data or code gave those values. Findings name the likely mod with how sure they are, plus a plain hint for the kind of error; a crash on a game line no patch wrote no longer reads as "no mod patch directly on this line" with nothing else
+- crash screen: the QuarterMaster part says what the error usually means, the likely cause and the values on the failing line, in English
+- launcher: the crash list shows a crash's findings and hint, with its values, call stack, the log just before and what each mod gave the game besides patches under Details; the offer to turn a mod off needs a sure enough finding
+- Find the cause: also tests the mods a crash's findings name, and once the crash's suspect, recent fixes and the file's patches are ruled out it goes on to every mod in the profile, where it used to stop with nothing found
+- item pools: an entry that names no image the game has loaded is left out of the pool with a `[QM][Check]` warning that names the mod, the key and the nearest loaded name, where the game crashed when it drew that loot
+- Lua: `QM.Log.warn` and `QM.Log.error` log a warning the launcher keeps with its mod; `QM.Check.ref` checks after load that a name your mod gives exists
+- launcher: the Health card's last run lists the warnings QuarterMaster logged while the game ran, by mod
+- crash reports: a crash while the game starts (a mod's module that does not compile, or fails as it is required) gets a report too, where the game showed only its own error screen; a crash in a mod's module or a faction's hooks.lua is placed at its own line, which the report quotes, not at the line that called it; a stack overflow's report lists the calls
+- launcher: the Health card's last run lists problems in the mods' files found as the game loaded them, first a faction.toml left out because of errors: the game ran without that faction and the launcher did not say so
+- factions: a hooks.lua that does not compile or fails, a sound name the game doesn't have and a file that can't be read are warnings kept with the mod, where they were only lines in the log
+- the warnings QuarterMaster keeps are saved every few seconds while the game runs, so a game that freezes or is ended from outside keeps them
 
 ## 2.3.0
 

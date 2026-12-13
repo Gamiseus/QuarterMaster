@@ -39,7 +39,7 @@ do
     -- ... or that makes the first plain soldiers of its list ones of the unit.
     local GROUPS = { ss = "createSS", fj = "createFJs" }
 
-    local function warn(msg) print("[QM][Waves] " .. tostring(msg)) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Waves", tostring(msg)) else print("[QM][Waves] " .. tostring(msg)) end end
 
     local function random(n)
       n = math.max(1, math.floor(n))

@@ -30,7 +30,7 @@ do
     M.orders = setmetatable({}, { __mode = "k" })
     _G.QM.AI = M
 
-    local function warn(msg) print("[QM][AI] " .. tostring(msg)) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("AI", tostring(msg)) else print("[QM][AI] " .. tostring(msg)) end end
 
     M.RATE = { 0.1, 30 }
     M.DEFAULT_RATE = 2

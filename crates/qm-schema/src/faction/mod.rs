@@ -8897,7 +8897,14 @@ impl<'a> Checker<'a> {
             // game doesn't have needs a mod that gives it a meaning).
             let entry_ok = |cx: &mut Self, key: &str, t: &str| -> bool {
                 if items {
-                    if !vanilla::is_game_item(t) {
+                    // A gun's loot name is side_<tag>; a bare tag has no image and crashes
+                    // the game when the loot is drawn.
+                    let gun = t.strip_prefix("side_").is_some_and(|g| known.contains(g));
+                    if !gun && !vanilla::is_game_item(t) && known.contains(t) {
+                        cx.warn(format!(
+                            "{label}.{key}: \"{t}\" is a weapon tag; a gun in an item pool is \"side_{t}\". As written, the game crashes when it draws this loot."
+                        ));
+                    } else if !gun && !vanilla::is_game_item(t) {
                         cx.warn(format!(
                             "{label}.{key}: \"{t}\" is not one of the game's items (loot_medPack, side_<gun tag>, ...); it needs a mod that makes it."
                         ));

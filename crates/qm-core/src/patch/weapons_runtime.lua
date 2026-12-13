@@ -18,7 +18,7 @@ do
     _G.QM.Weapons = W
 
     local function warn(msg)
-      print("[QM][Weapons] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Weapons", tostring(msg)) else print("[QM][Weapons] " .. tostring(msg)) end
     end
 
     local function set_of(list)

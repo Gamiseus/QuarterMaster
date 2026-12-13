@@ -6,8 +6,7 @@ export const MSG_TWO_UNKNOWN = "Two tests could not tell whether the problem hap
 export const MSG_NONE_LEFT = "The problem came back without each of them, so none of them is the cause.";
 export const MSG_ALL_BREAK = "Every test that is left would stop a file from compiling.";
 export const NOTE_RESTART = "The search for the cause ended when QuarterMaster closed. Start it again if the problem is still there.";
-export const MSG_NOTHING =
-  "There is nothing to test: the crash names no fix, patch or mod, and no fix changed since the last run without problems.";
+export const MSG_NOTHING = "There is nothing to test: every fix, patch and mod has been ruled out.";
 
 interface Pending {
   step: number;
@@ -201,6 +200,10 @@ export function candidatesFor(input: {
   fixes: ProfileFix[];
   lastClean: RunEntry | null;
   filePatches: TrialSuspect[];
+  /** Mods the crash's findings name. */
+  findingMods?: TrialSuspect[];
+  /** Every enabled mod: tested once nothing else is left. */
+  allMods?: TrialSuspect[];
   cleared: TrialChanges;
 }): BisectCandidate[] {
   const out: BisectCandidate[] = [];
@@ -209,6 +212,7 @@ export function candidatesFor(input: {
     if (!seen && !cleared(s, input.cleared)) out.push({ suspect: s, source });
   };
   if (input.suspect) add(input.suspect, "suspect");
+  for (const s of input.findingMods ?? []) add(s, "finding");
   const since = input.lastClean ? Date.parse(input.lastClean.started_at.replace(/\[.*\]$/, "")) : null;
   const recent = input.fixes
     .filter((f) => !f.paused && f.change.kind !== "mod_order")
@@ -221,5 +225,11 @@ export function candidatesFor(input: {
     .sort((a, b) => b.at - a.at);
   for (const { f } of recent) add(fixSuspect(f), "recent_fix");
   for (const s of input.filePatches) add(s, "crash_file");
+  if (out.length === 0) for (const s of input.allMods ?? []) add(s, "mod");
   return out;
+}
+
+/** A mod as a candidate, like `bisect::mod_suspect`. */
+export function modSuspect(id: string, name: string): TrialSuspect {
+  return { kind: "mod", id, label: name, name, changes: { pause_fixes: [], disable_patches: [], disable_mods: [id] } };
 }

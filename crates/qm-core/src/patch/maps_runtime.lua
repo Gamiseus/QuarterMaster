@@ -25,7 +25,7 @@ do
     local M = { types = {}, list = {}, classics = {}, installed = false }
     _G.QM.Maps = M
 
-    local function warn(msg) print("[QM][Maps] " .. tostring(msg)) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Maps", tostring(msg)) else print("[QM][Maps] " .. tostring(msg)) end end
 
     local function dice(n)
       n = math.max(1, math.floor(n))

@@ -864,9 +864,10 @@ impl PatchTable {
         let repo = "https://github.com/mnb-modding/QuarterMaster";
 
         use crate::{
-            apply_patches, dump_patched, dump_vanilla, get_log_path, getvar, is_dump_all,
-            record_asset_winners, record_clean_exit, record_diagnostics, record_lua_crash,
-            reload_patches, removevar, set_dump_all, setvar,
+            apply_patches, crash_line_exprs, dump_patched, dump_vanilla, get_log_path, getvar,
+            is_dump_all, record_asset_winners, record_clean_exit, record_diagnostics,
+            record_lua_crash, record_runtime_warnings, reload_patches, removevar, set_dump_all,
+            setvar,
         };
 
         let log_path_str = get_log_path().unwrap_or_default();
@@ -908,6 +909,15 @@ impl PatchTable {
                 .add_var("set_dump_all", set_dump_all as LuaFunc)
                 .add_var("is_dump_all", is_dump_all as LuaFunc)
                 .add_var("record_lua_crash", record_lua_crash as LuaFunc)
+                .add_var("crash_line_exprs", crash_line_exprs as LuaFunc)
+                .add_var(
+                    "record_runtime_warnings",
+                    record_runtime_warnings as LuaFunc,
+                )
+                .add_var(
+                    "prelude_lines",
+                    isize::try_from(crate::patch::loader::PRELUDE_LINES).unwrap_or(0),
+                )
                 .add_var("record_clean_exit", record_clean_exit as LuaFunc)
                 .add_var("record_asset_winners", record_asset_winners as LuaFunc)
                 .add_var("save_info", save_info.clone())

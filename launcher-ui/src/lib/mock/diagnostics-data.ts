@@ -78,6 +78,36 @@ export const crashes: CrashReport[] = [
     code_snippet: [],
     active_profile_id: "default",
     active_mods: { gcore: "1.4.0", "ai-tweaks": "0.9.2" },
+    hint_id: "index_nil",
+    hint: "Code read a field of something that is not there (nil): a table that was never made, or a key that points at nothing.",
+    evidence: "full",
+    findings: [
+      {
+        kind: "patch_on_line",
+        confidence: "high",
+        mod_id: "ai-tweaks",
+        patch_id: "ai-targeting",
+        patch_name: "Targeting",
+        text: 'The line that failed was written by the patch "Targeting" of AI Tweaks.',
+      },
+      {
+        kind: "recent_warning",
+        confidence: "low",
+        mod_id: "gcore",
+        patch_id: null,
+        patch_name: null,
+        text: "Shortly before, the log said: [G] [QM][Events] battle_start: gcore failed: attempt to index a nil value",
+      },
+    ],
+    values: [
+      { expr: "unit.kind", scope: "expr", value_type: "string", value: "sniper", from: ["gcore: qm.toml strings.kinds[3]"] },
+      { expr: "unit.target", scope: "expr", value_type: "nil", value: "", from: [] },
+    ],
+    frames: [
+      { file: "scripts/ai.lua", line: 88, function: "pickTarget", owner: "patch", mod_id: "ai-tweaks", patch_id: "ai-targeting", label: "scripts/ai.lua:88 (patch Targeting)", crash: true },
+      { file: "main.lua", line: 4100, function: "update", owner: "game", mod_id: null, patch_id: null, label: "main.lua:4100", crash: false },
+    ],
+    recent_log: ["[21:13:58] INFO - [G] Mission 12 loaded"],
   },
   {
     id: "crash-20261030-180200",

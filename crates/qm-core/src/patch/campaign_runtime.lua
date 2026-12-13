@@ -31,7 +31,7 @@ do
       heart_of_germany = { "createHeartOfGermany", 268 },
     }
 
-    local function warn(msg) print("[QM][Campaign] " .. tostring(msg)) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Campaign", tostring(msg)) else print("[QM][Campaign] " .. tostring(msg)) end end
 
     local function random(n)
       if type(rawget(_G, "randNbr")) == "function" then return randNbr(n) end

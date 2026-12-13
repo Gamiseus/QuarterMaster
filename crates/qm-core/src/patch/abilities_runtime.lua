@@ -33,7 +33,7 @@ do
     _G.QM.Abilities = A
 
     local function warn(msg)
-      print("[QM][Abilities] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Abilities", tostring(msg)) else print("[QM][Abilities] " .. tostring(msg)) end
     end
 
     A.GAME = {

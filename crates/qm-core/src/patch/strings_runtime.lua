@@ -16,7 +16,7 @@ do
     _G.QM.Strings = S
 
     local function warn(msg)
-      print("[QM][Strings] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Strings", tostring(msg)) else print("[QM][Strings] " .. tostring(msg)) end
     end
 
     -- Every occurrence of a plain text (no Lua patterns).

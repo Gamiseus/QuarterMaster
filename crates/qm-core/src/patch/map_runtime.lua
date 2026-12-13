@@ -41,7 +41,7 @@ do
     _G.QM.Map = M
 
     local function warn(msg)
-      print("[QM][Map] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Map", tostring(msg)) else print("[QM][Map] " .. tostring(msg)) end
     end
 
     local function random(n)

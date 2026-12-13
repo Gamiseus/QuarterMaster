@@ -101,6 +101,34 @@ export function searchEndText(v: BisectView): string {
   }
 }
 
+const SOURCE_TEXT: Record<BisectCandidate["source"], string> = {
+  suspect: "the crash's suspect",
+  finding: "mods the crash report points at",
+  recent_fix: "fixes changed since the last run without problems",
+  crash_file: "the patches of the file that crashed",
+  mod: "every mod in the profile",
+};
+
+/** What a search tests, from the sources of its candidates: "Searching 3 suspects: ...". */
+export function searchSources(v: BisectView): string {
+  const n = v.candidates.length;
+  const order: BisectCandidate["source"][] = ["suspect", "finding", "recent_fix", "crash_file", "mod"];
+  const parts = order.filter((s) => v.candidates.some((c) => c.source === s)).map((s) => SOURCE_TEXT[s]);
+  const list = parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `Searching ${n === 1 ? "1 suspect" : `${n} suspects`}: ${list}.`;
+}
+
+/**
+ * A search that ruled out everything it held, but no whole mod yet: the mods are next. What a
+ * mod adds while the game runs (its data, its Lua) leaves no patch on the file that crashed.
+ */
+export function searchModsNext(v: BisectView): boolean {
+  return v.end === "not_found" && !v.candidates.some((c) => c.source === "mod");
+}
+
+export const MODS_NEXT_NOTE =
+  "The file that crashed may only be where bad content showed up. A mod's data and Lua code reach the game while it runs and leave no patch on that file, so the mods themselves are next.";
+
 /** The steps the dialog lists before a search. */
 export const SEARCH_STEPS = [
   "QuarterMaster backs up your save before each test.",

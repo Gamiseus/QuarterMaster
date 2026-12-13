@@ -433,11 +433,13 @@ pub unsafe extern "C" fn override_print(state: *mut LuaState) -> c_int {
 
         let msg = Vec::from(out).join("\t");
 
+        // QuarterMaster's own Lua lines ("[QM]...") carry their own tag; the rest is the game's.
+        let tag = if msg.starts_with("[QM]") { "" } else { "[G] " };
         let lower = msg.to_lowercase();
         if lower.contains("error") || lower.contains("traceback") || lower.contains("attempt to ") {
-            error!("[G] {msg}");
+            error!("{tag}{msg}");
         } else {
-            info!("[G] {msg}");
+            info!("{tag}{msg}");
         }
 
         0

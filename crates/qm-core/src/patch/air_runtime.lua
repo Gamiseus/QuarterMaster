@@ -24,7 +24,7 @@ do
     _G.QM.Air = A
 
     local function warn(msg)
-      print("[QM][Air] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Air", tostring(msg)) else print("[QM][Air] " .. tostring(msg)) end
     end
 
     local atan2 = math.atan2 or math.atan

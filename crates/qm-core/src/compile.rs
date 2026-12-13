@@ -1793,4 +1793,320 @@ return "ok"
         assert!(crate::patch::loader::STEAM_SAFETY_PAYLOAD.contains("QM.saveGuard"));
         assert!(!crate::patch::menu::MENU_RUNTIME.contains("origFsLoad"));
     }
+
+    /// The game's side of a crash-evidence test: `diag_runtime.lua` with a stub `qm` whose
+    /// `crash_line_exprs` gives crash.rs's expressions for the failing line, mods' data, and a
+    /// table and `_G` whose metamethods count any call. `GAME` runs under `xpcall` with the
+    /// evidence collector as the handler; the chunk returns the evidence and the count.
+    fn crash_evidence(
+        c: &LuaCompiler,
+        game: &str,
+        crash_line: &str,
+    ) -> (crate::crash::Evidence, String) {
+        let exprs = crate::crash::line_exprs(crash_line).join("\n");
+        // The stub and diag_runtime.lua are the "startup code": the chunk's first lines.
+        let diag = include_str!("patch/diag_runtime.lua");
+        let prelude = 7 + diag.matches('\n').count();
+        let text = format!(
+            r#"local touched = 0
+package.preload.qm = function()
+  return {{
+    prelude_lines = {prelude},
+    crash_line_exprs = function(file, line, text) return [=====[{exprs}]=====] end,
+  }}
+end
+{diag}
+QM.Things = {{ define = function(id, t) return id end }}
+QM.Log.watch_api()
+assert(QM.Things.define("x", {{}}) == "x", "a watched function still returns")
+assert(loadstring('QM.Things.define("thing", {{ look = {{ "from_code" }} }})', '=[qm ex "ex.lua"]'))()
+QM.Data = {{ mods = {{
+  example_mod = {{ pools = {{ supply = {{ add = {{ "loot_ok", "bad_name" }}, weights = {{ heavy = 2 }} }} }} }},
+  other_mod = {{ strings = {{ k = "loot_ok" }} }},
+}} }}
+setmetatable(_G, {{ __index = function(t, k) touched = touched + 1 return nil end }})
+local guard = setmetatable({{}}, {{
+  __index = function() touched = touched + 1 end,
+  __tostring = function() touched = touched + 1 return "g" end,
+}})
+{game}
+local ev = ""
+local ok = xpcall(RUN, function(m) touched = 0 ev = __qm_crash_evidence(m) return m end)
+assert(not ok, "the game code failed")
+return ev .. "\n#touched " .. touched
+"#,
+        );
+        let out = c.run_chunk("crashgame", &text).unwrap().unwrap_or_default();
+        let (ev, touched) = out.rsplit_once("\n#touched ").unwrap();
+        (crate::crash::Evidence::parse(ev), touched.to_string())
+    }
+
+    /// On the game's LuaJIT, in a loop hot enough to be compiled: the handler finds the frame
+    /// whose line failed (under a C function), reads its locals and upvalues, evaluates the
+    /// chains on the line with rawget only, and finds the bad name in a mod's data.
+    #[test]
+    fn crash_evidence_reads_the_failing_frame_on_the_games_luajit() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let crash_line =
+            "    local s = string.rep(_G[items[n].name] and \"x\" or nil, guard and 1)";
+        let game = format!(
+            r#"
+loot_ok = true
+items = {{}}
+for i = 1, 3000 do items[i] = {{ name = "loot_ok" }} end
+items[#items + 1] = {{ name = "bad_name" }}
+RUN = function()
+  for n = 1, #items do
+{crash_line}
+  end
+end
+"#
+        );
+        let (ev, touched) = crash_evidence(&c, &game, crash_line);
+        assert!(!ev.partial, "{ev:?}");
+        let crash = ev.frames.iter().find(|f| f.crash).expect("a crash frame");
+        assert_eq!(crash.file(), "crashgame");
+        assert_eq!(
+            ev.frames.first(),
+            Some(crash),
+            "frames start at the one that failed"
+        );
+        let val = |e: &str| {
+            ev.values
+                .iter()
+                .find(|v| v.expr == e)
+                .map(|v| (v.value_type.as_str(), v.value.as_str()))
+        };
+        assert_eq!(val("n"), Some(("number", "3001")));
+        assert_eq!(val("items[n].name"), Some(("string", "bad_name")));
+        assert_eq!(val("_G[items[n].name]"), Some(("nil", "")));
+        assert_eq!(
+            val("guard"),
+            Some(("table", "")),
+            "an upvalue, described without its metamethods"
+        );
+        assert_eq!(touched, "0", "no metamethod ran");
+        let hit = ev
+            .hits
+            .iter()
+            .find(|h| h.value == "bad_name")
+            .expect("found in the data");
+        assert_eq!(hit.mod_id, "example_mod");
+        assert_eq!(hit.path, "qm.toml pools.supply.add[2]");
+        assert_eq!(crate::crash::missing_names(&ev.values), vec!["bad_name"]);
+
+        // A name a mod's code gave to a QM function: the caller is noted with the function.
+        let game = r#"
+RUN = function()
+  local look = "from_code"
+  return _G[look].x
+end
+"#;
+        let (ev, _) = crash_evidence(&c, game, "  return _G[look].x");
+        assert!(
+            ev.owned.iter().any(|(v, at, api)| v == "from_code"
+                && at == "=[qm ex \"ex.lua\"]:1"
+                && api == "Things.define"),
+            "{:?}",
+            ev.owned
+        );
+    }
+
+    /// A key that is a name counts too, a nil part of a chain is reported as the prefix that is
+    /// nil, and an error raised again as a string (no frame has its line) is partial.
+    #[test]
+    fn crash_evidence_handles_nil_prefixes_and_partial_stacks() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let crash_line = "  return cfg.missing.depth + #heavy + heavy.size";
+        let game = format!(
+            r#"
+cfg = {{ present = 1 }}
+RUN = function()
+  local heavy = "heavy"
+{crash_line}
+end
+"#
+        );
+        let (ev, _) = crash_evidence(&c, &game, crash_line);
+        assert!(!ev.partial);
+        assert!(
+            ev.values
+                .iter()
+                .any(|v| v.expr == "cfg.missing" && v.value_type == "nil"),
+            "{:?}",
+            ev.values
+        );
+        let hit = ev
+            .hits
+            .iter()
+            .find(|h| h.value == "heavy")
+            .expect("a key that is a name");
+        assert_eq!(hit.path, "qm.toml pools.supply.weights.heavy");
+        assert!(
+            ev.values
+                .iter()
+                .any(|v| v.expr == "heavy.size" && v.value_type == "nil"),
+            "a string's field is read as Lua reads it: {:?}",
+            ev.values
+        );
+
+        let game = r#"
+RUN = function()
+  local ok, err = pcall(function() local x = nil; return x.y end)
+  error("rethrown: " .. tostring(err), 0)
+end
+"#;
+        let (ev, _) = crash_evidence(&c, game, "");
+        assert!(ev.partial, "{ev:?}");
+        assert!(ev.values.is_empty());
+        assert!(!ev.frames.is_empty(), "the stack is still listed");
+    }
+
+    /// The footer passes the evidence to record_lua_crash as its third argument.
+    #[test]
+    fn the_footer_passes_crash_evidence() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let setup = r#"
+local seen = nil
+qm_stub.record_lua_crash = function(msg, trace, evidence)
+  seen = evidence
+  return "summary"
+end
+__qm_crash_evidence = function(msg) return "F\t1\tLua\t@x.lua\t3\tf" end
+"#;
+        let checks = r#"
+love.load(1, 1)
+love.errorhandler("x.lua:3: boom")
+assert(seen == "F\t1\tLua\t@x.lua\t3\tf", tostring(seen))
+assert(handled[1]:find("[QuarterMaster Crash Attribution]\nsummary", 1, true), handled[1])
+-- A collector that fails leaves the evidence out and the crash is still recorded.
+__qm_crash_evidence = function() error("collector broke") end
+handled = {}
+love.errorhandler("x.lua:3: boom")
+assert(seen == nil, "no evidence")
+"#;
+        assert_eq!(run_footer(&c, setup, "", checks), Ok(Some("ok".into())));
+    }
+
+    /// The footer hands QM.Log's warnings to qm after love.load, at a crash and at a clean
+    /// quit, and only when there are new ones.
+    #[test]
+    fn the_footer_records_runtime_warnings() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let setup = r#"
+local sent = {}
+qm_stub.record_runtime_warnings = function(text) sent[#sent + 1] = text return true end
+QM = { Log = { entries = {}, dropped = 0 } }
+function QM.Log.text() return "warn\tA\t\t\t" .. #QM.Log.entries end
+"#;
+        let checks = r#"
+love.load(1, 1)
+assert(#sent == 0, "nothing to send")
+QM.Log.entries[1] = {}
+love.errorhandler("x.lua:1: boom")
+assert(#sent == 1 and sent[1] == "warn\tA\t\t\t1", tostring(sent[1]))
+love.quit()
+assert(#sent == 1, "nothing new at quit")
+QM.Log.entries[2] = {}
+love.quit()
+assert(#sent == 2 and sent[2]:sub(-1) == "2", tostring(sent[2]))
+"#;
+        assert_eq!(run_footer(&c, setup, "", checks), Ok(Some("ok".into())));
+    }
+
+    /// QM.Check after load: an item pool entry that names no loaded image is a warning with a
+    /// near match and the mod's name, the pool hands the game the rest, and the game looking
+    /// the name up is watched.
+    #[test]
+    fn missing_pool_names_are_warned_and_left_out() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let text = format!(
+            r#"package.preload.qm = function() return {{ prelude_lines = 0 }} end
+rawset(_G, "__qm_missing_watch", {{}})
+{diag}
+{data}
+{pools}
+loot_ok = newproxy(true)
+side_thing = newproxy(true)
+QM.Data.apply("example_mod", {{ pools = {{ supply = {{ add = {{ "loot_ok", "thing" }}, weights = {{ loot_ok = 2 }} }} }} }})
+QM.Check.run()
+local list = __qm_pool("supply", {{ "loot_game" }})
+local has = {{}}
+for _, t in ipairs(list) do has[t] = (has[t] or 0) + 1 end
+assert(has.loot_ok == 2 and has.loot_game == 1 and not has.thing, table.concat(list, ","))
+local w = QM.Log.entries[#QM.Log.entries]
+assert(w.area == "Check" and w.mod == "example_mod", tostring(w.text))
+assert(w.text:find('[pools.supply].add: "thing" is not a loaded image; did you mean "side_thing"?', 1, true), w.text)
+assert(__qm_missing_watch.thing and __qm_missing_watch.thing.mod == "example_mod")
+-- An image made later is handed to the game from then on.
+thing = newproxy(true)
+local later = {{}}
+for _, t in ipairs(__qm_pool("supply", {{}})) do later[t] = true end
+assert(later.thing, "a late image is used")
+-- A name checked after the run is checked at once; a good one says nothing.
+local n = #QM.Log.entries
+QM.Check.ref("image", "loot_ok", "other_mod")
+QM.Check.ref("global", "nothing_like_it_at_all", "other_mod", "where")
+assert(#QM.Log.entries == n + 1, "one new warning")
+assert(QM.Log.entries[n + 1].text:find('where: "nothing_like_it_at_all" is not anything the game has.', 1, true))
+return "ok"
+"#,
+            diag = include_str!("patch/diag_runtime.lua"),
+            data = include_str!("patch/data_runtime.lua"),
+            pools = include_str!("patch/pools_runtime.lua"),
+        );
+        assert_eq!(c.run_chunk("check", &text), Ok(Some("ok".into())));
+    }
+
+    /// The startup code's crash handler reports a crash while main.lua still runs, and the
+    /// footer takes over from it: each crash is reported once, on the game's own screen.
+    #[test]
+    fn the_startup_code_reports_crashes_before_the_footer() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let text = format!(
+            r#"local recorded, shown = 0, {{}}
+package.preload.qm = function()
+  return {{
+    prelude_lines = 0,
+    record_lua_crash = function(msg, trace, ev) recorded = recorded + 1 return "S" .. recorded end,
+    record_clean_exit = function() end,
+  }}
+end
+love = {{ errorhandler = function(msg) shown[#shown + 1] = msg return "game screen" end }}
+local game_handler = love.errorhandler
+{diag}
+assert(love.errorhandler ~= game_handler and love.errhand == love.errorhandler, "installed at once")
+assert(love.errorhandler("x.lua:1: early") == "game screen")
+assert(recorded == 1 and shown[1]:find("x.lua:1: early\n\n[QuarterMaster Crash Attribution]\nS1", 1, true), shown[1])
+love.load = function() end
+{footer}
+love.load()
+assert(love.errorhandler("x.lua:2: later") == "game screen")
+assert(recorded == 2, "reported once, by the footer: " .. recorded)
+assert(#shown == 2 and shown[2]:find("[QuarterMaster Crash Attribution]\nS2", 1, true) and not shown[2]:find("S1", 1, true), shown[2])
+return "ok"
+"#,
+            diag = include_str!("patch/diag_runtime.lua"),
+            footer = crate::QM_RUNTIME_FOOTER_PAYLOAD,
+        );
+        assert_eq!(c.run_chunk("early", &text), Ok(Some("ok".into())));
+    }
 }

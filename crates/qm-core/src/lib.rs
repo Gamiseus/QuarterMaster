@@ -22,7 +22,8 @@ use sys::{check_lua_string, LuaFunc, LuaLib, LuaState, LuaStateTrait, LUA};
 
 use crate::dump::write_dump;
 use crate::handshake::{
-    CrashReport, CrashSnippetLine, LaunchConfig, LoadError, PatchOutcomeStatus, PatchReport,
+    CrashFrame, CrashReport, CrashSnippetLine, LaunchConfig, LoadError, PatchOutcomeStatus,
+    PatchReport,
 };
 use crate::patch::table::{PatchTable, Prepared};
 use crate::patch::Target;
@@ -30,6 +31,7 @@ use crate::prepare::DllOutcome;
 
 pub mod chunk_vec_cursor;
 pub mod compile;
+pub mod crash;
 pub mod dump;
 pub mod features;
 pub use features::QM_FEATURES;
@@ -66,7 +68,27 @@ do
     local function qm_pack(...)
       return { n = select('#', ...), ... }
     end
+    -- QM.Log's warnings into patch-report.json, for the launcher's run log (when there are new ones).
+    local qm_warnings_saved = 0
+    local function qm_record_warnings()
+      local qm_t = rawget(_G, "QM")
+      local L = type(qm_t) == "table" and rawget(qm_t, "Log") or nil
+      if type(L) ~= "table" or type(L.text) ~= "function" or type(qm_mod.record_runtime_warnings) ~= "function" then
+        return
+      end
+      local n = #L.entries + (L.dropped or 0)
+      if n == qm_warnings_saved then return end
+      local ok_t, text = pcall(L.text)
+      if ok_t and type(text) == "string" and pcall(qm_mod.record_runtime_warnings, text) then
+        qm_warnings_saved = n
+      end
+    end
     local orig_errhand = love.errorhandler or love.errhand
+    -- The startup code's handler (diag_runtime.lua) covered main.lua's own run: the game's
+    -- handler is the one it stood in for.
+    if orig_errhand ~= nil and orig_errhand == rawget(_G, "__qm_early_errhand") then
+      orig_errhand = rawget(_G, "__qm_errhand_default")
+    end
     -- The handler a mod's love.load handler replaced; a re-entered wrapper goes on to it.
     local inner_errhand = nil
     local in_errhand = false
@@ -80,7 +102,15 @@ do
       end
       in_errhand = true
       local trace = debug and debug.traceback and debug.traceback(tostring(msg), 2) or tostring(msg)
-      local ok_attr, attribution = pcall(qm_mod.record_lua_crash, tostring(msg), tostring(trace))
+      -- What the stack, the failing frame's values and the mods' data say (diag_runtime.lua).
+      local evidence = nil
+      local collect = rawget(_G, "__qm_crash_evidence")
+      if type(collect) == "function" then
+        local ok_e, text = pcall(collect, msg)
+        if ok_e and type(text) == "string" then evidence = text end
+      end
+      local ok_attr, attribution = pcall(qm_mod.record_lua_crash, tostring(msg), tostring(trace), evidence)
+      pcall(qm_record_warnings)
       local enriched_msg = tostring(msg)
       if ok_attr and type(attribution) == "string" and #attribution > 0 then
         enriched_msg = enriched_msg .. "\n\n[QuarterMaster Crash Attribution]\n" .. attribution
@@ -133,6 +163,7 @@ do
         pcall(qm_diag_report)
       end
       if not r[1] then
+        pcall(qm_record_warnings)
         pcall(qm_mod.record_clean_exit)
       end
       return qm_unpack(r, 1, r.n)
@@ -171,8 +202,13 @@ do
         local qm_events = rawget(_G, "QM") and rawget(_G, "QM").Events
         local game_update = love.update
         if type(qm_events) == "table" and type(qm_events.tick) == "function" and type(game_update) == "function" then
+          -- Also new QM.Log warnings into patch-report.json every few seconds, so a game that
+          -- freezes or is ended from outside still leaves them for the launcher.
+          local qm_frames = 0
           love.update = function(...)
             pcall(qm_events.tick)
+            qm_frames = qm_frames + 1
+            if qm_frames % 300 == 0 then pcall(qm_record_warnings) end
             return game_update(...)
           end
         end
@@ -231,6 +267,13 @@ do
           orig_quit = love.quit
           love.quit = qm_quit_wrapper
         end
+        -- Every image and global is there now: check the names the mods gave (QM.Check).
+        local qm_check = rawget(_G, "QM") and rawget(_G, "QM").Check
+        if type(qm_check) == "table" and type(qm_check.run) == "function" then
+          pcall(qm_check.run)
+        end
+        -- What the mods' data and code set off while the game loaded.
+        pcall(qm_record_warnings)
         return qm_unpack(r, 1, r.n)
       end
     end
@@ -610,7 +653,8 @@ pub unsafe extern "C" fn is_dump_all(state: *mut LuaState) -> c_int {
     })
 }
 
-/// `qm.record_lua_crash(msg, trace)`: saves a crash report and returns its summary.
+/// `qm.record_lua_crash(msg, trace[, evidence])`: saves a crash report and returns the text
+/// for the crash screen. `evidence` is `__qm_crash_evidence`'s rows (`crash.rs`).
 ///
 /// # Safety
 /// Lua calls it with a valid state.
@@ -627,31 +671,77 @@ pub unsafe extern "C" fn record_lua_crash(state: *mut LuaState) -> c_int {
     guard::unguarded(|| {
         let msg = sys::opt_lua_string(state, 1).unwrap_or_else(|| "Unknown Lua error".to_string());
         let trace = sys::opt_lua_string(state, 2).unwrap_or_else(|| msg.clone());
+        let evidence = sys::opt_lua_string(state, 3);
 
         if let Some(qm) = RUNTIME.get() {
-            let report = qm.build_and_save_crash_report("lua_runtime", &msg, &trace);
-            let summary = match (&report.suspected_mod_id, &report.suspected_patch_name) {
-                (Some(mod_id), Some(patch_name)) => {
-                    format!(
-                        "Suspected Mod: {} | Patch: {} ({}:{})",
-                        mod_id,
-                        patch_name,
-                        report.crashing_file.as_deref().unwrap_or("unknown"),
-                        report.crashing_line.unwrap_or(0)
-                    )
-                }
-                (Some(mod_id), None) => format!("Suspected Mod: {}", mod_id),
-                _ => format!(
-                    "Location: {}:{} (no mod patch directly on this line)",
-                    report.crashing_file.as_deref().unwrap_or("unknown"),
-                    report.crashing_line.unwrap_or(0)
-                ),
-            };
+            let report = qm.build_crash_report("lua_runtime", &msg, &trace, evidence.as_deref());
+            let summary = report.summary.unwrap_or_default();
             state.push(summary);
             return 1;
         }
 
         state.push("");
+        1
+    })
+}
+
+/// `qm.record_runtime_warnings(text)`: `QM.Log.text()`'s rows into patch-report.json. Returns
+/// whether it was saved.
+///
+/// # Safety
+/// Lua calls it with a valid state.
+#[cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+pub unsafe extern "C" fn record_runtime_warnings(state: *mut LuaState) -> c_int {
+    guard::unguarded(|| {
+        let text = sys::opt_lua_string(state, 1).unwrap_or_default();
+        let saved = match RUNTIME.get() {
+            Some(qm) => qm.record_runtime_warnings(&text),
+            None => Err("QuarterMaster runtime not initialized".to_string()),
+        };
+        if let Err(e) = &saved {
+            error!("Could not record the runtime warnings: {e}");
+        }
+        state.push(saved.is_ok());
+        1
+    })
+}
+
+/// `qm.crash_line_exprs(file, line[, text])`: the variables and index chains on a line, one
+/// per line of the result (`crash::line_exprs`). The line is read from the text the game loaded
+/// when QuarterMaster changed the file, else `text` is used.
+///
+/// # Safety
+/// Lua calls it with a valid state.
+#[cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+pub unsafe extern "C" fn crash_line_exprs(state: *mut LuaState) -> c_int {
+    guard::unguarded(|| {
+        let file = sys::opt_lua_string(state, 1).unwrap_or_default();
+        let line = sys::opt_lua_string(state, 2)
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let given = sys::opt_lua_string(state, 3);
+        let text = RUNTIME
+            .get()
+            .and_then(|qm| qm.loaded_line(&file, line))
+            .or(given);
+        let exprs = text.map(|t| crash::line_exprs(&t)).unwrap_or_default();
+        state.push(exprs.join("\n"));
         1
     })
 }
@@ -753,6 +843,7 @@ fn report_fields_of(r: &crate::patch::plan::PlanReport) -> PatchReport {
     let mut report = PatchReport {
         plan_error: r.plan_error.clone(),
         plan_warnings: r.plan_warnings.clone(),
+        load_warnings: r.warnings.clone(),
         fix_bindings: r.bindings.clone(),
         ..Default::default()
     };
@@ -1001,6 +1092,74 @@ pub struct RecordOwner {
     pub fix_ids: Vec<String>,
     /// The patch is an adjusted copy: its fix, not its mod, is the suspect (D58).
     pub adjusted_copy: bool,
+}
+
+/// The most runtime warnings patch-report.json keeps (QM.Log keeps 300).
+const MAX_RUNTIME_WARNINGS: usize = 400;
+
+/// A patch as texts name it: its name, or its id when the name is the one the loader made up
+/// (`<mod>:<file>:<n>`).
+fn patch_label(o: &RecordOwner) -> String {
+    let made_up = o.patch_name.is_empty()
+        || o.patch_name
+            .strip_prefix(&format!("{}:", o.mod_id))
+            .and_then(|rest| rest.rsplit_once(':'))
+            .is_some_and(|(file, n)| {
+                n.chars().all(|c| c.is_ascii_digit())
+                    && file.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+    if made_up && !o.patch_id.is_empty() {
+        o.patch_id.clone()
+    } else {
+        o.patch_name.clone()
+    }
+}
+
+/// The loaded mod whose folder holds `file` (a path Lua gives: forward or back slashes, maybe
+/// cut short with "..." in front), and the file's path inside that folder.
+fn mod_of_path<'a>(
+    mods: &'a [crate::patch::plan::ModMeta],
+    file: &str,
+) -> Option<(&'a crate::patch::plan::ModMeta, String)> {
+    let norm = file.replace('\\', "/").to_ascii_lowercase();
+    mods.iter().find_map(|m| {
+        let folder = m.folder.replace('\\', "/").to_ascii_lowercase();
+        let base = m
+            .base
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        let base = base.trim_end_matches('/').to_string();
+        let rest = if !base.is_empty() && norm.starts_with(&format!("{base}/")) {
+            norm.get(base.len() + 1..).map(str::to_string)
+        } else if !folder.is_empty() {
+            let seg = format!("/mods/{folder}/");
+            norm.find(&seg)
+                .and_then(|at| norm.get(at + seg.len()..))
+                .map(str::to_string)
+        } else {
+            None
+        }?;
+        // Keep the file's own case in the label.
+        let rel = file
+            .replace('\\', "/")
+            .get(file.len() - rest.len()..)
+            .map_or(rest.clone(), str::to_string);
+        Some((m, rel))
+    })
+}
+
+/// Lines of latest.log a Lua crash report keeps.
+const RECENT_LOG_LINES: usize = 30;
+
+/// A file's debug entry by the name a crash gives: the same key, or one ends with the other.
+fn find_file_debug<'a>(map: &'a HashMap<String, FileDebug>, file: &str) -> Option<&'a FileDebug> {
+    let file = file.trim_start_matches('@');
+    map.get(file).or_else(|| {
+        map.iter()
+            .find(|(k, _)| k.ends_with(file) || file.ends_with(k.as_str()))
+            .map(|(_, d)| d)
+    })
 }
 
 impl FileDebug {
@@ -1365,24 +1524,58 @@ impl QuarterMaster {
         error_message: &str,
         traceback: &str,
     ) -> CrashReport {
+        self.build_crash_report(crash_kind, error_message, traceback, None)
+    }
+
+    /// `build_and_save_crash_report` with the crash handler's evidence (`crash.rs`): the
+    /// stack with each frame's owner, the values at the frame that failed, the mods' data that
+    /// holds them, and findings from all of it.
+    pub fn build_crash_report(
+        &self,
+        crash_kind: &str,
+        error_message: &str,
+        traceback: &str,
+        evidence: Option<&str>,
+    ) -> CrashReport {
         let now = crate::time::LocalTime::now();
         let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S");
         let crash_id = format!("crash-{ts_slug}");
 
-        // Parse the first `file.lua:line:` occurrence from error_message or traceback
-        let loc_re = Regex::new(r#"([A-Za-z0-9_./\\-]+\.lua):(\d+)"#).ok();
-        let (crashing_file, crashing_line) = loc_re
+        // Where it failed: the frame whose line failed (the evidence), else the chunk and line
+        // the message starts with (any chunk: a game file, a mod's module, a file path), else
+        // the first `file.lua:line` in the message or traceback.
+        let ev = evidence.map(crash::Evidence::parse);
+        let ev_loc = ev
             .as_ref()
-            .and_then(|re| {
-                re.captures(error_message)
-                    .or_else(|| re.captures(traceback))
-            })
+            .and_then(|e| e.frames.iter().find(|f| f.crash))
+            .map(|f| (Some(f.file().to_string()), f.line));
+        let msg_loc = Regex::new(r#"^(\S.*?):(\d+): "#)
+            .ok()
+            .and_then(|re| re.captures(error_message))
             .map(|c| {
                 (
                     c.get(1)
                         .map(|m| m.as_str().trim_start_matches('@').to_string()),
                     c.get(2).and_then(|m| m.as_str().parse::<usize>().ok()),
                 )
+            });
+        let loc_re = Regex::new(r#"([A-Za-z0-9_./\\-]+\.lua):(\d+)"#).ok();
+        let (crashing_file, crashing_line) = ev_loc
+            .or(msg_loc)
+            .or_else(|| {
+                loc_re
+                    .as_ref()
+                    .and_then(|re| {
+                        re.captures(error_message)
+                            .or_else(|| re.captures(traceback))
+                    })
+                    .map(|c| {
+                        (
+                            c.get(1)
+                                .map(|m| m.as_str().trim_start_matches('@').to_string()),
+                            c.get(2).and_then(|m| m.as_str().parse::<usize>().ok()),
+                        )
+                    })
             })
             .unwrap_or((None, None));
 
@@ -1398,15 +1591,11 @@ impl QuarterMaster {
                 .debug_by_file
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            let found = dbg_map.iter().find(|(k, _)| {
-                *k == file_key || k.ends_with(file_key.as_str()) || file_key.ends_with(k.as_str())
-            });
-
-            if let Some((_, file_dbg)) = found {
+            if let Some(file_dbg) = find_file_debug(&dbg_map, file_key) {
                 if let Some(owner) = file_dbg.owner_of_line(line_no) {
                     suspected_mod_id = Some(owner.mod_id.clone());
                     suspected_patch_id = Some(owner.patch_id.clone());
-                    suspected_patch_name = Some(owner.patch_name.clone());
+                    suspected_patch_name = Some(patch_label(owner));
                     // An adjusted copy keeps its own id and fix next to its base mod (D58).
                     suspected_fix_ids = owner.fix_ids.clone();
                     suspected_adjusted_copy = owner.adjusted_copy;
@@ -1431,6 +1620,36 @@ impl QuarterMaster {
                 }
             }
         }
+        // A module's or a mod file's lines: no owners, but the reader sees the code.
+        if code_snippet.is_empty() {
+            if let (Some(file), Some(line_no)) = (&crashing_file, crashing_line) {
+                if let Some(text) = self.source_text(file) {
+                    let lines: Vec<&str> = text.lines().collect();
+                    let start_l = line_no.saturating_sub(4).max(1);
+                    let end_l = (line_no + 4).min(lines.len());
+                    for l in start_l..=end_l {
+                        code_snippet.push(CrashSnippetLine {
+                            line_number: l,
+                            text: lines
+                                .get(l.saturating_sub(1))
+                                .copied()
+                                .unwrap_or("")
+                                .to_string(),
+                            is_crash_line: l == line_no,
+                            attributed_mod_id: None,
+                            attributed_patch_id: None,
+                        });
+                    }
+                }
+            }
+        }
+        let line_owner = suspected_patch_id.clone().map(|p| {
+            (
+                suspected_mod_id.clone().unwrap_or_default(),
+                p,
+                suspected_patch_name.clone().unwrap_or_default(),
+            )
+        });
 
         // Also check if `[qm mod_name "source.lua"]:line` appeared in traceback
         if suspected_mod_id.is_none() {
@@ -1449,6 +1668,125 @@ impl QuarterMaster {
             }
         }
 
+        // The evidence: frames with their owners, values, and the findings from them.
+        // No frame of the evidence failed (out of stack, an error raised again, a file that
+        // does not compile, no evidence): the traceback's frames, with the place the message
+        // names as the one that failed.
+        let mut raw_frames: Vec<crash::RawFrame> =
+            ev.as_ref().map(|e| e.frames.clone()).unwrap_or_default();
+        if !raw_frames.iter().any(|f| f.crash) && crash_kind == "lua_runtime" {
+            let from_tb = crash::frames_from_traceback(traceback);
+            if !from_tb.is_empty() {
+                raw_frames = from_tb;
+            }
+            // QuarterMaster's own crash handler is not part of what failed.
+            raw_frames.retain(|f| {
+                let file = f.file();
+                !(file == prepare::MAIN_LUA
+                    && f.line.is_some_and(|l| l <= patch::loader::PRELUDE_LINES))
+                    && !(f.what == "C" && f.name.as_deref() == Some("pcall"))
+            });
+            if let (Some(file), Some(line)) = (&crashing_file, crashing_line) {
+                match raw_frames
+                    .iter_mut()
+                    .find(|f| f.line == Some(line) && f.file() == file)
+                {
+                    Some(f) => f.crash = true,
+                    None => raw_frames.insert(
+                        0,
+                        crash::RawFrame {
+                            crash: true,
+                            what: "Lua".into(),
+                            source: file.clone(),
+                            line: Some(line),
+                            name: None,
+                        },
+                    ),
+                }
+            }
+        }
+        let frames: Vec<CrashFrame> = raw_frames.iter().map(|f| self.resolve_frame(f)).collect();
+        let values = ev.as_ref().map(|e| e.values.clone()).unwrap_or_default();
+        let mut hits = ev.as_ref().map(|e| e.hits.clone()).unwrap_or_default();
+        // A value a mod's code gave to a QM function: the caller's frame names the mod.
+        for (value, at, api) in ev.iter().flat_map(|e| e.owned.iter()) {
+            let Some(f) = crash::RawFrame::at(at).map(|raw| self.resolve_frame(&raw)) else {
+                continue;
+            };
+            if let Some(mod_id) = f.mod_id {
+                hits.push(crash::DataHit {
+                    value: value.clone(),
+                    mod_id,
+                    path: format!("QM.{api}, called at {}", f.label),
+                });
+            }
+        }
+        // The failing line's expressions first, then locals, then upvalues that are not
+        // functions (a module's helper functions say nothing about the failure).
+        let mut values: Vec<_> = values
+            .into_iter()
+            .filter(|v| !(v.scope == "upvalue" && v.value_type == "function"))
+            .collect();
+        values.sort_by_key(|v| match v.scope.as_str() {
+            "expr" => 0,
+            "local" => 1,
+            _ => 2,
+        });
+        for v in values.iter_mut().filter(|v| v.value_type == "string") {
+            for h in hits.iter().filter(|h| h.value == v.value) {
+                let from = format!("{}: {}", h.mod_id, h.path);
+                if !v.from.contains(&from) {
+                    v.from.push(from);
+                }
+            }
+        }
+        let recent_log = if crash_kind == "lua_runtime" {
+            log::tail_lines(RECENT_LOG_LINES)
+        } else {
+            Vec::new()
+        };
+        let mut active: Vec<String> = self.launch_config.active_mods.keys().cloned().collect();
+        active.sort();
+        let findings = crash::findings(&crash::Inputs {
+            message: error_message,
+            line_owner,
+            frames: &frames,
+            values: &values,
+            hits: &hits,
+            recent_log: &recent_log,
+            active_mods: &active,
+            mod_name: &|id: &str| self.mod_name(id),
+        });
+        // No patch on the line: the strongest finding that names a mod is the suspect.
+        if suspected_mod_id.is_none() {
+            if let Some(f) = findings
+                .iter()
+                .find(|f| f.mod_id.is_some() && f.confidence != "low")
+            {
+                suspected_mod_id = f.mod_id.clone();
+                suspected_patch_id = f.patch_id.clone();
+                suspected_patch_name = f.patch_name.clone();
+            }
+        }
+        let hint = crash::hint(error_message);
+        let location = match (&crashing_file, crashing_line) {
+            (Some(f), Some(l)) => Some(format!("{f}:{l}")),
+            (Some(f), None) => Some(f.clone()),
+            _ => None,
+        };
+        let summary = crash::summary(
+            hint.map(|h| h.1),
+            &findings,
+            &values,
+            location.as_deref(),
+            &crash_id,
+        );
+        let evidence_level = match &ev {
+            None => "none",
+            Some(e) if e.partial => "partial",
+            Some(_) => "full",
+        };
+
         let report = CrashReport {
             id: crash_id.clone(),
             timestamp: now.to_string(),
@@ -1466,6 +1804,19 @@ impl QuarterMaster {
             run_id: self.launch_config.run_id.clone(),
             suspected_fix_ids,
             suspected_adjusted_copy,
+            findings,
+            frames,
+            values,
+            recent_log,
+            hint_id: hint.map(|h| h.0.to_string()),
+            hint: hint.map(|h| h.1.to_string()),
+            evidence: Some(evidence_level.to_string()),
+            summary: Some(summary),
+            runtime_content: if crash_kind == "lua_runtime" {
+                self.runtime_content()
+            } else {
+                Vec::new()
+            },
         };
 
         let crash_dir = self.mod_dir.join("qm").join("log").join("crashes");
@@ -1476,6 +1827,248 @@ impl QuarterMaster {
         log::record_crash(&format!("{error_message}\n\n{traceback}"));
 
         report
+    }
+
+    /// `QM.Log`'s rows (`level area mod at text`, and `dropped n`) into patch-report.json,
+    /// each warning with its mod: the one named, else the owner of the code at `at`.
+    pub fn record_runtime_warnings(&self, text: &str) -> Result<(), String> {
+        use crate::handshake::RuntimeWarning;
+        let mut list = Vec::new();
+        let mut dropped = 0;
+        for row in text.lines().take(MAX_RUNTIME_WARNINGS) {
+            let cols: Vec<&str> = row.split('\t').collect();
+            match cols.as_slice() {
+                ["dropped", n] => dropped = n.parse().unwrap_or(0),
+                [level, area, mod_id, at, text] => {
+                    let frame = crash::RawFrame::at(at).map(|raw| self.resolve_frame(&raw));
+                    // Else the location in an error the text quotes (`.../hooks.lua:12:`).
+                    let quoted = || {
+                        Regex::new(r#"(\[qm [^\]]+\]|[^\s:'"]+\.lua):(\d+)"#)
+                            .ok()?
+                            .captures(text)
+                            .and_then(|c| crash::RawFrame::at(c.get(0)?.as_str()))
+                            .and_then(|raw| self.resolve_frame(&raw).mod_id)
+                    };
+                    let mod_id = Some(mod_id.to_string())
+                        .filter(|m| !m.is_empty())
+                        .or_else(|| frame.as_ref().and_then(|f| f.mod_id.clone()))
+                        .or_else(|| self.loaded_mod(at))
+                        .or_else(quoted);
+                    list.push(RuntimeWarning {
+                        level: level.to_string(),
+                        area: area.to_string(),
+                        mod_id,
+                        at: frame.map(|f| f.label),
+                        text: text.to_string(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        let mut report = self
+            .patch_report
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        report.runtime_warnings = list;
+        report.runtime_warnings_dropped = dropped;
+        report.save_to_mod_dir(&self.mod_dir)
+    }
+
+    /// A crash frame with its owner: a mod's module, a mod's patch line, QuarterMaster's own
+    /// startup or footer code, the game, or a C function.
+    pub fn resolve_frame(&self, raw: &crash::RawFrame) -> CrashFrame {
+        let file = raw.file().to_string();
+        let mut f = CrashFrame {
+            file: file.clone(),
+            line: raw.line,
+            function: raw.name.clone(),
+            owner: "game".into(),
+            label: match raw.line {
+                Some(l) => format!("{file}:{l}"),
+                None => file.clone(),
+            },
+            crash: raw.crash,
+            ..CrashFrame::default()
+        };
+        if raw.what == "C" {
+            f.owner = "c".into();
+            f.label = format!("[C] {}", raw.name.as_deref().unwrap_or("function"));
+            return f;
+        }
+        let line = raw.line.unwrap_or(0);
+        if let Some(cap) = Regex::new(r#"^\[qm\s+([^\s"]+)\s+"([^"]+)"\]"#)
+            .ok()
+            .and_then(|re| re.captures(&file))
+        {
+            let group = |i: usize| cap.get(i).map_or("", |m| m.as_str()).to_string();
+            f.owner = "mod".into();
+            f.label = format!("{}:{line} (module {})", group(2), group(1));
+            if let Some(owner) = self.module_owner(&group(1), &group(2)) {
+                f.mod_id = Some(owner.mod_id);
+                f.patch_id = Some(owner.patch_id);
+            }
+            return f;
+        }
+        let is_main = file == prepare::MAIN_LUA || file.ends_with("/main.lua");
+        if is_main && line > 0 && line <= patch::loader::PRELUDE_LINES {
+            f.owner = "quartermaster".into();
+            f.label = format!("QuarterMaster {}", patch::loader::prelude_label(line));
+            return f;
+        }
+        let dbg_map = self
+            .debug_by_file
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(d) = find_file_debug(&dbg_map, &file) {
+            if is_main {
+                let footer = QM_RUNTIME_FOOTER_PAYLOAD.lines().count();
+                if line + footer > d.text.lines().count() {
+                    f.owner = "quartermaster".into();
+                    f.label = "QuarterMaster crash and quit handlers".into();
+                    return f;
+                }
+            }
+            if let Some(o) = d.owner_of_line(line) {
+                f.owner = "patch".into();
+                f.mod_id = Some(o.mod_id.clone());
+                f.patch_id = Some(o.patch_id.clone());
+                f.label = format!("{file}:{line} (patch {})", patch_label(o));
+            }
+            return f;
+        }
+        drop(dbg_map);
+        // A file in a mod's folder that the mod runs itself (a faction's hooks.lua).
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return f,
+        };
+        if let Some((m, rel)) = mod_of_path(&runtime.table.mods, &file) {
+            f.owner = "mod".into();
+            f.mod_id = Some(m.id.clone());
+            f.label = format!("{}/{rel}:{line}", m.folder);
+        }
+        f
+    }
+
+    /// `id` when it is a loaded mod's id (an event handler's owner names its mod).
+    fn loaded_mod(&self, id: &str) -> Option<String> {
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        runtime
+            .table
+            .mods
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(id))
+            .map(|m| m.id.clone())
+    }
+
+    /// A mod's name from its mod.json, else its id.
+    fn mod_name(&self, id: &str) -> String {
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return id.to_string(),
+        };
+        runtime
+            .table
+            .mods
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(id))
+            .and_then(|m| m.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// What each loaded mod gives the game besides text patches: its Lua modules, its qm.toml
+    /// data tables, a faction.toml and files in assets/. One line per mod, `<id>: <parts>`.
+    /// Empty while the runtime is locked for writing (a crash during a reload).
+    fn runtime_content(&self) -> Vec<String> {
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return Vec::new(),
+        };
+        let table = &runtime.table;
+        let mut out = Vec::new();
+        for m in &table.mods {
+            let mut parts: Vec<String> = Vec::new();
+            for (p, _, _) in &table.patches {
+                if p.mod_id() != Some(m.id.as_str()) {
+                    continue;
+                }
+                match p {
+                    Patch::Module(mp) => parts.push(format!("Lua module {}", mp.name)),
+                    _ if p.id().is_some_and(|id| {
+                        id == format!("{}_data", m.id) || id.starts_with(&format!("{}_data_", m.id))
+                    }) =>
+                    {
+                        parts.push(p.name().unwrap_or("data tables").to_lowercase())
+                    }
+                    _ => {}
+                }
+            }
+            if m.base.is_dir() {
+                if m.base.join("faction.toml").is_file() {
+                    parts.push("faction.toml".into());
+                }
+                if m.base.join("assets").is_dir() {
+                    parts.push("files in assets/".into());
+                }
+            }
+            if !parts.is_empty() {
+                out.push(format!("{}: {}", m.id, parts.join(", ")));
+            }
+        }
+        out
+    }
+
+    /// Line `line` (1-based) of a file as the game loaded it, when QuarterMaster changed it.
+    pub fn loaded_line(&self, file: &str, line: usize) -> Option<String> {
+        let text = self.source_text(file)?;
+        text.lines().nth(line.checked_sub(1)?).map(str::to_string)
+    }
+
+    /// The text of a chunk the game runs, by the name Lua gives it: a game file QuarterMaster
+    /// changed (as loaded), a mod's module (`[qm <name> "<file>"]`), or a file in a mod's
+    /// folder (a faction's hooks.lua). None for anything else.
+    pub fn source_text(&self, file: &str) -> Option<String> {
+        let file = file.trim_start_matches(['@', '=']);
+        {
+            let dbg_map = self
+                .debug_by_file
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(d) = find_file_debug(&dbg_map, file) {
+                return Some(d.text.clone());
+            }
+        }
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        if let Some(cap) = Regex::new(r#"^\[qm\s+([^\s"]+)\s+"([^"]+)"\]$"#)
+            .ok()
+            .and_then(|re| re.captures(file))
+        {
+            let (name, src) = (cap.get(1)?.as_str(), cap.get(2)?.as_str());
+            return runtime.table.patches.iter().find_map(|(p, _, _)| match p {
+                Patch::Module(m) if m.name == name && m.display_source == src => {
+                    Some(m.content.clone())
+                }
+                _ => None,
+            });
+        }
+        // A file in a mod's folder, by its full path: read from disk.
+        let path = Path::new(file);
+        if path.is_absolute() && mod_of_path(&runtime.table.mods, file).is_some() {
+            return std::fs::read_to_string(path).ok();
+        }
+        None
     }
 
     /// The mod and patch of the module a `=[qm <name> "<source>"]` chunk runs (§6.2). None
@@ -1809,6 +2402,20 @@ impl QuarterMaster {
             }
             DllOutcome::Prepared(text) => {
                 write_dump(&self.mod_dir, "game-dump", &pretty_name, buf_str, None);
+                // No patch wrote a line, but a crash still reads the text (crash_line_exprs).
+                let key = file
+                    .game_path()
+                    .map_or_else(|| pretty_name.clone(), str::to_string);
+                self.debug_by_file
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(
+                        key,
+                        FileDebug {
+                            text: text.clone(),
+                            ..FileDebug::default()
+                        },
+                    );
                 (text, None)
             }
             DllOutcome::SyntaxError(err_msg) => {

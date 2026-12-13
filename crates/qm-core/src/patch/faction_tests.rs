@@ -2479,3 +2479,35 @@ box = [-5, -5, 5, 5]
     assert!(!payload.contains("sandBags"), "{payload}");
     assert!(errs.is_empty(), "{errs:?}");
 }
+
+/// A faction with errors is not loaded, and its problems go into the notes the patch report
+/// carries for the launcher, the refusal first.
+#[test]
+fn faction_load_problems_reach_the_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = red_army_mod(dir.path());
+    std::fs::remove_file(root.join("weapons/pps43_mag.png")).unwrap();
+    let mut notes = Vec::new();
+    let loaded = crate::patch::faction::load_mod_faction_noted("redarmy", 50, &root, &mut notes);
+    assert!(loaded.is_empty(), "a faction with errors is not loaded");
+    assert!(
+        notes[0].starts_with("redarmy: faction.toml was not loaded because of errors"),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("redarmy: faction.toml: ") && n.contains("pps43_mag.png")),
+        "{notes:?}"
+    );
+
+    let root = red_army_mod(&dir.path().join("clean"));
+    let mut notes = Vec::new();
+    assert!(
+        !crate::patch::faction::load_mod_faction_noted("redarmy", 50, &root, &mut notes).is_empty()
+    );
+    assert!(
+        notes.iter().all(|n| !n.contains("was not loaded")),
+        "{notes:?}"
+    );
+}

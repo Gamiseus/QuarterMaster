@@ -31,7 +31,7 @@ do
     _G.QM.Objectives = O
 
     local function warn(msg)
-      print("[QM][Objectives] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Objectives", tostring(msg)) else print("[QM][Objectives] " .. tostring(msg)) end
     end
 
     local function wrap(name, make)

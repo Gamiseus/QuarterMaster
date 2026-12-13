@@ -18,7 +18,7 @@ do
     _G.QM.Perks = P
 
     local function warn(msg)
-      print("[QM][Perks] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Perks", tostring(msg)) else print("[QM][Perks] " .. tostring(msg)) end
     end
 
     P.GAME = {

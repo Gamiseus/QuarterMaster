@@ -436,6 +436,23 @@ fn spawn_swap_and_pools() {
         "{:?}",
         warnings(&r)
     );
+    // A gun in an item pool is side_<tag>; the bare tag is called out by name.
+    let r = check_faction(
+        &format!(
+            "{HEADER}[[weapons]]\ntag = \"x\"\nbased_on = \"m3\"\n\n[pools.supply]\nadd = [\"x\", \"side_x\", \"side_m1\"]\n"
+        ),
+        dir.path(),
+    );
+    let w = warnings(&r);
+    assert!(
+        w.iter()
+            .any(|m| m.contains("\"x\" is a weapon tag") && m.contains("\"side_x\"")),
+        "{w:?}"
+    );
+    assert!(
+        !w.iter().any(|m| m.contains("not one of the game's items")),
+        "{w:?}"
+    );
     let r = check_faction(
         &format!(
             "{HEADER}[pools.loot]\nremove = [\"loot_contactFrag\"]\nweights = {{ loot_medPack = 3, side_m1 = 1 }}\n\n[pools.grunt]\nonly = [\"m1\"]\n"

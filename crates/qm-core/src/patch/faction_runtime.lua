@@ -52,10 +52,18 @@ function R.log(msg)
   print("[QM][Faction] " .. tostring(msg))
 end
 
+-- A problem with a faction's files or code: logged, and kept for the launcher (QM.Log) with
+-- the mod of the faction being set up (R.current) or whose hook ran.
+function R.warn(msg, mod_id)
+  local L = _G.QM and _G.QM.Log
+  mod_id = mod_id or (R.current and R.current.mod_id)
+  if L and L.warn then L.warn("Faction", tostring(msg), mod_id) else R.log(msg) end
+end
+
 function R.try(what, fn, ...)
   local ok, err = pcall(fn, ...)
   if not ok then
-    R.log("ERROR in " .. what .. ": " .. tostring(err))
+    R.warn("ERROR in " .. what .. ": " .. tostring(err))
   end
   return ok
 end
@@ -94,12 +102,12 @@ end
 function R.file_data(root, rel)
   local bytes = R.read(root .. "/" .. rel)
   if not bytes then
-    R.log("missing file " .. root .. "/" .. rel)
+    R.warn("missing file " .. root .. "/" .. rel)
     return nil
   end
   local ok, fd = pcall(love.filesystem.newFileData, bytes, rel:match("[^/]+$") or rel)
   if ok then return fd end
-  R.log("can't read " .. rel .. ": " .. tostring(fd))
+  R.warn("can't read " .. rel .. ": " .. tostring(fd))
   return nil
 end
 
@@ -108,7 +116,7 @@ function R.image(root, rel)
   if not fd then return nil end
   local ok, img = pcall(love.graphics.newImage, fd)
   if ok and img then return img end
-  R.log("can't load image " .. rel .. ": " .. tostring(img))
+  R.warn("can't load image " .. rel .. ": " .. tostring(img))
   return nil
 end
 
@@ -117,7 +125,7 @@ function R.sound(root, rel, mode)
   if not fd then return nil end
   local ok, src = pcall(love.audio.newSource, fd, mode or "static")
   if ok and src then return src end
-  R.log("can't load sound " .. rel .. ": " .. tostring(src))
+  R.warn("can't load sound " .. rel .. ": " .. tostring(src))
   return nil
 end
 
@@ -490,7 +498,7 @@ function R.load_weapons(f)
     end
     if w.sound_name and not def.sound then
       if rawget(_G, w.sound_name) == nil then
-        R.log("weapon " .. tag .. ": sound " .. w.sound_name .. " is not a game sound")
+        R.warn("weapon " .. tag .. ": sound " .. w.sound_name .. " is not a game sound")
       end
       def.sound = w.sound_name
     end
@@ -510,7 +518,7 @@ function R.load_weapons(f)
     end
     if def.mag and not R.VANILLA_MAGS[def.mag] then
       if rawget(_G, def.mag) == nil then
-        R.log("weapon " .. tag .. ": magazine sprite " .. def.mag .. " is not loaded; the base weapon's magazine is kept")
+        R.warn("weapon " .. tag .. ": magazine sprite " .. def.mag .. " is not loaded; the base weapon's magazine is kept")
         def.mag = nil
       else
         _G.__qm_mag_sprites = _G.__qm_mag_sprites or {}
@@ -681,22 +689,22 @@ function R.load_hooks(f)
   local path = f.root .. "/" .. f.hooks
   local src = R.read(path)
   if not src then
-    R.log("missing hooks file " .. path)
+    R.warn("missing hooks file " .. path)
     return
   end
   local compile = loadstring or load
   local chunk, err = compile(src, "@" .. path)
   if not chunk then
-    R.log("hooks.lua of " .. f.id .. " doesn't compile: " .. tostring(err))
+    R.warn("hooks.lua of " .. f.id .. " doesn't compile: " .. tostring(err))
     return
   end
   local ok, tbl = pcall(chunk)
   if not ok then
-    R.log("hooks.lua of " .. f.id .. " failed: " .. tostring(tbl))
+    R.warn("hooks.lua of " .. f.id .. " failed: " .. tostring(tbl))
     return
   end
   if type(tbl) ~= "table" then
-    R.log("hooks.lua of " .. f.id .. " must return a table of functions")
+    R.warn("hooks.lua of " .. f.id .. " must return a table of functions")
     return
   end
   tbl.__faction = f
@@ -707,7 +715,9 @@ function R.call_hooks(name, ...)
   for _, h in ipairs(R.hooks) do
     local fn = h[name]
     if type(fn) == "function" then
+      R.current = h.__faction
       R.try(h.__faction.id .. " hooks." .. name, fn, ...)
+      R.current = nil
     end
   end
 end
@@ -946,7 +956,7 @@ function R.overlays(f, list)
     local c = {}
     for k, v in pairs(o) do c[k] = v end
     c.file, c.image = nil, R.image(f.root, o.file)
-    if c.image then out[#out + 1] = c else R.log("vehicle overlay " .. tostring(o.file) .. " not loaded; left out") end
+    if c.image then out[#out + 1] = c else R.warn("vehicle overlay " .. tostring(o.file) .. " not loaded; left out") end
   end
   return out
 end
@@ -962,7 +972,7 @@ function R.turrets(f, list)
     c.file = nil
     if t.file then
       c.image = R.image(f.root, t.file)
-      if not c.image then R.log("vehicle turret " .. tostring(t.id) .. ": " .. tostring(t.file) .. " not loaded; drawn without it") end
+      if not c.image then R.warn("vehicle turret " .. tostring(t.id) .. ": " .. tostring(t.file) .. " not loaded; drawn without it") end
     end
     out[#out + 1] = c
   end
@@ -1409,6 +1419,7 @@ function R.apply(data)
     R.factions[f.replaces] = f
   end
   for side, f in pairs(R.factions) do
+    R.current = f
     local label = f.name .. " (" .. f.id .. ")"
     R.try(label .. " unit art", R.load_frames, f)
     R.try(label .. " unit variants and class looks", R.load_unit_art, f)
@@ -1436,6 +1447,7 @@ function R.apply(data)
     R.try(label .. " hooks", R.load_hooks, f)
     R.log(f.name .. " replaces the " .. (side == "allied" and "Allies" or "Germans") .. ": " .. R.summary(f))
   end
+  R.current = nil
   R.try("weapons", R.wrap_weapon_creator)
   R.try("ranks", R.wrap_ranks)
   R.try("intro", R.collect_intro_lines)

@@ -17,7 +17,7 @@ do
     local last_draw = -1
 
     local function warn(msg)
-      print("[QM] [WARN] QM.Debrief: " .. tostring(msg))
+      if _G.QM.Log then _G.QM.Log.warn("Debrief", tostring(msg)) else print("[QM][Debrief] " .. tostring(msg)) end
     end
 
     -- The result's reason comes from battle_won and battle_lost. Listening to them makes

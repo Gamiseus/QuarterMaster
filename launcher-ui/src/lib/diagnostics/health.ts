@@ -56,7 +56,44 @@ function plural(n: number, one: string, many: string): string {
 export type ProfileNameOf = (id: string) => string | undefined;
 
 /** What the last-run rows read from a report: the game folder's report and the run log's copy both have it. */
-type RunReport = Pick<HealthPatchReport, "launch_config_error" | "plan_error" | "plan_warnings" | "load_errors" | "fix_bindings">;
+type RunReport = Pick<HealthPatchReport, "launch_config_error" | "plan_error" | "plan_warnings" | "load_errors" | "fix_bindings"> &
+  Partial<Pick<HealthPatchReport, "runtime_warnings" | "runtime_warnings_dropped" | "load_warnings">>;
+
+/**
+ * Problems in the mods' files when the game loaded them: a faction left out comes first. Null
+ * when there are none.
+ */
+export function loadWarningsRow(p: RunReport): HealthRow | null {
+  const notes = p.load_warnings ?? [];
+  if (notes.length === 0) return null;
+  const refused = notes.filter((n) => n.includes("was not loaded because of errors"));
+  const rest = notes.filter((n) => !refused.includes(n));
+  const first = rest[0] ? ` The first: ${rest[0]}` : "";
+  const lead = refused.length > 0 ? `${refused.map((n) => (n.endsWith(".") ? n : `${n}.`)).join(" ")} ` : "";
+  return {
+    label: "Last run: mod files",
+    tone: refused.length > 0 ? "danger" : "warn",
+    detail: `${lead}${plural(notes.length - refused.length, "problem", "problems")} in the mods' files when the game loaded them.${first}`,
+  };
+}
+
+/**
+ * What QuarterMaster's Lua code warned about while the game ran, by mod: "3 warnings while the
+ * game ran: 2 about example_mod, 1 with no mod named. The first: ...". Null without warnings.
+ */
+export function runtimeWarningsText(p: RunReport, modName: (id: string) => string = (id) => id): string | null {
+  const list = p.runtime_warnings ?? [];
+  const total = list.length + (p.runtime_warnings_dropped ?? 0);
+  if (total === 0) return null;
+  const by = new Map<string, number>();
+  for (const w of list) by.set(w.mod_id ?? "", (by.get(w.mod_id ?? "") ?? 0) + 1);
+  const parts = [...by.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([m, n]) => (m ? `${n} about ${modName(m)}` : `${n} with no mod named`));
+  if ((p.runtime_warnings_dropped ?? 0) > 0) parts.push(`${p.runtime_warnings_dropped} more not kept`);
+  const first = list[0] ? ` The first: [${list[0].area}] ${list[0].text}` : "";
+  return `QuarterMaster logged ${plural(total, "warning", "warnings")} while the game ran: ${parts.join(", ")}.${first} The game log has them all.`;
+}
 
 /** Exit codes from 0x80000000 up are Windows status codes, shown in hex. */
 export function exitCodeText(code: number): string {
@@ -146,6 +183,10 @@ export function lastRunRows(r: HealthReport, activeId: string | null, nameOf: Pr
       detail: `${plural(p.load_errors.length, "mod", "mods")} could not be loaded and ${p.load_errors.length === 1 ? "was" : "were"} skipped: ${names}.`,
     });
   }
+  const loadRow = loadWarningsRow(p);
+  if (loadRow) rows.push(loadRow);
+  const warned = runtimeWarningsText(p);
+  if (warned) rows.push({ label: "Last run: warnings", tone: "warn", detail: warned });
   const waiting = waitingNotes(p.fix_bindings);
   if (waiting.length > 0) {
     rows.push({ label: "Last run: adjusted copies", tone: "neutral", detail: waiting.join(" ") });

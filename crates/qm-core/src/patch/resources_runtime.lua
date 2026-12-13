@@ -26,7 +26,7 @@ do
     _G.QM.Resources = R
 
     local unpack = table.unpack or unpack
-    local function warn(msg) print("[QM][Resources] " .. tostring(msg)) end
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Resources", tostring(msg)) else print("[QM][Resources] " .. tostring(msg)) end end
 
     R.SHOWN = { bar = true, none = true }
     R.SCOPES = { soldier = true, commander = true }

@@ -12,6 +12,11 @@ do
     local D = { mods = {}, readers = {} }
     _G.QM.Data = D
 
+    local function warn(msg, mod_id)
+      local L = _G.QM.Log
+      if L then L.warn("Data", msg, mod_id) else print("[QM][Data] " .. msg) end
+    end
+
     -- Which QM table reads each qm.toml table.
     D.readers = { pools = "Pools", strings = "Strings", buffs = "Buffs", vehicles = "Vehicles", perks = "Perks",
       abilities = "Abilities", conditions = "Conditions", ordnance = "Ordnance", campaign = "Campaign",
@@ -51,9 +56,9 @@ do
         local api = D.readers[name] and _G.QM[D.readers[name]]
         if type(api) == "table" and type(api.load) == "function" then
           local ok, err = pcall(api.load, mod_id, t)
-          if not ok then print("[QM][Data] " .. mod_id .. ": [" .. name .. "] failed: " .. tostring(err)) end
+          if not ok then warn(mod_id .. ": [" .. name .. "] failed: " .. tostring(err), mod_id) end
         else
-          print("[QM][Data] " .. mod_id .. ": nothing in this QuarterMaster reads [" .. tostring(name) .. "]")
+          warn(mod_id .. ": nothing in this QuarterMaster reads [" .. tostring(name) .. "]", mod_id)
         end
       end
     end
