@@ -3021,6 +3021,48 @@ pub fn ai_hook_call_diagnostics(lua: &[String]) -> Vec<ManifestDiagnostic> {
     out
 }
 
+/// The feature name a finding asks for (`Add "<name>" to "qm_features" in mod.json`), when it
+/// is one of this QuarterMaster's. A finding that only may need one ("If an ordnance has it,
+/// add ...") is not an ask.
+pub fn requested_feature(message: &str) -> Option<&str> {
+    let (name, after) = message.split_once("Add \"")?.1.split_once('"')?;
+    if !after.starts_with(" to \"qm_features\"") {
+        return None;
+    }
+    qm_core::features::QM_FEATURES
+        .contains(&name)
+        .then_some(name)
+}
+
+/// Folds the findings that ask for a feature name into one warning that names them all and
+/// ends with `how` (how to list them). The names, in the order first asked.
+pub fn fold_requested_features(
+    diagnostics: &mut Vec<ManifestDiagnostic>,
+    how: &str,
+) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    diagnostics.retain(|d| match requested_feature(&d.message) {
+        Some(n) => {
+            if !names.iter().any(|x| x == n) {
+                names.push(n.to_string());
+            }
+            false
+        }
+        None => true,
+    });
+    if !names.is_empty() {
+        let list = names
+            .iter()
+            .map(|n| format!("\"{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        diagnostics.push(ManifestDiagnostic::warning(format!(
+            "mod.json: \"qm_features\" lacks {list}, which the mod uses. {how}"
+        )));
+    }
+    names
+}
+
 /// 1. Validates `mod.json` schema & version ranges
 /// 2. Parses `qm.toml` and verifies all `[[patches.module]]` / `[[patches.copy]]` source files exist
 /// 3. Dry-runs every patch against `vanilla_files` to verify 0 broken anchors
@@ -4788,6 +4830,46 @@ wreck = \"vehicles/jeep.txt\"
             .all(|x| !x.message.contains("\"vehicle_wrecks\"")));
     }
     use super::*;
+
+    #[test]
+    fn feature_asks_are_read_and_folded_into_one() {
+        let ask = |n: &str| {
+            ManifestDiagnostic::warning(format!(
+                "qm.toml has [x]. Add \"{n}\" to \"qm_features\" in mod.json: why."
+            ))
+        };
+        assert_eq!(
+            requested_feature(&ask("civilians").message),
+            Some("civilians")
+        );
+        // A name this QuarterMaster doesn't have, and a maybe, are not asks.
+        assert_eq!(requested_feature(&ask("teleport").message), None);
+        assert_eq!(
+            requested_feature(
+                "If an ordnance has it, add \"ordnance_vehicle_damage\" to \"qm_features\"."
+            ),
+            None
+        );
+        let mut d = vec![
+            ask("civilians"),
+            ManifestDiagnostic::error("something else"),
+            ask("item_pools"),
+            ask("civilians"),
+        ];
+        let names = fold_requested_features(&mut d, "Run qm lint --fix to add them.");
+        assert_eq!(names, ["civilians", "item_pools"]);
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(d[0].message, "something else");
+        assert!(
+            d[1].message.contains("lacks \"civilians\", \"item_pools\""),
+            "{}",
+            d[1].message
+        );
+        // Nothing asked: nothing added.
+        let mut none = vec![ManifestDiagnostic::error("x")];
+        assert!(fold_requested_features(&mut none, "").is_empty());
+        assert_eq!(none.len(), 1);
+    }
 
     #[test]
     fn lint_warns_when_the_short_form_is_used_without_its_feature_name() {

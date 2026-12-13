@@ -5775,6 +5775,8 @@ QM.Data.apply("example_mod", { structures = {
   ["example_mod:art/house.png"] = { zones = { { kind = "wall", box = { -5, -5, 5, 5 } } } },
 } })
 check(S.profile("church") ~= nil and S.owners.church == "example_mod", "loaded from the data")
+check(table.concat(S.keys("example_mod"), ",") == "bunker1,church,example_mod:art/house.png,ruins1,sandBags", "a mod's keys, sorted")
+check(#S.keys("other_mod") == 0 and #S.keys() == 5, "another mod's none; all of them")
 player.gameState = 0
 E.tick()
 check(los ~= game.los and los2 ~= game.los2 and los3 ~= game.los3 and savedByCover ~= game.savedByCover, "wrapped once profiles need it")
@@ -5883,6 +5885,15 @@ check(S.crosses(5050, 400, 5050, 600, "move") == nil, "through the door in the w
 local solid = S.crosses(5080, 400, 5080, 600, "sight")
 check(solid and solid.kind == "wall", "the wall beside them blocks")
 check(S.crosses(5000, 400, 5050, 600, "sight") ~= nil, "a slant that crosses the wall past the window is blocked")
+
+-- One mod's profiles taken away by their keys and put back, as a mod's option to play without
+-- them does.
+local mine, saved = S.keys("example_mod"), {}
+for _, k in ipairs(mine) do saved[k] = S.profile(k); S.define(k, nil) end
+check(#S.keys("example_mod") == 0 and #S.keys() == 0, "taken away")
+for _, k in ipairs(mine) do S.define(k, saved[k], "example_mod") end
+check(table.concat(S.keys("example_mod"), ",") == table.concat(mine, ","), "put back")
+check(S.profile("church") == saved.church, "as they were")
 
 -- All profiles gone: the areas go and the floors keep the game's values.
 for k in pairs(S.profiles) do S.define(k, nil) end

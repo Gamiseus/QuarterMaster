@@ -2,6 +2,11 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 2.4.1
+
+- `qm_features` fills itself in: the Mod Engine's check adds each feature name the mod uses and doesn't list to `mod.json` and says which, `qm lint --fix` does the same, and plain `qm lint` names the missing ones in one warning instead of one each
+- Lua: `QM.Structures.keys(owner)` lists the structure profiles in force, or one mod's, so a mod can take its own away and put them back
+
 ## 2.4.0
 
 - qm.toml: `[[ordnance]]` and `[[explosions]]` for any mod, with the keys and checks of a faction's: grenades and rifle grenades, mortars, artillery, air strikes and supply drops, their explosions, class skills, and `replaces` (both sides unless `sides` says otherwise). Files are relative to the mod folder, a zipped mod's too; entries are `<mod id>:<id>` in Lua. A faction's own stand-in keeps its side over a qm.toml one. The mod's own abilities and conditions name its ordnance by its id. Feature name `ordnance_tables`

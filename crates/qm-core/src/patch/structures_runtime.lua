@@ -19,6 +19,7 @@
 -- Movement is never enforced here; crosses(..., "move") answers a mod that moves soldiers.
 --   QM.Structures.define(key, profile | nil, owner)   a profile as structures.toml takes it
 --   QM.Structures.profile(key)        the profile in force, or nil
+--   QM.Structures.keys(owner)         the keys of the profiles in force, sorted; one mod's with owner
 --   QM.Structures.zones(filter)       the zones on the map now, in world coordinates; filter:
 --     { near = { x, y, r }, blocks = "sight" | "move", cover = true, key = "church" }
 --   QM.Structures.crosses(x1, y1, x2, y2, "sight" | "move")   the first zone on the line that
@@ -186,6 +187,15 @@ do
     function S.profile(key)
       local p = S.profiles[key]
       return p and p.raw or nil
+    end
+
+    function S.keys(owner)
+      local out = {}
+      for k in pairs(S.profiles) do
+        if owner == nil or S.owners[k] == owner then out[#out + 1] = k end
+      end
+      table.sort(out)
+      return out
     end
 
     -- structures.toml through QM.Data: every profile, in the order the mods load.

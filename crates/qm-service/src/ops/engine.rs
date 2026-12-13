@@ -581,7 +581,7 @@ impl Service {
         let mut lua_checked = true;
         let lower = shown.to_ascii_lowercase();
         let name = lower.rsplit('/').next().unwrap_or(&lower).to_string();
-        let diagnostics = match EngineFileKind::of(&shown) {
+        let mut diagnostics = match EngineFileKind::of(&shown) {
             EngineFileKind::Toml if is_patch_file(&lower) => patch_diagnostics(&shown, text),
             EngineFileKind::Toml if lower == "config.toml" => config_diagnostics(&shown, text),
             EngineFileKind::Toml if lower == qm_schema::faction::FACTION_FILE => {
@@ -607,6 +607,8 @@ impl Service {
             },
             _ => Vec::new(),
         };
+        // Check mod lists the feature names the mod uses in mod.json; no need to ask while typing.
+        diagnostics.retain(|d| qm_manager::requested_feature(&d.message).is_none());
         Ok(EngineCheck {
             diagnostics,
             lua_checked,
@@ -620,9 +622,10 @@ impl Service {
         let vanilla = self.vanilla_files();
         let empty = std::collections::HashMap::new();
         let files = vanilla.as_ref().map(|v| &v.files).unwrap_or(&empty);
-        let report = qm_manager::lint_mod_directory(&dir, files).map_err(|e| {
+        let mut report = qm_manager::lint_mod_directory(&dir, files).map_err(|e| {
             QmError::new(ErrorKind::InvalidInput, "The mod could not be checked.").with_details(e)
         })?;
+        crate::ops::studio::list_requested_features(&dir, &mut report.diagnostics)?;
         let patch_text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
         let diagnostics: Vec<EngineDiagnostic> = report
             .diagnostics

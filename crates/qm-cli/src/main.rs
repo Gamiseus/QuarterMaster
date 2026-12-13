@@ -32,10 +32,11 @@ MAKING A MOD
         <id> is the mod's permanent id: lowercase letters, digits, _ and -.
         Templates (default: first-patch; the Mod Engine shows each with its wiki section):
 {templates}
-  lint <mod_dir>
+  lint <mod_dir> [--fix]
         Check one mod before you release it: mod.json, every patch run against the game's
         own files (a pattern that matches nothing is an error), faction.toml, and a list
-        of what the code can do (run programs, use the network, ...).
+        of what the code can do (run programs, use the network, ...). --fix lists the
+        feature names the mod uses in mod.json's qm_features.
   faction check <mod_dir> [--json]
         Check a faction mod's faction.toml and files, and list what it changes.
   pack <mod_dir> [--out <folder>]
@@ -985,10 +986,24 @@ fn cmd_save(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_lint(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
-    let dir = args.first().ok_or("Usage: qm lint <mod_dir>")?;
+    let usage = "Usage: qm lint <mod_dir> [--fix]";
+    let fix = args.iter().any(|a| a == "--fix");
+    let dir = args.iter().find(|a| *a != "--fix").ok_or(usage)?;
+    if let Some(other) = args.iter().find(|a| a.starts_with("--") && *a != "--fix") {
+        return Err(format!("Unknown option '{other}'. {usage}"));
+    }
     let settings = paths.load_settings();
     let (_gv, vanilla_files) = paths.load_vanilla_lua_files(settings.game_exe_path.as_deref())?;
-    let report = lint_mod_directory(Path::new(dir), &vanilla_files)?;
+    let mut report = lint_mod_directory(Path::new(dir), &vanilla_files)?;
+    if fix {
+        qm_service::ops::studio::list_requested_features(Path::new(dir), &mut report.diagnostics)
+            .map_err(|e| e.to_string())?;
+    } else {
+        qm_manager::fold_requested_features(
+            &mut report.diagnostics,
+            "Run qm lint --fix to add them.",
+        );
+    }
 
     println!(
         "{} ({}): {}",
