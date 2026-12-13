@@ -1,0 +1,17 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Images on the game's vehicles without Lua: an open hatch on the Sherman's turret, a machine gun on its back deck that turns to its targets by itself and flashes when it fires, dust behind it while it moves, and a searchlight that sweeps round on the half-track.",
+  "category": "Visuals",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "vehicles",
+    "vehicle_overlays"
+  ]
+}

@@ -70,13 +70,38 @@ pub fn variants(side: Side) -> &'static [(&'static str, &'static str)] {
             ("sarge", "sarge"),
             ("para", "para"),
             ("french", "french"),
+            // First Div: riflemen the AI leads (troops off a truck, reinforcements in some
+            // modes). The game has no art for them and draws them with the sergeant's files.
+            ("grunt", "grunt"),
         ],
-        Side::Axis => &[("base", "axis"), ("officer", "officer"), ("volks", "volks")],
+        Side::Axis => &[
+            ("base", "axis"),
+            ("officer", "officer"),
+            ("volks", "volks"),
+            ("ss", "ss"),
+            ("fj", "fj"),
+            ("feld", "feld"),
+            ("luft", "luft"),
+            ("jager", "jager"),
+            ("vg", "vg"),
+            // Crews who bail out of a vehicle.
+            ("crew", "crew"),
+            // Brandenburgers.
+            ("frie", "frie"),
+        ],
     }
 }
 
 /// Every variant name of either side.
-pub const ALL_VARIANTS: &[&str] = &["base", "sarge", "para", "french", "officer", "volks"];
+pub const ALL_VARIANTS: &[&str] = &[
+    "base", "sarge", "para", "french", "grunt", "officer", "volks", "ss", "fj", "feld", "luft",
+    "jager", "vg", "crew", "frie",
+];
+
+/// Units added in QuarterMaster 2.4.0: a faction that names one needs `faction_unit_tags`.
+pub const UNITS_2_4_0: &[&str] = &[
+    "grunt", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie",
+];
 
 /// The vanilla unit tag for a variant, or `None` if the side has no such variant.
 pub fn variant_tag(side: Side, variant: &str) -> Option<&'static str> {
@@ -90,8 +115,9 @@ pub fn variant_tag(side: Side, variant: &str) -> Option<&'static str> {
 pub fn frames(side: Side, variant: &str) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     match (side, variant) {
-        // The sergeant has no burnt corpse, flare or mortar frames, but can smoke.
-        (Side::Allied, "sarge") => {
+        // The sergeant and the AI-led riflemen have no burnt corpse, flare or mortar frames,
+        // but can smoke.
+        (Side::Allied, "sarge" | "grunt") => {
             out.extend(COMMON_FRAMES);
             out.extend(ALLIED_EXTRA);
             out.extend(["smoking1", "smoking2"]);
@@ -107,7 +133,8 @@ pub fn frames(side: Side, variant: &str) -> Vec<&'static str> {
             out.push("deadBBQ");
             out.extend(AXIS_EXTRA);
             out.extend(FLARE_MORTAR);
-            if v != "base" {
+            // Only a Jäger is drawn with it (running, rifle slung), but these load one.
+            if matches!(v, "officer" | "volks" | "jager" | "vg" | "crew") {
                 out.push("jagerMove");
             }
         }
@@ -211,7 +238,7 @@ pub fn game_ability(name: &str) -> Option<u32> {
 }
 
 /// What an ability's numbers grow by for each rarity tier above the first.
-pub const ABILITY_PER_RARITY: &[&str] = &["shots", "minutes", "cooldown", "time"];
+pub const ABILITY_PER_RARITY: &[&str] = &["shots", "minutes", "cooldown", "time", "reveal", "heal"];
 
 /// The game's 74 battle conditions in order (condition 1 is violence_of_action), by the names
 /// a mod uses for them (their titles in lower case).
@@ -300,8 +327,215 @@ pub fn game_condition(name: &str) -> Option<u32> {
         .map(|i| i as u32 + 1)
 }
 
+/// The Campaign's sectors, as the game names them for its steps (`sectorTell`): name, first
+/// step, last step (none: every step after). A sector's number is its place here, from 1.
+pub const SECTORS: &[(&str, u32, Option<u32>)] = &[
+    ("omaha_beach", 1, Some(1)),
+    ("aure_valley", 2, Some(4)),
+    ("hedgerows", 5, Some(24)),
+    ("st_lo", 25, Some(47)),
+    ("vire", 48, Some(61)),
+    ("operation_luttich", 62, Some(67)),
+    ("outskirts_of_brest", 68, Some(84)),
+    ("brest_fortress", 85, Some(104)),
+    ("siegfried_line", 105, Some(107)),
+    ("aachen", 108, Some(136)),
+    ("hurtgen_forest", 137, Some(162)),
+    ("rhine", 163, Some(184)),
+    ("ardenne", 185, Some(215)),
+    ("roer", 216, Some(231)),
+    ("cologne_plain", 232, Some(261)),
+    ("munchen_gladbach", 262, Some(267)),
+    ("heart_of_germany", 268, Some(329)),
+    ("elbe_river", 330, Some(332)),
+    ("berlin", 333, None),
+];
+
+/// A sector's number (1 to 19) by its name.
+pub fn sector_number(name: &str) -> Option<u32> {
+    SECTORS
+        .iter()
+        .position(|s| s.0 == name)
+        .map(|i| i as u32 + 1)
+}
+
 /// Where a battle condition puts its loot and calls in its ordnance.
-pub const CONDITION_PLACES: &[&str] = &["start", "front", "enemy", "anywhere"];
+/// The game's map builders (`generateBiome`, `mapBuild.lua`): name, its function, and the
+/// first step of the Campaign the game builds with it.
+pub const MAP_BUILDERS: &[(&str, &str, u32)] = &[
+    ("beach", "createBeach", 1),
+    ("swamp", "createSwamp", 2),
+    ("hedgerow", "createHedgerow", 5),
+    ("town", "createTown", 25),
+    ("ruined", "createRuined", 48),
+    ("mortain", "createMortain", 62),
+    ("rural_brest", "createRuralBrest", 68),
+    ("new_brest", "createNewBrest", 85),
+    ("aachen", "createAachen", 108),
+    ("forest", "createForest", 137),
+    ("rhine", "createRhine", 163),
+    ("ardenne", "createArdenne", 185),
+    ("roer", "createRoer", 216),
+    ("cologne", "createCologne", 232),
+    ("heart_of_germany", "createHeartOfGermany", 268),
+];
+
+/// A map builder by its name.
+pub fn map_builder(name: &str) -> Option<(&'static str, &'static str, u32)> {
+    MAP_BUILDERS.iter().find(|b| b.0 == name).copied()
+}
+
+/// The game's battle-condition numbers (`player.bcMod*`) a condition's `bc_mods` sets:
+/// `(name, field, flag, what it does)`. A flag is 1 (on) or 0; every one is 0 after `bcReset`.
+pub const BC_MODS: &[(&str, &str, bool, &str)] = &[
+    ("allies_speed", "bcModAlliesSpeed", false, "Added to the move speed of the player's soldiers (about 50 to 95)."),
+    ("axis_speed", "bcModAxisSpeed", false, "Added to the move speed of the Germans."),
+    ("allies_detect", "bcModAlliesDetect", false, "Percent more sight range for the Allies."),
+    ("axis_detect", "bcModAxisDetect", false, "Percent more sight range for the Germans."),
+    ("allies_jam", "bcModAlliesJam", false, "Percent more chance an Allied weapon jams."),
+    ("axis_jam", "bcModAxisJam", false, "Percent more chance a German weapon jams."),
+    ("allies_burst_length", "bcModAlliesBurstLength", false, "Percent more rounds in an Allied burst, for weapons with a burst bonus."),
+    ("axis_burst_length", "bcModAxisBurstLength", false, "Percent more rounds in a German burst, for weapons with a burst bonus."),
+    ("allies_surprised", "bcModAlliesSurprised", false, "Percent slower Allied reactions."),
+    ("axis_surprised", "bcModAxisSurprised", false, "Percent slower German reactions."),
+    ("allies_morale_regen", "bcModAlliesMoraleRegen", false, "Added to the 25% chance an Allied soldier under 50 morale gets a point back."),
+    ("allies_morale_buff", "bcModAlliesMoraleBuff", false, "Added to the Allies' morale as the battle starts."),
+    ("allies_max_health", "bcModAlliesMaxHealth", false, "Added to the most health of the Allied soldiers there as the battle starts."),
+    ("axis_max_health", "bcModAxisMaxHealth", false, "Added to the most health of the Germans there as the battle starts."),
+    ("allies_hp_bonus", "bcModAlliesHpBonus", false, "Added to the health of the Allied soldiers there as the battle starts."),
+    ("axis_skill", "bcModAxisSkill", false, "Added to the skill of the Germans there as the battle starts."),
+    ("axis_troop_bonus", "bcModAxisTroopBonus", false, "Added to how many Germans the battle keeps on the field (30, or 45 in a full assault)."),
+    ("allies_no_air", "bcModAlliesNoAir", false, "Percent chance an Allied air asset is cancelled; 100 is always."),
+    ("axis_no_air", "bcModAxisNoAir", false, "Percent chance a German air attack is cancelled; 100 is always."),
+    ("axis_air_repeat", "bcModAxisAirRepeat", false, "Percent chance a German air attack comes again; above 0, a Luftwaffe squad joins too."),
+    ("axis_no_gear", "bcModAxisNoGear", false, "Percent chance a new German soldier comes without special gear."),
+    ("allies_traverse", "bcModAlliesTraverse", false, "Each second, this times 3 in 1000 chance an Allied vehicle drives across the front."),
+    ("axis_traverse", "bcModAxisTraverse", false, "Each second, this times 3 in 1000 chance a German vehicle drives across."),
+    ("arty", "bcModArty", false, "Each second, this in 240 chance of a German barrage somewhere on the field."),
+    ("spawn_fj", "bcModSpawnFJ", false, "Percent chance a German death brings a paratrooper drop at the Allied front."),
+    ("spawn_jagers", "bcModSpawnJagers", false, "Percent chance a German death brings 4 to 8 Jager."),
+    ("spawn_haltrack_on_death", "bcModSpawnHaltrackOnDeath", false, "Percent chance a German death brings a German halftrack."),
+    ("gravy", "bcModGravy", false, "Percent chance a German death brings an Allied Weasel."),
+    ("partisan", "bcModPartisan", false, "Percent chance partisans join when an Allied soldier spots an enemy."),
+    ("replacement", "bcModReplacement", false, "How many dead squad members a fresh recruit replaces."),
+    ("field_increase", "bcModfieldIncrease", false, "Percent longer map."),
+    ("team_cap", "bcModTeamCap", false, "Win with at least this many in the squad for double experience, else half; while above 0, morale losses are doubled."),
+    ("time_cap", "bcModTimeCap", false, "Win within this many seconds for double experience, else none."),
+    ("xp_gift", "bcModXpGift", false, "Experience given as the battle starts."),
+    ("extra_item", "bcModExtraItem", false, "More items in supply drops and crates, and one free supply drop."),
+    ("voluntold", "bcModVoluntold", false, "This many of the first soldiers start with less morale and a little experience."),
+    ("master_sniper", "bcModMasterSniper", false, "This many Germans there at the start become elite snipers."),
+    ("spear_tip", "bcModSpearTip", false, "This many more Germans in one group."),
+    ("rear_gear", "bcModRearGear", false, "This many fewer Germans at the start."),
+    ("pak88", "bcMod88", false, "This many 88 guns on the map."),
+    ("pak40", "bcModPak40", false, "This many Pak 40 guns on the map."),
+    ("pak36", "bcModPak36", false, "This many Pak 36 guns on the map."),
+    ("jeep", "bcModJeep", false, "This many Allied jeeps."),
+    ("stuart", "bcModStuart", false, "This many Allied Stuarts."),
+    ("mine", "bcModMine", false, "This many minefields."),
+    ("uxo", "bcModUXO", false, "This many unexploded shells and their craters."),
+    ("fort", "bcModFort", false, "Sandbag walls added (above 0) or taken away (below 0)."),
+    ("flag_all_enemies", "bcModFlagAllEnemies", false, "The German vehicles are marked for 30 seconds each, and spotter planes fly."),
+    ("night", "bcModNight", true, "Night: dark, half sight range, short muzzle-flash marking, no German counter-attacks."),
+    ("rain", "bcModRain", true, "Rain: its particles and sound; small fires may go out."),
+    ("dark_clouds", "bcModDarkClouds", true, "Clouds over the field; thunder with rain."),
+    ("blind", "bcModBlind", true, "The briefing hides the battle conditions."),
+    ("assault", "bcModAssault", true, "A full assault: 45 Germans placed near the end line, Allied troops alongside."),
+    ("last_stand", "bcModLastStand", true, "The Germans hold near the end line."),
+    ("brandies", "bcModBrandies", true, "Brandenburgers in the Allied lines."),
+    ("escort", "bcModEscort", true, "A new lieutenant to keep alive, for double experience."),
+    ("link", "bcModLink", true, "Link up within 5 minutes for double experience, else none."),
+    ("supply", "bcModSupply", true, "Carry the supply crate for double experience, else none."),
+    ("titan", "bcModTitan", true, "A howitzer duel: two on each side."),
+    ("tiger_fight", "bcModTigerFight", true, "A Tiger, and a Sherman platoon after it."),
+    ("tank_hunter", "bcModTankHunter", true, "A German tank-hunter crew may come when an Allied vehicle fires."),
+    ("maverick", "bcModMaverick", true, "Three free Allied planes."),
+    ("standard", "bcModStandard", true, "Allied weapons other than the M1 and BAR are swapped for them."),
+    ("start_boys", "bcModStartBoys", true, "A Boys anti-tank rifle at the start."),
+    ("start_gun_crate", "bcModStartGunCrate", true, "A gun crate at the start."),
+    ("wire_cutter", "bcModWireCutter", true, "Allied soldiers carry wire cutters."),
+];
+
+/// The game's numbers a condition cannot set, and why: `(name, field, why)`.
+pub const BC_MODS_UNUSED: &[(&str, &str, &str)] = &[
+    (
+        "allies_air_repeat",
+        "bcModAlliesAirRepeat",
+        "the game never reads it",
+    ),
+    (
+        "axis_grouping",
+        "bcModAxisGrouping",
+        "the game never reads it",
+    ),
+    (
+        "allies_grouping",
+        "bcModAlliesGrouping",
+        "the game never reads it",
+    ),
+    (
+        "axis_hp_bonus",
+        "bcModAxisHpBonus",
+        "the game never reads it",
+    ),
+    (
+        "axis_morale_regen",
+        "bcModAxisMoraleRegen",
+        "the game never reads it",
+    ),
+    ("trust", "bcModtrust", "the game never reads it"),
+    (
+        "ace_sniper",
+        "bcModAceSniper",
+        "the game reads it but does nothing with it",
+    ),
+    (
+        "axis_morale_buff",
+        "bcModAxisMoraleBuff",
+        "the game adds allies_morale_buff to the Germans in its place",
+    ),
+    (
+        "linked",
+        "bcModLinked",
+        "it is the game's link-up result, not a condition's number",
+    ),
+];
+
+/// Call-ins a condition's `blocks` refuses.
+pub const CALL_IN_KINDS: &[&str] = &["artillery", "airstrike", "spotter", "supply", "armour"];
+
+/// The feature name a mod lists for a condition's `bc_mods`, `darkness` and `blocks`.
+pub const CONDITION_KEYS_FEATURE: &str = "condition_keys";
+
+/// The feature name for an ability's `reveal`, `heal`, `reinforce` and `uses`.
+pub const ABILITY_KINDS_FEATURE: &str = "ability_kinds";
+
+/// The feature name for unit variants and class looks: a soldier drawn with his own look.
+pub const UNIT_ART_FEATURE: &str = "unit_art";
+
+/// The feature name for launchers drawn over the soldier: `[launchers]` and hold points.
+pub const HELD_LAUNCHERS_FEATURE: &str = "held_launchers";
+
+/// The game's launchers a `[launchers.<id>]` entry can name, besides a launcher round's id.
+pub const GAME_LAUNCHERS: &[&str] = &[
+    "faust",
+    "improved_faust",
+    "fliegerfaust",
+    "shrek",
+    "bazooka",
+];
+
+/// The frames a soldier holds a launcher in: they take hold points and `<frame>_over` frames
+/// (as do a launcher round's pose frames).
+pub const HOLD_FRAMES: &[&str] = &[
+    "bazooka",
+    "bazooka1",
+    "bazooka2",
+    "bazookaFired",
+    "faustFired",
+];
+
+pub const CONDITION_PLACES: &[&str] = &["start", "front", "enemy", "anywhere", "squad", "line"];
 
 /// The 12 class slots, with the localisation string that holds each one's mouse-over text.
 pub const SPECS: &[(&str, &str)] = &[
@@ -487,6 +721,31 @@ pub const BUFF_STATS: &[&str] = &[
     "extinguish_bonus",
 ];
 
+/// QuarterMaster's own buff numbers, beside the game's: (name, lowest, highest, whole number).
+/// `plates`: hits stopped before damage, filled when the buff starts, at a battle's start and
+/// from a supply crate. `morale_resist` and `bleed_resist`: the share of morale lost and of the
+/// chance to bleed taken away. `wall_pass_bonus`: added to the chance in 100 that the holder's
+/// grenades go through a building's wall. `block_front`: the share of bullets from in front of
+/// him stopped. `morale_damage`: the morale his shots take, more (or less) by this share.
+/// `ammo_bonus`: added to his penetration against cover on the ground, as the game's special
+/// ammo adds 10. `max_ammo_bonus`: his magazine, larger (or smaller) by this share.
+pub const QM_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
+    ("plates", 0.0, 20.0, true),
+    ("morale_resist", 0.0, 1.0, false),
+    ("bleed_resist", 0.0, 1.0, false),
+    ("wall_pass_bonus", -100.0, 100.0, false),
+    ("block_front", 0.0, 1.0, false),
+    ("morale_damage", -1.0, 2.0, false),
+    ("ammo_bonus", -100.0, 100.0, false),
+    ("max_ammo_bonus", -1.0, 3.0, false),
+];
+
+/// The feature name a mod lists to use `QM_BUFF_STATS`.
+pub const BUFF_NUMBERS_FEATURE: &str = "buff_numbers";
+
+/// The feature name a mod lists to give a buff `aura` or `held_by`.
+pub const BUFF_AURAS_FEATURE: &str = "buff_auras";
+
 /// The game's item lists a `[pools]` entry can change: the pool's name and what it is.
 pub const ITEM_POOLS: &[(&str, &str)] = &[
     ("loot", "what a dead enemy drops (lootTable in main.lua)"),
@@ -658,7 +917,12 @@ pub const VEHICLE_STATS: &[(&str, &str, &str)] = &[
     ("max_passengers", "maxPassengers", "Soldiers it carries."),
     ("smoke", "smoke", "Smoke grenades it can pop."),
     ("extinguisher", "extinguisher", "Fire extinguishers."),
+    ("small_arms_kill", "qmSmallArmsKill", "Chance in 100 that a rifle or machine-gun hit destroys it outright (game: 25 for the Goliath, 0 for the rest; 100: every hit)."),
+    ("crew_hit", "qmCrewHit", "Chance in 100 that a rifle or machine-gun hit on a soft-skinned vehicle (armor 1) hits its crew, plus the shooter's soft-skin bonus (game: 25; 100: every hit)."),
 ];
+
+/// The vehicle numbers that are chances in 100.
+pub const VEHICLE_CHANCES: &[&str] = &["small_arms_kill", "crew_hit"];
 
 pub fn is_vehicle_stat(name: &str) -> bool {
     VEHICLE_STATS.iter().any(|(n, _, _)| *n == name)
@@ -766,6 +1030,556 @@ pub fn voice_dirs(side: Side) -> &'static [&'static str] {
     }
 }
 
+/// Vehicles whose wreck in the game is another vehicle's image, as `(tag, the global it
+/// leaves)`: every other vehicle leaves `<tag>_husk`. QuarterMaster's own wreck for one of
+/// these (a faction's `husk`, qm.toml's `wreck`) is put in place of the shared one.
+pub const SHARED_WRECKS: &[(&str, &str)] = &[
+    ("m20", "greyHound_husk"),
+    ("churchill", "sherman_husk"),
+    ("howitzer", "m5_husk"),
+    ("germHowitzer", "m5_husk"),
+    ("landMattress", "m5_husk"),
+];
+
+/// Vehicles that leave no wreck in the game, only debris.
+pub const NO_WRECK: &[&str] = &["goliath"];
+
+/// The image global the game leaves as a vehicle's wreck; None when it leaves none.
+pub fn wreck_left(tag: &str) -> Option<String> {
+    if NO_WRECK.contains(&tag) {
+        return None;
+    }
+    Some(
+        SHARED_WRECKS
+            .iter()
+            .find(|(t, _)| *t == tag)
+            .map_or_else(|| format!("{tag}_husk"), |(_, g)| g.to_string()),
+    )
+}
+
+/// The mod.json feature for placed objects (`place` on conditions and abilities, `qm.toml`'s
+/// `[map]`, `QM.Map`).
+pub const PLACED_OBJECTS_FEATURE: &str = "placed_objects";
+
+/// The mod.json feature for map object variants (`[sprites] <image> = { variants }`).
+pub const MAP_VARIANTS_FEATURE: &str = "map_variants";
+
+/// The mod.json feature for a condition's `objective`.
+pub const OBJECTIVES_FEATURE: &str = "objectives";
+
+/// The mod.json feature for `QM.Debrief`: a mod's lines on the screens after a battle.
+pub const DEBRIEF_FEATURE: &str = "debrief_lines";
+
+/// The mod.json feature for `[[waves]]`, the enemy's soldiers and vehicles by wave and battle.
+pub const WAVES_FEATURE: &str = "wave_tables";
+
+/// The feature a mod lists for guided ordnance: the hook that steers a guided round in flight.
+pub const GUIDED_FEATURE: &str = "guided_ordnance";
+
+/// The feature a mod lists for drones (`kind = "loiter"`): the hook that flies them.
+pub const LOITER_FEATURE: &str = "loiter_ordnance";
+/// The feature a mod lists for aircraft that land (`kind = "lands"`): the hook that draws them.
+pub const AIRCRAFT_FEATURE: &str = "aircraft_ordnance";
+
+/// The feature a mod lists for `[[civilians]]` and `QM.Civilians` (2.4.0).
+pub const CIVILIANS_FEATURE: &str = "civilians";
+
+/// The feature a mod lists for `[map_types]`, `[map] types` and `QM.Maps` (2.4.0).
+pub const MAP_TYPES_FEATURE: &str = "map_types";
+
+/// The feature a mod lists for `QM.AI`, the AI hook (2.4.0).
+pub const AI_HOOK_FEATURE: &str = "ai_hook";
+
+/// The feature a mod lists for `[resources]`, costs, drains and `QM.Resources` (2.4.0).
+pub const RESOURCES_FEATURE: &str = "resources";
+
+/// What an objective asks of the squad (`objectives_runtime.lua`'s `QM.Objectives.KINDS`).
+pub const OBJECTIVE_KINDS: &[&str] = &[
+    "reach", "hold", "destroy", "timer", "carry", "escort", "clear",
+];
+
+/// Where an objective's target, crate or escort can be: `PLACE_AT` without `click` (no one
+/// clicks for a condition) and `squad` (near an enemy soldier, for call-ins).
+pub const OBJECTIVE_AT: &[&str] = &["start", "front", "enemy", "anywhere", "line"];
+
+/// One of the game's map objects `QM.Map` can put down (`map_runtime.lua`'s `QM.Map.OBJECTS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameObject {
+    /// Its name in `place` (`object = "car"`).
+    pub name: &'static str,
+    /// The list the game keeps it in: `placeables`, `deco`, `buildings` or `rocks`.
+    pub list: &'static str,
+    /// Its images (one picked at random where there are several).
+    pub images: &'static [&'static str],
+    /// The game's builder that puts one at a spot, where QuarterMaster uses it.
+    pub build: Option<&'static str>,
+    /// Whether it gives cover.
+    pub cover: bool,
+    /// The image the game leaves when it destroys one (the game destroys every standing object
+    /// in a blast; some leave nothing but debris that flies off).
+    pub destroyed: Option<&'static str>,
+}
+
+const fn obj(
+    name: &'static str,
+    list: &'static str,
+    images: &'static [&'static str],
+    build: Option<&'static str>,
+    cover: bool,
+    destroyed: Option<&'static str>,
+) -> GameObject {
+    GameObject {
+        name,
+        list,
+        images,
+        build,
+        cover,
+        destroyed,
+    }
+}
+
+/// The game's map objects `place` and `QM.Map.place` put down, read from the game's builders
+/// (`mapBuild.lua`, `createSandBagWall2`) and its `destruction`.
+pub const GAME_OBJECTS: &[GameObject] = &[
+    obj(
+        "sandBags",
+        "placeables",
+        &["sandBags"],
+        Some("createSandBagWall2"),
+        true,
+        None,
+    ),
+    obj(
+        "barrelWall",
+        "placeables",
+        &["barrelWall1", "barrelWall2"],
+        Some("placeBarrelWall"),
+        true,
+        None,
+    ),
+    obj(
+        "barricade",
+        "placeables",
+        &["barricade"],
+        Some("createBarricade"),
+        true,
+        Some("barricade_destroyed"),
+    ),
+    obj(
+        "civilianTruck",
+        "placeables",
+        &["civilianTruck1"],
+        Some("placeCivilianTruck"),
+        true,
+        Some("civilianTruckDestroyed"),
+    ),
+    obj(
+        "tanker",
+        "placeables",
+        &["tanker"],
+        Some("placeTanker"),
+        false,
+        Some("tankerDestroyed"),
+    ),
+    obj(
+        "entanglement",
+        "placeables",
+        &["entanglement"],
+        Some("createEntanglement"),
+        false,
+        Some("entanglementDestroyed"),
+    ),
+    obj(
+        "cisternWagon",
+        "placeables",
+        &["cisternWagon"],
+        Some("createCisternWagon"),
+        false,
+        Some("boxCar_destroyed"),
+    ),
+    obj(
+        "radar",
+        "placeables",
+        &["radarBase2"],
+        Some("createGermanEW"),
+        false,
+        None,
+    ),
+    obj(
+        "defensivePosition",
+        "deco",
+        &["defensivePosition"],
+        Some("createDefensivePosition"),
+        true,
+        None,
+    ),
+    obj(
+        "mortarPit",
+        "deco",
+        &["mortarPit"],
+        Some("createAchMortarPit"),
+        true,
+        None,
+    ),
+    obj(
+        "shellScrape",
+        "deco",
+        &["shellScrape"],
+        Some("createShellScrape"),
+        true,
+        None,
+    ),
+    obj(
+        "improvisedTrench",
+        "deco",
+        &["improvisedTrench"],
+        Some("createImprovisedTrench"),
+        true,
+        None,
+    ),
+    obj(
+        "rubble",
+        "deco",
+        &["achRubbles"],
+        Some("createAchRubble"),
+        true,
+        None,
+    ),
+    obj(
+        "reinforcedWagon",
+        "deco",
+        &["trainReinforcedWagon"],
+        Some("createReinforcedWagon"),
+        true,
+        None,
+    ),
+    obj(
+        "flatBed",
+        "deco",
+        &["flatBed"],
+        Some("createFlatBed"),
+        false,
+        None,
+    ),
+    obj(
+        "germanBuilding",
+        "buildings",
+        &["germanBuilding"],
+        Some("createGermanBuilding"),
+        true,
+        None,
+    ),
+    obj(
+        "mediumGermanBuilding",
+        "buildings",
+        &["mediumGermanBuilding"],
+        Some("createMediumGermanBuilding"),
+        true,
+        None,
+    ),
+    obj(
+        "cityBlock",
+        "buildings",
+        &["cityBlock"],
+        Some("createCityBlock"),
+        true,
+        None,
+    ),
+    obj(
+        "boxCar",
+        "buildings",
+        &["boxCar"],
+        Some("createBoxCar"),
+        true,
+        None,
+    ),
+    obj(
+        "bunker",
+        "buildings",
+        &["bunker2b"],
+        Some("createNewBunker2"),
+        true,
+        None,
+    ),
+    // Buildings whose builders choose their own spot: QM.Map builds them aside and moves them,
+    // floors and all, to the spot (2.4.0).
+    obj(
+        "church",
+        "buildings",
+        &["church"],
+        Some("createChurch"),
+        true,
+        None,
+    ),
+    obj(
+        "bigHouse",
+        "buildings",
+        &["bigHouse"],
+        Some("createBigHouse"),
+        true,
+        None,
+    ),
+    obj(
+        "barn",
+        "buildings",
+        &["barn"],
+        Some("createBarn"),
+        true,
+        None,
+    ),
+    obj(
+        "farmHouse",
+        "buildings",
+        &["farmHouse"],
+        Some("createFarmHouse"),
+        true,
+        None,
+    ),
+    obj(
+        "smallHouse",
+        "buildings",
+        &["smallHouse"],
+        Some("createSmallHouse"),
+        true,
+        None,
+    ),
+    obj(
+        "tinyHouse",
+        "buildings",
+        &["tinyHouse"],
+        Some("createTinyHouse"),
+        true,
+        None,
+    ),
+    obj(
+        "manor",
+        "buildings",
+        &["manor"],
+        Some("createManor"),
+        true,
+        None,
+    ),
+    obj(
+        "workshop",
+        "buildings",
+        &["workshop"],
+        Some("createWorkshop"),
+        true,
+        None,
+    ),
+    obj(
+        "tent",
+        "buildings",
+        &["tent"],
+        Some("createTent"),
+        true,
+        None,
+    ),
+    obj(
+        "woodBunker",
+        "buildings",
+        &["bunker1"],
+        Some("createBunker"),
+        true,
+        None,
+    ),
+    obj(
+        "concreteBunker",
+        "buildings",
+        &["bunker2a"],
+        Some("createConcreteBunker"),
+        true,
+        None,
+    ),
+    obj(
+        "ruins",
+        "deco",
+        &["ruins1", "ruins2"],
+        Some("createRuins1"),
+        true,
+        None,
+    ),
+    obj(
+        "ruinedTower",
+        "deco",
+        &["fortRuined"],
+        Some("createRuinedTower"),
+        true,
+        None,
+    ),
+    obj(
+        "rock",
+        "rocks",
+        &["rock1", "rock2", "rock3", "rock4", "rock5"],
+        Some("createRock2"),
+        false,
+        None,
+    ),
+    obj(
+        "car",
+        "placeables",
+        &["car"],
+        None,
+        true,
+        Some("car_destroyed"),
+    ),
+    obj(
+        "cart",
+        "placeables",
+        &["cart"],
+        None,
+        true,
+        Some("crate2_destroyed"),
+    ),
+    obj(
+        "bigCart",
+        "placeables",
+        &["bigCart"],
+        None,
+        true,
+        Some("crate2_destroyed"),
+    ),
+    obj(
+        "hayStack",
+        "placeables",
+        &["hayStack"],
+        None,
+        true,
+        Some("hayStack_destroyed"),
+    ),
+    obj(
+        "hayBale",
+        "placeables",
+        &["hayBale"],
+        None,
+        false,
+        Some("hayBale_destroyed"),
+    ),
+    obj(
+        "brickStack",
+        "placeables",
+        &["brickStack"],
+        None,
+        true,
+        Some("crate2_destroyed"),
+    ),
+    obj("woodPile", "placeables", &["woodPile1"], None, true, None),
+    obj("plankPile", "placeables", &["plankPile"], None, true, None),
+    obj("obstacle", "placeables", &["obstacle"], None, true, None),
+    obj(
+        "fence1",
+        "placeables",
+        &["fence1"],
+        None,
+        true,
+        Some("fence1_destroyed"),
+    ),
+    obj(
+        "fence2",
+        "placeables",
+        &["fence2"],
+        None,
+        true,
+        Some("fence2_destroyed"),
+    ),
+    obj(
+        "fence3",
+        "placeables",
+        &["fence3"],
+        None,
+        true,
+        Some("fence3_destroyed"),
+    ),
+    obj(
+        "achWall",
+        "placeables",
+        &["achWall"],
+        None,
+        true,
+        Some("achWallDestroyed"),
+    ),
+    obj(
+        "barbWire",
+        "placeables",
+        &["barbWire"],
+        None,
+        false,
+        Some("barbWireDestroyed"),
+    ),
+    obj(
+        "dragonTooth",
+        "placeables",
+        &["dragonTooth"],
+        None,
+        false,
+        Some("dragonTooth_destroyed"),
+    ),
+    obj(
+        "crate",
+        "placeables",
+        &["crate1", "crate2", "crate3", "crate4", "crate5", "crate6"],
+        None,
+        false,
+        Some("crate1_destroyed"),
+    ),
+    obj(
+        "barrel",
+        "placeables",
+        &["barrel1", "barrel2"],
+        None,
+        false,
+        Some("crate2_destroyed"),
+    ),
+    obj(
+        "wheelBarrow",
+        "placeables",
+        &["wheelBarrow"],
+        None,
+        false,
+        Some("crate2_destroyed"),
+    ),
+    obj(
+        "ammoCrate",
+        "placeables",
+        &[
+            "ammoCrateLargeClosed",
+            "ammoCrateMedClosed",
+            "ammoCrateSmallClosed",
+        ],
+        None,
+        false,
+        Some("crate1_destroyed"),
+    ),
+    obj(
+        "bench",
+        "placeables",
+        &["bench"],
+        None,
+        false,
+        Some("bench_destroyed"),
+    ),
+    obj("trench", "deco", &["trench"], None, true, None),
+    obj(
+        "prop",
+        "placeables",
+        &["crate1"],
+        None,
+        false,
+        Some("crate1_destroyed"),
+    ),
+    obj("decal", "deco", &["dirt1"], None, false, None),
+];
+
+/// One of the game's map objects by its `place` name.
+pub fn game_object(name: &str) -> Option<&'static GameObject> {
+    GAME_OBJECTS.iter().find(|o| o.name == name)
+}
+
+/// Where a `place` entry's objects go: a condition's places, and `click` (an ability's spot).
+pub const PLACE_AT: &[&str] = &[
+    "start", "front", "enemy", "anywhere", "squad", "line", "click",
+];
+
 /// Named sprite parts a vehicle reskin can set, as `(schema key, global suffix)`.
 /// The game global is the vehicle tag followed by the suffix (`shermanBody`, `sherman_husk`).
 pub const VEHICLE_PARTS: &[(&str, &str)] = &[
@@ -776,6 +1590,164 @@ pub const VEHICLE_PARTS: &[(&str, &str)] = &[
     ("icon", "Icon"),
     ("husk", "_husk"),
 ];
+
+/// Vehicles the game spawns with no turret (`turret = 0`), so it never draws their
+/// `<tag>Turret` image: their guns are part of the body. `pak36b` is the Pak 36 as it fires.
+pub const TURRETLESS_VEHICLES: &[&str] = &[
+    "opel",
+    "deuce",
+    "clownCar",
+    "m5",
+    "howitzer",
+    "germHowitzer",
+    "pak36",
+    "pak36b",
+    "pak38",
+    "nebel",
+    "landMattress",
+    "flak30",
+    "goliath",
+    "sdkfz2",
+    "weasel",
+    "bike",
+    "horseCart",
+    "ambulance",
+    "stug",
+    "wespe",
+];
+
+/// Each game vehicle as its spawn sets it up for drawing: (tag, it has a turret the game turns
+/// and draws as `<tag>Turret`, it draws `<tag>Driver` while the driver is in, it draws
+/// `<tag>Gunner` while the gunner is in). Read from the `spawn*` functions: the last value a
+/// tag's spawns set.
+pub const VEHICLE_DRAW: &[(&str, bool, bool, bool)] = &[
+    ("ambulance", false, false, false),
+    ("armoredCannon", true, false, false),
+    ("benz", true, true, true),
+    ("bike", false, true, true),
+    ("bofor", true, true, true),
+    ("brestCannon", true, false, false),
+    ("churchill", true, false, false),
+    ("clownCar", false, false, false),
+    ("deuce", false, false, false),
+    ("flak30", false, true, true),
+    ("flak38", true, false, true),
+    ("flakPanzer", true, false, true),
+    ("germHowitzer", false, true, true),
+    ("goliath", false, false, false),
+    ("greyHound", true, true, true),
+    ("halfTrack", true, false, true),
+    ("horseCart", false, false, true),
+    ("howitzer", false, true, true),
+    ("jeep", true, true, true),
+    ("kubel", true, true, true),
+    ("landMattress", false, true, true),
+    ("m10", true, true, true),
+    ("m20", true, true, true),
+    ("m2hb", true, false, true),
+    ("m5", false, true, true),
+    ("nebel", false, true, true),
+    ("opel", false, false, false),
+    ("pak36", false, true, true),
+    ("pak38", false, true, true),
+    ("pak88", true, true, true),
+    ("panther", true, false, false),
+    ("panzer4", true, false, false),
+    ("puma", true, true, false),
+    ("r35", true, false, false),
+    ("sdkfz", true, false, true),
+    ("sdkfz2", false, true, true),
+    ("sdkfz222", true, false, true),
+    ("sherman", true, false, false),
+    ("stuart", true, false, false),
+    ("stug", false, false, false),
+    ("tiger", true, false, false),
+    ("weasel", false, true, false),
+    ("wespe", false, true, true),
+    ("zb60", true, false, true),
+];
+
+/// How the game draws a vehicle: (turret, driver image, gunner image); `None` for a tag no
+/// spawn sets up.
+pub fn vehicle_draw(tag: &str) -> Option<(bool, bool, bool)> {
+    VEHICLE_DRAW
+        .iter()
+        .find(|(t, ..)| *t == tag)
+        .map(|(_, turret, driver, gunner)| (*turret, *driver, *gunner))
+}
+
+/// Each game vehicle's turret as its spawn sets it: (tag, `turretSpeed` in radians a second,
+/// `armor`: 1 soft skin, 2 armoured, which `turretManned` reads). Read from the `spawn*`
+/// functions: the last value a tag's spawns set.
+pub const VEHICLE_TURRET: &[(&str, f64, u8)] = &[
+    ("ambulance", 0.5, 1),
+    ("armoredCannon", 0.15, 2),
+    ("benz", 0.5, 1),
+    ("bike", 0.0, 1),
+    ("bofor", 0.75, 1),
+    ("brestCannon", 0.15, 2),
+    ("churchill", 0.25, 2),
+    ("clownCar", 0.5, 1),
+    ("deuce", 0.5, 1),
+    ("flak30", 0.1, 1),
+    ("flak38", 0.4, 1),
+    ("flakPanzer", 0.28, 1),
+    ("germHowitzer", 0.1, 1),
+    ("goliath", 0.0, 2),
+    ("greyHound", 0.25, 1),
+    ("halfTrack", 0.5, 1),
+    ("horseCart", 0.0, 1),
+    ("howitzer", 0.1, 1),
+    ("jeep", 0.5, 1),
+    ("kubel", 0.5, 1),
+    ("landMattress", 0.1, 1),
+    ("m10", 0.039, 1),
+    ("m20", 0.4, 1),
+    ("m2hb", 0.75, 1),
+    ("m5", 0.1, 1),
+    ("nebel", 0.1, 1),
+    ("opel", 0.5, 1),
+    ("pak36", 0.1, 1),
+    ("pak38", 0.1, 1),
+    ("pak88", 0.44, 1),
+    ("panther", 0.1, 2),
+    ("panzer4", 0.24, 2),
+    ("puma", 0.2, 2),
+    ("r35", 0.15, 2),
+    ("sdkfz", 0.5, 1),
+    ("sdkfz2", 0.0, 1),
+    ("sdkfz222", 0.5, 1),
+    ("sherman", 0.418, 2),
+    ("stuart", 0.4, 2),
+    ("stug", 0.0, 2),
+    ("tiger", 0.19, 2),
+    ("weasel", 0.0, 1),
+    ("wespe", 0.0, 1),
+    ("zb60", 0.5, 1),
+];
+
+/// A vehicle's turret speed (radians a second) and armour, as its spawn sets them.
+pub fn vehicle_turret(tag: &str) -> Option<(f64, u8)> {
+    VEHICLE_TURRET
+        .iter()
+        .find(|(t, ..)| *t == tag)
+        .map(|(_, speed, armor)| (*speed, *armor))
+}
+
+/// The vehicle a turret image belongs to, when the game never draws that turret.
+pub fn undrawn_turret(global: &str) -> Option<&'static str> {
+    let tag = global.strip_suffix("Turret")?;
+    TURRETLESS_VEHICLES.iter().find(|t| **t == tag).copied()
+}
+
+/// Why an image of a turretless vehicle never shows, for a warning after `{at}: `.
+pub fn undrawn_turret_note(global: &str) -> Option<String> {
+    undrawn_turret(global).map(|tag| {
+        format!(
+            "{tag} has no turret in the game, so {global} never shows. Draw the gun into the body, or give it as one of the vehicle's turrets."
+        )
+    })
+}
 
 /// One of the game's grenades an `[[ordnance]]` reskin can change: the images it is drawn
 /// with and the text its loot shows, as game globals. A grenade that flies as its loot image
@@ -964,6 +1936,7 @@ pub fn game_behaviour(tag: &str) -> super::WeaponBehaviour {
         melee_defense: None,
         vehicle_damage: None,
         buff: None,
+        cost: None,
     }
 }
 
@@ -1019,3 +1992,242 @@ pub const GAME_EFFECTS: &[&str] = &[
     "molotov",
     "blendkorper",
 ];
+
+/// The game's sounds, one per line, tab-separated: name, `single` or `pool`, folder, files, the
+/// counts the code picks from (comma-separated), the functions that play it (comma-separated).
+/// A pool is a numbered set (`contact` for `contact1` to `contact35`). Written by
+/// `tools/gen_vanilla_sounds.py` from the game's sources; `vanilla_sounds_match_the_decompile`
+/// checks it.
+pub const SOUNDS: &str = include_str!("vanilla_sounds.txt");
+
+/// A sound the game loads: one global, or a numbered set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameSound {
+    pub name: &'static str,
+    /// A numbered set (`name1`, `name2` ...) the code picks from at random.
+    pub pool: bool,
+    /// The game folder its files are in (`sounds/vo/allied`).
+    pub folder: &'static str,
+    pub files: u32,
+    /// The counts the code picks from: fewer than `files` means some are never played.
+    pub rolled: Vec<u32>,
+    /// The functions that play it (`ai.lua:soldierAI`); empty when the game plays it by a name
+    /// it builds (a weapon's sound, by its tag).
+    pub played: Vec<&'static str>,
+    /// Its game file's name without the extension; a set's, the part before the number
+    /// (`fs_` for `enemyFJ`, loaded from `fs_1.wav` on).
+    pub file: &'static str,
+}
+
+/// Every sound the game loads, in name order.
+pub fn game_sounds() -> &'static [GameSound] {
+    static LIST: std::sync::OnceLock<Vec<GameSound>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let list = |s: &'static str| -> Vec<&'static str> {
+            s.split(',').filter(|x| !x.is_empty()).collect()
+        };
+        SOUNDS
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&'static str> = l.split('\t').collect();
+                (f.len() == 7).then(|| GameSound {
+                    name: f[0],
+                    pool: f[1] == "pool",
+                    folder: f[2],
+                    files: f[3].parse().unwrap_or(1),
+                    rolled: list(f[4]).iter().filter_map(|n| n.parse().ok()).collect(),
+                    played: list(f[5]),
+                    file: f[6],
+                })
+            })
+            .collect()
+    })
+}
+
+/// The game's sound or numbered set of this name.
+pub fn game_sound(name: &str) -> Option<&'static GameSound> {
+    game_sounds().iter().find(|s| s.name == name)
+}
+
+/// Whether the game has a sound of this name: a single sound, a numbered set, or one of a
+/// set's numbers (`contact7`).
+pub fn is_game_sound(name: &str) -> bool {
+    if game_sound(name).is_some() {
+        return true;
+    }
+    let digits = name.len() - name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (prefix, n) = name.split_at(name.len() - digits);
+    digits > 0
+        && n.parse::<u32>()
+            .is_ok_and(|n| game_sound(prefix).is_some_and(|s| s.pool && n >= 1 && n <= s.files))
+}
+
+/// The side whose soldiers speak a voice line: the Allies' (`sounds/vo/allied`, and the French
+/// resistance's `vo/frenchies`, who fight with them) or the Germans' (`vo/axis`). None for any
+/// other sound. A set's number (`contact7`) is its set's.
+pub fn sound_side(name: &str) -> Option<Side> {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let s = game_sound(name).or_else(|| game_sound(base).filter(|s| s.pool))?;
+    match s.folder {
+        "sounds/vo/allied" | "sounds/vo/frenchies" => Some(Side::Allied),
+        "sounds/vo/axis" => Some(Side::Axis),
+        _ => None,
+    }
+}
+
+/// The game's sounds nearest a name it doesn't have, at most five: the same name in other
+/// letter case, then names that start with it, then names it starts with.
+pub fn near_sounds(name: &str) -> Vec<&'static str> {
+    let low = name.to_ascii_lowercase();
+    let mut out: Vec<&'static str> = Vec::new();
+    let all = game_sounds();
+    let mut add = |pred: &dyn Fn(&str) -> bool| {
+        for s in all {
+            if out.len() < 5 && !out.contains(&s.name) && pred(&s.name.to_ascii_lowercase()) {
+                out.push(s.name);
+            }
+        }
+    };
+    add(&|n| n == low);
+    if low.len() >= 3 {
+        add(&|n| n.starts_with(&low));
+        add(&|n| n.len() >= 3 && low.starts_with(n));
+    }
+    out
+}
+
+/// The images the game loads, by their global name, one per line (`tools/gen_vanilla_images.py`
+/// writes it from the game's sources, its numbered sets spelled out).
+pub const IMAGES: &str = include_str!("vanilla_images.txt");
+
+fn image_set() -> &'static std::collections::HashSet<&'static str> {
+    static SET: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| IMAGES.lines().filter(|l| !l.is_empty()).collect())
+}
+
+/// Whether the game has an image of this global name.
+pub fn is_image(name: &str) -> bool {
+    image_set().contains(name)
+}
+
+/// The game's images nearest a name it doesn't have, at most five: the same name in other
+/// letter case, then a slip of one or two letters, then names that start with it (shortest
+/// first: `jeep` gives `jeepBody`, `jeepDriver` ...).
+pub fn near_images(name: &str) -> Vec<&'static str> {
+    let low = name.to_ascii_lowercase();
+    let mut all: Vec<&'static str> = image_set().iter().copied().collect();
+    all.sort_unstable();
+    let mut out: Vec<&'static str> = Vec::new();
+    let push = |n: &'static str, out: &mut Vec<&'static str>| {
+        if out.len() < 5 && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    for n in &all {
+        if n.to_ascii_lowercase() == low {
+            push(n, &mut out);
+        }
+    }
+    // A slip of one letter in a name of 5 or more, two in one of 8 or more.
+    let slip = match name.len() {
+        0..=4 => 0,
+        5..=7 => 1,
+        _ => 2,
+    };
+    let mut slips: Vec<(usize, &'static str)> = all
+        .iter()
+        .filter(|n| n.len().abs_diff(name.len()) <= 2)
+        .map(|n| (edit_distance(&n.to_ascii_lowercase(), &low), *n))
+        .filter(|(d, _)| *d > 0 && *d <= slip)
+        .collect();
+    slips.sort();
+    for (_, n) in slips {
+        push(n, &mut out);
+    }
+    let mut longer: Vec<&'static str> = all
+        .iter()
+        .filter(|n| n.len() > name.len() && n.to_ascii_lowercase().starts_with(&low))
+        .copied()
+        .collect();
+    longer.sort_by_key(|n| (n.len(), *n));
+    for n in longer {
+        push(n, &mut out);
+    }
+    out
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// The words for an image name the game doesn't have: `the game has no image "x" (near: a, b)`.
+pub fn no_such_image(name: &str) -> String {
+    let near = near_images(name);
+    if near.is_empty() {
+        format!("the game has no image \"{name}\"")
+    } else {
+        format!(
+            "the game has no image \"{name}\" (near: {})",
+            near.join(", ")
+        )
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    #[test]
+    fn images_and_near_names() {
+        assert!(IMAGES.lines().count() > 3000);
+        for n in [
+            "allied_idle",
+            "bg1",
+            "bg6",
+            "jeepBody",
+            "stukaSprite",
+            "cloud1",
+            "nightSky",
+        ] {
+            assert!(is_image(n), "{n}");
+        }
+        assert_eq!(
+            near_images("jeep"),
+            vec![
+                "jeepBody",
+                "jeep_husk",
+                "jeepDriver",
+                "jeepGunner",
+                "jeepTurret"
+            ]
+        );
+        assert_eq!(near_images("nightsky")[0], "nightSky");
+        assert!(near_images("cloudl").contains(&"cloud1"));
+        assert!(near_images("qqqqqqqq").is_empty());
+    }
+
+    /// Every unit frame the faction code knows is an image of the game.
+    #[test]
+    fn every_unit_frame_is_an_image() {
+        for side in [Side::Allied, Side::Axis] {
+            for (variant, tag) in variants(side) {
+                for frame in frames(side, variant) {
+                    let name = format!("{tag}_{frame}");
+                    assert!(is_image(&name), "{name}");
+                }
+            }
+        }
+    }
+}

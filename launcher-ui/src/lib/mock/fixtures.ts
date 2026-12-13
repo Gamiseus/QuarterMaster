@@ -456,7 +456,7 @@ export function loadOrderFor(profile: ModProfile): LoadOrderResolution {
       name: m.name,
       version: m.version,
       effective_priority: p,
-      order_index: i,
+      order_index: i + 1,
       reasons: [`Priority ${p}`],
     })),
     diagnostics: profile.enabled_mods.includes("gcore")

@@ -1,11 +1,11 @@
 name = "Options"
-part = 6
+page = "Settings, keybinds and menus"
 order = 1
 section = "Options"
 summary = "Options in the game's Mod Settings and the launcher: a checkbox, a choice, a button, a submenu and an option shown only when it applies, read from Lua."
 open = "config.toml"
 aliases = ["settings", "gmenu_settings", "gmenu_config", "options-submenu"]
-try_next = ["Use the options in your own code through QM.settings.", "Run code when an option changes: register it from Lua with a set function."]
+try_next = ["Use the options in your own code through QM.settings.", "Run code when an option changes: register the option from Lua with QM.Menu.registerOption and a set function."]
 [[examples]]
 section = "Options"
 block = 1

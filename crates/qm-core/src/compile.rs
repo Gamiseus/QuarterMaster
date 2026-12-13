@@ -147,7 +147,10 @@ impl LuaCompiler {
 impl LuaCompiler {
     /// Runs `text` as chunk `name` in a fresh state with the standard libraries. Returns the
     /// chunk's first result when it is a string or a number, or the compile or runtime error.
-    /// For tests of QuarterMaster's own Lua; never used with mod code.
+    /// For QuarterMaster's own Lua: its tests, the Vehicles view's turret run, which hands a
+    /// mod's turrets in as escaped data literals, and the Maps view's preview, which runs the
+    /// game's own cached Lua with a mod's data tables as the loader writes them. Never used
+    /// with a mod's own code.
     pub fn run_chunk(&self, name: &str, text: &str) -> Result<Option<String>, String> {
         let chunk = format!("={name}\0");
         unsafe {
@@ -809,6 +812,274 @@ return "ok"
         assert_eq!(c.run_chunk("reassert", &chunk), Ok(Some("ok".into())));
     }
 
+    /// The runtimes' own wrappers (a weapon pool's function, here) go through `__qm_wrap`
+    /// too, so a mod that replaces one keeps the pool's edits: at the end of love.load, and
+    /// while the game runs (once a second), QuarterMaster's part is put back around it.
+    #[test]
+    fn runtime_wrappers_come_back_after_a_mod_replaces_them() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+love = {{ audio = {{}}, graphics = {{}}, filesystem = {{}} }}
+{prelude}
+updateProfile = function() end
+getRandomAlliedGun = function() return "m1" end
+assert(QM.Pools.edit("allied", {{ only = {{ "example_gun" }} }}))
+love.load = function()
+  -- A mod sets its own, not calling the one it found.
+  getRandomAlliedGun = function() return "mod_gun" end
+end
+love.update = function() end
+{footer}
+love.load()
+assert(getRandomAlliedGun() == "example_gun", "after love.load: " .. getRandomAlliedGun())
+-- In a battle, a mod sets it again: put right within a second.
+getRandomAlliedGun = function() return "mod_gun" end
+for _ = 1, 59 do love.update(0.016) end
+assert(getRandomAlliedGun() == "mod_gun", "not yet")
+love.update(0.016)
+assert(getRandomAlliedGun() == "example_gun", "after a second: " .. getRandomAlliedGun())
+-- The mod's own function is the one the pool's wrapper falls back on.
+QM.Pools.clear("allied")
+assert(getRandomAlliedGun() == "mod_gun")
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+            footer = crate::QM_RUNTIME_FOOTER_PAYLOAD
+        );
+        assert_eq!(c.run_chunk("rewrap", &chunk), Ok(Some("ok".into())));
+    }
+
+    /// Sound lines (QM.Sounds) in the loader on the game's LuaJIT: a set read through the line
+    /// by weight at the set's own streaming, a looped single taking the first file, an empty
+    /// line silencing a sound, a name the game lacks warned about, and a later line (a
+    /// faction's) applied at once over the first, with a warning naming both.
+    #[test]
+    fn sound_lines_replace_the_games_sounds() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.wav");
+        let b = dir.path().join("b.wav");
+        std::fs::write(&a, b"AAAA").unwrap();
+        std::fs::write(&b, b"BBBB").unwrap();
+        let path = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+local Src = {{}}
+Src.__index = Src
+function Src:getVolume() return self.vol end
+function Src:setVolume(v) self.vol = v end
+function Src:isLooping() return self.loop end
+function Src:setLooping(l) self.loop = l end
+function Src:isPlaying() return self.playing == true end
+function Src:play() self.playing = true end
+function Src:stop() self.playing = false end
+love = {{ graphics = {{}}, filesystem = {{ newFileData = function(bytes, name) return {{ bytes = bytes, name = name }} end }},
+  sound = {{ newSoundData = function() return {{ silent = true }} end }},
+  audio = {{ newSource = function(x, mode) return setmetatable({{ from = x, mode = mode, vol = 1, loop = false }}, Src) end }} }}
+{prelude}
+local said = {{}}
+QM.Log = {{ warn = function(_, text) said[#said + 1] = text end }}
+for i = 1, 3 do _G["contact" .. i] = love.audio.newSource("sounds/vo/allied/contact" .. i .. ".wav", "stream") end
+contact2:setVolume(0.5)
+rainSound = love.audio.newSource("sounds/rainSound.mp3", "stream")
+rainSound:setLooping(true)
+rainSound:play()
+local gameRain = rainSound
+crateJoke1 = love.audio.newSource("sounds/vo/allied/crateJoke1.wav", "static")
+local A, B = "{a}", "{b}"
+QM.Sounds.line("m:contact", {{ files = {{ {{ path = A, weight = 1 }}, {{ path = B, weight = 3 }} }}, replaces = {{ "contact" }} }}, "m", "m")
+QM.Sounds.line("m:rain", {{ files = {{ {{ path = B }}, {{ path = A }} }}, replaces = {{ "rainSound" }} }}, "m", "m")
+QM.Sounds.line("m:quiet", {{ files = {{}}, replaces = {{ "crateJoke1" }} }}, "m", "m")
+QM.Sounds.line("m:none", {{ files = {{ {{ path = A }} }}, replaces = {{ "noSuch" }} }}, "m", "m")
+assert(rawget(_G, "contact1") ~= nil, "nothing changes before the game has loaded")
+QM.Sounds.apply()
+local nb, seen = 0, {{}}
+for i = 1, 4000 do
+  local s = _G["contact" .. (i % 3 + 1)]
+  assert(s and s.mode == "stream" and s.vol == 1, "the set's streaming and volume")
+  seen[s.from.bytes] = true
+  if s.from.bytes == "BBBB" then nb = nb + 1 end
+end
+assert(seen.AAAA and seen.BBBB, "both files")
+assert(nb > 2800 and nb < 3200, "weight 3 against 1: " .. nb)
+assert(_G.contact4 == nil, "the set's numbers only")
+assert(rainSound.from.bytes == "BBBB" and rainSound.loop, "a looped single takes the first file")
+assert(rainSound.playing and not gameRain.playing, "a playing loop hands over to the line's")
+assert(crateJoke1.from.silent, "an empty line plays nothing")
+assert(#said == 1 and said[1]:find("the game has no sound noSuch", 1, true), "warned: " .. table.concat(said, " | "))
+QM.Sounds.line("f:contact", {{ files = {{ {{ path = A }} }}, replaces = {{ "contact" }} }}, "faction:f", "f")
+assert(contact1.from.bytes == "AAAA" and contact3.from.bytes == "AAAA", "a later line holds")
+assert(said[2] and said[2]:find("replaced by m and by faction:f", 1, true), said[2] or "no warning")
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+            a = path(&a),
+            b = path(&b),
+        );
+        assert_eq!(c.run_chunk("sound_lines", &chunk), Ok(Some("ok".into())));
+    }
+
+    /// QM.Sounds in Lua: the game's sounds found and listed as loaded, a set's numbers left
+    /// out of a line, one number replaced without its tens (contact1, not contact11), the
+    /// winners noted for the launcher, a sound pointed at a line after the game has loaded,
+    /// and a line or a game sound played.
+    #[test]
+    fn qm_sounds_finds_replaces_and_plays() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.wav");
+        std::fs::write(&a, b"AAAA").unwrap();
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+local Src = {{}}
+Src.__index = Src
+function Src:getVolume() return self.vol end
+function Src:setVolume(v) self.vol = v end
+function Src:isLooping() return self.loop end
+function Src:setLooping(l) self.loop = l end
+function Src:isPlaying() return self.playing == true end
+function Src:play() self.playing = true end
+function Src:stop() self.playing = false end
+function Src:clone() return setmetatable({{ from = self.from, mode = self.mode, vol = self.vol, loop = self.loop }}, Src) end
+love = {{ graphics = {{}}, filesystem = {{ newFileData = function(bytes, name) return {{ bytes = bytes, name = name }} end }},
+  sound = {{ newSoundData = function() return {{ silent = true }} end }},
+  audio = {{ newSource = function(x, mode) return setmetatable({{ from = x, mode = mode, vol = 1, loop = false }}, Src) end }} }}
+{prelude}
+local said = {{}}
+QM.Log = {{ warn = function(_, text) said[#said + 1] = text end }}
+for i = 1, 12 do _G["contact" .. i] = love.audio.newSource("sounds/vo/allied/contact" .. i .. ".wav", "stream") end
+for i = 1, 3 do _G["crate" .. i] = love.audio.newSource("sounds/vo/allied/crateJoke" .. i .. ".wav", "static") end
+newGuy = love.audio.newSource("sounds/vo/allied/bestOfUs.wav", "stream")
+rainSound = love.audio.newSource("sounds/rainSound.mp3", "stream")
+local S = QM.Sounds
+local f = S.find("contact")
+assert(f and f.set and f.count == 12 and f.slot == "sounds/vo/allied/contact1", "a set found")
+local g = S.find("newGuy")
+assert(g and not g.set and g.slot == "sounds/vo/allied/bestofus", "a single found by its file")
+assert(S.find("noSuch") == nil, "none")
+local cat = {{}}
+for _, s in ipairs(S.catalogue()) do cat[s.name] = s end
+assert(cat.contact and cat.contact.set and cat.contact.count == 12 and cat.rainSound and not cat.rainSound.set and not cat.contact11, "the catalogue groups the sets")
+local A = "{a}"
+S.line("m:one", {{ files = {{ {{ path = A }} }}, replaces = {{ "contact1" }} }}, "m", "m")
+S.line("m:crate", {{ files = {{ {{ path = A }} }}, replaces = {{ "crate" }}, except = {{ "crate2" }} }}, "m", "m")
+S.line("m:solo", {{ files = {{ {{ path = A }} }} }}, "m", "m")
+S.apply()
+assert(contact1.from.bytes == "AAAA", "contact1 replaced")
+assert(contact11.from == "sounds/vo/allied/contact11.wav", "and not contact11")
+assert(crate1.from.bytes == "AAAA" and crate3.from.bytes == "AAAA", "a set's other numbers replaced")
+assert(crate2.from == "sounds/vo/allied/crateJoke2.wav", "the number left out keeps the game's")
+local winners = __qm_asset_winner_text()
+assert(winners:find("sounds/vo/allied/contact1\tm", 1, true) and winners:find("sounds/vo/allied/cratejoke3\tm", 1, true), "winners: " .. winners)
+assert(not winners:find("cratejoke2", 1, true), "none for a number left out")
+assert(S.replace("rainSound", "m:solo") and rainSound.from.bytes == "AAAA", "a game sound pointed at a line after loading")
+local p = S.play("m:solo", 0.3)
+assert(p and p.playing and p.from.bytes == "AAAA" and p.vol == 0.3, "a line played")
+local q = S.play("contact")
+assert(q and q.playing and q ~= contact2, "a set played: a copy of one of its numbers")
+assert(S.play("noSuch") == nil and said[#said]:find("no line or game sound noSuch", 1, true), "an unknown name warned")
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+            a = a.to_string_lossy().replace('\\', "/"),
+        );
+        assert_eq!(c.run_chunk("qm_sounds", &chunk), Ok(Some("ok".into())));
+    }
+
+    /// The buff numbers' and the class skills' wrappers come back too: a mod that replaces
+    /// moraleHit or skillTimerUpdate while the game runs keeps morale_resist and the skills'
+    /// cooldowns working within a second.
+    #[test]
+    fn buff_and_skill_wrappers_come_back_after_a_mod_replaces_them() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+love = {{ audio = {{}}, graphics = {{}}, filesystem = {{}} }}
+{prelude}
+updateProfile = function() end
+moraleHit = function(dude, hit) dude.morale = dude.morale - hit end
+ribNoBleed = function() return false end
+applyLoot = function() end
+buffer = function() end
+buffUpdate = function() end
+skillClick = function() end
+displaySkillMenu = function() end
+displayAbilityMenuz = function() end
+skillTimerUpdate = function() end
+assert(QM.Buffs.define("example_mod:vest", {{ morale_resist = 0.5 }}))
+QM.Skills.set({{ class = "rifle", slot = 2, game = "light:3" }})
+love.load = function() end
+love.update = function() end
+{footer}
+love.load()
+local ticks = 0
+QM.Skills.tick = function() ticks = ticks + 1 end
+local dude = {{ morale = 100, buff = {{ {{ qmMoraleResist = 0.5 }} }} }}
+moraleHit(dude, 10)
+assert(dude.morale == 95, "morale_resist before: " .. dude.morale)
+-- In a battle, a mod sets both again, not calling the ones it found.
+moraleHit = function(d, hit) d.morale = d.morale - hit end
+skillTimerUpdate = function() end
+for _ = 1, 60 do love.update(0.016) end
+dude.morale = 100
+moraleHit(dude, 10)
+assert(dude.morale == 95, "morale_resist back around the mod's moraleHit: " .. dude.morale)
+skillTimerUpdate()
+assert(ticks == 1, "the skills' tick back around the mod's skillTimerUpdate: " .. ticks)
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+            footer = crate::QM_RUNTIME_FOOTER_PAYLOAD
+        );
+        assert_eq!(c.run_chunk("rewrap_more", &chunk), Ok(Some("ok".into())));
+    }
+
+    /// Two mods' different `[sprites]` rules for one image: a warning naming both, the later
+    /// one's used. A faction's rules count as its mod's; the same rule, or one mod's two
+    /// files, say nothing.
+    #[test]
+    fn sprite_rules_of_two_mods_are_warned_about() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+love = {{ audio = {{}}, graphics = {{}}, filesystem = {{}} }}
+{prelude}
+__qm_sprite_rules("example_mod", {{ top_m1 = {{ size = {{ 20, 10 }} }}, side_m1 = {{ scale = 0.5 }} }})
+__qm_sprite_rules("example_mod", {{ top_m1 = {{ size = {{ 24, 10 }} }} }})
+__qm_sprite_rules("other_mod", {{ side_m1 = {{ scale = 0.5 }} }})
+assert(#QM.Log.entries == 0, QM.Log.entries[1] and QM.Log.entries[1].text)
+__qm_sprite_rules("faction:example_army", {{ top_m1 = {{ like = "top_k98" }} }}, "army_mod")
+local e = QM.Log.entries[1]
+assert(#QM.Log.entries == 1 and e.area == "Sprites" and e.mod == "army_mod", e and e.mod)
+assert(e.text == "image top_m1: example_mod and faction:example_army give it different [sprites] rules; faction:example_army's is used", e.text)
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+        );
+        assert_eq!(c.run_chunk("sprite_rules", &chunk), Ok(Some("ok".into())));
+    }
+
     /// Phase E D89, D90: in a diagnostic test run the startup code notes each change of a
     /// watched global with the line that made it, the footer counts who calls the watched
     /// functions, and both are reported after love.load, after the first frame and at quit.
@@ -1162,9 +1433,12 @@ return "ok"
         let dir = tempfile::tempdir().unwrap();
         let sprites = dir.path().join("moda/assets/sprites");
         std::fs::create_dir_all(&sprites).unwrap();
-        for f in ["top_m1.png", "side_m1.png", "top_thin.png"] {
+        for f in ["top_m1.png", "side_m1.png", "top_thin.png", "bg.png"] {
             std::fs::write(sprites.join(f), b"PNG").unwrap();
         }
+        let faction_map = dir.path().join("fac/map");
+        std::fs::create_dir_all(&faction_map).unwrap();
+        std::fs::write(faction_map.join("bgBrest.png"), b"PNG").unwrap();
         let root = dir.path().to_string_lossy().replace('\\', "/");
 
         let mut rules = std::collections::BTreeMap::new();
@@ -1224,12 +1498,28 @@ return "ok"
                 ..Default::default()
             },
         );
+        // A turret the game never draws: warned, the rule kept.
+        drawn.insert(
+            "m5Turret".to_string(),
+            crate::patch::SpriteRule {
+                draw_size: Some([10.0, 5.0]),
+                ..Default::default()
+            },
+        );
         let (one, w) = crate::patch::loader::sprite_rules_lua(&drawn);
         assert!(
-            one.contains("a = { draw_size = { 10, 5 } }") && !one.contains("b ="),
+            one.contains("a = { draw_size = { 10, 5 } }")
+                && !one.contains("b =")
+                && one.contains("m5Turret = { draw_size = { 10, 5 } }"),
             "{one}"
         );
-        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(w.len(), 2, "{w:?}");
+        assert!(
+            w.iter().any(|m| m.starts_with(
+                "[sprites.m5Turret]: m5 has no turret in the game, so m5Turret never shows."
+            )),
+            "{w:?}"
+        );
         let (patch, _) = crate::patch::loader::build_sprite_rules_patch("moda", &rules, 0);
         let patch = patch.expect("five rules are usable");
         assert_eq!(patch.id(), Some("moda_sprite_sizes"));
@@ -1247,11 +1537,20 @@ getmetatable(proto).__index = {
 }
 local game_sizes = { ["sprites/top_m1.png"] = { 100, 40 }, ["sprites/side_m1.png"] = { 60, 30 },
   ["sprites/top_big.png"] = { 300, 300 }, ["sprites/top_half.png"] = { 400, 200 }, ["sprites/top_copy.png"] = { 10, 10 },
-  ["sprites/top_thin.png"] = { 6, 21 } }
-local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 }, ["top_thin.png"] = { 8, 27 } }
+  ["sprites/top_thin.png"] = { 6, 21 }, ["ui/icon17.png"] = { 49, 46 } }
+local mod_sizes = { ["top_m1.png"] = { 400, 160 }, ["side_m1.png"] = { 60, 60 }, ["top_thin.png"] = { 8, 27 },
+  ["icon_sq.png"] = { 92, 92 }, ["bg.png"] = { 2564, 1440 }, ["bgBrest.png"] = { 2560, 1440 } }
+-- Files of the game's the sources load only later (the battle's ground), read by their PNG header.
+local later_files = { ["sprites/bg.png"] = { 1282, 720 }, ["sprites/bgBrest.png"] = { 1280, 720 } }
 love = { audio = {}, graphics = {}, filesystem = {} }
 love.audio.newSource = function(a) return { from = a } end
 love.filesystem.newFileData = function(bytes, name) return { name = name } end
+love.filesystem.read = function(path, n)
+  local s = later_files[path]
+  if not s then return nil, "no such file" end
+  local function be(v) return string.char(math.floor(v / 16777216) % 256, math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256) end
+  return ("\137PNG\r\n\26\n" .. be(13) .. "IHDR" .. be(s[1]) .. be(s[2])):sub(1, n or 24)
+end
 love.graphics.newImage = function(a)
   local size = type(a) == "string" and game_sizes[a] or mod_sizes[a.name]
   local img = newproxy(proto)
@@ -1382,6 +1681,35 @@ assert(QM.Sprites.setTransform(plain, nil) and QM.Sprites.transformOf(plain) == 
 local missing = false
 for _, line in ipairs(printed) do if line:find("no_such_image", 1, true) then missing = true end end
 assert(missing, "a rule for an image the game does not have is reported")
+-- An icon of another shape: whole inside the slot's box at its own proportions, centred, not reported.
+local slot = love.graphics.newImage("ui/icon17.png")
+local icon = love.graphics.newImage({{ name = "icon_sq.png" }})
+__qm_sprite_inherit(slot, icon, "playerSkillIcon17", true)
+assert(icon:getWidth() == 49 and icon:getHeight() == 46, "the box is the slot's")
+local it = QM.Sprites.transformOf(icon)
+assert(it and it.draw_size and it.draw_size[1] == 46 and it.draw_size[2] == 46, "fitted at 46x46")
+assert(it.offset[1] == 1.5 and it.offset[2] == 0, "centred in the 49x46 box")
+for _, line in ipairs(printed) do assert(not line:find("playerSkillIcon17", 1, true), "a fitted icon is not reported") end
+
+-- The battle's ground, which the game loads only when a battle starts: a replacement in assets/
+-- or a faction's is used then, at the game file's size.
+assert(rawget(_G, "bg") == nil)
+__qm_auto_asset_manifest("{root}/moda", row("assets/sprites/bg.png", "sprites", "bg"), "moda")
+assert(bg and bg:getWidth() == 1282 and bg:getHeight() == 720, "sized like the game's file")
+bg = love.graphics.newImage("sprites/bg.png")
+local gw, gh = bg:getDimensions()
+local grw, grh = QM.Sprites.rawSize(bg)
+assert(gw == 1282 and gh == 720 and grw == 2564 and grh == 1440, "the battle loads the mod's file, at the game's size")
+local brest = love.graphics.newImage({{ name = "bgBrest.png" }})
+__qm_asset_override("bgBrest", brest, "{root}/fac/map/bgBrest.png", "faction:fac", "sprites/bgbrest")
+assert(brest:getWidth() == 1280 and brest:getHeight() == 720, "the faction's file takes the game file's size")
+bg = love.graphics.newImage("sprites/bgBrest.png")
+grw = QM.Sprites.rawSize(bg)
+assert(bg:getWidth() == 1280 and bg:getHeight() == 720 and grw == 2560, "and the battle loads it")
+-- A name the game has no file for is left at its own size.
+local other = love.graphics.newImage({{ name = "icon_sq.png" }})
+__qm_asset_override("noSuchGround", other, "{root}/fac/x.png", "faction:fac", "sprites/nosuchground")
+assert(other:getWidth() == 92, "no file, no size")
 
 -- From code.
 assert(QM.Sprites.setScale(top_big, 1) and top_big:getWidth() == 300, "back at its pixels")
@@ -1626,6 +1954,7 @@ love = {{ filesystem = {{
     return s
   end,
   write = put,
+  remove = function(name) return os.remove(path(name)) ~= nil end,
   load = function(name)
     local s = slurp(name)
     if not s then return nil, "Could not open file " .. name end
@@ -1716,6 +2045,12 @@ assert(has("saveMNB2.lua could not be loaded: the file is missing"))
 fs.write("saveModSettings.lua", "return {}")
 fs.write("saveModSettings.lua", "return {a=1}")
 assert(slurp("saveModSettings.lua.prev") == nil)
+
+-- A save the game removes (Reset Classic) stays gone: its previous copy goes with it.
+fs.write("saveMNB2.lua", save(6))
+assert(slurp("saveMNB2.lua.prev") ~= nil)
+assert(fs.remove("saveMNB2.lua"))
+assert(fs.getInfo("saveMNB2.lua") == nil and slurp("saveMNB2.lua.prev") == nil)
 return "ok"
 "#;
         let chunk = format!(
@@ -1728,5 +2063,321 @@ return "ok"
         // no longer carries its own.
         assert!(crate::patch::loader::STEAM_SAFETY_PAYLOAD.contains("QM.saveGuard"));
         assert!(!crate::patch::menu::MENU_RUNTIME.contains("origFsLoad"));
+    }
+
+    /// The game's side of a crash-evidence test: `diag_runtime.lua` with a stub `qm` whose
+    /// `crash_line_exprs` gives crash.rs's expressions for the failing line, mods' data, and a
+    /// table and `_G` whose metamethods count any call. `GAME` runs under `xpcall` with the
+    /// evidence collector as the handler; the chunk returns the evidence and the count.
+    fn crash_evidence(
+        c: &LuaCompiler,
+        game: &str,
+        crash_line: &str,
+    ) -> (crate::crash::Evidence, String) {
+        let exprs = crate::crash::line_exprs(crash_line).join("\n");
+        // The stub and diag_runtime.lua are the "startup code": the chunk's first lines.
+        let diag = include_str!("patch/diag_runtime.lua");
+        let prelude = 7 + diag.matches('\n').count();
+        let text = format!(
+            r#"local touched = 0
+package.preload.qm = function()
+  return {{
+    prelude_lines = {prelude},
+    crash_line_exprs = function(file, line, text) return [=====[{exprs}]=====] end,
+  }}
+end
+{diag}
+QM.Things = {{ define = function(id, t) return id end }}
+QM.Log.watch_api()
+assert(QM.Things.define("x", {{}}) == "x", "a watched function still returns")
+assert(loadstring('QM.Things.define("thing", {{ look = {{ "from_code" }} }})', '=[qm ex "ex.lua"]'))()
+QM.Data = {{ mods = {{
+  example_mod = {{ pools = {{ supply = {{ add = {{ "loot_ok", "bad_name" }}, weights = {{ heavy = 2 }} }} }} }},
+  other_mod = {{ strings = {{ k = "loot_ok" }} }},
+}} }}
+setmetatable(_G, {{ __index = function(t, k) touched = touched + 1 return nil end }})
+local guard = setmetatable({{}}, {{
+  __index = function() touched = touched + 1 end,
+  __tostring = function() touched = touched + 1 return "g" end,
+}})
+{game}
+local ev = ""
+local ok = xpcall(RUN, function(m) touched = 0 ev = __qm_crash_evidence(m) return m end)
+assert(not ok, "the game code failed")
+return ev .. "\n#touched " .. touched
+"#,
+        );
+        let out = c.run_chunk("crashgame", &text).unwrap().unwrap_or_default();
+        let (ev, touched) = out.rsplit_once("\n#touched ").unwrap();
+        (crate::crash::Evidence::parse(ev), touched.to_string())
+    }
+
+    /// On the game's LuaJIT, in a loop hot enough to be compiled: the handler finds the frame
+    /// whose line failed (under a C function), reads its locals and upvalues, evaluates the
+    /// chains on the line with rawget only, and finds the bad name in a mod's data.
+    #[test]
+    fn crash_evidence_reads_the_failing_frame_on_the_games_luajit() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let crash_line =
+            "    local s = string.rep(_G[items[n].name] and \"x\" or nil, guard and 1)";
+        let game = format!(
+            r#"
+loot_ok = true
+items = {{}}
+for i = 1, 3000 do items[i] = {{ name = "loot_ok" }} end
+items[#items + 1] = {{ name = "bad_name" }}
+RUN = function()
+  for n = 1, #items do
+{crash_line}
+  end
+end
+"#
+        );
+        let (ev, touched) = crash_evidence(&c, &game, crash_line);
+        assert!(!ev.partial, "{ev:?}");
+        let crash = ev.frames.iter().find(|f| f.crash).expect("a crash frame");
+        assert_eq!(crash.file(), "crashgame");
+        assert_eq!(
+            ev.frames.first(),
+            Some(crash),
+            "frames start at the one that failed"
+        );
+        let val = |e: &str| {
+            ev.values
+                .iter()
+                .find(|v| v.expr == e)
+                .map(|v| (v.value_type.as_str(), v.value.as_str()))
+        };
+        assert_eq!(val("n"), Some(("number", "3001")));
+        assert_eq!(val("items[n].name"), Some(("string", "bad_name")));
+        assert_eq!(val("_G[items[n].name]"), Some(("nil", "")));
+        assert_eq!(
+            val("guard"),
+            Some(("table", "")),
+            "an upvalue, described without its metamethods"
+        );
+        assert_eq!(touched, "0", "no metamethod ran");
+        let hit = ev
+            .hits
+            .iter()
+            .find(|h| h.value == "bad_name")
+            .expect("found in the data");
+        assert_eq!(hit.mod_id, "example_mod");
+        assert_eq!(hit.path, "qm.toml pools.supply.add[2]");
+        assert_eq!(crate::crash::missing_names(&ev.values), vec!["bad_name"]);
+
+        // A name a mod's code gave to a QM function: the caller is noted with the function.
+        let game = r#"
+RUN = function()
+  local look = "from_code"
+  return _G[look].x
+end
+"#;
+        let (ev, _) = crash_evidence(&c, game, "  return _G[look].x");
+        assert!(
+            ev.owned.iter().any(|(v, at, api)| v == "from_code"
+                && at == "=[qm ex \"ex.lua\"]:1"
+                && api == "Things.define"),
+            "{:?}",
+            ev.owned
+        );
+    }
+
+    /// A key that is a name counts too, a nil part of a chain is reported as the prefix that is
+    /// nil, and an error raised again as a string (no frame has its line) is partial.
+    #[test]
+    fn crash_evidence_handles_nil_prefixes_and_partial_stacks() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let crash_line = "  return cfg.missing.depth + #heavy + heavy.size";
+        let game = format!(
+            r#"
+cfg = {{ present = 1 }}
+RUN = function()
+  local heavy = "heavy"
+{crash_line}
+end
+"#
+        );
+        let (ev, _) = crash_evidence(&c, &game, crash_line);
+        assert!(!ev.partial);
+        assert!(
+            ev.values
+                .iter()
+                .any(|v| v.expr == "cfg.missing" && v.value_type == "nil"),
+            "{:?}",
+            ev.values
+        );
+        let hit = ev
+            .hits
+            .iter()
+            .find(|h| h.value == "heavy")
+            .expect("a key that is a name");
+        assert_eq!(hit.path, "qm.toml pools.supply.weights.heavy");
+        assert!(
+            ev.values
+                .iter()
+                .any(|v| v.expr == "heavy.size" && v.value_type == "nil"),
+            "a string's field is read as Lua reads it: {:?}",
+            ev.values
+        );
+
+        let game = r#"
+RUN = function()
+  local ok, err = pcall(function() local x = nil; return x.y end)
+  error("rethrown: " .. tostring(err), 0)
+end
+"#;
+        let (ev, _) = crash_evidence(&c, game, "");
+        assert!(ev.partial, "{ev:?}");
+        assert!(ev.values.is_empty());
+        assert!(!ev.frames.is_empty(), "the stack is still listed");
+    }
+
+    /// The footer passes the evidence to record_lua_crash as its third argument.
+    #[test]
+    fn the_footer_passes_crash_evidence() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let setup = r#"
+local seen = nil
+qm_stub.record_lua_crash = function(msg, trace, evidence)
+  seen = evidence
+  return "summary"
+end
+__qm_crash_evidence = function(msg) return "F\t1\tLua\t@x.lua\t3\tf" end
+"#;
+        let checks = r#"
+love.load(1, 1)
+love.errorhandler("x.lua:3: boom")
+assert(seen == "F\t1\tLua\t@x.lua\t3\tf", tostring(seen))
+assert(handled[1]:find("[QuarterMaster Crash Attribution]\nsummary", 1, true), handled[1])
+-- A collector that fails leaves the evidence out and the crash is still recorded.
+__qm_crash_evidence = function() error("collector broke") end
+handled = {}
+love.errorhandler("x.lua:3: boom")
+assert(seen == nil, "no evidence")
+"#;
+        assert_eq!(run_footer(&c, setup, "", checks), Ok(Some("ok".into())));
+    }
+
+    /// The footer hands QM.Log's warnings to qm after love.load, at a crash and at a clean
+    /// quit, and only when there are new ones.
+    #[test]
+    fn the_footer_records_runtime_warnings() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let setup = r#"
+local sent = {}
+qm_stub.record_runtime_warnings = function(text) sent[#sent + 1] = text return true end
+QM = { Log = { entries = {}, dropped = 0 } }
+function QM.Log.text() return "warn\tA\t\t\t" .. #QM.Log.entries end
+"#;
+        let checks = r#"
+love.load(1, 1)
+assert(#sent == 0, "nothing to send")
+QM.Log.entries[1] = {}
+love.errorhandler("x.lua:1: boom")
+assert(#sent == 1 and sent[1] == "warn\tA\t\t\t1", tostring(sent[1]))
+love.quit()
+assert(#sent == 1, "nothing new at quit")
+QM.Log.entries[2] = {}
+love.quit()
+assert(#sent == 2 and sent[2]:sub(-1) == "2", tostring(sent[2]))
+"#;
+        assert_eq!(run_footer(&c, setup, "", checks), Ok(Some("ok".into())));
+    }
+
+    /// QM.Check after load: an item pool entry that names no loaded image is a warning with a
+    /// near match and the mod's name, the pool hands the game the rest, and the game looking
+    /// the name up is watched.
+    #[test]
+    fn missing_pool_names_are_warned_and_left_out() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let text = format!(
+            r#"package.preload.qm = function() return {{ prelude_lines = 0 }} end
+rawset(_G, "__qm_missing_watch", {{}})
+{diag}
+{data}
+{pools}
+loot_ok = newproxy(true)
+side_thing = newproxy(true)
+QM.Data.apply("example_mod", {{ pools = {{ supply = {{ add = {{ "loot_ok", "thing" }}, weights = {{ loot_ok = 2 }} }} }} }})
+QM.Check.run()
+local list = __qm_pool("supply", {{ "loot_game" }})
+local has = {{}}
+for _, t in ipairs(list) do has[t] = (has[t] or 0) + 1 end
+assert(has.loot_ok == 2 and has.loot_game == 1 and not has.thing, table.concat(list, ","))
+local w = QM.Log.entries[#QM.Log.entries]
+assert(w.area == "Check" and w.mod == "example_mod", tostring(w.text))
+assert(w.text:find('[pools.supply].add: "thing" is not a loaded image; did you mean "side_thing"?', 1, true), w.text)
+assert(__qm_missing_watch.thing and __qm_missing_watch.thing.mod == "example_mod")
+-- An image made later is handed to the game from then on.
+thing = newproxy(true)
+local later = {{}}
+for _, t in ipairs(__qm_pool("supply", {{}})) do later[t] = true end
+assert(later.thing, "a late image is used")
+-- A name checked after the run is checked at once; a good one says nothing.
+local n = #QM.Log.entries
+QM.Check.ref("image", "loot_ok", "other_mod")
+QM.Check.ref("global", "nothing_like_it_at_all", "other_mod", "where")
+assert(#QM.Log.entries == n + 1, "one new warning")
+assert(QM.Log.entries[n + 1].text:find('where: "nothing_like_it_at_all" is not anything the game has.', 1, true))
+return "ok"
+"#,
+            diag = include_str!("patch/diag_runtime.lua"),
+            data = include_str!("patch/data_runtime.lua"),
+            pools = include_str!("patch/pools_runtime.lua"),
+        );
+        assert_eq!(c.run_chunk("check", &text), Ok(Some("ok".into())));
+    }
+
+    /// The startup code's crash handler reports a crash while main.lua still runs, and the
+    /// footer takes over from it: each crash is reported once, on the game's own screen.
+    #[test]
+    fn the_startup_code_reports_crashes_before_the_footer() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let text = format!(
+            r#"local recorded, shown = 0, {{}}
+package.preload.qm = function()
+  return {{
+    prelude_lines = 0,
+    record_lua_crash = function(msg, trace, ev) recorded = recorded + 1 return "S" .. recorded end,
+    record_clean_exit = function() end,
+  }}
+end
+love = {{ errorhandler = function(msg) shown[#shown + 1] = msg return "game screen" end }}
+local game_handler = love.errorhandler
+{diag}
+assert(love.errorhandler ~= game_handler and love.errhand == love.errorhandler, "installed at once")
+assert(love.errorhandler("x.lua:1: early") == "game screen")
+assert(recorded == 1 and shown[1]:find("x.lua:1: early\n\n[QuarterMaster Crash Attribution]\nS1", 1, true), shown[1])
+love.load = function() end
+{footer}
+love.load()
+assert(love.errorhandler("x.lua:2: later") == "game screen")
+assert(recorded == 2, "reported once, by the footer: " .. recorded)
+assert(#shown == 2 and shown[2]:find("[QuarterMaster Crash Attribution]\nS2", 1, true) and not shown[2]:find("S1", 1, true), shown[2])
+return "ok"
+"#,
+            diag = include_str!("patch/diag_runtime.lua"),
+            footer = crate::QM_RUNTIME_FOOTER_PAYLOAD,
+        );
+        assert_eq!(c.run_chunk("early", &text), Ok(Some("ok".into())));
     }
 }

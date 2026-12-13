@@ -170,7 +170,7 @@ export function detailFor(id: string, enabled: boolean): ModDetail | null {
       github: "Gamiseus/MnB-Mods",
       relationships: relationsOf(id),
     },
-    readme_md: id === "vehicle-pack" ? LONG_README : `# ${summary.name}\n\nInstall with QuarterMaster. See the [project page](https://github.com/Gamiseus/MnB-Mods).\n\n![Screenshot](https://example.com/shot.png)`,
+    readme_md: id === "vehicle-pack" ? LONG_README : `# ${summary.name}\n\nInstall with QuarterMaster. See the [project page](https://github.com/Gamiseus/MnB-Mods).\n\n![Screenshot](docs/shot.png)`,
     changelog_md: `## ${summary.version}\n\n- Fixes and polish.`,
     config_schema: id === "gmenu" ? gmenuSchema : null,
     saved_config: { ...(savedConfig[id] ?? {}) },

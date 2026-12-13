@@ -1,6 +1,6 @@
-import type { LeftoverFields, SaveBackupEntry, SaveCleanup, SaveComparison, SaveSlotSummary, SaveSummary } from "../../bindings";
+import type { LeftoverFields, ModSaveData, SaveBackupEntry, SaveCleanup, SaveComparison, SaveSlotSummary, SaveSummary } from "../../bindings";
 import { emitMock } from "../../events";
-import { settings } from "../fixtures";
+import { profileDocs, settings } from "../fixtures";
 import { saveSummaries, saves, saveSummary } from "../save-data";
 import { activeProfile, ensureNotRunning, fail, isGameBusy, log, state, type Handlers } from "../state";
 
@@ -56,6 +56,34 @@ function cleanup(id: string, fields: string[]): SaveCleanup {
 /** Test-only: forget what was cleaned. */
 export function resetLeftovers(): void {
   cleaned.clear();
+  modDataRemoved.clear();
+}
+
+/** Scenario `modSave`: the Main Campaign save holds QM.Save data of GCore and of a mod no profile loads. */
+const MOD_DATA_SLOT = "default";
+const modData: Record<string, string[]> = { field_diary: ["entries"], gcore: ["best_streak", "kills"] };
+const modDataRemoved = new Set<string>();
+
+/** Like the parser: each mod's data in the save, by mod id; undefined when there is none. */
+export function modDataOf(id: string): ModSaveData[] | undefined {
+  if (!state.init.modSave || id !== MOD_DATA_SLOT) return undefined;
+  const list = Object.keys(modData)
+    .filter((m) => !modDataRemoved.has(m))
+    .sort()
+    .map((mod_id) => ({ mod_id, field: `mod_save_${mod_id}`, keys: modData[mod_id] }));
+  return list.length > 0 ? list : undefined;
+}
+
+function removeModData(id: string, modId: string): SaveCleanup {
+  slot(id);
+  ensureNotRunningFor(id);
+  if (!modDataOf(id)?.some((d) => d.mod_id === modId)) {
+    fail("invalid_input", "The mod's data was not removed. The save is unchanged.");
+  }
+  const made = backup(id, "Before clean up");
+  modDataRemoved.add(modId);
+  changed("saves");
+  return { removed: [`mod_save_${modId}`], backup_id: made.id };
 }
 
 function list(): SaveSlotSummary[] {
@@ -107,6 +135,8 @@ function remove(id: string): null {
   if (id === settings.active_save_profile_id) fail("conflict", "Switch to another slot before deleting this one.");
   saves.splice(saves.findIndex((s) => s.profile.id === id), 1);
   delete saveSummaries[id];
+  // As the service: profiles on the deleted slot get a new one on their next launch.
+  for (const p of Object.values(profileDocs)) if (p.linked_save_profile_id === id) p.linked_save_profile_id = "";
   changed("saves", "profiles");
   return null;
 }
@@ -131,7 +161,9 @@ function lock(id: string, locked: boolean) {
 
 function detail(id: string): SaveSummary {
   slot(id);
-  return saveSummaries[id] ?? EMPTY;
+  const summary = saveSummaries[id] ?? EMPTY;
+  const mod_data = modDataOf(id);
+  return mod_data ? { ...summary, mod_data } : summary;
 }
 
 function compare(a: string, b: string): SaveComparison {
@@ -234,6 +266,7 @@ export const handlers: Handlers = {
   save_clone: (args) => clone(String(args.srcId), String(args.newId), String(args.newName)),
   save_backup: (args) => backup(String(args.id), String(args.label)),
   save_cleanup: (args) => cleanup(String(args.id), (args.fields as string[]) ?? []),
+  save_remove_mod_data: (args) => removeModData(String(args.id), String(args.modId)),
   save_restore: (args) => {
     ensureNotRunning();
     findBackup(String(args.id), String(args.backupId));

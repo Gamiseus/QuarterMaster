@@ -416,7 +416,7 @@ impl Provenance {
 }
 
 fn now() -> String {
-    jiff::Zoned::now().to_string()
+    qm_core::time::LocalTime::now().to_string()
 }
 
 /// A new fix id: "fx_" and 12 hex chars.
@@ -424,7 +424,7 @@ pub fn new_fix_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let seed = format!(
         "{}\0{}\0{:?}",
-        jiff::Timestamp::now(),
+        qm_core::time::Timestamp::now(),
         N.fetch_add(1, Ordering::Relaxed),
         std::thread::current().id()
     );

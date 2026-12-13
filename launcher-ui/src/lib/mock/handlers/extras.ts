@@ -113,6 +113,12 @@ export const handlers: Handlers = {
     return runMockJob("game_dump", "Writing the game's files", () => ({ output: "1284" }));
   },
   file_view: (args) => fileView(String(args.source), String(args.path)),
+  mod_readme_image: (args) => {
+    const path = String(args.path);
+    if (path.includes("..") || path.includes(":")) fail("invalid_input", `'${path}' is not a file inside the folder.`);
+    mods.find((x) => x.id === String(args.id)) ?? fail("not_found", `Mod '${String(args.id)}' is not installed.`);
+    return /\.(png|jpe?g|gif|webp)$/i.test(path) && !path.includes("missing") ? PNG : null;
+  },
   mod_files: (args) => modFiles(String(args.id)),
   mod_version_remove: (args) => {
     ensureNotRunning();

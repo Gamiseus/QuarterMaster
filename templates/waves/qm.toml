@@ -1,0 +1,38 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: the enemy's waves, no Lua.
+# In Classic, SS and Fallschirmjager join waves 10 to 30 and a Tiger comes with one wave in
+# four from wave 40; in the Hurtgen Forest the Campaign's enemy is only Jager, snipers and an
+# officer; and a few Volkssturm with submachine guns come in every wave and battle.
+# mod.json lists "wave_tables" for [[waves]] and "campaign_where" for the where block.
+# Change first: the units and counts, and the waves and sectors they come in.
+# Wiki: https://gamiseus.github.io/wiki/campaign-maps-and-waves/#the-enemys-waves-waves
+
+[manifest]
+version = "1.0.0"
+
+[[waves]]
+wave = [10, 30]                         # Classic waves 10 to 30...
+units = [{ unit = "ss", count = [2, 4] }, { unit = "fj", count = 2, class = "gunner" }]
+
+[[waves]]
+wave = [40, 999]
+vehicles = [{ tag = "tiger" }]          # a Tiger from wave 40...
+chance = 25                             # ...in one wave in four
+
+[[waves]]
+where = { sectors = ["hurtgen_forest"] }
+mode = "replace"                        # the battle's enemy is only this
+units = [
+  { unit = "jager", count = [16, 20] },
+  { unit = "base", count = 8, class = "sniper" },
+  { unit = "officer", count = 1 },
+]
+
+[[waves]]
+units = [{ unit = "volks", count = [1, 3], weapon = "mp40" }]   # in every wave and battle
+
+# More: an armoured push in the Ardennes' battles, on top of the game's own enemy.
+[[waves]]
+where = { sectors = ["ardenne"] }
+units = [{ unit = "vg", count = [4, 6] }]
+vehicles = [{ tag = "panther", count = [0, 1] }, { tag = "sdkfz", count = 1 }]

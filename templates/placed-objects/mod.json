@@ -1,0 +1,19 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Objects on the battle map: log walls along the front, tank traps at the start line, a farm truck that leaves its own wreck, a condition that wires the front, an ability that builds a wall, and other looks for the map's cars, churches and trees.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "placed_objects",
+    "map_variants",
+    "conditions",
+    "abilities"
+  ]
+}

@@ -579,6 +579,51 @@ pub(crate) fn var_conflicts(table: &PatchTable) -> Vec<DetectedConflict> {
         .collect()
 }
 
+/// Mods that each set an image's `[sprites]` rule or a weapon tag their own way: the game
+/// keeps one (`loader::name_collisions`).
+pub(crate) fn name_conflicts(table: &PatchTable) -> Vec<DetectedConflict> {
+    table
+        .name_collisions
+        .iter()
+        .map(|n| {
+            let mut c = conflict(
+                format!("name-collision:{}:{}", n.kind, n.name),
+                "warning",
+                "same_key",
+                "",
+            );
+            let last = n.used.clone().or_else(|| n.mods.last().cloned());
+            c.mod_b_id = last.clone();
+            c.mod_a_id = n
+                .mods
+                .iter()
+                .find(|m| Some(*m) != last.as_ref())
+                .cloned()
+                .unwrap_or_default();
+            let all = match n.mods.as_slice() {
+                [init @ .., tail] if !init.is_empty() => format!("{} and {tail}", init.join(", ")),
+                other => other.join(""),
+            };
+            let each = if n.mods.len() == 2 { "both" } else { "all" };
+            if n.kind == "weapon_tag" {
+                c.patch_a_id = format!("weapon:{}", n.name);
+                c.description = format!(
+                    "{all} {each} define the weapon '{}' in their faction.toml. The game keeps {}'s. Give one of them a tag of its own, or leave it to one faction.",
+                    n.name,
+                    last.unwrap_or_default()
+                );
+            } else {
+                c.patch_a_id = format!("sprites:{}", n.name);
+                c.description = format!(
+                    "{all} {each} give the image '{}' a [sprites] rule, and the rules differ. The game uses only one of them, the one set last. Keep the rule in one mod, or make the rules the same.",
+                    n.name
+                );
+            }
+            c
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "diagnostics_extra_tests.rs"]
 mod tests;

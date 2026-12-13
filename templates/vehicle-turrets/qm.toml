@@ -1,0 +1,43 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: turrets on the game's vehicles in qm.toml, no Lua.
+# The Sherman gets a commander's cupola on its turret that turns on its own to targets ahead
+# and to the sides, a machine gun on the cupola that goes where the cupola points, the commander
+# in the cupola while the tank's gunner is in, and a bow machine gun in the hull with no picture. The Puma gets a rocket launcher beside its cannon
+# that points where the cannon points and fires the mod's rocket.
+# The images in vehicles/ and ordnance/ are placeholders, drawn as the game draws vehicles:
+# seen from above, the front at the bottom (a round's nose up).
+# mod.json lists "vehicles" for [vehicles], "vehicle_turrets" for turrets, and
+# "ordnance_tables", "ordnance_speed" and "ordnance_scatter" for the rocket.
+# Change first: where each turret sits (offset) and how far it turns (arc).
+# Wiki: https://gamiseus.github.io/wiki/vehicle-turrets-overlays-and-guns/#turrets-on-a-vehicle
+
+[manifest]
+version = "1.0.0"
+
+# The rocket the Puma's launcher fires: unguided, flat, spreading with distance.
+[[ordnance]]
+id = "example_rocket"
+kind = "rifle"
+sprite = "ordnance/example_rocket.png"
+explosion = "rifle_grenade"
+speed = 500
+range = 900
+scatter = 0.08
+
+[vehicles.sherman]
+turrets = [
+  # On the game's turret: it travels and turns with it, and turns further on its own.
+  { id = "cupola", parent = "turret", file = "vehicles/sherman/cupola.png", offset = [15, -20], aims = "target", arc = [-120, 120], range = 700 },
+  # On the cupola: it points where the cupola points and fires at the cupola's target.
+  { id = "cupola_mg", parent = "cupola", file = "vehicles/sherman/cupola_mg.png", pivot = [0, -10], gun = { damage = 150, burst = [4, 8], sound = "fifty", muzzle = [0, 24] } },
+  # In the cupola: the commander, seen only while the vehicle's gunner is in.
+  { id = "commander", parent = "cupola", file = "vehicles/sherman/commander.png", when = "manned" },
+  # In the hull, no picture: it turns a little either side of straight ahead.
+  { id = "bow_mg", offset = [20, 58], aims = "target", arc = [-25, 25], targets = "soldiers", gun = { ammo = 600 } },
+]
+
+# Beside the Puma's cannon: a second barrel that points where the cannon points.
+[vehicles.puma]
+turrets = [
+  { id = "launcher", parent = "turret", file = "vehicles/puma/launcher.png", offset = [22, 10], pivot = [0, -10], range = 1500, gun = { fires = "example_rocket", muzzle = [0, 24], reload = 8, ammo = 6 } },
+]

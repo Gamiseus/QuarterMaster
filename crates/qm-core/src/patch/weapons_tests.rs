@@ -213,7 +213,11 @@ check(texts[#texts] == "1 rounds left", "rounds left shown")
 check(__qm_wk_fires(u, {{ x = 500, y = 0 }}) and u.weapon.qmRounds == 0, "the last round")
 check(player.particles[#player.particles].targetx <= 100, "no farther than the ordnance's range")
 check(not __qm_wk_fires(u, {{ x = 50, y = 0 }}), "out of rounds: bullets")
-check(mapReset() == "reset" and W.battle == 1, "a new battle is counted")
+-- Saved empty in an earlier session's first battle: full in this session's.
+local saved = {{ weapon = {{ tag = "ugl", class = "", ammo = 29, qmRoundsTag = "ugl", qmRoundsBattle = 0, qmRounds = 0 }}, x = 0, y = 0, rotation = 0, skill = 60 }}
+check(__qm_wk_fires(saved, {{ x = 50, y = 0 }}) and saved.weapon.qmRounds == 1, "full again after a restart")
+local was = W.battle
+check(mapReset() == "reset" and W.battle == was + 1, "a new battle is counted")
 check(__qm_wk_fires(u, {{ x = 50, y = 0 }}) and u.weapon.qmRounds == 1, "full again in a new battle")
 u.weapon.tag = "m1"
 check(W.rounds(u.weapon) == nil, "another gun has no rounds")

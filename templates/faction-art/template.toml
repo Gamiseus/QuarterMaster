@@ -1,13 +1,25 @@
 name = "Faction art and sound"
-part = 3
+page = "Faction art and sound"
 order = 3
 section = "Unit art: `[units.<unit>]`"
-summary = "A faction's soldiers drawn with frames of its own, the Sherman reskinned, its own voice lines, and other game images and sounds replaced while it is active."
+summary = "A faction's soldiers drawn with frames of its own, in variants and class looks, the Sherman reskinned, its own voice lines, and other game images and sounds replaced while it is active."
 open = "faction.toml"
 aliases = ["faction-unit-art", "faction-vehicles", "faction-images-sounds", "faction-voices"]
-try_next = ["Draw the other frames (aim, fire, reload1 to reload10 ...); the wiki lists them all.", "Record lines named like the game's (contact1.wav, pinned3.wav ...) into voices/.", "Find other image and sound names in the game's main.lua and includes/."]
+try_next = ["Draw the other frames (aim, fire, reload1 to reload10 ...); the wiki lists them all.", "Draw the launcher frames empty-handed and set each one's hold point: the launcher he holds is drawn there.", "Record lines named like the game's (contact1.wav, pinned3.wav ...) into voices/.", "Find other image and sound names in the game's main.lua and includes/.", "Cut the tank's debris out of its body with Make debris in the Mod Engine's Sprites view: burnt and outlined as the game's."]
 [[examples]]
 section = "Unit art: `[units.<unit>]`"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Unit art: `[units.<unit>]`"
+block = 2
+file = "faction.toml"
+[[examples]]
+section = "Art variants and class looks"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Held launchers: `[launchers]`"
 block = 1
 file = "faction.toml"
 [[examples]]

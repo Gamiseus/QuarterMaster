@@ -1,0 +1,94 @@
+#:schema https://gamiseus.github.io/schemas/structures.schema.json
+# Example Mod: walls, windows and cover for the game's buildings, no Lua.
+# A profile gives the church stone walls that block sight, a window and its east door that let
+# sight through, and an altar and a pew that soldiers walk round. Cover is the ground a soldier
+# stands on: under the window (only against shooters outside) and beside the altar and the pew.
+# The ruins get a broken wall that blocks nothing, with cover on either side of it.
+# The points are the game's pixels on the picture, 0, 0 its middle: the Mod Engine's
+# Structures view draws them on it, so you can drag them into place.
+# mod.json lists "structures".
+# Change first: the zones' points, in the Structures view.
+# Wiki: https://gamiseus.github.io/wiki/structures/#structures-structurestoml
+# The game's church: stone walls with windows and a door in them, and the altar and a pew to hide behind.
+[church]
+floor_cover = 40
+
+[[church.zones]]
+name = "north wall"
+kind = "wall"
+line = [[-300, -115.5], [414, -115.5]]
+thickness = 12
+
+[[church.zones]]
+name = "north window"
+kind = "window"
+line = [[22, -115.5], [81, -115.5]]
+thickness = 14
+
+# Cover is where a soldier stands: inside, under the window, against shooters outside.
+[[church.zones]]
+name = "under the north window"
+line = [[22, -94.5], [81, -94.5]]
+thickness = 30
+cover = 60
+facing = "out"
+
+[[church.zones]]
+name = "east wall"
+kind = "wall"
+line = [[406.5, -121], [406.5, 181]]
+thickness = 16
+
+[[church.zones]]
+name = "east door"
+kind = "door"
+line = [[406.5, 10], [406.5, 70]]
+thickness = 18
+
+# The altar and a pew are obstacles: seen over, walked round. Their cover lies beside them.
+[[church.zones]]
+name = "altar"
+kind = "obstacle"
+box = [-349, -24, -289, 77]
+
+[[church.zones]]
+name = "behind the altar"
+line = [[-274, -24], [-274, 77]]
+thickness = 30
+cover = 65
+facing = "right"
+
+[[church.zones]]
+name = "pew"
+kind = "obstacle"
+line = [[-180, -84], [-163, 13]]
+thickness = 33
+
+[[church.zones]]
+name = "east of the pew"
+line = [[-149, -89.5], [-132, 7.5]]
+thickness = 30
+cover = 55
+facing = "right"
+
+[[church.zones]]
+name = "west of the pew"
+line = [[-211, -78.5], [-194, 18.5]]
+thickness = 30
+cover = 55
+facing = "left"
+
+# The game's ruins: a broken wall that blocks nothing, with cover on either side of it.
+[[ruins1.zones]]
+name = "outside the north wall"
+line = [[-95, -110], [95, -110]]
+thickness = 30
+cover = 50
+facing = "right"
+
+[[ruins1.zones]]
+name = "inside the north wall"
+line = [[-95, -58], [95, -58]]
+thickness = 30
+cover = 50
+facing = "left"

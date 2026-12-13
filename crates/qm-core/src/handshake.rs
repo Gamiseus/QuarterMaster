@@ -742,6 +742,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path, file: &str) -> Result<
 /// Writes `path` through `<path>.tmp`: write, flush to disk, then rename over the old file.
 /// A crash leaves the old file or the new one, never a half-written one.
 pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
+    replace_file(path, data, true)
+}
+
+/// `write_file_atomic`, with the flush to disk only when `sync`: the rename alone already
+/// keeps a reader from seeing a half-written file.
+fn replace_file(path: &Path, data: &[u8], sync: bool) -> Result<(), String> {
     use std::io::Write as _;
     let mut tmp_name = path.as_os_str().to_os_string();
     tmp_name.push(".tmp");
@@ -750,7 +756,10 @@ pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(data)?;
         f.flush()?;
-        f.sync_all()
+        if sync {
+            f.sync_all()?;
+        }
+        Ok(())
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
@@ -1033,6 +1042,32 @@ pub struct PatchReport {
     /// Who called the watched hooks in a diagnostic test run (D90).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hook_calls: Vec<HookCalls>,
+    /// Problems in the mods' files found as the game loaded them (`<mod id>: ...`): a
+    /// faction.toml with errors (the faction is not loaded) or warnings, a structures.toml
+    /// entry left out, and other notes about the mods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub load_warnings: Vec<String>,
+    /// Warnings QuarterMaster's Lua code logged while the game ran (`QM.Log`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_warnings: Vec<RuntimeWarning>,
+    /// Warnings past the kept ones, counted only.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runtime_warnings_dropped: usize,
+}
+
+/// A warning QuarterMaster's Lua code logged while the game ran (`QM.Log.warn`).
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeWarning {
+    /// "warn" or "error".
+    pub level: String,
+    /// The part of QuarterMaster that logged it: "Pools", "Events", ...
+    pub area: String,
+    /// The mod it is about: the one the code named, else the mod whose code it came from.
+    pub mod_id: Option<String>,
+    /// Where that code is, as a reader wants it (`includes/ai.lua:12 (patch Name)`).
+    pub at: Option<String>,
+    pub text: String,
 }
 
 /// One asset slot and the source whose file the game ended up using.
@@ -1181,14 +1216,15 @@ impl PatchReport {
             .map_err(|e| format!("Failed to create {}: {e}", qm_dir.display()))?;
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize patch-report.json: {e}"))?;
-        write_file_atomic(&qm_dir.join("patch-report.json"), json.as_bytes())
+        // Rewritten for every patched file during game start: no disk sync each time.
+        replace_file(&qm_dir.join("patch-report.json"), json.as_bytes(), false)
     }
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 /// Structured crash diagnostic report written to `Mods/qm/log/crashes/crash-{timestamp}.json`
 /// whenever a Rust panic or in-game Lua `love.errorhandler` blue-screen occurs.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CrashReport {
     pub id: String,
     pub timestamp: String,
@@ -1217,6 +1253,98 @@ pub struct CrashReport {
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub suspected_adjusted_copy: bool,
+    /// What the crash points at, strongest first (`crash.rs`). Empty in reports from an older
+    /// DLL and for syntax errors and panics.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub findings: Vec<CrashFinding>,
+    /// The call stack from the frame that failed outwards, each frame with its owner.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub frames: Vec<CrashFrame>,
+    /// Values at the frame that failed: its locals, upvalues and the expressions on its line.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub values: Vec<CrashValue>,
+    /// The last lines of latest.log before the crash.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub recent_log: Vec<String>,
+    /// A stable id for the kind of error (`crash.rs` HINTS), for a translated hint later.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub hint_id: Option<String>,
+    /// What the error usually means, in plain words.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub hint: Option<String>,
+    /// How much the crash handler could read: "full", "partial" (no frame matched the
+    /// error's line) or "none" (message only).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub evidence: Option<String>,
+    /// The text added to the game's crash screen.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub summary: Option<String>,
+    /// What each loaded mod gave the game besides text patches (`<mod id>: Lua module x, data
+    /// tables (pools), faction.toml, files in assets/`): none of it shows as a patch on the
+    /// line that failed.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub runtime_content: Vec<String>,
+}
+
+/// One thing a crash points at (`CrashReport::findings`).
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrashFinding {
+    /// "patch_on_line", "mod_frame", "mod_value", "qm_runtime" or "recent_warning".
+    pub kind: String,
+    /// "high", "medium" or "low".
+    pub confidence: String,
+    pub mod_id: Option<String>,
+    pub patch_id: Option<String>,
+    pub patch_name: Option<String>,
+    /// One plain sentence.
+    pub text: String,
+}
+
+/// One frame of a crash's call stack.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrashFrame {
+    /// As Lua names it: a game file, `[qm <module> "<file>"]` or `[C]`.
+    pub file: String,
+    pub line: Option<usize>,
+    pub function: Option<String>,
+    /// "game", "patch" (a mod's patch wrote the line), "mod" (a mod's module),
+    /// "quartermaster" or "c".
+    pub owner: String,
+    pub mod_id: Option<String>,
+    pub patch_id: Option<String>,
+    /// Where, as a reader wants it: `includes/ai.lua:12`, `QuarterMaster pools_runtime.lua:40`.
+    pub label: String,
+    /// The frame whose line failed.
+    pub crash: bool,
+}
+
+/// A value the crash handler read at the frame that failed.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrashValue {
+    /// The local or upvalue name, or the expression on the failing line.
+    pub expr: String,
+    /// "local", "upvalue" or "expr".
+    pub scope: String,
+    /// The Lua type.
+    pub value_type: String,
+    /// Strings, numbers and booleans as they are (strings cut to 120 characters); a few
+    /// naming fields of a table; otherwise empty.
+    pub value: String,
+    /// Where a mod's data has this value: `<mod id>: <path>`.
+    #[serde(default)]
+    pub from: Vec<String>,
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]

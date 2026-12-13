@@ -175,7 +175,7 @@
       return;
     }
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    if (target?.closest?.('input, textarea, [contenteditable="true"], [role="dialog"]')) return;
+    if (target?.closest?.('input:not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"], dialog, [role="dialog"]')) return;
     const key = e.key.toLowerCase();
     if (key === "z" && !e.shiftKey) {
       e.preventDefault();

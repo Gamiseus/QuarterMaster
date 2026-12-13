@@ -591,6 +591,26 @@ pub struct HealthPatchReport {
     /// identity (D65).
     #[serde(deserialize_with = "lenient")]
     pub launch_config_error: Option<String>,
+    /// Problems in the mods' files found as the game loaded them.
+    #[serde(
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    #[specta(optional)]
+    pub load_warnings: Vec<String>,
+    /// What QuarterMaster's Lua code warned about while the game ran (`QM.Log`).
+    #[serde(
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty",
+        default
+    )]
+    #[specta(optional)]
+    pub runtime_warnings: Vec<qm_core::handshake::RuntimeWarning>,
+    /// Warnings past the kept ones, counted only.
+    #[serde(skip_serializing_if = "is_zero_u32", default)]
+    #[specta(optional)]
+    pub runtime_warnings_dropped: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
@@ -599,6 +619,10 @@ pub struct HealthLogLine {
     pub level: String,
     pub line: String,
     pub file: String,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Any value that does not deserialize as `T` (including `null`) becomes `None`.
@@ -639,7 +663,7 @@ where
         .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)))
 }
 
-// ---- Updates (mirrors `check_for_updates`) ----
+// ---- Updates (mirrors `check_for_updates_with`) ----
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(default)]
@@ -681,7 +705,7 @@ pub struct ModUpdateInfo {
     pub download_url: Option<String>,
 }
 
-// ---- Catalog (mirrors `get_community_catalog`) ----
+// ---- Catalog ----
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 #[serde(default)]

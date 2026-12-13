@@ -1,0 +1,12 @@
+name = "Objectives"
+page = "Objectives"
+order = 4
+section = "Objectives: what the squad has to do"
+summary = "Battle conditions that give the squad a task for its battle, as the game's LINK UP and SECONDARY DUTIES do: blow up a workshop, bring a wounded soldier back alive, hold a crossing, win in time and carry a supply crate, most for double experience or none."
+open = "qm.toml"
+aliases = ["objective", "missions", "battle-objectives"]
+try_next = ["Mark the workshop with an image of your own: target = { object = \"car\", image = \"props/workshop.png\", at = \"enemy\" }.", "Pay less and take less: reward = 1.5, fail = 0.5.", "Escort a vehicle instead: vehicle = \"ambulance\" in place of name.", "Keep an area clear: { kind = \"clear\", target = \"front\", radius = 250, seconds = 30 }."]
+[[examples]]
+section = "Objectives: what the squad has to do"
+block = 1
+file = "qm.toml"

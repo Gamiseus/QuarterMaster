@@ -295,6 +295,23 @@ eq(S.icon("medic", 6), S.button(), "a new skill with no icon shows the blank but
 S.set({ class = "sniper", slot = 2, game = 1, sprite_icon = true })
 eq(S.get("sniper", 2).backdrop, nil, "sprite_icon without ordnance does nothing")
 
+-- An icon from a mod's file is shown at the size of the game's icon in its slot, slot 1's past
+-- the game's three; a named image keeps its size.
+local inherited = {}
+__qm_sprite_inherit = function(old, new, name) inherited[name] = old end
+two_x, five_x, named = img("2x two"), img("2x five"), img("named")
+S.set({ class = "rifle", slot = 2, icon = "two_x", icon_file = true })
+S.set({ class = "rifle", slot = 5, icon = "five_x", icon_file = true, unlock = 4, use = function() end })
+S.set({ class = "light", slot = 1, icon = "named" })
+S.apply("rifle")
+eq(inherited.rifle_skill_2 and inherited.rifle_skill_2.name, "rifle2", "a file icon on a game slot: the game's icon's size")
+eq(rifle_skill_2, two_x, "and it goes in the slot")
+S.icon("rifle", 5)
+eq(inherited.rifle_skill_5 and inherited.rifle_skill_5.name, "rifle1", "past the three: slot 1's size")
+S.apply("light")
+eq(inherited.light_skill_1, nil, "a named image keeps its size")
+__qm_sprite_inherit = nil
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

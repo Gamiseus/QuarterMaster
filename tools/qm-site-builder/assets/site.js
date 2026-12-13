@@ -1,8 +1,23 @@
-// QuarterMaster site script. No dependencies; the only request it makes is for this site's own
-// search.json. Every page works without it: the wiki sidebar stays open, the mod list is not filtered, code blocks have no
+// QuarterMaster site script. No dependencies; the only requests it makes are for this site's own
+// search.json, and wiki/anchors.json when a wiki address names a section the page doesn't have. Every page works without it: the wiki sidebar stays open, the mod list is not filtered, code blocks have no
 // Copy button, and the search page says what to use instead.
 (function () {
   'use strict';
+
+  // A wiki address whose section has moved to another page (an older link): go to that page.
+  var docs = document.querySelector('.docs[data-wiki]');
+  var hash = '';
+  try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { hash = ''; }
+  if (docs && hash && !document.getElementById(hash) && window.fetch) {
+    var wikiRoot = docs.getAttribute('data-wiki');
+    fetch(wikiRoot + 'anchors.json')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (pages) {
+        var at = pages && Object.prototype.hasOwnProperty.call(pages, hash) ? pages[hash] : null;
+        if (at !== null) location.replace(wikiRoot + at + '#' + encodeURIComponent(hash));
+      })
+      .catch(function () {});
+  }
 
   // Wiki sidebar: open beside the text on wide screens, a closed menu on narrow ones.
   var side = document.querySelector('details.side');

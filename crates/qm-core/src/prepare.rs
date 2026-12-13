@@ -18,7 +18,7 @@
 use std::ops::Range;
 
 use log::info;
-use regex_lite::Regex;
+use regex::Regex;
 
 use crate::dump::{PatchDebug, PatchRegion};
 use crate::handshake::{LaunchConfig, PatchExecutionRecord};

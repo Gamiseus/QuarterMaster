@@ -1,5 +1,5 @@
 //! Navigation guard: webviews may only show the app's own pages. External links go through
-//! `tauri-plugin-opener` (https only), never through webview navigation.
+//! the `url_open` command (https only), never through webview navigation.
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime, Url};
@@ -27,7 +27,7 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
             };
             let allowed = is_app_url(url, dev_url.as_ref());
             if !allowed {
-                tracing::warn!(
+                log::warn!(
                     "blocked navigation to {}",
                     url.origin().ascii_serialization()
                 );

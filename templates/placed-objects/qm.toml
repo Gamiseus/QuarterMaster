@@ -1,0 +1,65 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: objects on the battle map, no Lua.
+# Every battle starts with a line of log walls at the front (the game's sandbags, drawn
+# with an image of the mod's own), tank traps at the start line and, in the middle of the
+# Campaign, a farm truck on the enemy's side that leaves its own wreck. A battle condition wires the
+# front and leaves an ammo crate that steadies those near it, and a commander ability builds a
+# sandbag wall where the player clicks. The map's own cars, churches and trees get other looks
+# ([sprites] variants), one picked for each. The images in props/ are placeholders.
+# mod.json lists "placed_objects" for place and [map], "map_variants" for the variants, and
+# "conditions" and "abilities" for theirs.
+# Change first: the objects, their places and the images in props/.
+# Wiki: https://gamiseus.github.io/wiki/map-objects/#objects-on-the-map-map-and-place
+
+[manifest]
+version = "1.0.0"
+
+[[map.place]]
+object = "sandBags"
+image = "props/log_wall.png"               # the game's sandbags, drawn as a log wall
+count = 6
+at = "front"
+line = true                             # one under another along the front line...
+gap = 130                               # ...130 apart
+cover = 70
+
+[[map.place]]
+image = "props/tank_trap.png"             # with no object, the image stands on a prop (a crate)
+count = 4
+at = "start"
+spread = 200
+cover = { shape = "box", value = 60, width = 40, length = 90 }
+
+[[map.place]]
+object = "car"
+image = "props/farm_truck.png"
+destroyed = "props/farm_truck_burnt.png"    # left where a blast destroys it
+at = "enemy"
+where = { steps = [10, 30] }            # only in those Campaign steps
+
+[conditions.wired_front]
+title = "WIRED FRONT"
+text = "Engineers wired the front overnight."
+place = [
+  { object = "barbWire", count = 4, at = "front", line = true },
+  { object = "ammoCrate", at = "front", aura = { buff = { pin_resist = 20 }, radius = 150 } },
+]
+
+[abilities.engineers]
+name = "Engineers"
+text = "A sandbag wall where you click."
+place = [{ object = "sandBags", cover = 80 }]
+
+[sprites.car]
+variants = [
+  { file = "props/staff_car.png", destroyed = "props/staff_car_burnt.png" },
+  { file = "props/farm_truck.png", weight = 2 },
+  { file = "props/delivery_van.png", where = { steps = [10, 30] } },
+]
+
+[sprites.church]                     # a building: its floor and roof
+weight = 1                           # the game's own church as often as the variant
+variants = [{ floor = "props/chapel_floor.png", roof = "props/chapel_roof.png" }]
+
+[sprites.tree3]
+variants = [{ file = "props/poplar.png", destroyed = "props/poplar_stump.png" }]

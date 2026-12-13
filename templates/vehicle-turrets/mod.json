@@ -1,0 +1,20 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun on it, a bow machine gun in its hull, and a rocket launcher paired with the Puma's cannon.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "vehicles",
+    "vehicle_turrets",
+    "ordnance_tables",
+    "ordnance_speed",
+    "ordnance_scatter"
+  ]
+}

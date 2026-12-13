@@ -45,7 +45,8 @@
       "type": "string"
     },
     "id": {
-      "description": "Unique lowercase identifier for the mod (e.g. 'example_mod').",
+      "description": "Unique lowercase identifier for the mod (e.g. 'example_mod'): 1 to 64 lowercase letters, digits, '_' or '-'. The site's mod list takes no other id.",
+      "maxLength": 64,
       "pattern": "^[a-z0-9_-]+$",
       "type": "string"
     },
@@ -63,7 +64,7 @@
       "type": "string"
     },
     "overrides": {
-      "description": "Launcher check findings the author checked and silences, as '<check>:<name>' or '<check>:*', e.g. 'redefined_global:loadModSettings'. Not the qm.toml overrides. See the modding wiki, Part 7: https://gamiseus.github.io/wiki/",
+      "description": "Launcher check findings the author checked and silences, as '<check>:<name>' or '<check>:*', e.g. 'redefined_global:loadModSettings'. Not the qm.toml overrides. See the modding wiki's Working with other mods page: https://gamiseus.github.io/wiki/working-with-other-mods/",
       "items": {
         "type": "string"
       },
@@ -125,7 +126,7 @@
       "type": "object"
     },
     "save_content": {
-      "description": "What this mod adds that a save can hold, so the save still loads when the mod is off. See the modding wiki, Part 1, Saves and your mod: https://gamiseus.github.io/wiki/",
+      "description": "What this mod adds that a save can hold, so the save still loads when the mod is off. See the modding wiki's What a mod is page: https://gamiseus.github.io/wiki/what-a-mod-is/",
       "properties": {
         "weapons": {
           "additionalProperties": {

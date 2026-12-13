@@ -1,0 +1,12 @@
+name = "Map types"
+page = "Map types"
+order = 11
+section = "Map types: `[map_types]`"
+summary = "Map types, without Lua: an old town of houses, city blocks with cobbled streets and rooftops that hold the high ground, then ruins; Classic fights on it one battle in two, the Campaign in its Aachen battles."
+open = "qm.toml"
+aliases = ["map-types", "map-type", "maps", "map-generator", "towns", "rooftops"]
+try_next = ["Open the Mod Engine's Maps view and press New seed to see other towns the type gives.", "Make it a city: more germanBuilding blocks, from = 1500, and no houses.", "Put the rooftops on every building: chance = 100 and no on list.", "Pave the cobbled streets: [map_types.old_town] sprites = { cobbleRoad = \"art/asphalt.png\" }.", "Send snipers up in Lua: QM.Maps.rooftops() lists where the rooftops are."]
+[[examples]]
+section = "Map types: `[map_types]`"
+block = 1
+file = "qm.toml"

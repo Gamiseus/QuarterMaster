@@ -26,8 +26,10 @@ const LAUNCHER_REPO: &str = "QuarterMaster";
 /// The launcher's entry in the stored check results (mods are keyed by their update key).
 const LAUNCHER_CACHE_KEY: &str = "launcher";
 const SELF_UPDATE_AGENT: &str = "QuarterMaster-Launcher/1.0 (Self-Update)";
-const MSG_LAUNCHER_HASH: &str =
-    "The download does not match the checksum published with the release. It was not installed.";
+const MSG_LAUNCHER_SIGNATURE: &str =
+    "The download could not be confirmed as an official QuarterMaster release. It was not installed.";
+/// `<zip>.sig` is 128 hex characters and a newline.
+const MAX_SIGNATURE_BYTES: u64 = 1024;
 
 impl Service {
     /// Cached update report; a miss starts a refresh (unless one is running) and returns
@@ -90,7 +92,7 @@ impl Service {
             let _install = svc.lock_install();
             if let Err(e) = svc.ensure_not_running() {
                 if let Err(rm) = std::fs::remove_file(&zip) {
-                    tracing::warn!("could not remove {}: {rm}", zip.display());
+                    log::warn!("could not remove {}: {rm}", zip.display());
                 }
                 return Err(e);
             }
@@ -175,7 +177,7 @@ impl Service {
             let _install = svc.lock_install();
             if let Err(e) = svc.ensure_not_running() {
                 if let Err(rm) = std::fs::remove_file(&zip) {
-                    tracing::warn!("could not remove {}: {rm}", zip.display());
+                    log::warn!("could not remove {}: {rm}", zip.display());
                 }
                 return Err(e);
             }
@@ -190,6 +192,7 @@ impl Service {
                 ));
             };
             ctx.progress(0.9, "Updating profile");
+            let _edit = svc.lock_profile_edit();
             let mut active = svc.active_profile()?;
             let had_pin = active.pinned_versions.remove(&mod_id).is_some();
             if had_pin || active.enabled_mods.contains(&mod_id) {
@@ -265,28 +268,20 @@ impl Service {
                     .map_err(download_error)?;
                 let staged = (|| {
                     check_cancel(ctx)?;
-                    // A release may publish `<zip>.sha256`; when it does, the zip must match.
-                    let published = community::fetch_capped(
-                        &format!("{url}.sha256"),
+                    // Every release publishes `<zip>.sig`; without a valid one nothing is staged.
+                    let sig = community::fetch_capped(
+                        &format!("{url}.sig"),
                         SELF_UPDATE_AGENT,
                         allow,
-                        4096,
+                        MAX_SIGNATURE_BYTES,
                     )
-                    .ok()
-                    .and_then(|b| {
-                        String::from_utf8_lossy(&b)
-                            .split_whitespace()
-                            .next()
-                            .map(str::to_ascii_lowercase)
-                    })
-                    .filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
-                    if let Some(expected) = published {
-                        let actual = std::fs::read(&zip)
-                            .map(|b| qm_schema::sha256_hex(&b).to_ascii_lowercase())
-                            .or_kind(ErrorKind::Io)?;
-                        if actual != expected {
-                            return Err(QmError::new(ErrorKind::Integrity, MSG_LAUNCHER_HASH));
-                        }
+                    .unwrap_or_else(|e| {
+                        log::warn!("could not download the update's signature: {e}");
+                        Vec::new()
+                    });
+                    let bytes = std::fs::read(&zip).or_kind(ErrorKind::Io)?;
+                    if !release_signature_valid(&svc.net().release_key, &bytes, &sig) {
+                        return Err(QmError::new(ErrorKind::Integrity, MSG_LAUNCHER_SIGNATURE));
                     }
                     ctx.progress(0.8, "Getting the update ready");
                     svc.paths()
@@ -294,7 +289,7 @@ impl Service {
                         .map_err(download_error)
                 })();
                 if let Err(rm) = std::fs::remove_file(&zip) {
-                    tracing::warn!("could not remove {}: {rm}", zip.display());
+                    log::warn!("could not remove {}: {rm}", zip.display());
                 }
                 staged?;
                 Ok(Some(version))
@@ -304,6 +299,8 @@ impl Service {
     /// Swap in the staged launcher build and restart (the process exits shortly after).
     pub fn launcher_update_apply(&self) -> QmResult<()> {
         self.ensure_not_running()?;
+        // The process exits shortly after: an install cut off halfway leaves a mod with no version.
+        self.ensure_no_install()?;
         self.paths()
             .apply_launcher_update_and_restart()
             .map_err(missing_or_io)
@@ -312,6 +309,7 @@ impl Service {
     /// Restore `qm-launcher.old.exe` and restart (the process exits shortly after).
     pub fn launcher_update_rollback(&self) -> QmResult<()> {
         self.ensure_not_running()?;
+        self.ensure_no_install()?;
         self.paths()
             .rollback_launcher_update_and_restart()
             .map_err(missing_or_io)
@@ -333,6 +331,10 @@ impl Service {
             .or_kind(ErrorKind::Network)?;
         let mut report: UpdatesReport = parse(raw, "update report")?;
         let index = self.index_load(network);
+        // Browse lists the same index: its install links follow the new copy.
+        if index.replaced && self.inner.caches.catalog.get().is_some() {
+            self.refresh(JobKind::CatalogRefresh);
+        }
 
         let mut checked: HashMap<String, Outcome> = HashMap::new();
         let mut busy = false;
@@ -378,7 +380,7 @@ impl Service {
                                 Outcome::Stored
                             }
                             Err(CheckError::Network(e)) => {
-                                tracing::warn!("update check for {key} failed: {e}");
+                                log::warn!("update check for {key} failed: {e}");
                                 Outcome::Stored
                             }
                         };
@@ -406,7 +408,7 @@ impl Service {
                 }
                 Err(CheckError::Busy) => busy = true,
                 Err(CheckError::Network(e)) => {
-                    tracing::warn!("update check for QuarterMaster failed: {e}");
+                    log::warn!("update check for QuarterMaster failed: {e}");
                 }
             }
         }
@@ -427,7 +429,7 @@ impl Service {
         report.rate_limit_mode = if busy { "busy" } else { "normal" }.to_string();
         if network {
             if let Err(e) = write_entries(&cache_file, &entries) {
-                tracing::warn!("could not write {}: {e}", cache_file.display());
+                log::warn!("could not write {}: {e}", cache_file.display());
             }
         }
         let stored = self.with_gens(|g| {
@@ -468,7 +470,7 @@ impl Service {
             return Ok(());
         }
         if let Err(e) = std::fs::remove_file(file) {
-            tracing::warn!("could not remove {}: {e}", file.display());
+            log::warn!("could not remove {}: {e}", file.display());
         }
         Err(QmError::new(ErrorKind::Integrity, MSG_HASH_MISMATCH))
     }
@@ -502,6 +504,10 @@ impl Service {
         if stored {
             self.notify(Scope::Catalog);
         }
+        // The update report is read from the stored index: a new copy may hold updates.
+        if index.replaced {
+            self.refresh(JobKind::UpdatesRefresh);
+        }
         Ok(None)
     }
 
@@ -511,14 +517,13 @@ impl Service {
             return;
         };
         for e in entries {
-            let repo = e.repo_full_name.to_ascii_lowercase();
             let key = e.update_key.as_deref().unwrap_or_default();
             let found = mods.iter().find(|m| {
                 (!e.name.is_empty() && m.manifest.name.eq_ignore_ascii_case(&e.name))
-                    || m.manifest.update_keys.iter().any(|k| {
-                        (!k.is_empty() && !key.is_empty() && k.eq_ignore_ascii_case(key))
-                            || (!repo.is_empty() && same_source(k, &repo) && is_github_key(k))
-                    })
+                    || m.manifest
+                        .update_keys
+                        .iter()
+                        .any(|k| key_names_entry(k, key))
             });
             e.installed = found.is_some();
             e.installed_version = found.map(|m| m.manifest.version.clone());
@@ -537,11 +542,27 @@ fn same_source(update_key: &str, repository: &str) -> bool {
     }
 }
 
-fn is_github_key(update_key: &str) -> bool {
-    matches!(
-        ParsedUpdateKey::parse(update_key),
-        ParsedUpdateKey::GitHub { .. }
-    )
+/// An installed mod's update key names the catalog entry's: the same key, or the same GitHub
+/// repository unless both name a zip and the zips differ (one repository can release several mods).
+fn key_names_entry(installed: &str, entry: &str) -> bool {
+    match (
+        ParsedUpdateKey::parse(installed),
+        ParsedUpdateKey::parse(entry),
+    ) {
+        (
+            ParsedUpdateKey::GitHub { owner, repo, asset },
+            ParsedUpdateKey::GitHub {
+                owner: o,
+                repo: r,
+                asset: a,
+            },
+        ) => {
+            owner.eq_ignore_ascii_case(&o)
+                && repo.eq_ignore_ascii_case(&r)
+                && asset.zip(a).is_none_or(|(x, y)| x.eq_ignore_ascii_case(&y))
+        }
+        _ => !installed.is_empty() && installed.eq_ignore_ascii_case(entry),
+    }
 }
 
 fn catalog_entry(e: &IndexEntry) -> CatalogEntry {
@@ -636,7 +657,7 @@ enum Outcome {
 }
 
 fn now() -> String {
-    jiff::Zoned::now().to_string()
+    qm_core::time::LocalTime::now().to_string()
 }
 
 /// The stored entries; a missing or unreadable file is an empty cache.
@@ -701,6 +722,25 @@ fn is_newer(latest: &str, installed: &str) -> bool {
     }
 }
 
+/// True when `sig` (a `<zip>.sig` file: 128 hex characters, then a newline) is `key`'s
+/// ed25519 signature of `zip`.
+fn release_signature_valid(key: &[u8; 32], zip: &[u8], sig: &[u8]) -> bool {
+    let Some(hex) = std::str::from_utf8(sig)
+        .ok()
+        .map(str::trim)
+        .filter(|h| h.len() == 128 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+    else {
+        return false;
+    };
+    let mut raw = [0u8; 64];
+    for (i, b) in raw.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or_default();
+    }
+    ed25519_compact::PublicKey::new(*key)
+        .verify(zip, &ed25519_compact::Signature::new(raw))
+        .is_ok()
+}
+
 fn check_cancel(ctx: &JobCtx) -> QmResult<()> {
     if ctx.is_cancelled() {
         Err(QmError::new(ErrorKind::Cancelled, "Job cancelled"))
@@ -752,4 +792,25 @@ fn imported_ids(v: &serde_json::Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_names_entry_tells_mods_of_one_repository_apart() {
+        let entry = "GitHub:Owner/Mods#Tactics.zip";
+        assert!(key_names_entry("github:owner/mods#tactics.zip", entry));
+        assert!(!key_names_entry("GitHub:Owner/Mods#Pathing.zip", entry));
+        // A key without a zip names the whole repository.
+        assert!(key_names_entry("GitHub:Owner/Mods", entry));
+        assert!(key_names_entry(
+            "GitHub:Owner/Mods#Pathing.zip",
+            "GitHub:Owner/Mods"
+        ));
+        assert!(!key_names_entry("GitHub:Owner/Other", entry));
+        assert!(key_names_entry("Nexus:mudandblood", "nexus:MUDANDBLOOD"));
+        assert!(!key_names_entry("", ""));
+    }
 }

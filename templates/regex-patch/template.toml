@@ -1,5 +1,5 @@
 name = "Regex patches and variables"
-part = 4
+page = "Changing game code"
 order = 3
 section = "Regex patches"
 summary = "Regex patches: a number in the game's code set from a variable, and a line added inside a function."

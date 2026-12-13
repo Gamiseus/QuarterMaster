@@ -4,7 +4,7 @@ use std::collections::HashMap;
 const START: &str = "2026-11-09T10:00:00Z";
 
 fn at(s: &str) -> Timestamp {
-    s.parse().unwrap()
+    Timestamp::parse(s).unwrap()
 }
 
 fn entry(run_id: &str) -> RunEntry {
@@ -42,6 +42,7 @@ fn crash(id: &str, run_id: Option<&str>, profile: Option<&str>, timestamp: &str)
         run_id: run_id.map(str::to_string),
         suspected_fix_ids: Vec::new(),
         suspected_adjusted_copy: false,
+        ..CrashReport::default()
     }
 }
 

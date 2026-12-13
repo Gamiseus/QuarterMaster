@@ -32,17 +32,18 @@ MAKING A MOD
         <id> is the mod's permanent id: lowercase letters, digits, _ and -.
         Templates (default: first-patch; the Mod Engine shows each with its wiki section):
 {templates}
-  lint <mod_dir>
+  lint <mod_dir> [--fix]
         Check one mod before you release it: mod.json, every patch run against the game's
         own files (a pattern that matches nothing is an error), faction.toml, and a list
-        of what the code can do (run programs, use the network, ...).
+        of what the code can do (run programs, use the network, ...). --fix lists the
+        feature names the mod uses in mod.json's qm_features.
   faction check <mod_dir> [--json]
         Check a faction mod's faction.toml and files, and list what it changes.
   pack <mod_dir> [--out <folder>]
         Build the release zip (<ModFolder>.zip) and print its SHA-256 entry.
   schema [--out <folder>]
-        Write the editor schemas mod.schema.json, qm.schema.json and faction.schema.json
-        (default folder: schemas).
+        Write the editor schemas mod.schema.json, qm.schema.json, faction.schema.json,
+        structures.schema.json and sounds.schema.json (default folder: schemas).
 
 TESTING MODS TOGETHER
   validate [--mod-dir <folder>] [--json]
@@ -352,6 +353,9 @@ fn cmd_status(paths: &QuarterMasterPaths) -> Result<(), String> {
             "  - [{}] {} | Suspected Mod: {:?}",
             c.id, c.error_message, c.suspected_mod_id
         );
+        if let Some(f) = c.findings.first() {
+            println!("      {} ({} confidence)", f.text, f.confidence);
+        }
     }
     Ok(())
 }
@@ -933,6 +937,9 @@ fn cmd_save(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
             if !summary.unknown_mod_keys.is_empty() {
                 println!("Mod Option Keys in Save: {:?}", summary.unknown_mod_keys);
             }
+            for d in &summary.mod_data {
+                println!("Mod data (QM.Save) of {}: {}", d.mod_id, d.keys.join(", "));
+            }
             Ok(())
         }
         "backup" => {
@@ -979,10 +986,24 @@ fn cmd_save(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_lint(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
-    let dir = args.first().ok_or("Usage: qm lint <mod_dir>")?;
+    let usage = "Usage: qm lint <mod_dir> [--fix]";
+    let fix = args.iter().any(|a| a == "--fix");
+    let dir = args.iter().find(|a| *a != "--fix").ok_or(usage)?;
+    if let Some(other) = args.iter().find(|a| a.starts_with("--") && *a != "--fix") {
+        return Err(format!("Unknown option '{other}'. {usage}"));
+    }
     let settings = paths.load_settings();
     let (_gv, vanilla_files) = paths.load_vanilla_lua_files(settings.game_exe_path.as_deref())?;
-    let report = lint_mod_directory(Path::new(dir), &vanilla_files)?;
+    let mut report = lint_mod_directory(Path::new(dir), &vanilla_files)?;
+    if fix {
+        qm_service::ops::studio::list_requested_features(Path::new(dir), &mut report.diagnostics)
+            .map_err(|e| e.to_string())?;
+    } else {
+        qm_manager::fold_requested_features(
+            &mut report.diagnostics,
+            "Run qm lint --fix to add them.",
+        );
+    }
 
     println!(
         "{} ({}): {}",
@@ -1113,8 +1134,14 @@ fn cmd_schema(args: &[String]) -> Result<(), String> {
         qm_schema::faction::FACTION_JSON_SCHEMA,
     )
     .map_err(|e| e.to_string())?;
+    let structures =
+        serde_json::to_string_pretty(&qm_schema::structures::structures_schema()).unwrap();
+    std::fs::write(out_dir.join("structures.schema.json"), structures)
+        .map_err(|e| e.to_string())?;
+    let sounds = serde_json::to_string_pretty(&qm_schema::sounds::sounds_schema()).unwrap();
+    std::fs::write(out_dir.join("sounds.schema.json"), sounds).map_err(|e| e.to_string())?;
     println!(
-        "Wrote mod.schema.json, qm.schema.json and faction.schema.json to {}",
+        "Wrote mod.schema.json, qm.schema.json, faction.schema.json, structures.schema.json and sounds.schema.json to {}",
         out_dir.display()
     );
     Ok(())
@@ -1162,10 +1189,16 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
         match &report.faction {
             Some(f) => {
                 println!();
-                println!("{} ({}) replaces the {}.", f.name, f.id, f.replaces.label());
+                println!(
+                    "{} ({}) replaces the {}.",
+                    f.name,
+                    f.side_id,
+                    f.replaces.label()
+                );
                 for (tag, frames) in f.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                     println!("  unit art for '{tag}': {} frames", frames.len());
                 }
+                print_looks(f);
                 let reskins = f.weapons.iter().filter(|w| w.mode == "reskin").count();
                 let new = f.weapons.len() - reskins;
                 if !f.weapons.is_empty() {
@@ -1253,16 +1286,27 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                 }
                 if let Some(o) = &report.other {
                     println!();
+                    // Written as [[faction]] blocks, or as the older [allied] or [axis] table.
+                    let blocks =
+                        std::fs::read_to_string(dir.join(qm_schema::faction::FACTION_FILE))
+                            .is_ok_and(|t| {
+                                t.lines().any(|l| l.trim_start().starts_with("[[faction]]"))
+                            });
+                    let place = if blocks {
+                        "the second [[faction]] block".to_string()
+                    } else {
+                        format!("[{}] in the file", o.replaces.as_str())
+                    };
                     println!(
-                        "{} ({}) also replaces the {} ([{}] in the file).",
+                        "{} ({}) also replaces the {} ({place}).",
                         o.name,
-                        o.id,
-                        o.replaces.label(),
-                        o.replaces.as_str()
+                        o.side_id,
+                        o.replaces.label()
                     );
                     for (tag, frames) in o.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                         println!("  unit art for '{tag}': {} frames", frames.len());
                     }
+                    print_looks(o);
                     if !o.spawn_swap.is_empty() {
                         let swaps: Vec<String> = o
                             .spawn_swap
@@ -1434,5 +1478,29 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("not available yet"), "{text}");
+    }
+}
+
+/// A faction's unit variants and class looks, for `qm faction check`.
+fn print_looks(f: &qm_schema::faction::ResolvedFaction) {
+    for ua in &f.unit_art {
+        let ids: Vec<&str> = ua.variants.iter().map(|v| v.id.as_str()).collect();
+        println!(
+            "  variants of {}: {} (drawn on {})",
+            ua.unit,
+            ids.join(", "),
+            ua.tags.join(", ")
+        );
+    }
+    if !f.class_looks.is_empty() {
+        let names: Vec<String> = f
+            .class_looks
+            .keys()
+            .map(|c| match f.class_look_units.get(c) {
+                Some(tags) => format!("{c} (on {})", tags.join(", ")),
+                None => c.clone(),
+            })
+            .collect();
+        println!("  class looks: {}", names.join(", "));
     }
 }

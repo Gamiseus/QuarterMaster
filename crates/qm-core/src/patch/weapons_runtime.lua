@@ -6,7 +6,8 @@
 -- per weapon tag and read at each check, so a weapon whose tag has none gets the game's answer,
 -- and a weapon table that changes guns, or comes from a save, is always read as its tag.
 --   QM.Weapons.kind(name, props)  a named set of behaviour; props.like starts from a game weapon
---   QM.Weapons.set(tag, props)    the behaviour of a weapon tag; props.kind and props.like work too
+--   QM.Weapons.set(tag, props)    the behaviour of a weapon tag; props.kind and props.like work too.
+--                                 A kind or tag another mod set is replaced, with a warning
 --   QM.Weapons.get(tag)           a copy of a tag's behaviour, or nil
 --   QM.Weapons.clear(tag)         back to the game's
 --   QM.Weapons.game(tag)          a game weapon's own behaviour, every key set
@@ -18,7 +19,7 @@ do
     _G.QM.Weapons = W
 
     local function warn(msg)
-      print("[QM][Weapons] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Weapons", tostring(msg)) else print("[QM][Weapons] " .. tostring(msg)) end
     end
 
     local function set_of(list)
@@ -42,7 +43,7 @@ do
       night_sight = "boolean",
       reveal_chance = "number", vehicle_burst = "string", fires = "string", fires_chance = "number",
       fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
-      melee_defense = "number", vehicle_damage = "dice table", buff = "buff",
+      melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
     }
 
     -- A number, or { min, max }.
@@ -100,6 +101,18 @@ do
           else
             warn(where .. ": buff is a buff's name or a table of one; left out")
           end
+        elseif want == "cost" then
+          -- Paid for each shot from the soldier's resources (QM.Resources).
+          local t, bad = {}, type(v) ~= "table"
+          for r, n in pairs(type(v) == "table" and v or {}) do
+            if type(r) == "string" and type(n) == "number" and n > 0 then t[r] = n else bad = true end
+          end
+          if bad then warn(where .. ": cost is { <resource> = amount }, each more than 0; wrong entries left out") end
+          if next(t) ~= nil then
+            out[k] = t
+            local R = _G.QM.Resources
+            if R and R.install then R.install() end
+          end
         elseif want == "dice table" then
           local t, bad = {}, false
           if type(v) == "table" then
@@ -147,15 +160,35 @@ do
       return b
     end
 
-    function W.kind(name, props)
+    -- Which mod set each kind and tag: a second mod setting the same one is warned about
+    -- once, as only the last one's behaviour is kept. `owner`: the mod, when the caller knows
+    -- it (a faction); else the mod whose code called.
+    W.owners = { kind = {}, weapon = {} }
+    local function claim(what, name, owner)
+      local L = _G.QM.Log
+      owner = owner or (L and L.mod_at and L.mod_at(L.where())) or nil
+      if not owner then return end
+      local before = W.owners[what][name]
+      W.owners[what][name] = owner
+      if before and before ~= owner and not W.warned[what .. ":" .. name] then
+        W.warned[what .. ":" .. name] = true
+        local text = what .. " " .. name .. ": " .. before .. " and " .. owner
+          .. " both set it; only " .. owner .. "'s behaviour is kept"
+        if L and L.warn then L.warn("Weapons", text, owner) else print("[QM][Weapons] " .. text) end
+      end
+    end
+
+    function W.kind(name, props, owner)
       if type(name) ~= "string" then warn("kind: a kind needs a name") return nil end
+      claim("kind", name, owner)
       W.kinds[name] = build(props or {}, "kind " .. name)
       return copy(W.kinds[name])
     end
 
-    function W.set(tag, props)
+    function W.set(tag, props, owner)
       if type(tag) ~= "string" then warn("set: a weapon tag is a string") return nil end
       local b = build(props or {}, "weapon " .. tag)
+      claim("weapon", tag, owner)
       if next(b) == nil then W.byTag[tag] = nil else W.byTag[tag] = b end
       return copy(b)
     end
@@ -167,6 +200,7 @@ do
 
     function W.clear(tag)
       W.byTag[tag] = nil
+      W.owners.weapon[tag] = nil
     end
 
     function W.of(w)
@@ -247,7 +281,7 @@ do
       return (b and tonumber(b.reveal_chance)) or 5
     end
 
-    -- The explosion a hit on a vehicle sets off, or nil.
+    -- The explosion one miss in four sets off by the target, or nil.
     function _G.__qm_wk_burst(w)
       local b = of(w)
       if b and b.vehicle_burst then
@@ -331,16 +365,27 @@ do
 
     -- Battles, counted: a weapon's own ordnance rounds (fires_ammo) are full again in each one.
     -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires.
-    W.battle = 0
+    -- Started from the clock so a count saved on a weapon in an earlier session never matches.
+    W.battle = os.time()
+    -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
+    -- part back around a mod's function when a mod replaces it later; a plain wrap when the
+    -- startup code is not there.
+    local function wrap_game(name, make)
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then return w(name, make) end
+      local f = make(rawget(_G, name))
+      rawset(_G, name, f)
+      return f
+    end
     local function watch_battles()
       if W.watching then return end
       local reset = rawget(_G, "mapReset")
       if type(reset) ~= "function" then return end
       W.watching = true
-      _G.mapReset = function(...)
+      wrap_game("mapReset", function(reset) return function(...)
         W.battle = W.battle + 1
         return reset(...)
-      end
+      end end)
     end
 
     -- The rounds left for a weapon's ordnance, or nil when it has no count of its own. Kept on
@@ -391,7 +436,7 @@ do
         local dist = math.sqrt(dx * dx + dy * dy)
         if dist > range then tx, ty = d.x + dx * range / dist, d.y + dy * range / dist end
       end
-      if g.kind == "rifle" and G.launchFlat then G.launchFlat(d, g, tx, ty) else G.launch(d, g, tx, ty) end
+      if (g.kind == "rifle" or g.kind == "launcher") and G.launchFlat then G.launchFlat(d, g, tx, ty, target) else G.launch(d, g, tx, ty, target) end
       if left then
         d.weapon.qmRounds = left - 1
         -- The shot took a bullet from the magazine on its way here; the round paid for it.

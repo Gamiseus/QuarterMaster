@@ -15,6 +15,8 @@ import { firstFile, languageOf } from "../engine/text";
 import { app } from "./app.svelte";
 import { game } from "./game.svelte";
 import { sprites } from "./sprites.svelte";
+import { structures } from "./structures.svelte";
+import { vehicleEdits } from "./vehicles.svelte";
 import { studio } from "./studio.svelte";
 import { toasts } from "./toasts.svelte";
 
@@ -61,7 +63,7 @@ class EngineStore {
   linting = $state(false);
   symbols = $state<EngineSymbol[]>([]);
   /** Files, the Patch Studio, the sprite line-up or the Release helper (workspace mods only). */
-  view = $state<"files" | "studio" | "sprites" | "release">("files");
+  view = $state<"files" | "studio" | "sprites" | "vehicles" | "structures" | "maps" | "release">("files");
   /** What a test of the open workspace mod would run. */
   testPlan = $state<EngineTestPlan | null>(null);
   /** The test run's log panel is shown. */
@@ -83,9 +85,9 @@ class EngineStore {
     return this.files.find((f) => f.path === this.active) ?? null;
   }
 
-  /** Unsaved file edits, a patch in the studio or a sprite's place not saved yet. */
+  /** Unsaved file edits, a patch in the studio, a sprite's place or a structure not saved yet. */
   get hasUnsaved(): boolean {
-    return this.files.some(isDirty) || studio.dirty || sprites.dirty;
+    return this.files.some(isDirty) || studio.dirty || sprites.dirty || structures.dirty || vehicleEdits.dirty;
   }
 
   get folder(): string | null {
@@ -130,6 +132,7 @@ class EngineStore {
   discardAll(): void {
     studio.closeDraft();
     sprites.discard();
+    vehicleEdits.discard();
     for (const f of this.files) {
       if (!isDirty(f)) continue;
       f.text = f.savedText;
@@ -141,6 +144,8 @@ class EngineStore {
   clear(): void {
     studio.reset();
     sprites.reset();
+    structures.reset();
+    vehicleEdits.reset();
     this.view = "files";
     this.testPlan = null;
     this.target = null;
@@ -289,6 +294,8 @@ class EngineStore {
     for (const p of dirty) any = (await this.save(p)) || any;
     if (studio.dirty) any = (await studio.save()) || any;
     if (sprites.dirty) any = (await sprites.save()) || any;
+    if (structures.dirty) any = (await structures.save()) || any;
+    if (vehicleEdits.dirty) any = (await vehicleEdits.save()) || any;
     if (any) await this.runLint();
   }
 
@@ -505,6 +512,7 @@ class EngineStore {
     if (e.type === "invalidated" && (e.scope === "settings" || e.scope === "mods")) this.load().catch(() => {});
     if (e.type !== "workspace_changed") return;
     sprites.handle(e);
+    structures.handle(e);
     if (this.folder !== e.folder) {
       // Another mod changed: only the list may differ (a new mod.json, a new folder).
       this.load().catch(() => {});

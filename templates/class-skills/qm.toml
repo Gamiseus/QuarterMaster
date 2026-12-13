@@ -3,7 +3,7 @@
 # skills.lua adds, changes, removes and moves class skills with QM.Skills. mod.json lists
 # "skills", which also makes QuarterMaster add the hooks skills need.
 # Change first: which class and slot each line is for.
-# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#class-skills-qmskills
+# Wiki: https://gamiseus.github.io/wiki/classes-and-skills/#class-skills-qmskills
 
 [manifest]
 version = "1.0.0"

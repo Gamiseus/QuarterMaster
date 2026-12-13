@@ -6,14 +6,14 @@
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 
--- A kind: the IR StG 44's sight and the Sten Mk VI's quiet shots.
+-- A kind with the IR StG 44's night sight and the Sten Mk VI's quiet shots.
 QM.Weapons.kind("night_raider", { night_sight = true, suppressed = true, reveal_chance = 2 })
 
 -- The game's M1 Carbine and Sten get it.
 QM.Weapons.set("m1Carbine", { kind = "night_raider" })
 QM.Weapons.set("sten", { kind = "night_raider", tracer = "red" })
 
--- The PzB 39 smashes cover, and its hits on vehicles burst like the Boys rifle's.
+-- The PzB 39 smashes cover, and its misses burst with the Boys rifle's explosion.
 QM.Weapons.set("pz39", { heavy_hits = true, vehicle_burst = "flakExplosion" })
 
 -- The M1's bayonet, and an M1919 that hurts armoured cars: 4 to 12 a hit on armour 1, 2 on a Puma.

@@ -9,5 +9,6 @@ pub mod bindings;
 pub mod commands;
 pub mod logging;
 pub mod navigation;
+pub mod shell;
 pub mod sink;
 pub mod window_state;

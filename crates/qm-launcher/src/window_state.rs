@@ -33,10 +33,10 @@ pub fn save(dir: &Path, saved: &Saved) {
     match serde_json::to_string(saved) {
         Ok(json) => {
             if let Err(e) = std::fs::write(dir.join(FILE), json) {
-                tracing::warn!("could not save the window's place: {e}");
+                log::warn!("could not save the window's place: {e}");
             }
         }
-        Err(e) => tracing::warn!("could not save the window's place: {e}"),
+        Err(e) => log::warn!("could not save the window's place: {e}"),
     }
 }
 
@@ -58,7 +58,7 @@ pub fn restore(window: &WebviewWindow, dir: &Path) {
         return;
     };
     if let Err(e) = window.set_size(PhysicalSize::new(saved.width, saved.height)) {
-        tracing::warn!("could not restore the window's size: {e}");
+        log::warn!("could not restore the window's size: {e}");
     }
     let screens: Vec<Screen> = window
         .available_monitors()
@@ -75,12 +75,12 @@ pub fn restore(window: &WebviewWindow, dir: &Path) {
         .collect();
     if on_screen(&saved, &screens) {
         if let Err(e) = window.set_position(PhysicalPosition::new(saved.x, saved.y)) {
-            tracing::warn!("could not restore the window's place: {e}");
+            log::warn!("could not restore the window's place: {e}");
         }
     }
     if saved.maximized {
         if let Err(e) = window.maximize() {
-            tracing::warn!("could not maximize the window: {e}");
+            log::warn!("could not maximize the window: {e}");
         }
     }
 }

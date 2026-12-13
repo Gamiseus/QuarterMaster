@@ -20,7 +20,10 @@
     openSearch,
     readTest,
     remainingLabels,
+    MODS_NEXT_NOTE,
     searchEndText,
+    searchModsNext,
+    searchSources,
     testCount,
     testSteps,
   } from "../../lib/diagnostics/safelaunch";
@@ -574,7 +577,7 @@
     {:else if phase === "search" && search}
       <section class="result" aria-label="Search for the cause">
         {#if search.end === null}
-          <p>Searching {search.candidates.length === 1 ? "1 suspect" : `${search.candidates.length} suspects`}: the crash's suspect, fixes changed since the last run without problems, and patches of the file that crashed.</p>
+          <p>{searchSources(search)}</p>
           {#if search.trials.length === 0 && !search.running}
             <ol class="steps" aria-label="Search steps">
               {#each SEARCH_STEPS as step (step)}<li>{step}</li>{/each}
@@ -626,6 +629,8 @@
           {@render restoreOffer("Restore the save from before the tests")}
         {:else}
           <p class="verdict">{searchEndText(search)}</p>
+          {#if searchModsNext(search)}<p>{MODS_NEXT_NOTE}</p>{/if}
+          {#if launchError}<p class="error" role="alert">{launchError}</p>{/if}
           {@render restoreOffer("Restore the save from before the tests")}
         {/if}
       </section>
@@ -645,6 +650,9 @@
     {:else if phase === "search" && search && search.end === null && !search.running && !search.ask}
       <Button disabled={searchBusy || launching} onclick={stopSearch}>Stop</Button>
       <Button variant="primary" disabled={!canLaunchSearch} aria-busy={launching} onclick={launchSearchTest}>Launch {testCount(search)}</Button>
+    {:else if phase === "search" && search && searchModsNext(search)}
+      <Button onclick={() => (open = false)}>Close</Button>
+      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>Search the mods</Button>
     {:else if phase === "running"}
       <Button disabled>Close</Button>
     {:else}

@@ -14,7 +14,7 @@ do
   if fs and fs.load and fs.write and not _G.QM.saveGuard then
     local guard = { used = {} }
     _G.QM.saveGuard = guard
-    local origLoad, origWrite, origInfo = fs.load, fs.write, fs.getInfo
+    local origLoad, origWrite, origInfo, origRemove = fs.load, fs.write, fs.getInfo, fs.remove
 
     -- The files that hold a save, and so get a ".prev" copy.
     local ROTATED = { ["saveMNB3.lua"] = true, ["saveMNB2.lua"] = true, ["saveMNBclassic.lua"] = true }
@@ -141,6 +141,14 @@ do
       local ok, err = origWrite(name, ...)
       if ok then tellEvents("saved", name) end
       return ok, err
+    end
+
+    -- A save the game removes (Reset Classic) must not come back from its previous copy.
+    if origRemove then
+      fs.remove = function(name, ...)
+        if ROTATED[name] then pcall(origRemove, name .. ".prev") end
+        return origRemove(name, ...)
+      end
     end
   end
 end

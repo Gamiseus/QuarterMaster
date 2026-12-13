@@ -373,7 +373,7 @@ pub(crate) fn snapshot_of(patch: &Patch, mod_dir: &Path) -> PatchSnapshot {
         times: t,
         truncated,
         mod_version: None,
-        taken_at: jiff::Timestamp::now().to_string(),
+        taken_at: crate::time::Timestamp::now().to_string(),
     }
 }
 

@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use qm_core::handshake::{
     write_file_atomic, CrashReport, Diagnostics, FixBinding, GlobalChange, HookCalls, LaunchConfig,
-    LoadError, LoadOrderPlan, SaveStamp,
+    LoadError, LoadOrderPlan, RuntimeWarning, SaveStamp,
 };
 use qm_core::lenient::Lenient;
 use qm_core::patch::table::PatchTable;
+use qm_core::time::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -78,6 +78,22 @@ pub struct PatchReportSummary {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub hook_calls: Vec<HookCalls>,
+    /// Problems in the mods' files found as the game loaded them.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub load_warnings: Vec<String>,
+    /// What QuarterMaster's Lua code warned about while the game ran (`QM.Log`).
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub runtime_warnings: Vec<RuntimeWarning>,
+    /// Warnings past the kept ones, counted only.
+    #[serde(skip_serializing_if = "is_zero", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub runtime_warnings_dropped: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl PatchReportSummary {
@@ -105,6 +121,9 @@ impl PatchReportSummary {
             dll_degraded: str_of(v, "dll_degraded"),
             globals_trace: list_of(v, "globals_trace"),
             hook_calls: list_of(v, "hook_calls"),
+            load_warnings: list_of(v, "load_warnings"),
+            runtime_warnings: list_of(v, "runtime_warnings"),
+            runtime_warnings_dropped: u32_of(v, "runtime_warnings_dropped"),
         }
     }
 
@@ -318,7 +337,7 @@ pub fn problem_came_back(original: RunOutcome, run: &RunEntry) -> Option<bool> {
 
 /// Parses a report or entry time: RFC 3339, with or without a time zone annotation.
 fn parse_time(s: &str) -> Option<Timestamp> {
-    s.parse::<Timestamp>().ok()
+    Timestamp::parse(s)
 }
 
 /// `at` lies within the run, from its start to `end`. The DLL takes its times from the same

@@ -150,6 +150,7 @@ impl Service {
         let mut enabled = false;
         if !ids.is_empty() {
             self.invalidate(Scope::Mods);
+            let _edit = self.lock_profile_edit();
             let mut profile = self.active_profile()?;
             if profile.id != VANILLA_ID {
                 for id in &ids {
@@ -166,7 +167,7 @@ impl Service {
         let _g = self.lock_game_folder();
         let mut backup_dir = None;
         if found.has_mods_folder {
-            let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
+            let stamp = qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S");
             let dir = self
                 .paths()
                 .backups_dir
@@ -190,7 +191,7 @@ impl Service {
                     #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     if let Err(e) = std::fs::set_permissions(&dll, perms) {
-                        tracing::warn!("could not clear read-only on {}: {e}", dll.display());
+                        log::warn!("could not clear read-only on {}: {e}", dll.display());
                     }
                 }
             }
@@ -256,18 +257,18 @@ impl Service {
             let link = game_dir.join("Mods");
             if is_reparse_point(&link) {
                 if let Err(e) = remove_junction_or_dir(&link) {
-                    tracing::warn!("could not remove the old Mods link: {e}");
+                    log::warn!("could not remove the old Mods link: {e}");
                 }
             }
         }
         let note = format!("QuarterMaster moved this data to {}.", new_root.display());
         if let Err(e) = std::fs::write(found.path.join(MOVED_MARKER), note) {
-            tracing::warn!("could not mark the old data folder as moved: {e}");
+            log::warn!("could not mark the old data folder as moved: {e}");
         }
         let old_removed = match remove_tree_keeping_link_targets(&found.path) {
             Ok(()) => true,
             Err(e) => {
-                tracing::warn!("the old data folder was not deleted: {e}");
+                log::warn!("the old data folder was not deleted: {e}");
                 false
             }
         };
@@ -287,10 +288,10 @@ impl Service {
         match self.stage_profile(&active) {
             Ok(()) => {
                 if let Err(e) = std::fs::remove_file(&marker) {
-                    tracing::warn!("could not remove {}: {e}", marker.display());
+                    log::warn!("could not remove {}: {e}", marker.display());
                 }
             }
-            Err(e) => tracing::error!("staging after the data move failed: {e}"),
+            Err(e) => log::error!("staging after the data move failed: {e}"),
         }
     }
 
@@ -351,7 +352,7 @@ impl Service {
     ) -> QmResult<PathBuf> {
         let diagnostics = self.redacted_bundle_json()?;
         let dir = self.diagnostics_dir()?;
-        let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+        let stamp = qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S");
         let (path, file) = create_unique(&dir, &format!("QuarterMaster-report-{stamp}"), "zip")?;
         let report = format!(
             "# {title}\n\n- Area: {}\n- QuarterMaster: {version}\n- Game: {game}\n- System: {windows}\n\n## What happened\n\n{description}\n",

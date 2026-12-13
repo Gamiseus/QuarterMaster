@@ -97,6 +97,14 @@
     flex: 1 0 21rem;
   }
 
+  /* A short window (700 high): the log keeps six lines or so, so the cards above can show
+     more than their first check. */
+  @media (max-height: 779px) {
+    .diag :global(.console) {
+      flex-basis: 15rem;
+    }
+  }
+
   .top :global(.card-scroll) {
     flex: 0 1 auto;
     min-height: 0;

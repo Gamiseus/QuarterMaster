@@ -1,5 +1,5 @@
 name = "Read the active faction"
-part = 3
+page = "Faction mods"
 order = 10
 section = "Reading the active faction from another mod"
 summary = "A code mod that asks which faction holds each side, and what a faction's weapons and vehicles are called."

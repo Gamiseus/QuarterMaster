@@ -1,0 +1,10 @@
+[package]
+name = "qm-release-sign"
+version = "1.0.0"
+edition = "2021"
+description = "Signs QuarterMaster's release zips for the launcher's update check (maintainer only; not shipped)."
+publish = false
+
+[dependencies]
+qm-service = { path = "../../crates/qm-service" }
+ed25519-compact = { version = "2.6", default-features = false, features = ["random"] }

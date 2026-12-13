@@ -1,7 +1,7 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: a faction's names and words.
-# Soldier names from names/*.txt, vehicle call signs, names for the french unit, a game text, the
-# words of the opening, and rank names with the skill each promotion gives.
+# Soldier names from names/*.txt, vehicle call signs, names for the french unit and the grunts,
+# a game text, the words of the opening, and rank names with the skill each promotion gives.
 # Change first: the names in names/*.txt.
 # Wiki: https://gamiseus.github.io/wiki/faction-mods/#names-names
 
@@ -16,6 +16,7 @@ first_file = "names/first.txt"
 format = "full"                    # "Alex Smith"; the default "initial" gives "A. Smith"
 vehicles = ["Old Faithful", "Lucky Seven"]     # vehicle call signs
 french = { last = ["Martin", "Bernard"] }      # names for the french unit
+units = { grunt = { last = ["Hill", "Ward"] } }  # a unit's own: the soldiers a truck drops
 
 [text]
 mouseOverRifleSpec = "Rifleman, the backbone of the Example Army"
@@ -24,6 +25,7 @@ mouseOverRifleSpec = "Rifleman, the backbone of the Example Army"
 date = "March 3, 1945"                    # over the landing
 unit = "1st Platoon, Example Army"        # under the date
 lines = ["Example Army loaded!"]          # on the first screen
+years = [1945]                            # on the fallen and the memorial, for the game's 1944 and 1945
 
 [ranks]
 soldier = ["Private", "Lance Corporal", "Corporal", "Sergeant"]   # ranks 0 to 3

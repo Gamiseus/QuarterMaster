@@ -7,9 +7,9 @@ use crate::game::GameStatus;
 use crate::ops::launch::{SuspectKind, TrialRequest, TrialSuspect, MSG_TRIAL_BREAKS_TAIL};
 use crate::ops::patch_tools::MSG_NOT_READY;
 use crate::service::Service;
-use jiff::Timestamp;
 use qm_core::handshake::CrashReport;
 use qm_core::patch::plan::GLUE_MOD;
+use qm_core::time::Timestamp;
 use qm_manager::fixes::{self, FixChange, FixEventKind, ProfileFix};
 use qm_manager::runs::{problem_came_back, RunEntry, RunOutcome, TrialChanges};
 use qm_manager::{LaunchMethod, VANILLA_ID};
@@ -20,7 +20,7 @@ const MSG_NO_BISECT: &str = "No search for the cause is running. Start one from 
 const MSG_ENDED: &str = "This search for the cause has ended. Start a new one.";
 const MSG_BUSY: &str = "A test is still running or waiting for your answer.";
 const MSG_NO_ANSWER: &str = "No test is waiting for an answer.";
-const MSG_NOTHING: &str = "There is nothing to test: the crash names no fix, patch or mod, and no fix changed since the last run without problems.";
+const MSG_NOTHING: &str = "There is nothing to test: every fix, patch and mod has been ruled out.";
 const MSG_NOT_CRASHED: &str = "That run did not crash.";
 const MSG_TWO_UNKNOWN: &str = "Two tests could not tell whether the problem happened.";
 const MSG_NONE_LEFT: &str =
@@ -38,6 +38,10 @@ pub enum CandidateSource {
     RecentFix,
     /// A patch of a file the crash names.
     CrashFile,
+    /// A mod the crash report's findings name (its code ran, or its data held a value).
+    Finding,
+    /// An enabled mod, once nothing above is left to test.
+    Mod,
 }
 
 /// One thing the search can leave out.
@@ -403,7 +407,7 @@ fn crashed(o: RunOutcome) -> bool {
 }
 
 fn parse_time(s: &str) -> Option<Timestamp> {
-    s.parse::<Timestamp>().ok()
+    Timestamp::parse(s)
 }
 
 /// When `f` was last created, changed or resumed.
@@ -437,6 +441,10 @@ pub(crate) struct CandidateInput<'a> {
     pub fixes: Vec<&'a ProfileFix>,
     pub last_clean: Option<&'a RunEntry>,
     pub file_patches: Vec<TrialSuspect>,
+    /// Mods the crash's findings name, strongest first.
+    pub finding_mods: Vec<TrialSuspect>,
+    /// Every enabled mod: tested when nothing else is left.
+    pub all_mods: Vec<TrialSuspect>,
     pub cleared: &'a TrialChanges,
 }
 
@@ -475,6 +483,9 @@ pub(crate) fn candidates(input: CandidateInput<'_>) -> Vec<BisectCandidate> {
     if let Some(s) = input.suspect {
         add(s, CandidateSource::Suspect);
     }
+    for s in input.finding_mods {
+        add(s, CandidateSource::Finding);
+    }
     let since = input.last_clean.and_then(|r| parse_time(&r.started_at));
     let mut recent: Vec<(Option<Timestamp>, &ProfileFix)> = input
         .fixes
@@ -497,7 +508,41 @@ pub(crate) fn candidates(input: CandidateInput<'_>) -> Vec<BisectCandidate> {
     for s in input.file_patches {
         add(s, CandidateSource::CrashFile);
     }
+    out_with_mods(out, input.all_mods, input.cleared)
+}
+
+/// Everything the crash points at is ruled out: the cause is in a mod's data or code that left
+/// no trace, so the enabled mods are next.
+fn out_with_mods(
+    mut out: Vec<BisectCandidate>,
+    mods: Vec<TrialSuspect>,
+    cleared: &TrialChanges,
+) -> Vec<BisectCandidate> {
+    if out.is_empty() {
+        out = mods
+            .into_iter()
+            .filter(|s| !is_cleared(s, cleared))
+            .map(|suspect| BisectCandidate {
+                suspect,
+                source: CandidateSource::Mod,
+            })
+            .collect();
+    }
     out
+}
+
+/// A mod as a candidate: leaving it out disables it for the trial.
+pub(crate) fn mod_suspect(id: &str, name: &str) -> TrialSuspect {
+    TrialSuspect {
+        kind: SuspectKind::Mod,
+        id: id.to_string(),
+        label: name.to_string(),
+        name: name.to_string(),
+        changes: TrialChanges {
+            disable_mods: vec![id.to_string()],
+            ..TrialChanges::default()
+        },
+    }
 }
 
 impl Service {
@@ -565,11 +610,47 @@ impl Service {
             None => None,
         };
         let file_patches = self.crash_file_patches(&profile, &crashes)?;
+        let names: HashMap<String, String> = self
+            .paths()
+            .list_installed_mods()
+            .into_iter()
+            .filter(|m| !m.manifest.name.trim().is_empty())
+            .map(|m| (m.manifest.id.to_ascii_lowercase(), m.manifest.name))
+            .collect();
+        let name = |id: &str| {
+            names
+                .get(&id.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_else(|| id.to_string())
+        };
+        let enabled = |id: &str| {
+            profile
+                .enabled_mods
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(id))
+        };
+        let finding_mods: Vec<TrialSuspect> = crashes
+            .iter()
+            .flat_map(|c| c.findings.iter())
+            // The patch on the line is the crash's suspect already.
+            .filter(|f| f.confidence != "low" && f.kind != "patch_on_line")
+            .filter_map(|f| f.mod_id.as_deref())
+            .filter(|m| *m != GLUE_MOD && enabled(m))
+            .map(|m| mod_suspect(m, &name(m)))
+            .collect();
+        let all_mods: Vec<TrialSuspect> = profile
+            .enabled_mods
+            .iter()
+            .filter(|m| m.as_str() != GLUE_MOD)
+            .map(|m| mod_suspect(m, &name(m)))
+            .collect();
         let list = candidates(CandidateInput {
             suspect,
             fixes: fixes::fixes(&profile).collect(),
             last_clean,
             file_patches,
+            finding_mods,
+            all_mods,
             cleared: &cleared,
         });
         if list.is_empty() {

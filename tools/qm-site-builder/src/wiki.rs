@@ -1,5 +1,7 @@
 //! The modding wiki: one Markdown file, split into a page per part (each `# ` heading), with
 //! heading ids, a section list per page, coloured code blocks and a search record per section.
+//! A line `<!-- group: Name -->` before a page's heading starts a group of pages, shown under
+//! that name in the sidebar and the contents; GitHub shows nothing for it.
 //!
 //! Heading ids follow GitHub's rule, so the file's own `#anchor` links work both on GitHub and
 //! here: on the site each is rewritten to the page that holds the heading. A link that resolves
@@ -43,6 +45,8 @@ pub struct WikiPage {
     pub number: Option<u32>,
     /// The heading without `Part N:` and without a trailing `(…)`.
     pub label: String,
+    /// The group this page starts, from a `<!-- group: Name -->` line before its heading.
+    pub group: Option<String>,
     /// The id of the page's own heading.
     pub id: String,
     pub sections: Vec<Section>,
@@ -72,6 +76,24 @@ pub struct Wiki {
 }
 
 impl Wiki {
+    /// Every heading's id and the page that holds it, relative to `wiki/` (`""` for the first
+    /// page). The site writes it as `wiki/anchors.json`, so an address whose section moved to
+    /// another page still finds it.
+    pub fn anchor_pages(&self) -> std::collections::BTreeMap<String, String> {
+        self.anchors
+            .iter()
+            .map(|(id, &k)| {
+                let slug = &self.pages[k].slug;
+                let at = if slug.is_empty() {
+                    String::new()
+                } else {
+                    format!("{slug}/")
+                };
+                (id.clone(), at)
+            })
+            .collect()
+    }
+
     /// Where the heading with this id is, relative to the site root.
     pub fn locate(&self, id: &str) -> Option<String> {
         let page = &self.pages[*self.anchors.get(id)?];
@@ -205,6 +227,7 @@ struct Meta {
     slug: String,
     number: Option<u32>,
     label: String,
+    group: Option<String>,
     id: String,
     /// The page's events are `events[from..to]`.
     from: usize,
@@ -419,8 +442,45 @@ impl Renderer<'_> {
 
 /// Splits and renders the wiki. `has_changelog` says whether the site has a changelog page for
 /// the file's link to `CHANGELOG.md` to point at.
+/// The name in a `<!-- group: Name -->` line, if the line is one.
+fn group_marker(line: &str) -> Option<&str> {
+    let inner = line
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?
+        .trim();
+    let name = inner.strip_prefix("group:")?.trim();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The Markdown with its group lines blanked, and for each `# ` heading in order the group a
+/// line since the one before named.
+fn groups(markdown: &str) -> (String, Vec<Option<String>>) {
+    let mut text = String::with_capacity(markdown.len());
+    let mut per_page = Vec::new();
+    let (mut fence, mut pending) = (false, None);
+    for line in markdown.split_inclusive('\n') {
+        if line.starts_with("```") {
+            fence = !fence;
+        }
+        if !fence {
+            if let Some(name) = group_marker(line) {
+                pending = Some(name.to_string());
+                text.push('\n');
+                continue;
+            }
+            if line.starts_with("# ") {
+                per_page.push(pending.take());
+            }
+        }
+        text.push_str(line);
+    }
+    (text, per_page)
+}
+
 pub fn parse(markdown: &str, has_changelog: bool) -> Wiki {
-    let events: Vec<Event> = Parser::new_ext(markdown, options()).collect();
+    let (markdown, page_groups) = groups(markdown);
+    let events: Vec<Event> = Parser::new_ext(&markdown, options()).collect();
     let heads = headings(&events);
 
     // A page starts at each top-level heading; anything before the first belongs to it.
@@ -431,12 +491,19 @@ pub fn parse(markdown: &str, has_changelog: bool) -> Wiki {
             slug: String::new(),
             number: None,
             label: "Modding wiki".into(),
+            group: None,
             id: String::new(),
             from: 0,
             to: events.len(),
         });
     }
     let mut problems = Vec::new();
+    if !starts.is_empty() && starts.len() != page_groups.len() {
+        problems.push(format!(
+            "The wiki's group lines could not be matched to its {} pages.",
+            starts.len()
+        ));
+    }
     for (k, h) in starts.drain(..).enumerate() {
         let (number, label) = part_label(&h.text);
         let mut page_slug = if k == 0 { String::new() } else { slug(&label) };
@@ -458,6 +525,7 @@ pub fn parse(markdown: &str, has_changelog: bool) -> Wiki {
             slug: page_slug,
             number,
             label,
+            group: page_groups.get(k).cloned().flatten(),
             id: h.id.clone(),
             from: if k == 0 { 0 } else { h.start },
             to: events.len(),
@@ -490,6 +558,7 @@ pub fn parse(markdown: &str, has_changelog: bool) -> Wiki {
             slug: meta.slug.clone(),
             number: meta.number,
             label: meta.label.clone(),
+            group: meta.group.clone(),
             id: meta.id.clone(),
             sections: heads
                 .iter()
@@ -721,5 +790,33 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("&lt;i&gt;b&lt;/i&gt;"), "{html}");
+    }
+
+    #[test]
+    fn group_lines_start_groups_and_are_not_shown() {
+        let doc = "# Start\n\nHi.\n\n<!-- group: Basics -->\n\n# One\n\n## A\n\n# Two\n\n## B\n\n```md\n<!-- group: Not one -->\n```\n\n<!--group:More-->\n# Three (`x.toml`)\n\n## C\n";
+        let wiki = parse(doc, false);
+        assert!(wiki.problems.is_empty(), "{:?}", wiki.problems);
+        let groups: Vec<Option<&str>> = wiki.pages.iter().map(|p| p.group.as_deref()).collect();
+        assert_eq!(groups, [None, Some("Basics"), None, Some("More")]);
+        assert_eq!(wiki.pages[3].slug, "three");
+        assert!(
+            !wiki.pages[0].html.contains("Basics"),
+            "{}",
+            wiki.pages[0].html
+        );
+        assert!(
+            !wiki.pages[2].html.contains("More"),
+            "{}",
+            wiki.pages[2].html
+        );
+        // A group line in a code block is the block's text.
+        assert!(
+            wiki.pages[2].html.contains("group: Not one"),
+            "{}",
+            wiki.pages[2].html
+        );
+        assert_eq!(group_marker("<!-- group: -->"), None);
+        assert_eq!(group_marker("<!-- note: x -->"), None);
     }
 }

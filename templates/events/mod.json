@@ -7,12 +7,14 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Code that answers a battle starting, a new wave, a save and a load, without patching the game's lines.",
+  "description": "Code that answers a battle starting, a new wave, a save, a load, kills, promotions and the battle's result, without patching the game's lines.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [
     "events",
     "vehicles",
-    "conditions"
+    "conditions",
+    "combat_events",
+    "vehicle_wrecks"
   ]
 }

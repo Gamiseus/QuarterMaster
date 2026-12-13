@@ -9,9 +9,8 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     strictPort: true,
     // The Mod Engine's completion reads the editor schemas in ../schemas, and the mock backend
-    // reads the mod templates in ../templates. Under Vitest, legacy-app.test.ts also reads the
-    // legacy launcher's page script as text.
-    fs: { allow: mode === "test" ? [".", "../schemas", "../templates", "../ui"] : [".", "../schemas", "../templates"] },
+    // reads the mod templates in ../templates.
+    fs: { allow: [".", "../schemas", "../templates"] },
   },
   // Svelte 5 components must resolve to the browser build under Vitest; extend (never replace)
   // Vite's client defaults, or the production bundle would pick Svelte's server entry.

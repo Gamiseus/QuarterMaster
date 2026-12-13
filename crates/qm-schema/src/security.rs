@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::OnceLock;
 use walkdir::WalkDir;
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -87,7 +88,9 @@ impl SecurityScanReport {
                 .to_string_lossy()
                 .replace('\\', "/");
 
-            if let Ok(content) = std::fs::read_to_string(path) {
+            // LuaJIT loads a file with a non-UTF-8 byte, so it is scanned too.
+            if let Ok(bytes) = std::fs::read(path) {
+                let content = String::from_utf8_lossy(&bytes);
                 findings.extend(Self::scan_source(&rel, &content));
                 let sources = if ext == "toml" {
                     patch_sources(&content)
@@ -122,8 +125,8 @@ impl SecurityScanReport {
             if path.metadata().is_ok_and(|m| m.len() > 2 * 1024 * 1024) {
                 continue;
             }
-            if let Ok(content) = std::fs::read_to_string(&path) {
-                findings.extend(Self::scan_source(&rel, &content));
+            if let Ok(bytes) = std::fs::read(&path) {
+                findings.extend(Self::scan_source(&rel, &String::from_utf8_lossy(&bytes)));
             }
         }
 
@@ -131,65 +134,68 @@ impl SecurityScanReport {
     }
 
     pub fn scan_source(file_name: &str, content: &str) -> Vec<SecurityFinding> {
-        let rules: &[(SecurityCapability, &str, &str)] = &[
-            (
-                SecurityCapability::ProcessExecution,
-                "os.execute",
-                r"\bos\.execute\s*\(",
-            ),
-            (
-                SecurityCapability::ProcessExecution,
-                "io.popen",
-                r"\bio\.popen\s*\(",
-            ),
-            (
-                SecurityCapability::ProcessExecution,
-                "os.remove",
-                r"\bos\.remove\s*\(",
-            ),
-            (
-                SecurityCapability::ProcessExecution,
-                "os.rename",
-                r"\bos\.rename\s*\(",
-            ),
-            (
-                SecurityCapability::NativeFfi,
-                "require('ffi')",
-                r#"require\s*[(,]?\s*["']ffi["']"#,
-            ),
-            (
-                SecurityCapability::NativeFfi,
-                "ffi.load / ffi.cdef",
-                r"\bffi\.(load|cdef|C)\b",
-            ),
-            (
-                SecurityCapability::NativeFfi,
-                "package.loadlib",
-                r"\bpackage\.loadlib\s*\(",
-            ),
-            (
-                SecurityCapability::NetworkAccess,
-                "socket / http",
-                r#"require\s*[(,]?\s*["'](socket|socket\.http|ssl\.https|enet)["']"#,
-            ),
-            (
-                SecurityCapability::RawFilesystemIo,
-                "io.open",
-                r"\bio\.open\s*\(",
-            ),
-            (
-                SecurityCapability::DynamicCodeExecution,
-                "loadstring / loadfile",
-                r"\b(loadstring|loadfile|dofile)\s*\(",
-            ),
-        ];
+        static COMPILED: OnceLock<Vec<(SecurityCapability, &str, regex::Regex)>> = OnceLock::new();
+        let compiled = COMPILED.get_or_init(|| {
+            let rules: &[(SecurityCapability, &str, &str)] = &[
+                (
+                    SecurityCapability::ProcessExecution,
+                    "os.execute",
+                    r"\bos\.execute\s*\(",
+                ),
+                (
+                    SecurityCapability::ProcessExecution,
+                    "io.popen",
+                    r"\bio\.popen\s*\(",
+                ),
+                (
+                    SecurityCapability::ProcessExecution,
+                    "os.remove",
+                    r"\bos\.remove\s*\(",
+                ),
+                (
+                    SecurityCapability::ProcessExecution,
+                    "os.rename",
+                    r"\bos\.rename\s*\(",
+                ),
+                (
+                    SecurityCapability::NativeFfi,
+                    "require('ffi')",
+                    r#"require\s*[(,]?\s*["']ffi["']"#,
+                ),
+                (
+                    SecurityCapability::NativeFfi,
+                    "ffi.load / ffi.cdef",
+                    r"\bffi\.(load|cdef|C)\b",
+                ),
+                (
+                    SecurityCapability::NativeFfi,
+                    "package.loadlib",
+                    r"\bpackage\.loadlib\s*\(",
+                ),
+                (
+                    SecurityCapability::NetworkAccess,
+                    "socket / http",
+                    r#"require\s*[(,]?\s*["'](socket|socket\.http|ssl\.https|enet)["']"#,
+                ),
+                (
+                    SecurityCapability::RawFilesystemIo,
+                    "io.open",
+                    r"\bio\.open\s*\(",
+                ),
+                (
+                    SecurityCapability::DynamicCodeExecution,
+                    "loadstring / loadfile",
+                    r"\b(loadstring|loadfile|dofile)\s*\(",
+                ),
+            ];
 
-        let compiled: Vec<(SecurityCapability, &str, regex_lite::Regex)> = rules
-            .iter()
-            .filter_map(|(cap, name, pat)| {
-                regex_lite::Regex::new(pat).ok().map(|re| (*cap, *name, re))
-            })
-            .collect();
+            rules
+                .iter()
+                .filter_map(|(cap, name, pat)| {
+                    regex::Regex::new(pat).ok().map(|re| (*cap, *name, re))
+                })
+                .collect()
+        });
 
         let mut findings = Vec::new();
         for (idx, raw_line) in content.lines().enumerate() {
@@ -197,7 +203,7 @@ impl SecurityScanReport {
             if trimmed.starts_with("--") || trimmed.starts_with('#') {
                 continue;
             }
-            for (cap, pat_name, re) in &compiled {
+            for (cap, pat_name, re) in compiled {
                 if re.is_match(trimmed) {
                     findings.push(SecurityFinding {
                         capability: *cap,
@@ -361,7 +367,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// `[patches.copy] sources`) and the short one (`[[module]]`, `[[copy]]`). Empty when the text
 /// is no patch file.
 fn patch_sources(toml_text: &str) -> Vec<String> {
-    let Ok(doc) = toml_text.parse::<toml::Value>() else {
+    let Ok(doc) = toml_text.parse::<toml::Table>() else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -478,6 +484,19 @@ mod tests {
             "{:?}",
             report.findings
         );
+    }
+
+    /// A Lua file with a byte that is not UTF-8 is still scanned: LuaJIT loads it.
+    #[test]
+    fn a_lua_file_that_is_not_utf8_is_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("main_mod.lua"),
+            b"-- caf\xe9\nos.execute('calc')\n",
+        )
+        .unwrap();
+        let report = SecurityScanReport::scan_directory(dir.path());
+        assert!(report.has_high_risk, "{:?}", report.findings);
     }
 
     /// Lua under another extension is scanned when a patch file names it as a source.

@@ -53,10 +53,6 @@ pub struct LauncherSettings {
     pub active_save_profile_id: String,
     #[serde(default)]
     pub portable_mode: bool,
-    /// Retired (plan 2c Task 11): read from older files so the legacy app still compiles, never
-    /// written back, so the next save drops it.
-    #[serde(default, skip_serializing)]
-    pub github_token: Option<String>,
     /// Per-mod opt-in auto-update flags (`mod_id -> bool`).
     #[serde(default)]
     pub auto_update_mods: HashMap<String, bool>,
@@ -249,7 +245,6 @@ impl Default for LauncherSettings {
             active_profile_id: default_profile_id(),
             active_save_profile_id: default_save_profile_id(),
             portable_mode: false,
-            github_token: None,
             auto_update_mods: HashMap::new(),
             last_known_exe_sha256: None,
             auto_check_updates: true,
@@ -318,13 +313,13 @@ impl QuarterMasterPaths {
             if exe_dir.join("portable.txt").is_file() || exe_dir.join(".portable").is_file() {
                 (exe_dir.join("qm-data"), true)
             } else {
-                let appdata = dirs::data_dir()
+                let appdata = qm_core::appdata_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
                     .join("QuarterMaster");
                 (appdata, false)
             }
         } else {
-            let appdata = dirs::data_dir()
+            let appdata = qm_core::appdata_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join("QuarterMaster");
             (appdata, false)
@@ -381,27 +376,49 @@ impl QuarterMasterPaths {
     /// settings is kept as `settings.json.unreadable` before the defaults replace it, so the
     /// paths and choices in it are not lost.
     pub fn load_settings(&self) -> LauncherSettings {
-        if let Ok(raw) = fs::read_to_string(&self.settings_file) {
-            if let Ok(mut s) = serde_json::from_str::<LauncherSettings>(&raw) {
-                if s.game_exe_path.is_none() {
-                    s.game_exe_path = detect_game_installation();
+        let mut tries = 0;
+        let raw = loop {
+            match fs::read(&self.settings_file) {
+                Ok(raw) => break raw,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let s = LauncherSettings::default();
+                    let _ = self.save_settings(&s);
+                    return s;
                 }
-                if s.save_dir_path.is_none() {
-                    s.save_dir_path = detect_save_directory();
+                // An antivirus or sharing lock passes: wait it out as `rename_retrying` does.
+                Err(e)
+                    if (e.kind() == std::io::ErrorKind::PermissionDenied
+                        || e.raw_os_error() == Some(32))
+                        && tries < 20 =>
+                {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
                 }
-                if self.workspace_mode {
-                    std::mem::swap(&mut s.active_profile_id, &mut s.other_active_profile_id);
-                }
-                return s;
+                // Still unreadable: defaults for now, and the file is kept as it is.
+                Err(_) => return LauncherSettings::default(),
             }
-            if !raw.trim().is_empty() {
-                let mut kept = self.settings_file.as_os_str().to_os_string();
-                kept.push(".unreadable");
-                let _ = fs::write(std::path::PathBuf::from(kept), &raw);
+        };
+        if let Ok(mut s) = serde_json::from_slice::<LauncherSettings>(&raw) {
+            if s.game_exe_path.is_none() {
+                s.game_exe_path = detect_game_installation();
             }
+            if s.save_dir_path.is_none() {
+                s.save_dir_path = detect_save_directory();
+            }
+            if self.workspace_mode {
+                std::mem::swap(&mut s.active_profile_id, &mut s.other_active_profile_id);
+            }
+            return s;
         }
+        let kept = raw.trim_ascii().is_empty() || {
+            let mut kept = self.settings_file.as_os_str().to_os_string();
+            kept.push(".unreadable");
+            fs::write(std::path::PathBuf::from(kept), &raw).is_ok()
+        };
         let s = LauncherSettings::default();
-        let _ = self.save_settings(&s);
+        if kept {
+            let _ = self.save_settings(&s);
+        }
         s
     }
 
@@ -610,6 +627,7 @@ pub fn detect_steam_game_installation() -> Option<PathBuf> {
     }
 
     // 3. For each steam root, parse steamapps/libraryfolders.vdf and gather all library paths
+    let path_re = regex::Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
     let mut library_paths = Vec::new();
     for root in &steam_roots {
         if !library_paths.contains(root) {
@@ -617,7 +635,6 @@ pub fn detect_steam_game_installation() -> Option<PathBuf> {
         }
         let vdf = root.join("steamapps").join("libraryfolders.vdf");
         if let Ok(vdf_text) = fs::read_to_string(&vdf) {
-            let path_re = regex_lite::Regex::new(r#""path"\s+"([^"]+)""#).unwrap();
             for cap in path_re.captures_iter(&vdf_text) {
                 let lib_path = PathBuf::from(cap[1].replace("\\\\", "\\"));
                 if lib_path.is_dir() && !library_paths.contains(&lib_path) {
@@ -628,10 +645,10 @@ pub fn detect_steam_game_installation() -> Option<PathBuf> {
     }
 
     // 4. In each library path, check for appmanifest_1391530.acf and common install names
+    let dir_re = regex::Regex::new(r#""installdir"\s+"([^"]+)""#).unwrap();
     for lib in &library_paths {
         let manifest = lib.join("steamapps").join("appmanifest_1391530.acf");
         if let Ok(manifest_text) = fs::read_to_string(&manifest) {
-            let dir_re = regex_lite::Regex::new(r#""installdir"\s+"([^"]+)""#).unwrap();
             if let Some(cap) = dir_re.captures(&manifest_text) {
                 let exe = lib
                     .join("steamapps")
@@ -717,7 +734,7 @@ pub fn detect_game_installation() -> Option<PathBuf> {
 
 /// Auto-detects the LÖVE save directory for Mud and Blood (`%APPDATA%\mnb\`); only an existing folder.
 pub fn detect_save_directory() -> Option<PathBuf> {
-    let appdata = dirs::data_dir()?;
+    let appdata = qm_core::appdata_dir()?;
     [appdata.join("mnb"), appdata.join("LOVE").join("mnb")]
         .into_iter()
         .find(|p| p.is_dir())
@@ -824,6 +841,8 @@ impl QuarterMasterPaths {
             let file = fs::File::open(game_exe)
                 .map_err(|e| format!("Failed to open {}: {e}", game_exe.display()))?;
             if let Ok(mut archive) = ZipArchive::new(file) {
+                // A Lua file that failed to write leaves the cache unmarked, so it is made again.
+                let mut all_written = true;
                 for i in 0..archive.len() {
                     let Ok(mut entry) = archive.by_index(i) else {
                         continue;
@@ -841,9 +860,11 @@ impl QuarterMasterPaths {
                     let mut buf = Vec::new();
                     if entry.read_to_end(&mut buf).is_ok() && fs::write(&dest, &buf).is_ok() {
                         lua_file_count += 1;
+                    } else {
+                        all_written = false;
                     }
                 }
-                if main_lua_cached.is_file() {
+                if all_written && main_lua_cached.is_file() {
                     let _ = fs::write(&done_marker, b"");
                 }
             }
@@ -947,8 +968,8 @@ fn read_lua_tree(root: &Path) -> HashMap<String, String> {
 }
 
 pub fn extract_game_version_from_main_lua(main_lua: &str) -> Option<String> {
-    let re = regex_lite::Regex::new(r#"\bversion\s*=\s*"([0-9]+\.[0-9]+(?:\.[0-9]+)?[a-zA-Z]?)""#)
-        .ok()?;
+    let re =
+        regex::Regex::new(r#"\bversion\s*=\s*"([0-9]+\.[0-9]+(?:\.[0-9]+)?[a-zA-Z]?)""#).ok()?;
     re.captures(main_lua).map(|c| c[1].to_string())
 }
 
@@ -982,7 +1003,7 @@ impl StateJournal {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| format!("Failed to serialize state-journal.json: {e}"))?;
-        fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+        crate::profiles::write_unique_atomic(path, json.as_bytes())
     }
 
     pub fn begin_transaction(
@@ -993,9 +1014,13 @@ impl StateJournal {
         to_id: &str,
         backup_path: Option<PathBuf>,
     ) -> Result<(), String> {
-        let now = jiff::Zoned::now().to_string();
+        let now = qm_core::time::LocalTime::now().to_string();
         self.pending_transaction = Some(PendingTransaction {
-            id: format!("tx-{}-{}", kind, jiff::Timestamp::now().as_millisecond()),
+            id: format!(
+                "tx-{}-{}",
+                kind,
+                qm_core::time::Timestamp::now().as_millisecond()
+            ),
             kind: kind.to_string(),
             started_at: now,
             from_id,
@@ -1020,7 +1045,7 @@ impl StateJournal {
                 self.active_save_profile_id = Some(tx.to_id);
             }
         }
-        self.last_completed_at = Some(jiff::Zoned::now().to_string());
+        self.last_completed_at = Some(qm_core::time::LocalTime::now().to_string());
         self.save(journal_path)
     }
 }
@@ -1029,11 +1054,12 @@ impl QuarterMasterPaths {
     /// Detects whether `mnb.exe` has changed since the last known SHA-256 fingerprint (Section 16 & 17).
     /// Returns `Some((previous_sha256, current_sha256))` if a game update occurred.
     pub fn check_game_update_occurred(&self) -> Option<(String, String)> {
-        let mut settings = self.load_settings();
-        let exe = settings.game_exe_path.as_ref()?;
-        let info = self.ensure_vanilla_cache(exe).ok()?;
+        let exe = self.load_settings().game_exe_path?;
+        let info = self.ensure_vanilla_cache(&exe).ok()?;
         let current_sha = info.exe_sha256;
 
+        // Read again: settings saved while the cache was built must not be reverted.
+        let mut settings = self.load_settings();
         match settings.last_known_exe_sha256.clone() {
             None => {
                 settings.last_known_exe_sha256 = Some(current_sha);
@@ -1047,12 +1073,12 @@ impl QuarterMasterPaths {
 
     /// Acknowledges a detected game update and updates `last_known_exe_sha256` after re-validating patches.
     pub fn acknowledge_game_update(&self) -> Result<String, String> {
-        let mut settings = self.load_settings();
-        let exe = settings
+        let exe = self
+            .load_settings()
             .game_exe_path
-            .clone()
             .ok_or_else(|| "Game executable path not configured".to_string())?;
         let info = self.ensure_vanilla_cache(&exe)?;
+        let mut settings = self.load_settings();
         settings.last_known_exe_sha256 = Some(info.exe_sha256.clone());
         self.save_settings(&settings)?;
         Ok(info.exe_sha256)
@@ -1120,6 +1146,49 @@ mod tests {
             paths.load_settings().active_profile_id,
             default_profile_id()
         );
+    }
+
+    /// A byte that is not UTF-8 is kept too: it no longer slips past the `.unreadable` copy.
+    #[test]
+    fn settings_with_a_bad_byte_are_kept_before_the_defaults_replace_them() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        paths.ensure_directories();
+        let raw = b"{ \"active_profile_id\": \"mine\xe9\" }";
+        fs::write(&paths.settings_file, raw).unwrap();
+        paths.load_settings();
+        let mut kept = paths.settings_file.as_os_str().to_os_string();
+        kept.push(".unreadable");
+        assert_eq!(fs::read(std::path::PathBuf::from(kept)).unwrap(), raw);
+    }
+
+    /// A settings file held open by another program is left as it is, not replaced.
+    #[cfg(windows)]
+    #[test]
+    fn locked_settings_are_not_replaced_by_the_defaults() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        paths.ensure_directories();
+        let s = LauncherSettings {
+            active_profile_id: "mine".into(),
+            ..Default::default()
+        };
+        paths.save_settings(&s).unwrap();
+        let before = fs::read(&paths.settings_file).unwrap();
+        const SHARE_DELETE: u32 = 4;
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_DELETE)
+            .open(&paths.settings_file)
+            .unwrap();
+        assert_eq!(
+            paths.load_settings().active_profile_id,
+            default_profile_id()
+        );
+        drop(lock);
+        assert_eq!(fs::read(&paths.settings_file).unwrap(), before);
+        assert_eq!(paths.load_settings().active_profile_id, "mine");
     }
 
     #[test]

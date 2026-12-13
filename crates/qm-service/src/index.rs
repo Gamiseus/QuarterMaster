@@ -28,6 +28,8 @@ pub(crate) struct IndexSnapshot {
     pub offline: bool,
     /// When the copy in use was last confirmed current; `None` when there is no copy.
     pub copy_from: Option<String>,
+    /// The site sent a new copy on this attempt (200), now the stored one.
+    pub replaced: bool,
 }
 
 impl Service {
@@ -45,12 +47,14 @@ impl Service {
             copy_from: stored.as_ref().and(meta.fetched_at.clone()),
             file: stored.unwrap_or_default(),
             offline: true,
+            replaced: false,
         };
         if !network {
             return IndexSnapshot {
                 copy_from: stored.as_ref().and(meta.fetched_at.clone()),
                 file: stored.unwrap_or_default(),
                 offline: false,
+                replaced: false,
             };
         }
         let mut headers = vec![("User-Agent", USER_AGENT.to_string())];
@@ -66,11 +70,11 @@ impl Service {
         ) {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!("mod index unreachable: {e}");
+                log::warn!("mod index unreachable: {e}");
                 return offline(stored, &meta);
             }
         };
-        let now = jiff::Zoned::now().to_string();
+        let now = qm_core::time::LocalTime::now().to_string();
         match resp.status {
             304 if stored.is_some() => {
                 meta.fetched_at = Some(now.clone());
@@ -79,13 +83,14 @@ impl Service {
                     file: stored.unwrap_or_default(),
                     offline: false,
                     copy_from: Some(now),
+                    replaced: false,
                 }
             }
             200 => match IndexFile::parse(&resp.body) {
                 Ok(file) => {
-                    if let Err(e) = write_atomic(&body_path, &resp.body) {
-                        tracing::warn!("could not store the mod index: {e}");
-                    }
+                    let replaced = write_atomic(&body_path, &resp.body)
+                        .inspect_err(|e| log::warn!("could not store the mod index: {e}"))
+                        .is_ok();
                     write_json(
                         &meta_path,
                         &IndexMeta {
@@ -97,16 +102,17 @@ impl Service {
                         file,
                         offline: false,
                         copy_from: Some(now),
+                        replaced,
                     }
                 }
                 Err(e) => {
                     // Never replace a good copy with a broken one.
-                    tracing::warn!("mod index rejected: {e}");
+                    log::warn!("mod index rejected: {e}");
                     offline(stored, &meta)
                 }
             },
             s => {
-                tracing::warn!("mod index answered HTTP {s}");
+                log::warn!("mod index answered HTTP {s}");
                 offline(stored, &meta)
             }
         }
@@ -120,7 +126,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 fn write_json(path: &Path, value: &impl Serialize) {
     if let Ok(bytes) = serde_json::to_vec_pretty(value) {
         if let Err(e) = write_atomic(path, &bytes) {
-            tracing::warn!("could not write {}: {e}", path.display());
+            log::warn!("could not write {}: {e}", path.display());
         }
     }
 }

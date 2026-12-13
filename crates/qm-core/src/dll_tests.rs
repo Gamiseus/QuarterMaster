@@ -1294,3 +1294,295 @@ fn record_diagnostics_keeps_the_trace_and_the_hook_callers() {
     r.qm.record_diagnostics("").unwrap();
     assert!(r.saved_report().globals_trace.is_empty());
 }
+
+#[test]
+fn cli_args_read_mod_dir_and_vanilla() {
+    let read = |args: &[&str]| {
+        QuarterMaster::read_cli_args(args.iter().map(|a| a.to_string()), PathBuf::from("Mods"))
+    };
+    assert_eq!(read(&[]), (PathBuf::from("Mods"), false));
+    assert_eq!(
+        read(&["--mod-dir", "X", "--vanilla"]),
+        (PathBuf::from("X"), true)
+    );
+    assert_eq!(
+        read(&["--disable-console", "--mod-dir=Y"]),
+        (PathBuf::from("Y"), false)
+    );
+    // No value keeps the default; `--` ends the options.
+    assert_eq!(read(&["--mod-dir"]), (PathBuf::from("Mods"), false));
+    assert_eq!(read(&["--", "--vanilla"]), (PathBuf::from("Mods"), false));
+}
+
+/// Crash evidence through the DLL: each frame gets its owner (QuarterMaster's startup code with
+/// its file and line, a C function, a mod's patched line, the footer), and the findings name
+/// the mod that called QuarterMaster's code that failed.
+#[test]
+fn crash_evidence_frames_get_their_owners_and_findings() {
+    let toml = "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\nid = \"moda_boom\"\nname = \"Boom\"\ntarget = \"main.lua\"\npattern = \"local x = 1\"\nposition = \"after\"\npayload = \"boom()\"\n";
+    let r = rig_with(toml, None);
+    let (code, text) = r.load("@main.lua", MAIN);
+    assert_eq!(code, 0);
+    let text = text.unwrap();
+    let boom = text.lines().position(|l| l.trim() == "boom()").unwrap() + 1;
+    let last = text.lines().count();
+    let runtime_line = crate::patch::loader::PRELUDE_LINES - 3;
+    let ev = format!(
+        "F\t1\tLua\t@main.lua\t{runtime_line}\tapply\nF\t0\tC\t=[C]\t-1\tpcall\nF\t0\tLua\t@main.lua\t{boom}\tf\nF\t0\tLua\t@main.lua\t{last}\twrapper\nF\t0\tLua\t@includes/other.lua\t4\tg\n"
+    );
+    let report = r.qm.build_crash_report(
+        "lua_runtime",
+        &format!("main.lua:{runtime_line}: attempt to index a nil value"),
+        "",
+        Some(&ev),
+    );
+    let owners: Vec<&str> = report.frames.iter().map(|f| f.owner.as_str()).collect();
+    assert_eq!(
+        owners,
+        ["quartermaster", "c", "patch", "quartermaster", "game"]
+    );
+    assert!(
+        report.frames[0]
+            .label
+            .starts_with("QuarterMaster diag_install.lua:"),
+        "{}",
+        report.frames[0].label
+    );
+    assert_eq!(report.frames[1].label, "[C] pcall");
+    assert_eq!(report.frames[2].mod_id.as_deref(), Some("moda"));
+    assert_eq!(
+        report.frames[2].label,
+        format!("main.lua:{boom} (patch Boom)")
+    );
+    assert_eq!(report.frames[4].label, "includes/other.lua:4");
+    assert_eq!(report.findings[0].kind, "qm_runtime");
+    assert_eq!(report.findings[0].mod_id.as_deref(), Some("moda"));
+    assert_eq!(report.suspected_mod_id.as_deref(), Some("moda"));
+    assert_eq!(report.hint_id.as_deref(), Some("index_nil"));
+    assert_eq!(report.evidence.as_deref(), Some("full"));
+    let summary = report.summary.unwrap();
+    assert!(
+        summary.contains("Likely cause (medium confidence): QuarterMaster's own code failed"),
+        "{summary}"
+    );
+
+    // A missing name a mod's data gives is the suspect, even on a game line no patch wrote.
+    let ev = "F\t1\tLua\t@includes/other.lua\t9\tdraw\nV\texpr\tlist[n].name\tstring\tno_such\nV\texpr\t_G[list[n].name]\tnil\t\nP\tno_such\tmoda\tqm.toml pools.supply.add[1]\n";
+    let report = r.qm.build_crash_report(
+        "lua_runtime",
+        "includes/other.lua:9: bad argument #1 to 'draw' (Drawable expected, got nil)",
+        "",
+        Some(ev),
+    );
+    assert_eq!(report.findings[0].kind, "mod_value");
+    assert_eq!(report.findings[0].confidence, "high");
+    assert_eq!(report.suspected_mod_id.as_deref(), Some("moda"));
+    assert_eq!(report.suspected_patch_id, None);
+    assert_eq!(report.values[0].from, ["moda: qm.toml pools.supply.add[1]"]);
+    assert_eq!(report.hint_id.as_deref(), Some("missing_value"));
+
+    // A message alone (an older footer) still makes a report, with no findings.
+    let report =
+        r.qm.build_crash_report("lua_runtime", "includes/other.lua:9: boom", "", None);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.evidence.as_deref(), Some("none"));
+    assert!(report
+        .summary
+        .unwrap()
+        .contains("Nothing ties this crash to a mod"));
+}
+
+/// `qm.crash_line_exprs` reads a line QuarterMaster loaded, or the line it is given.
+#[test]
+fn loaded_line_reads_the_text_the_game_loaded() {
+    let r = rig();
+    let (code, text) = r.load("@main.lua", MAIN);
+    assert_eq!(code, 0);
+    let text = text.unwrap();
+    let n = text.lines().position(|l| l == "local x = 1").unwrap() + 1;
+    assert_eq!(
+        r.qm.loaded_line("main.lua", n).as_deref(),
+        Some("local x = 1")
+    );
+    assert_eq!(
+        r.qm.loaded_line("@main.lua", n).as_deref(),
+        Some("local x = 1")
+    );
+    assert_eq!(r.qm.loaded_line("main.lua", 0), None);
+    assert_eq!(r.qm.loaded_line("includes/unknown.lua", 1), None);
+}
+
+/// QM.Log's warnings reach patch-report.json, each with its mod: the one named, else the owner
+/// of the line that caused it.
+#[test]
+fn runtime_warnings_reach_the_patch_report_with_their_mods() {
+    let toml = "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\nid = \"moda_boom\"\nname = \"Boom\"\ntarget = \"main.lua\"\npattern = \"local x = 1\"\nposition = \"after\"\npayload = \"boom()\"\n";
+    let r = rig_with(toml, None);
+    let (code, text) = r.load("@main.lua", MAIN);
+    assert_eq!(code, 0);
+    let boom = text
+        .unwrap()
+        .lines()
+        .position(|l| l.trim() == "boom()")
+        .unwrap()
+        + 1;
+    let rows = format!(
+        "warn\tPools\tother_mod\t\tnamed mod\nwarn\tEvents\t\t@main.lua:{boom}\tfrom a line\nerror\tData\t\t\tno owner\nnot a row\ndropped\t7"
+    );
+    r.qm.record_runtime_warnings(&rows).unwrap();
+    let report = r.saved_report();
+    let w = &report.runtime_warnings;
+    assert_eq!(w.len(), 3);
+    assert_eq!(w[0].mod_id.as_deref(), Some("other_mod"));
+    assert_eq!(w[0].at, None);
+    assert_eq!(w[1].mod_id.as_deref(), Some("moda"));
+    assert_eq!(
+        w[1].at.as_deref(),
+        Some(format!("main.lua:{boom} (patch Boom)").as_str())
+    );
+    assert_eq!(
+        (w[2].level.as_str(), w[2].mod_id.as_deref()),
+        ("error", None)
+    );
+    assert_eq!(report.runtime_warnings_dropped, 7);
+}
+
+/// A Lua crash report lists what each mod gives the game besides text patches.
+#[test]
+fn a_crash_report_lists_each_mods_runtime_content() {
+    let toml = "[manifest]\nversion = \"1.0.0\"\n\n[pools.supply]\nadd = [\"loot_medPack\"]\n";
+    let r = rig_with(toml, None);
+    std::fs::create_dir_all(r.mods.join("ModA").join("assets")).unwrap();
+    let report =
+        r.qm.build_crash_report("lua_runtime", "x.lua:1: boom", "", None);
+    assert_eq!(
+        report.runtime_content,
+        ["moda: data tables (pools), files in assets/"]
+    );
+    let report = r.qm.build_crash_report("rust_panic", "boom", "", None);
+    assert!(report.runtime_content.is_empty());
+}
+
+/// A crash in a mod's module or in a file in a mod's folder (a faction's hooks.lua): the place
+/// is the one the message names, not a caller's line further down the traceback; the lines
+/// are read from the module or the file, and the frame names the mod.
+#[test]
+fn a_crash_in_a_module_or_mod_file_is_placed_and_read_there() {
+    let r = rig();
+    let modb = r.mods.join("ModB");
+    std::fs::create_dir_all(&modb).unwrap();
+    std::fs::write(
+        modb.join("ser.lua"),
+        "local M = {}\nfunction M.f(x)\n  return x.y.z\nend\nreturn M\n",
+    )
+    .unwrap();
+    std::fs::write(
+        modb.join("hooks.lua"),
+        "local H = {}\nH.a = 1\nH.b = nil + 1\nreturn H\n",
+    )
+    .unwrap();
+    std::fs::write(
+        modb.join("qm.toml"),
+        "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\nid = \"modb_ser\"\nsource = \"ser.lua\"\nbefore = \"main.lua\"\nname = \"includes/ser\"\n",
+    )
+    .unwrap();
+    r.qm.reload().unwrap();
+
+    let msg = "[qm includes/ser \"ser.lua\"]:3: attempt to index field 'y' (a nil value)";
+    let trace = "stack traceback:\n\t[qm includes/ser \"ser.lua\"]:3: in function 'f'\n\tincludes/ai.lua:13: in function 'infantryUpdate'";
+    let report = r.qm.build_crash_report("lua_runtime", msg, trace, None);
+    assert_eq!(
+        report.crashing_file.as_deref(),
+        Some("[qm includes/ser \"ser.lua\"]")
+    );
+    assert_eq!(report.crashing_line, Some(3));
+    let line = report
+        .code_snippet
+        .iter()
+        .find(|l| l.is_crash_line)
+        .unwrap();
+    assert_eq!(line.text, "  return x.y.z");
+    assert_eq!(report.findings[0].kind, "mod_frame");
+    assert_eq!(report.findings[0].mod_id.as_deref(), Some("modb"));
+    assert!(report.findings.iter().all(|f| f.kind != "patch_on_line"));
+    assert_eq!(
+        r.qm.loaded_line("=[qm includes/ser \"ser.lua\"]", 3)
+            .as_deref(),
+        Some("  return x.y.z")
+    );
+
+    // A file in the mod's folder, by its full path and cut short as Lua shows it.
+    let path = modb.join("hooks.lua").to_string_lossy().replace('\\', "/");
+    let report = r.qm.build_crash_report(
+        "lua_runtime",
+        &format!("{path}:3: attempt to perform arithmetic on a nil value"),
+        "",
+        None,
+    );
+    assert_eq!(report.findings[0].mod_id.as_deref(), Some("modb"));
+    assert_eq!(report.frames[0].label, "ModB/hooks.lua:3");
+    assert_eq!(
+        r.qm.loaded_line(&format!("@{path}"), 3).as_deref(),
+        Some("H.b = nil + 1")
+    );
+    let cut = format!("...{}", &path[path.len() - 20..]);
+    let short = r.qm.resolve_frame(&crate::crash::RawFrame {
+        what: "Lua".into(),
+        source: format!("@{cut}"),
+        line: Some(3),
+        ..Default::default()
+    });
+    assert_eq!(short.mod_id.as_deref(), Some("modb"), "{cut}");
+
+    // A stack overflow leaves no evidence: the traceback gives the frames.
+    let trace = "stack traceback:\n\t[qm includes/ser \"ser.lua\"]:3: in function 'f'\n\t[qm includes/ser \"ser.lua\"]:3: in function 'f'";
+    let report = r.qm.build_crash_report(
+        "lua_runtime",
+        "[qm includes/ser \"ser.lua\"]:3: stack overflow",
+        trace,
+        None,
+    );
+    assert_eq!(report.frames.len(), 2);
+    assert!(report.frames[0].crash);
+    assert_eq!(report.findings[0].mod_id.as_deref(), Some("modb"));
+}
+
+/// A warning with no mod takes one from the error it quotes, or from an owner that is a mod id.
+#[test]
+fn runtime_warnings_find_their_mod_in_the_text() {
+    let r = rig();
+    let path = r
+        .mods
+        .join("ModA")
+        .join("hooks.lua")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let rows = format!(
+        "warn\tFaction\t\t\tERROR in x: {path}:12: attempt to call a nil value\nwarn\tEvents\t\tmoda\tbattle_start: moda failed: x\nwarn\tData\t\t\tno place named"
+    );
+    r.qm.record_runtime_warnings(&rows).unwrap();
+    let w = r.saved_report().runtime_warnings;
+    assert_eq!(w[0].mod_id.as_deref(), Some("moda"));
+    assert_eq!(w[1].mod_id.as_deref(), Some("moda"));
+    assert_eq!(w[2].mod_id, None);
+}
+
+/// Texts name a patch by its id when its name is the one the loader made up.
+#[test]
+fn patch_labels_prefer_a_real_name() {
+    let o = |name: &str| RecordOwner {
+        mod_id: "example_mod".into(),
+        patch_id: "example_mod:soldier_update".into(),
+        patch_name: name.into(),
+        ..RecordOwner::default()
+    };
+    assert_eq!(
+        crate::patch_label(&o("example_mod:includes_ai_lua:8")),
+        "example_mod:soldier_update"
+    );
+    assert_eq!(crate::patch_label(&o("")), "example_mod:soldier_update");
+    assert_eq!(
+        crate::patch_label(&o("Spread the group out")),
+        "Spread the group out"
+    );
+}

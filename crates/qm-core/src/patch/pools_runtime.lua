@@ -16,7 +16,7 @@ do
     _G.QM.Pools = P
 
     local function warn(msg)
-      print("[QM][Pools] " .. msg)
+      if _G.QM.Log then _G.QM.Log.warn("Pools", tostring(msg)) else print("[QM][Pools] " .. tostring(msg)) end
     end
 
     -- Item pools, and the global list each one is (the supply crates' list is local to the
@@ -62,13 +62,31 @@ do
         if count[t] == nil then order[#order + 1] = t end
         count[t] = n
       end
+      -- An entry QM.Check found missing is left out while it is still missing: the game would
+      -- fail on it. An image made later (after love.load) is used from then on.
+      local check = _G.QM.Check
+      local bad = type(check) == "table" and check.bad or {}
+      local image = type(check) == "table" and check.KINDS and check.KINDS.image
       local out = {}
       for _, t in ipairs(order) do
-        for _ = 1, count[t] do out[#out + 1] = t end
+        if not bad[t] or (image and image.test(rawget(_G, t))) then
+          for _ = 1, count[t] do out[#out + 1] = t end
+        end
       end
       -- An empty pool would leave the game nothing to draw: keep the game's.
       if #out == 0 then return list end
       return out
+    end
+
+    -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
+    -- part back around a mod's function when a mod replaces it later; a plain wrap when the
+    -- startup code is not there.
+    local function wrap_game(name, make)
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then return w(name, make) end
+      local f = make(rawget(_G, name))
+      rawset(_G, name, f)
+      return f
     end
 
     -- A weapon pool's function, wrapped once: with only or weights the pool is its list; with
@@ -83,7 +101,7 @@ do
         return
       end
       P.wrapped[name] = true
-      _G[w.fn] = function(...)
+      wrap_game(w.fn, function(orig) return function(...)
         local e = P.edits[name]
         if not e then return orig(...) end
         if e.only or next(e.weights) ~= nil then
@@ -101,7 +119,7 @@ do
         end
         local list = P.apply(name, w.list)
         return list[rand(#list)]
-      end
+      end end)
     end
 
     local function refresh(name)
@@ -123,8 +141,25 @@ do
       end
       if type(e.only) == "table" then cur.only = e.only end
       P.edits[name] = cur
-      if P.WEAPON[name] then wrap_weapon(name) else refresh(name) end
+      if P.WEAPON[name] then
+        wrap_weapon(name)
+      else
+        -- Every entry of an item pool is drawn as the image of that name.
+        local check = _G.QM.Check
+        if type(check) == "table" and type(check.ref) == "function" then
+          local where = "[pools." .. name .. "]"
+          for _, t in ipairs(e.add or {}) do check.ref("image", t, P.loading, where .. ".add") end
+          if type(e.only) == "table" then for _, t in ipairs(e.only) do check.ref("image", t, P.loading, where .. ".only") end end
+          for t in pairs(e.weights or {}) do check.ref("image", t, P.loading, where .. ".weights") end
+        end
+        refresh(name)
+      end
       return true
+    end
+
+    -- After QM.Check found missing entries: the item lists the game keeps, made again.
+    function P.refresh_items()
+      for name in pairs(P.ITEM) do refresh(name) end
     end
 
     function P.clear(name)
@@ -148,9 +183,11 @@ do
 
     -- From a mod's [pools] in qm.toml.
     function P.load(mod_id, pools)
+      P.loading = mod_id
       for name, e in pairs(pools or {}) do
         if not P.edit(name, e) then warn(mod_id .. ": [pools." .. tostring(name) .. "] left out") end
       end
+      P.loading = nil
     end
 
     -- The item lists, as the game makes them (the hooks call this).

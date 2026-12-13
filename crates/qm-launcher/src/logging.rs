@@ -1,14 +1,10 @@
 //! File logging and the panic hook.
+use log::{Level, LevelFilter, Log, Metadata, Record};
 use std::backtrace::Backtrace;
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling::{Builder, InitError, RollingFileAppender, Rotation};
-use tracing_log::NormalizeEvent;
-use tracing_subscriber::filter::LevelFilter;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
-use tracing_subscriber::Layer;
+use std::sync::{Mutex, OnceLock};
 
 const LOG_FILE: &str = "launcher.log";
 /// Size at which the log is moved to `launcher.log.1` at startup.
@@ -43,59 +39,70 @@ pub fn rotate(logs_dir: &Path) {
     }
 }
 
-/// Opens the non-rotating appender that writes exactly `log_file_path(logs_dir)`.
-pub fn open_appender(logs_dir: &Path) -> Result<RollingFileAppender, InitError> {
-    Builder::new()
-        .rotation(Rotation::NEVER)
-        .filename_prefix(LOG_FILE)
-        .build(logs_dir)
+/// Opens exactly `log_file_path(logs_dir)` for appending.
+pub fn open_log_file(logs_dir: &Path) -> std::io::Result<File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file_path(logs_dir))
 }
 
-/// Drops the patch engine's lines below a warning. They come through the `log` crate, so the
-/// module they are from is only known once the event is normalized.
-struct QuietPatches;
+/// Writes each record as one line, `<UTC time>  <LEVEL> <target>: <message>`, to the file.
+/// Unbuffered, so nothing is lost when the process exits without a flush.
+pub struct FileLogger(Mutex<Option<File>>);
 
-impl<S: tracing::Subscriber> Layer<S> for QuietPatches {
-    fn event_enabled(
-        &self,
-        event: &tracing::Event<'_>,
-        _ctx: tracing_subscriber::layer::Context<'_, S>,
-    ) -> bool {
-        let normalized = event.normalized_metadata();
-        let meta = normalized.as_ref().unwrap_or_else(|| event.metadata());
-        !(meta.target().starts_with("qm_core::patch") && *meta.level() > tracing::Level::WARN)
+impl FileLogger {
+    pub fn new(file: Option<File>) -> Self {
+        Self(Mutex::new(file))
     }
 }
 
-/// Appends to the fixed `<logs_dir>/launcher.log`, rotated once at startup. Keep the guard alive.
-pub fn init(logs_dir: &Path) -> WorkerGuard {
+impl Log for FileLogger {
+    fn enabled(&self, meta: &Metadata) -> bool {
+        // The patch engine reports every patch it applies. In the game that is the log; here each
+        // check of a profile applies every patch several times, which filled the file with
+        // megabytes of them and slowed the checks down. Its warnings and errors are kept.
+        meta.level() <= Level::Info
+            && !(meta.target().starts_with("qm_core::patch") && meta.level() > Level::Warn)
+    }
+
+    fn log(&self, record: &Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!(
+            "{}  {:>5} {}: {}\n",
+            qm_core::time::Timestamp::now(),
+            record.level(),
+            record.target(),
+            record.args()
+        );
+        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = file.as_mut() {
+            if let Err(e) = f.write_all(line.as_bytes()) {
+                eprintln!("launcher log write failed: {e}");
+            }
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static LOGGER: OnceLock<FileLogger> = OnceLock::new();
+
+/// Appends to the fixed `<logs_dir>/launcher.log`, rotated once at startup.
+pub fn init(logs_dir: &Path) {
     if let Err(e) = std::fs::create_dir_all(logs_dir) {
         eprintln!("could not create {}: {e}", logs_dir.display());
     }
     rotate(logs_dir);
-    let (writer, guard) = match open_appender(logs_dir) {
-        Ok(a) => tracing_appender::non_blocking(a),
-        Err(e) => {
-            eprintln!("launcher log unavailable: {e}");
-            tracing_appender::non_blocking(std::io::sink())
-        }
-    };
-    // The patch engine reports every patch it applies. In the game that is the log; here each
-    // check of a profile applies every patch several times, which filled the file with
-    // megabytes of them and slowed the checks down. `QuietPatches` keeps its warnings and errors.
-    let installed = tracing_subscriber::registry()
-        .with(LevelFilter::INFO)
-        .with(QuietPatches)
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(writer)
-                .with_ansi(false),
-        )
-        .try_init();
-    if let Err(e) = installed {
-        eprintln!("tracing subscriber not installed: {e}");
+    let file = open_log_file(logs_dir)
+        .inspect_err(|e| eprintln!("launcher log unavailable: {e}"))
+        .ok();
+    match log::set_logger(LOGGER.get_or_init(|| FileLogger::new(file))) {
+        Ok(()) => log::set_max_level(LevelFilter::Info),
+        Err(e) => eprintln!("logger not installed: {e}"),
     }
-    guard
 }
 
 /// Writes `launcher-crash-<yyyymmdd-hhmmss>.log` with the panic message and backtrace, then
@@ -103,10 +110,10 @@ pub fn init(logs_dir: &Path) -> WorkerGuard {
 pub fn install_panic_hook(logs_dir: PathBuf) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
+        let stamp = qm_core::time::LocalTime::now().strftime("%Y%m%d-%H%M%S");
         let backtrace = Backtrace::force_capture();
         let report = format!("{info}\n\nBacktrace:\n{backtrace}\n");
-        tracing::error!("panic: {info}");
+        log::error!("panic: {info}");
         let path = logs_dir.join(format!("launcher-crash-{stamp}.log"));
         let written = std::fs::create_dir_all(&logs_dir)
             .and_then(|()| std::fs::File::create(&path))

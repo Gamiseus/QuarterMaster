@@ -96,12 +96,12 @@ fn is_reserved_device_stem(seg: &str) -> bool {
     RESERVED_DEVICE_NAMES.contains(&stem.as_str())
 }
 
-/// True when `s` can be used as one folder name under the library: non-empty, not `.`/`..`,
-/// no `/ \ :`, not a Windows reserved device name, no trailing dot or space.
+/// True when `s` can be used as one folder name under the library: non-empty, no leading dot
+/// (the library's own `.cas` and `.qm-staging`), no `/ \ :`, not a Windows reserved device
+/// name, no trailing dot or space.
 pub(crate) fn is_safe_segment(s: &str) -> bool {
     !s.is_empty()
-        && s != "."
-        && s != ".."
+        && !s.starts_with('.')
         && !s.contains(['/', '\\', ':'])
         && !s.ends_with('.')
         && !s.ends_with(' ')
@@ -605,6 +605,17 @@ impl QuarterMasterPaths {
                     continue;
                 }
             }
+            // NTFS folds case: `foo` would install into, and replace, `Foo`'s folder.
+            let folded = manifest.id.to_lowercase();
+            if let Some(other) = existing_mods
+                .iter()
+                .find(|m| m.manifest.id != manifest.id && m.manifest.id.to_lowercase() == folded)
+            {
+                return Err(format!(
+                    "Mod id '{}' differs only in letter case from the installed mod '{}'.",
+                    manifest.id, other.manifest.id
+                ));
+            }
 
             let policy = conflict_policy.unwrap_or("upgrade");
             if let Some(prev) = existing_mods.iter().find(|m| m.manifest.id == manifest.id) {
@@ -766,7 +777,7 @@ impl QuarterMasterPaths {
     /// Deletes one installed version of a mod. Profiles pinned to it go back to the newest
     /// version. The only installed version is not removed this way (uninstall the mod).
     pub fn remove_mod_version(&self, mod_id: &str, version: &str) -> Result<(), String> {
-        if !is_safe_segment(mod_id) || !is_safe_segment(version) || version.starts_with('.') {
+        if !is_safe_segment(mod_id) || !is_safe_segment(version) {
             return Err(format!("Invalid mod version '{mod_id}' {version}"));
         }
         let versions = self.real_version_dirs(mod_id);
@@ -860,7 +871,7 @@ impl QuarterMasterPaths {
             &manifest.version,
             archive_sha256,
             source_url,
-            jiff::Zoned::now().to_string(),
+            qm_core::time::LocalTime::now().to_string(),
         )?;
         if let Ok(int_json) = serde_json::to_string_pretty(&integrity) {
             fs::write(staging.join(".qm-integrity.json"), int_json)
@@ -1058,6 +1069,11 @@ fn remove_any(p: &Path) {
 
 /// Safely extracts a `.zip` archive with zip-slip, symlink, file-count, and zip-bomb protections.
 pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    extract_zip_within(zip_path, dest_dir, MAX_ARCHIVE_TOTAL_BYTES)
+}
+
+/// `extract_zip_safely` with `budget` bytes in total; each entry is streamed to its file.
+fn extract_zip_within(zip_path: &Path, dest_dir: &Path, budget: u64) -> Result<(), String> {
     let file = fs::File::open(zip_path)
         .map_err(|e| format!("Failed to open zip {}: {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file)
@@ -1110,10 +1126,10 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), String
         }
 
         total_uncompressed = total_uncompressed.saturating_add(uncompressed_size);
-        if total_uncompressed > MAX_ARCHIVE_TOTAL_BYTES {
+        if total_uncompressed > budget {
             return Err(format!(
                 "Archive exceeds maximum uncompressed size limit ({} MB)",
-                MAX_ARCHIVE_TOTAL_BYTES / (1024 * 1024)
+                budget / (1024 * 1024)
             ));
         }
 
@@ -1122,20 +1138,19 @@ pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), String
             fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir: {e}"))?;
         }
 
-        let mut limited_reader = (&mut entry).take(MAX_ARCHIVE_TOTAL_BYTES + 1);
-        let mut buf = Vec::new();
-        limited_reader
-            .read_to_end(&mut buf)
+        let mut out = fs::File::create(&out_path)
+            .map_err(|e| format!("Failed to write '{}': {e}", out_path.display()))?;
+        // One byte past what is left shows an entry that holds more than its header said.
+        let remaining = budget - total_written;
+        let written = std::io::copy(&mut (&mut entry).take(remaining + 1), &mut out)
             .map_err(|e| format!("Failed to extract '{}': {e}", raw_name))?;
-        total_written = total_written.saturating_add(buf.len() as u64);
-        if total_written > MAX_ARCHIVE_TOTAL_BYTES {
+        total_written += written;
+        if total_written > budget {
             return Err(format!(
                 "Archive exceeds maximum uncompressed size limit ({} MB)",
-                MAX_ARCHIVE_TOTAL_BYTES / (1024 * 1024)
+                budget / (1024 * 1024)
             ));
         }
-        fs::write(&out_path, &buf)
-            .map_err(|e| format!("Failed to write '{}': {e}", out_path.display()))?;
     }
 
     Ok(())
@@ -1157,6 +1172,7 @@ fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
             if fname == "qm.toml"
                 || fname == "quartermaster.toml"
                 || fname == qm_schema::faction::FACTION_FILE
+                || fname == qm_schema::structures::STRUCTURES_FILE
             {
                 if let Some(parent) = p.parent() {
                     if !mod_roots.contains(&parent.to_path_buf()) {
@@ -1274,7 +1290,7 @@ pub fn inspect_mod_directory(
                 &manifest.version,
                 None,
                 None,
-                jiff::Zoned::now().to_string(),
+                qm_core::time::LocalTime::now().to_string(),
             )
             .unwrap_or_else(|_| empty_integrity(&manifest.id, &manifest.version, mod_dir))
         })
@@ -1285,7 +1301,7 @@ pub fn inspect_mod_directory(
             &manifest.version,
             None,
             None,
-            jiff::Zoned::now().to_string(),
+            qm_core::time::LocalTime::now().to_string(),
         )
         .unwrap_or_else(|_| empty_integrity(&manifest.id, &manifest.version, mod_dir))
     };
@@ -1436,6 +1452,34 @@ mod tests {
         assert!(paths.list_installed_mods().is_empty());
     }
 
+    /// A leading dot names the library's own folders; an id differing only in case shares an
+    /// installed mod's folder on NTFS.
+    #[test]
+    fn rejects_dot_ids_and_ids_differing_only_in_case() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        let src = hostile_mod(temp.path(), "dot", ".cas", "1.0.0");
+        let err = paths.import_mod_from_path(&src, None, false).unwrap_err();
+        assert_eq!(err, "Mod id '.cas' is not a valid folder name.");
+        let src = hostile_mod(temp.path(), "dotv", "fine", ".cas");
+        assert!(paths.import_mod_from_path(&src, None, false).is_err());
+
+        let src = hostile_mod(temp.path(), "upper", "Foo", "1.0");
+        paths.import_mod_from_path(&src, None, false).unwrap();
+        let src = hostile_mod(temp.path(), "lower", "foo", "1.0");
+        let err = paths.import_mod_from_path(&src, None, false).unwrap_err();
+        assert!(err.contains("differs only in letter case"), "{err}");
+        let ids: Vec<String> = paths
+            .list_installed_mods()
+            .into_iter()
+            .map(|m| m.manifest.id)
+            .collect();
+        assert_eq!(ids, ["Foo"]);
+        // Installing the same id again still works.
+        let src = hostile_mod(temp.path(), "upper2", "Foo", "1.1");
+        paths.import_mod_from_path(&src, None, false).unwrap();
+    }
+
     #[test]
     fn rejects_manifest_version_with_separator() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -1516,7 +1560,7 @@ mod tests {
         assert!(is_safe_segment("1.2.3-beta"));
         assert!(is_safe_segment("console"));
         for bad in [
-            "", ".", "..", "a/b", "a\\b", "a:b", "COM1", "lpt9.x", "x.", "x ",
+            "", ".", "..", ".cas", "a/b", "a\\b", "a:b", "COM1", "lpt9.x", "x.", "x ",
         ] {
             assert!(!is_safe_segment(bad), "{bad:?}");
         }
@@ -1598,6 +1642,34 @@ mod tests {
             imported.imported_mods[0].target_files,
             vec!["main.lua".to_string()]
         );
+    }
+
+    #[test]
+    fn extract_rejects_an_entry_larger_than_its_header_says() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("Bomb/big.bin", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&vec![0u8; 4 * 1024 * 1024]).unwrap();
+        let mut bytes = zip.finish().unwrap().into_inner();
+        // Both headers claim 100 bytes; the deflated data still holds 4 MB.
+        for (sig, at) in [(b"PK\x03\x04", 22), (b"PK\x01\x02", 24)] {
+            let pos = bytes.windows(4).position(|w| w == sig).unwrap();
+            bytes[pos + at..pos + at + 4].copy_from_slice(&100u32.to_le_bytes());
+        }
+        let zip_path = temp.path().join("bomb.zip");
+        fs::write(&zip_path, &bytes).unwrap();
+
+        let budget = 1024 * 1024;
+        let dest = temp.path().join("out");
+        let err = extract_zip_within(&zip_path, &dest, budget).unwrap_err();
+        assert!(err.contains("maximum uncompressed size"), "{err}");
+        // Streaming stopped one byte past the budget instead of reading the whole entry.
+        let partial = fs::metadata(dest.join("Bomb/big.bin")).unwrap().len();
+        assert_eq!(partial, budget + 1);
     }
 
     #[test]

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Vehicle guns that fire the mod's own rounds without Lua: the Allied M5 anti-tank gun fires a guided missile that comes down on top of its target, and the German Pak 38 an unguided rocket.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "vehicles",
+    "vehicle_shots",
+    "ordnance_tables",
+    "guided_ordnance",
+    "ordnance_speed",
+    "ordnance_scatter"
+  ]
+}

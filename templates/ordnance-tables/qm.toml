@@ -1,0 +1,194 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: ordnance in qm.toml, no Lua.
+# Soldiers of both sides throw a heavier grenade for their frags, and the light infantry
+# throw it as their second skill; soldiers fire the mod's rifle grenade for the game's. The
+# riflemen's mortar fires heavy mortar rounds, barrages land as heavier shells, the radio
+# operators call in a bomber run as their fourth skill, strafing hits are lighter, and supply
+# crates hold med packs, rations and ammunition. Six commander abilities join the offer (a
+# heavy barrage, a Sherman, a squad buff, an aid station twice a battle, a recon flight, a
+# rifle platoon), the game's 81mm mortars leave it, and the game's spotter plane comes only once
+# a battle. Eight battle conditions join the Campaign's draw (a bombardment, enemy mortars all
+# battle long, Panzerfausts, mud in the forests, smoke from a burning town, a moonlit night,
+# snipers always in one sector, a night assault for part of the Campaign) and Replacements
+# leaves it. The images in grenades/, icons/ and art/ are placeholders.
+# mod.json lists "ordnance_tables" for [[ordnance]] and [[explosions]], "ordnance" for the
+# ability and condition that call it in, "icon_files" for icons from files,
+# "condition_sprites" for images while a condition holds, "campaign_where" for where
+# blocks, "condition_call_ins" for call-ins through the battle, and "ability_kinds" for heal,
+# reveal, reinforce and uses.
+# Change first: the explosions' numbers, then who throws and fires what.
+# Wiki: https://gamiseus.github.io/wiki/ordnance/#ordnance-ordnance-and-explosions
+
+[manifest]
+version = "1.0.0"
+
+# Grenades.
+[[explosions]]
+id = "big_frag"
+based_on = "frag"                       # the frag grenade's numbers, then these
+frag_radius = 150
+frag_damage = 75
+
+[[ordnance]]
+id = "example_grenade"
+sprite = "grenades/example_grenade.png"
+explosion = "big_frag"
+range = 1000                            # the farthest a soldier throws it
+cooldown = 120                          # seconds before the skill is ready again
+skill = { class = "light", slot = 2 }   # the light infantry's second skill throws it
+replaces = "frag"                       # and soldiers throw it for frags
+
+[[ordnance]]
+id = "example_rifle_grenade"
+kind = "rifle"                          # fired from a rifle, as the game's rifle grenade
+sprite = "grenades/example_rifle_grenade.png"
+replaces = "rifle_grenade"              # soldiers fire it for rifle grenades
+vehicle_damage = { armor_1 = 2, tiger = 0.5, default = 1.5 }   # twice against soft-skinned vehicles, half against the Tiger
+
+# Fire support.
+[[explosions]]
+id = "heavy_shell"
+based_on = "artillery"                  # the game's artillery shell, then these
+frag_radius = 150
+
+[[explosions]]
+id = "light_strafe"
+based_on = "strafe"                     # a strafing hit, then these
+frag_damage = 35
+
+[[ordnance]]
+id = "heavy_mortar"
+kind = "mortar"                         # mortar rounds, as the game's
+explosion = "heavy_mortar"              # the game's heavy mortar
+replaces = "mortar"                     # the riflemen's mortar fires it
+
+[[ordnance]]
+id = "heavy_barrage"
+kind = "artillery"                      # a barrage, as the game's
+explosion = "heavy_shell"
+replaces = "artillery"                  # barrages land as heavy shells
+
+[[ordnance]]
+id = "bombers"
+kind = "airstrike"                      # a plane's run, as the game's
+explosion = "bomb"                      # the game's bomb
+shots = 2                               # bombs when the radio operators call it
+skill = { class = "comms", slot = 4 }
+replaces = "bombing"                    # and bombing runs drop it
+
+[[ordnance]]
+id = "fighters"
+kind = "airstrike"
+explosion = "light_strafe"
+replaces = "strafing"                   # every hit of the strafing runs
+
+[[ordnance]]
+id = "supplies"
+kind = "drop"                           # a supply crate by parachute
+contents = ["loot_medPack", "loot_ration", "loot_ammo"]
+replaces = "supply_drop"                # supply crates hold these
+
+[[ordnance]]
+id = "light_mortars"
+kind = "artillery"                      # called in, as a barrage
+explosion = "mortar"                    # the game's mortar round
+shots = 3
+
+# Commander abilities: the heavy barrage calls in the [[ordnance]] above.
+[abilities.heavy_barrage]
+name = "Heavy barrage"
+text = "Heavy shells on the spot you click: 5, and 2 more for each tier."
+icon = "icons/barrage.png"              # shown at the game's 46 by 46
+ordnance = "heavy_barrage"              # an [[ordnance]] called in: artillery, airstrike, drop, loiter or lands
+per_rarity = { shots = 2, cooldown = -60 }   # each tier above the first
+
+[abilities.armour]
+name = "Armour support"
+text = "A Sherman for 3 minutes, and 1 more for each tier."
+vehicle = "sherman"
+minutes = 3
+per_rarity = { minutes = 1 }
+
+[abilities.hold_the_line]
+name = "Hold the line"
+text = "The squad shrugs off fire for 30 seconds."
+buff = { pin_resist = 100, damage_resist = 10 }
+time = 30
+cooldown = 900
+
+[abilities.mortars]
+remove = true                           # the game's 81mm mortars are never offered
+
+[abilities.aid_station]
+name = "Aid station"
+text = "Medics to the spot you click: everyone near it patched up. Twice a battle."
+heal = { radius = 200 }                 # to full health, on a clicked spot
+uses = 2
+cooldown = 300
+
+[abilities.recon_flight]
+name = "Recon flight"
+text = "Every enemy marked for 40 seconds, 10 more for each tier."
+reveal = 40
+per_rarity = { reveal = 10 }
+
+[abilities.rifle_platoon]
+name = "Rifle platoon"
+text = "A rifle squad and its medic come up from the start line."
+reinforce = { soldiers = [{ class = "rifle", count = 6 }, { class = "medic" }] }
+
+[abilities.spotter_plane]
+uses = 1                                # the game's spotter plane, once a battle
+
+# Battle conditions.
+[conditions.preliminary_bombardment]
+title = "PRELIMINARY BOMBARDMENT"
+text = "The corps artillery shells the enemy lines as you move up."
+icon = "icons/bombardment.png"          # shown at the game's 76 by 76
+ordnance = [{ id = "heavy_barrage", count = 2, at = "enemy" }]
+
+[conditions.harassing_fire]
+title = "HARASSING FIRE"
+text = "Enemy mortars range in on your squads all battle long."
+ordnance = [{ id = "light_mortars", every = [40, 70], first = 20, by = "axis", at = "squad" }]
+
+[conditions.fistful_of_fausts]
+title = "FISTFUL OF FAUSTS"
+text = "A crate of Panzerfausts waits at the start line."
+loot = [{ item = "loot_panzerFaust", count = 4, at = "start" }]
+
+[conditions.mud_season]
+title = "MUD SEASON"
+text = "Rain and deep mud: everyone is slower, and no tanks come."
+like = "rainy_day"                      # everything the game's Rainy Day does too
+buffs = { both = { move_bonus = -15 } } # every soldier of both sides holds it
+vehicle_swap = { sherman = "none", panzer4 = "none" }
+where = { sectors = ["hurtgen_forest", "ardenne"] }   # drawn only in those sectors
+
+[conditions.burning_town]
+title = "BURNING TOWN"
+text = "The town burns: black smoke drifts over the field."
+like = "heavy_clouds"                   # the game's dark clouds drift over the battle...
+sprites = { cloud1 = "art/smoke1.png", cloud2 = "art/smoke2.png", cloud3 = "art/smoke1.png", cloud4 = "art/smoke2.png" }   # ...drawn as smoke
+
+[conditions.replacements]
+remove = true                           # the game's Replacements is never drawn
+
+# Images while a condition holds.
+[conditions.moonlight]
+title = "MOONLIGHT"
+text = "A full moon over the field."
+like = "night_op"                       # the game's night...
+sprites = { nightSky = { file = "art/moonlight.png", offset = [0, -4] } }   # ...lit by the moon
+
+# Where in the Campaign.
+[conditions.sniper_alley]
+title = "SNIPER ALLEY"
+text = "Every street is a firing lane for their snipers."
+where = { sectors = { operation_luttich = "always", brest_fortress = 3 } }   # every battle of sector 6, often in 8
+
+[conditions.night_assault]
+title = "NIGHT ASSAULT"
+text = "The assault goes in after dark."
+like = "night_op"
+where = { steps = [5, 120], not_in = ["vire"] }   # from the hedgerows to Aachen, but not at Vire

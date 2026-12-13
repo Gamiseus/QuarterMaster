@@ -3,7 +3,7 @@
 # weapons.lua sets weapon behaviour with QM.Weapons. mod.json lists "weapon_kinds", which also
 # makes QuarterMaster add the hooks in the game's code that read it.
 # Change first: which weapons get which keys.
-# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#weapon-behaviour-qmweapons
+# Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapon-behaviour-qmweapons
 
 [manifest]
 version = "1.0.0"

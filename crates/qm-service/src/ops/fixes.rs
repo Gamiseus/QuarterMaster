@@ -148,6 +148,9 @@ impl Service {
         {
             return;
         }
+        let Some(_edit) = self.try_lock_profile_edit() else {
+            return;
+        };
         let mut n = self
             .inner
             .profile_write
@@ -178,7 +181,7 @@ impl Service {
         drop(n);
         match saved {
             Ok(()) => self.notify(Scope::Profiles),
-            Err(e) => tracing::warn!("could not save the game stamps of {}: {e}", p.id),
+            Err(e) => log::warn!("could not save the game stamps of {}: {e}", p.id),
         }
     }
 
@@ -242,7 +245,7 @@ impl Service {
                 Ok((m, raw))
             }
             Err(why) => {
-                tracing::warn!("{MSG_IMPORT}: {why}");
+                log::warn!("{MSG_IMPORT}: {why}");
                 Ok((p, raw))
             }
         }
@@ -875,7 +878,7 @@ impl Service {
     fn staged_plan(&self) -> (Option<LoadOrderPlan>, Option<String>) {
         let (plan, note) = self.staged_plan_quiet();
         if let Some(note) = &note {
-            tracing::warn!("the staged load-order.json cannot be used: {note}");
+            log::warn!("the staged load-order.json cannot be used: {note}");
         }
         (plan, note)
     }
@@ -929,7 +932,7 @@ impl Service {
             }
         }
         if let Some(note) = &note {
-            tracing::warn!("the staged load-order.json cannot be used: {note}");
+            log::warn!("the staged load-order.json cannot be used: {note}");
         }
         let view = self.plan_view_for(p, raw, staged.as_ref()).map(Arc::new);
         self.with_gens(|g| {
@@ -997,7 +1000,7 @@ impl Service {
                     self.make_suggestions(ctx, read, key, gen)
                 }))
                 .unwrap_or_else(|p| {
-                    tracing::error!("suggested fixes failed: {}", panic_text(p.as_ref()));
+                    log::error!("suggested fixes failed: {}", panic_text(p.as_ref()));
                     Some(SuggestionsState::Unavailable(MSG_SUGGEST_FAILED.into()))
                 });
                 if let Some(state) = made {
@@ -1224,6 +1227,7 @@ impl Service {
     pub fn fixes_import(&self) -> QmResult<FixesView> {
         self.ensure_not_running()?;
         // Cleared first: an import the user undid runs again only from here.
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         p.migration_error = None;
         let (p, _) = self.ledger_profile_of(p)?;
@@ -1244,6 +1248,7 @@ impl Service {
     /// Text rung that moves the patch to another line, D25) or ApplyAs (D46).
     pub fn fix_create(&self, draft: FixDraft) -> QmResult<FixView> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let table = self.inner.caches.patch_table.get();
         let id = self.apply_draft(&mut p, raw.as_deref(), table.as_deref(), &draft)?;
@@ -1257,6 +1262,7 @@ impl Service {
         if drafts.is_empty() {
             return Ok(Vec::new());
         }
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let table = self.inner.caches.patch_table.get();
         let mut ids = Vec::new();
@@ -1283,6 +1289,7 @@ impl Service {
         removes: Vec<String>,
     ) -> QmResult<Vec<FixView>> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let table = self.inner.caches.patch_table.get();
         for id in &removes {
@@ -1338,6 +1345,7 @@ impl Service {
     /// changed what the fix wrote since, `confirmed` must be true (the user saw the preview).
     pub fn fix_undo(&self, fix_id: &str, confirmed: bool) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let fix = fixes::find(&p, fix_id).ok_or_else(gone)?;
         let also = fixes::later_on_same_patch(&p, fix_id);
@@ -1448,6 +1456,7 @@ impl Service {
         choice: Option<JournalUndoChoice>,
     ) -> QmResult<()> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, _) = self.ledger_profile()?;
         self.undo_journal(&mut p, entry_index, choice)?;
         self.commit_active_profile(p).map(|_| ())
@@ -1576,6 +1585,7 @@ impl Service {
     /// Pauses or resumes a fix; a paused fix is not compiled into the plan.
     pub fn fix_set_paused(&self, fix_id: &str, paused: bool) -> QmResult<FixView> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, _) = self.ledger_profile()?;
         let f = fixes::find(&p, fix_id).ok_or_else(gone)?;
         // One running priority, order rule or anchor per patch, one copy per id: a fix made
@@ -1621,6 +1631,7 @@ impl Service {
     /// Accepts a changed or moved patch: the fix is pinned to it as it is now.
     pub fn fix_accept(&self, fix_id: &str) -> QmResult<FixView> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let raw = raw.ok_or_else(|| {
             QmError::new(ErrorKind::Conflict, "The profile's mods could not be read.")
@@ -1635,6 +1646,7 @@ impl Service {
     /// Points a fix at `patch_id` (the user picked one of several candidates).
     pub fn fix_rebind(&self, fix_id: &str, patch_id: &str) -> QmResult<FixView> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let (mut p, raw) = self.ledger_profile()?;
         let raw = raw.ok_or_else(|| {
             QmError::new(ErrorKind::Conflict, "The profile's mods could not be read.")

@@ -10,9 +10,29 @@
   function jobOf(toast: Toast) {
     return toast.tone === "progress" ? jobs.list.find((j) => j.id === toast.jobId) : undefined;
   }
+
+  // Toasts show above open dialogs, which sit in the browser's top layer: the list is a manual popover there,
+  // shown again each time a dialog opens so it stays on top. jsdom has no popovers; tests get a plain list.
+  const topLayer = "showPopover" in HTMLElement.prototype;
+  let list = $state<HTMLElement | null>(null);
+
+  $effect(() => {
+    const el = list;
+    if (!el || !topLayer) return;
+    const raise = () => {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    };
+    raise();
+    const dialogs = new MutationObserver((changes) => {
+      if (changes.some((c) => c.target instanceof HTMLDialogElement && c.target.open)) raise();
+    });
+    dialogs.observe(document.body, { subtree: true, attributeFilter: ["open"] });
+    return () => dialogs.disconnect();
+  });
 </script>
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" popover={topLayer ? "manual" : undefined} bind:this={list} aria-live="polite">
   {#each toasts.items as toast (toast.id)}
     <div class="toast" class:error={toast.tone === "error"} role={toast.tone === "error" ? "alert" : "status"}>
       <div class="row">
@@ -49,13 +69,19 @@
 <style>
   .toasts {
     position: fixed;
-    right: var(--qm-space-4);
-    bottom: var(--qm-space-4);
+    inset: auto var(--qm-space-4) var(--qm-space-4) auto;
     z-index: var(--qm-z-toast);
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-2);
     width: calc(var(--qm-detail-w) + var(--qm-space-2));
+    /* Undo the browser's popover box. */
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    color: inherit;
   }
 
   .toast {

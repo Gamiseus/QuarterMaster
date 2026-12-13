@@ -62,7 +62,7 @@ impl ProcessProbe for Win32Probe {
                 more = Process32NextW(snap, &mut entry).is_ok();
             }
             if let Err(e) = CloseHandle(snap) {
-                tracing::warn!("CloseHandle(snapshot) failed: {e}");
+                log::warn!("CloseHandle(snapshot) failed: {e}");
             }
             found
         }
@@ -97,7 +97,7 @@ impl ProcessProbe for Win32Probe {
                 (res != WAIT_FAILED && can_query && GetExitCodeProcess(handle, &mut code).is_ok())
                     .then_some(code);
             if let Err(e) = CloseHandle(handle) {
-                tracing::warn!("CloseHandle(process) failed: {e}");
+                log::warn!("CloseHandle(process) failed: {e}");
             }
             if res == WAIT_FAILED {
                 return Err(QmError::new(

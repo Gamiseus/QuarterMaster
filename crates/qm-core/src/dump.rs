@@ -65,19 +65,6 @@ pub struct ByteRegion {
     pub delta: isize,
 }
 
-impl ByteRegion {
-    /// Adjust this region based on an edit that occurred elsewhere.
-    #[deprecated(note = "regions come from the LineMap (PatchDebug::from_linemap)")]
-    pub fn adjust(&mut self, edit_pos: usize, delta: isize) {
-        if edit_pos <= self.start {
-            self.start = self.start.saturating_add_signed(delta);
-            self.end = self.end.saturating_add_signed(delta);
-        } else if edit_pos < self.end {
-            self.end = self.end.saturating_add_signed(delta);
-        }
-    }
-}
-
 /// One patch's edits in bytes, in the order made (the journal reads them). Line regions come
 /// from the LineMap (`PatchDebug::from_linemap`).
 #[derive(Debug, Clone)]
@@ -158,7 +145,7 @@ pub fn write_dump(
     buffer: &str,
     debug: Option<&PatchDebug>,
 ) {
-    if name.chars().count() > 100 {
+    if name.chars().count() > 100 || !crate::patch::loader::is_plain_relative(name) {
         return;
     }
 
@@ -333,4 +320,23 @@ pub fn dump_vanilla_files(
 
     log::info!("Dumped {count} vanilla files to {}", out_dir.display());
     Ok((count, out_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dumps_stay_in_the_dump_folder() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mods = temp.path().join("Mods");
+        let victim = temp.path().join("x.lua");
+        std::fs::write(&victim, "original").unwrap();
+        let abs = victim.to_string_lossy().replace('\\', "/");
+        for name in [abs.as_str(), "../x.lua", "../../../x.lua"] {
+            super::write_dump(&mods, "dump", name, "patched", None);
+        }
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "original");
+        assert!(!mods.join("qm/x.lua").exists());
+        super::write_dump(&mods, "dump", "main.lua", "patched", None);
+        assert!(mods.join("qm/dump/main.lua").is_file());
+    }
 }

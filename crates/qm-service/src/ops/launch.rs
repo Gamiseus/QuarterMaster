@@ -462,7 +462,7 @@ impl Service {
             Ok(()) => Ok(st),
             Err(e) => {
                 // The game may be running; leave the folder alone.
-                tracing::warn!("{e}");
+                log::warn!("{e}");
                 self.set_stage(GameStage::Failed {
                     reason: MSG_LOST_TRACK.to_string(),
                 });
@@ -632,7 +632,7 @@ impl Service {
         let exit_code = match self.inner.probe.wait_for_exit(pid) {
             Ok(code) => code,
             Err(e) => {
-                tracing::warn!("waiting for game process {pid} failed: {e}");
+                log::warn!("waiting for game process {pid} failed: {e}");
                 // Only touch the folder when the game is really gone.
                 if self.inner.probe.find_game().is_none() {
                     self.fail_with_restore(e.message);
@@ -658,7 +658,7 @@ impl Service {
                 self.set_status(GameStatus::idle());
             }
             Err(e) => {
-                tracing::warn!("cleanup after game exit failed: {e}");
+                log::warn!("cleanup after game exit failed: {e}");
                 self.set_stage(GameStage::Failed { reason: e.message });
             }
         }
@@ -673,11 +673,11 @@ impl Service {
         let reason = match self.tx_restore_clean() {
             Ok(()) => reason,
             Err(e) if e.kind == ErrorKind::Integrity => {
-                tracing::warn!("{e}");
+                log::warn!("{e}");
                 reason
             }
             Err(e) => {
-                tracing::warn!("restore after failed launch did not complete: {e}");
+                log::warn!("restore after failed launch did not complete: {e}");
                 format!(
                     "{}. Restoring the game folder also failed: {}",
                     reason.trim_end_matches('.'),
@@ -787,7 +787,7 @@ impl Service {
         let done = match self.paths().finish_run(&profile, &run_id, exit_code, note) {
             Ok(done) => done,
             Err(e) => {
-                tracing::warn!("could not finish run {run_id} of {profile}: {e}");
+                log::warn!("could not finish run {run_id} of {profile}: {e}");
                 None
             }
         }?;
@@ -822,15 +822,15 @@ impl Service {
         if active == VANILLA_ID {
             // A mark from an older build: Vanilla is never restaged.
             if let Err(e) = paths.clear_test_plan_staged(VANILLA_ID) {
-                tracing::warn!("could not clear the test plan mark of {VANILLA_ID}: {e}");
+                log::warn!("could not clear the test plan mark of {VANILLA_ID}: {e}");
             }
             return;
         }
         if paths.staged_test_plan(&active).is_some() {
             // A staging that works clears the mark; one that fails keeps it for the next try.
             match self.stage_profile(&active) {
-                Ok(()) => tracing::info!("staged {active} again after a test run"),
-                Err(e) => tracing::warn!("could not stage {active} again after a test run: {e}"),
+                Ok(()) => log::info!("staged {active} again after a test run"),
+                Err(e) => log::warn!("could not stage {active} again after a test run: {e}"),
             }
             return;
         }
@@ -848,8 +848,8 @@ impl Service {
             return;
         }
         match self.stage_profile(&active) {
-            Ok(()) => tracing::info!("staged {active} again after a test run"),
-            Err(e) => tracing::warn!("could not stage {active} again after a test run: {e}"),
+            Ok(()) => log::info!("staged {active} again after a test run"),
+            Err(e) => log::warn!("could not stage {active} again after a test run: {e}"),
         }
     }
 
@@ -874,7 +874,7 @@ impl Service {
         };
         match self.stage_profile(&id) {
             Ok(()) => self.after_active_profile_change(),
-            Err(e) => tracing::warn!("could not stage {id} again after a run without mods: {e}"),
+            Err(e) => log::warn!("could not stage {id} again after a run without mods: {e}"),
         }
     }
 

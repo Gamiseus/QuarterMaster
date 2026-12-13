@@ -15,7 +15,7 @@ use qm_core::patch::table::PatchTable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
-use toml_edit::{Array, ArrayOfTables, Document as DocumentMut, Item, Table, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
 
 /// How many match places `studio_matches` lists.
 const MAX_LISTED_MATCHES: usize = 20;
@@ -1289,6 +1289,38 @@ pub(crate) fn add_feature(dir: &Path, feature: &str) -> QmResult<bool> {
     Ok(true)
 }
 
+/// Lists in `mod.json` every feature name the check's findings ask for, and puts one note in
+/// their place naming what was added. A name that could not be written (no `mod.json`, or one
+/// that does not read) stays as a warning, folded with the rest. The names added.
+pub fn list_requested_features(
+    dir: &Path,
+    diagnostics: &mut Vec<qm_schema::ManifestDiagnostic>,
+) -> QmResult<Vec<String>> {
+    let mut added: Vec<String> = Vec::new();
+    for d in diagnostics.iter() {
+        if let Some(name) = qm_manager::requested_feature(&d.message) {
+            if !added.iter().any(|a| a == name) && add_feature(dir, name)? {
+                added.push(name.to_string());
+            }
+        }
+    }
+    diagnostics.retain(|d| {
+        qm_manager::requested_feature(&d.message).is_none_or(|n| !added.iter().any(|a| a == n))
+    });
+    qm_manager::fold_requested_features(diagnostics, "Add them to mod.json by hand.");
+    if !added.is_empty() {
+        diagnostics.push(qm_schema::ManifestDiagnostic::info(format!(
+            "mod.json: listed {} in \"qm_features\", which the mod uses.",
+            added
+                .iter()
+                .map(|n| format!("\"{n}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    Ok(added)
+}
+
 /// `mod.json`'s text with `feature` in `qm_features`, or None when it is there already or the
 /// text does not read (only a result that reads, with the feature listed, is given).
 pub(crate) fn with_feature(text: &str, feature: &str) -> Option<String> {
@@ -1479,6 +1511,46 @@ mod tests {
         )
         .unwrap();
         assert_eq!(doc2.to_string(), src);
+    }
+
+    #[test]
+    fn the_checks_asks_are_listed_in_mod_json() {
+        use qm_schema::{DiagnosticSeverity, ManifestDiagnostic};
+        let tmp = tempfile::tempdir().unwrap();
+        let json = "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\"]\r\n}\r\n";
+        std::fs::write(tmp.path().join("mod.json"), json).unwrap();
+        let ask = |n: &str| {
+            ManifestDiagnostic::warning(format!("Add \"{n}\" to \"qm_features\" in mod.json: why."))
+        };
+        let mut d = vec![
+            ask("civilians"),
+            ManifestDiagnostic::error("other"),
+            ask("civilians"),
+            ask("item_pools"),
+        ];
+        let added = list_requested_features(tmp.path(), &mut d).unwrap();
+        assert_eq!(added, ["civilians", "item_pools"]);
+        let text = std::fs::read_to_string(tmp.path().join("mod.json")).unwrap();
+        assert_eq!(
+            text,
+            "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\", \"civilians\", \"item_pools\"]\r\n}\r\n"
+        );
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(d[1].severity, DiagnosticSeverity::Info);
+        assert!(
+            d[1].message.contains("\"civilians\", \"item_pools\""),
+            "{}",
+            d[1].message
+        );
+        // No mod.json: the asks stay, as one warning.
+        let none = tempfile::tempdir().unwrap();
+        let mut d = vec![ask("civilians")];
+        assert!(list_requested_features(none.path(), &mut d)
+            .unwrap()
+            .is_empty());
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
+        assert!(d[0].message.contains("by hand"), "{}", d[0].message);
     }
 
     #[test]

@@ -1,0 +1,63 @@
+{
+  "$id": "https://gamiseus.github.io/schemas/sounds.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "description": "A mod's sound lines, beside qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+  "properties": {
+    "sound_lines": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A sound of the mod's own, one file or a set picked from by weight, played in place of one or more of the game's sounds.",
+        "properties": {
+          "files": {
+            "description": "Its files in the mod (.wav, .ogg or .mp3); each play picks one, by weight. Empty: the sounds it replaces play nothing.",
+            "items": {
+              "oneOf": [
+                {
+                  "description": "A file in the mod, weight 1.",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "description": "A file in the mod.",
+                      "type": "string"
+                    },
+                    "weight": {
+                      "description": "How often it comes up against the other files (1 unless set).",
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "description": "The game's sounds it plays in place of: a single sound (rainSound), a numbered set (contact: contact1 to contact35), or one number of a set (contact7).",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "replaces"
+        ],
+        "type": "object"
+      },
+      "description": "The mod's sound lines, by a name of its own: [sound_lines.<id>].",
+      "type": "object"
+    }
+  },
+  "title": "sounds.toml",
+  "type": "object"
+}

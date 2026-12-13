@@ -1,7 +1,7 @@
 name = "Working with other mods"
-part = 7
+page = "Working with other mods"
 order = 1
-section = "Part 7: Working with other mods"
+section = "Working with other mods"
 summary = "Patches that share lines with other mods: on top of or below their code, needing another patch, anchored on another mod's code, and keeping lines others need."
 open = "qm.toml"
 aliases = ["requires-order", "anchors", "feature-gates"]

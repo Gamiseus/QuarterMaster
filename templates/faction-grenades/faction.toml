@@ -5,7 +5,7 @@
 # Rifle Grenade for rifle grenades. The game's contact frag gets new images and text.
 # The images in grenades/ are placeholders.
 # Change first: the explosion's numbers, then the images.
-# Wiki: https://gamiseus.github.io/wiki/faction-mods/#ordnance-ordnance-and-explosions
+# Wiki: https://gamiseus.github.io/wiki/ordnance/#ordnance-ordnance-and-explosions
 
 schema = 1
 id = "example_army"
@@ -32,6 +32,22 @@ id = "example_rifle_grenade"
 kind = "rifle"                          # fired from a rifle, as the game's rifle grenade
 sprite = "grenades/example_rifle_grenade.png"
 replaces = "rifle_grenade"              # the faction's soldiers fire it for rifle grenades
+
+# A launcher's round: the engineer's bazooka skill fires it, as the game's bazooka.
+[[explosions]]
+id = "heavy_rocket"
+based_on = "faust"                      # the bazooka rocket's numbers, then these
+at_damage = 400
+
+[[ordnance]]
+id = "example_bazooka_round"
+kind = "launcher"                       # fired by a class skill as the game's bazooka
+sprite = "grenades/example_bazooka_round.png"  # the bottom of the image (+Y) leads
+explosion = "heavy_rocket"
+range = 800
+cooldown = 30
+skill = { class = "engy", slot = 1 }    # the engineer's bazooka fires it
+# pose = "rocket"                      # drawn in rocket_bazooka and rocket_bazookaFired, given in [units] art
 
 [[ordnance]]
 id = "example_satchel"

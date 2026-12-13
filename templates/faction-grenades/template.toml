@@ -1,10 +1,10 @@
 name = "Faction grenades"
-part = 3
+page = "Faction mods"
 order = 7
-section = "Ordnance: `[[ordnance]]` and `[[explosions]]`"
-summary = "A grenade with its own explosion, thrown by a class skill and in place of the frag, a rifle grenade in place of the game's, a satchel charge that goes through doors, and the contact frag reskinned."
+section = "Game data in a faction"
+summary = "A grenade with its own explosion, thrown by a class skill and in place of the frag, a rifle grenade in place of the game's, a heavier rocket for the engineer's bazooka, a satchel charge that goes through doors, and the contact frag reskinned."
 open = "faction.toml"
-try_next = ["Draw the grenades in grenades/ (40 by 40 for the hand grenade, as the frag; 20 by 20 for the rifle grenade).", "Make the grenade a new skill: slot = 4, with a name and an icon.", "Let the Germans throw it too: sides = \"both\"."]
+try_next = ["Draw the grenades in grenades/ (40 by 40 for the hand grenade, as the frag; 20 by 20 for the rifle grenade; the rocket as long as it is, warhead at the bottom).", "Make the grenade a new skill: slot = 4, with a name and an icon.", "Let the Germans throw it too: sides = \"both\"."]
 [[examples]]
 section = "Ordnance: `[[ordnance]]` and `[[explosions]]`"
 block = 1
@@ -15,5 +15,9 @@ block = 1
 file = "faction.toml"
 [[examples]]
 section = "Reskinning the game's grenades"
+block = 1
+file = "faction.toml"
+[[examples]]
+section = "Launchers"
 block = 1
 file = "faction.toml"

@@ -47,13 +47,21 @@
     display: flex;
     flex: none;
     align-items: center;
+    /* Without room for both, the actions go on a line under the title, which stays whole. */
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: var(--qm-space-3);
     padding: var(--qm-space-5) var(--qm-space-5) var(--qm-space-4);
   }
 
+  .head > :global(:first-child) {
+    white-space: nowrap;
+  }
+
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--qm-space-2);
   }
 

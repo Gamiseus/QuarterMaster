@@ -1,0 +1,411 @@
+//! The `where` block: where in the Campaign something happens, by the Campaign's step
+//! (`player.gainz`, one per battle won) and the sector that step is in. Shared by every table
+//! that takes it (battle conditions first).
+
+use super::vanilla;
+use crate::manifest::ManifestDiagnostic;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// `where = { steps, sectors, not_in }` as written.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Where {
+    /// `[from, to]`: the Campaign steps it holds in, both included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<[i64; 2]>,
+    /// The sectors it holds in, by number or name: a list, or a table of sector -> `"always"`
+    /// or a weight there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sectors: Option<WhereSectors>,
+    /// Sectors it never holds in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_in: Vec<SectorRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum WhereSectors {
+    List(Vec<SectorRef>),
+    Table(BTreeMap<String, SectorRule>),
+}
+
+/// A sector by its number (1 to 19) or its name (`omaha_beach`).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum SectorRef {
+    Number(i64),
+    Name(String),
+}
+
+/// A sector's entry in the table form: `"always"`, or a weight.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum SectorRule {
+    Weight(f64),
+    Word(String),
+}
+
+/// What a sector the block names does there.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SectorPick {
+    /// Listed: as everywhere it holds.
+    Listed(bool),
+    /// `"always"`.
+    Always(&'static str),
+    /// A weight of its own there.
+    Weight(f64),
+}
+
+/// A `where` block, checked: sectors by number.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedWhere {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<[u32; 2]>,
+    /// Sector number (as a string, for Lua's table) -> what it does there. Empty: every sector.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sectors: BTreeMap<String, SectorPick>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_in: Vec<u32>,
+}
+
+impl ResolvedWhere {
+    /// The sectors where it is always drawn.
+    pub fn always(&self) -> Vec<u32> {
+        self.sectors
+            .iter()
+            .filter(|(_, p)| matches!(p, SectorPick::Always(_)))
+            .filter_map(|(k, _)| k.parse().ok())
+            .collect()
+    }
+}
+
+/// A sector by number or name, or an error naming the sectors.
+fn sector(label: &str, s: &SectorRef, diags: &mut Vec<ManifestDiagnostic>) -> Option<u32> {
+    let n = match s {
+        SectorRef::Number(n) => u32::try_from(*n)
+            .ok()
+            .filter(|n| (1..=vanilla::SECTORS.len() as u32).contains(n)),
+        SectorRef::Name(name) => vanilla::sector_number(name),
+    };
+    if n.is_none() {
+        let shown = match s {
+            SectorRef::Number(n) => n.to_string(),
+            SectorRef::Name(name) => format!("\"{name}\""),
+        };
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}: {shown} is not a Campaign sector: a number from 1 to {} or a name ({}).",
+            vanilla::SECTORS.len(),
+            vanilla::SECTORS
+                .iter()
+                .map(|s| s.0)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    n
+}
+
+/// Checks a `where` block. None when it has an error.
+pub fn resolve_where(
+    label: &str,
+    w: &Where,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedWhere> {
+    let mut ok = true;
+    let mut out = ResolvedWhere::default();
+    if let Some([from, to]) = w.steps {
+        if from < 1 || to < from {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.steps: [from, to] with 1 <= from <= to (the Campaign's first battle is step 1)."
+            )));
+            ok = false;
+        } else {
+            let last = vanilla::SECTORS.last().map_or(333, |s| s.1);
+            if from > i64::from(last) {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.steps: the Campaign's last sector starts at step {last}; a step past it comes only in a long Campaign."
+                )));
+            }
+            out.steps = Some([from as u32, to.min(u32::MAX as i64) as u32]);
+        }
+    }
+    match &w.sectors {
+        Some(WhereSectors::List(list)) => {
+            if list.is_empty() {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.sectors: name at least one sector, or leave it out for every sector."
+                )));
+                ok = false;
+            }
+            for s in list {
+                match sector(&format!("{label}.sectors"), s, diags) {
+                    Some(n) => {
+                        out.sectors.insert(n.to_string(), SectorPick::Listed(true));
+                    }
+                    None => ok = false,
+                }
+            }
+        }
+        Some(WhereSectors::Table(t)) => {
+            if t.is_empty() {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.sectors: name at least one sector, or leave it out for every sector."
+                )));
+                ok = false;
+            }
+            for (k, rule) in t {
+                let at = format!("{label}.sectors.{k}");
+                let s = match k.parse::<i64>() {
+                    Ok(n) => SectorRef::Number(n),
+                    Err(_) => SectorRef::Name(k.clone()),
+                };
+                let Some(n) = sector(&at, &s, diags) else {
+                    ok = false;
+                    continue;
+                };
+                let pick = match rule {
+                    SectorRule::Word(w) if w == "always" => SectorPick::Always("always"),
+                    SectorRule::Weight(x) if x.is_finite() && *x >= 0.0 => SectorPick::Weight(*x),
+                    _ => {
+                        diags.push(ManifestDiagnostic::error(format!(
+                            "{at}: \"always\", or a weight there (0 or more)."
+                        )));
+                        ok = false;
+                        continue;
+                    }
+                };
+                out.sectors.insert(n.to_string(), pick);
+            }
+        }
+        None => {}
+    }
+    for s in &w.not_in {
+        match sector(&format!("{label}.not_in"), s, diags) {
+            Some(n) => {
+                if out.sectors.contains_key(&n.to_string()) {
+                    diags.push(ManifestDiagnostic::error(format!(
+                        "{label}.not_in: sector {n} is in sectors too."
+                    )));
+                    ok = false;
+                }
+                out.not_in.push(n);
+            }
+            None => ok = false,
+        }
+    }
+    if let (Some([from, to]), false) = (out.steps, out.sectors.is_empty()) {
+        let reach: Vec<u32> = (1..=vanilla::SECTORS.len() as u32)
+            .filter(|n| {
+                let (_, first, last) = vanilla::SECTORS[*n as usize - 1];
+                first <= to && last.is_none_or(|l| l >= from)
+            })
+            .collect();
+        if !out
+            .sectors
+            .keys()
+            .filter_map(|k| k.parse::<u32>().ok())
+            .any(|n| reach.contains(&n))
+        {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}: none of its sectors has a step from {from} to {to}, so it never holds."
+            )));
+        }
+    }
+    ok.then_some(out)
+}
+
+/// More than three entries always drawn in one sector: the first three are, with a warning.
+pub fn check_always<'a>(
+    what: &str,
+    entries: impl IntoIterator<Item = (&'a str, &'a ResolvedWhere)>,
+) -> Vec<ManifestDiagnostic> {
+    let mut by_sector: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+    for (key, w) in entries {
+        for n in w.always() {
+            by_sector.entry(n).or_default().push(key);
+        }
+    }
+    by_sector
+        .into_iter()
+        .filter(|(_, keys)| keys.len() > 3)
+        .map(|(n, keys)| {
+            ManifestDiagnostic::warning(format!(
+                "{what}: {} are always drawn in sector {n} ({}); a battle has three, so only the first three are.",
+                keys.join(", "),
+                vanilla::SECTORS[n as usize - 1].0
+            ))
+        })
+        .collect()
+}
+
+/// `[campaign]`: the Campaign's maps, and its snow.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CampaignDef {
+    /// `false`: no map snows; `true`: every map does. Unset: the game's chance (some Hurtgen
+    /// Forest maps, half the Ardennes').
+    pub snow: Option<bool>,
+    /// The maps of the Campaign's steps.
+    #[serde(default)]
+    pub maps: Vec<MapDef>,
+}
+
+/// One `[[campaign.maps]]` entry: where in the Campaign it holds, the game's builder that makes
+/// the map, and what else holds there.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MapDef {
+    pub r#where: Option<Where>,
+    /// One of `vanilla::MAP_BUILDERS`.
+    pub builder: Option<String>,
+    /// Its chance against other entries that hold at the same step (1 unless set).
+    pub weight: Option<f64>,
+    pub snow: Option<bool>,
+    /// Game image -> an image shown while the map holds.
+    #[serde(default)]
+    pub sprites: BTreeMap<String, super::SpriteEntry>,
+}
+
+/// `[campaign]`, checked. Sprite files as written (a faction's become full paths).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ResolvedCampaign {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snow: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<ResolvedMap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ResolvedMap {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<ResolvedWhere>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub builder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snow: Option<bool>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sprites: BTreeMap<String, super::ResolvedConditionSprite>,
+}
+
+/// Checks `[campaign]`. None when it has an error. A builder is one of the game's or a map
+/// type's id: `types` are the keys of the same file's `[map_types]` (`qm.toml`), and a name with
+/// a colon (`<mod>:<key>`) is taken as another mod's. With `types` None (a faction) a name in
+/// `own` (the keys of `[map_types]` in the same mod's `qm.toml`) is known, and any other name is
+/// taken as a map type's key, with a warning.
+pub fn resolve_campaign(
+    label: &str,
+    def: &CampaignDef,
+    types: Option<&[String]>,
+    own: &[String],
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<ResolvedCampaign> {
+    let mut ok = true;
+    let mut out = ResolvedCampaign {
+        snow: def.snow,
+        maps: Vec::new(),
+    };
+    for (i, m) in def.maps.iter().enumerate() {
+        let at = format!("{label}.maps[{i}]");
+        let r#where = match &m.r#where {
+            Some(w) => match resolve_where(&format!("{at}.where"), w, diags) {
+                Some(w) => Some(w),
+                None => {
+                    ok = false;
+                    continue;
+                }
+            },
+            None => None,
+        };
+        if let Some(b) = &m.builder {
+            let builders = || {
+                vanilla::MAP_BUILDERS
+                    .iter()
+                    .map(|b| b.0)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let known = vanilla::map_builder(b).is_some()
+                || b.contains(':')
+                || types.unwrap_or(own).iter().any(|k| k == b);
+            if !known {
+                match types {
+                    Some(_) => {
+                        diags.push(ManifestDiagnostic::error(format!(
+                            "{at}.builder: \"{b}\" is not one of the game's map builders ({}) nor a key of [map_types]; another mod's map type is \"<mod id>:<key>\".",
+                            builders()
+                        )));
+                        ok = false;
+                    }
+                    None => diags.push(ManifestDiagnostic::warning(format!(
+                        "{at}.builder: \"{b}\" is not one of the game's map builders ({}); it is taken as a map type's key ([map_types] in a qm.toml), and the game's map is built where there is none.",
+                        builders()
+                    ))),
+                }
+            }
+        }
+        if m.weight.is_some_and(|w| !w.is_finite() || w < 0.0) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{at}.weight: 0 or more."
+            )));
+            ok = false;
+        }
+        if m.weight.is_some() && m.builder.is_none() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: weight picks between builders; an entry without a builder holds wherever its where block does."
+            )));
+        }
+        if m.builder.is_none() && m.snow.is_none() && m.sprites.is_empty() {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: gives no builder, snow or sprites, so it does nothing."
+            )));
+        }
+        let Some(sprites) = super::resolve_held_sprites(&at, "the map", &m.sprites, diags) else {
+            ok = false;
+            continue;
+        };
+        out.maps.push(ResolvedMap {
+            r#where,
+            builder: m.builder.clone(),
+            weight: m.weight,
+            snow: m.snow,
+            sprites,
+        });
+    }
+    if ok {
+        diags.extend(check_map_overlaps(label, &out.maps));
+    }
+    ok.then_some(out)
+}
+
+/// Two entries with a builder that are both "always" in one sector: the later one is taken.
+fn check_map_overlaps(label: &str, maps: &[ResolvedMap]) -> Vec<ManifestDiagnostic> {
+    let mut by_sector: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (i, m) in maps.iter().enumerate() {
+        if m.builder.is_none() {
+            continue;
+        }
+        for n in m
+            .r#where
+            .as_ref()
+            .map(ResolvedWhere::always)
+            .unwrap_or_default()
+        {
+            by_sector.entry(n).or_default().push(i);
+        }
+    }
+    by_sector
+        .into_iter()
+        .filter(|(_, list)| list.len() > 1)
+        .map(|(n, list)| {
+            ManifestDiagnostic::warning(format!(
+                "{label}.maps: entries {} are all \"always\" in sector {n} ({}); the last one is taken.",
+                list.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", "),
+                vanilla::SECTORS[n as usize - 1].0
+            ))
+        })
+        .collect()
+}

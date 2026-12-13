@@ -14,7 +14,6 @@ use std::ffi::c_void;
 use std::panic;
 use std::sync::{LazyLock, OnceLock};
 use anyhow::Context;
-use itertools::Itertools;
 use qm_core::handshake::{launch_flag, LaunchConfig};
 use qm_core::log::*;
 use qm_core::sys::LuaState;
@@ -144,7 +143,7 @@ unsafe extern "system" fn DllMain(_: HINSTANCE, reason: u32, _: *const c_void) -
     // Install safe crash/panic hook with null-safe UTF-16 conversion
     panic::set_hook(Box::new(qm_panic_hook));
 
-    let args = env::args().collect_vec();
+    let args: Vec<String> = env::args().collect();
     let default_mod_dir = QuarterMaster::resolve_default_mod_dir();
     let loaded_cfg = LaunchConfig::load_from_mod_dir(&default_mod_dir);
 

@@ -452,6 +452,7 @@ pub fn simulate_and_analyze_patches_with(
         vanilla_files,
     ));
     conflicts.extend(crate::diagnostics_extra::var_conflicts(patch_table));
+    conflicts.extend(crate::diagnostics_extra::name_conflicts(patch_table));
 
     // 2. Simulate each vanilla file the targets name, once, in alphabetical order (G2).
     let (sorted_targets, target_warnings) =

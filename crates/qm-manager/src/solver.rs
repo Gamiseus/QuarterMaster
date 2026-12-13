@@ -11,6 +11,7 @@ pub struct ResolvedModOrderEntry {
     pub name: String,
     pub version: String,
     pub effective_priority: i32,
+    /// The mod's place in the load order, from 1 (the first to load).
     pub order_index: usize,
     /// Human-readable "Why is this mod at position #N?" explanation strings.
     pub reasons: Vec<String>,
@@ -554,6 +555,9 @@ mod tests {
         assert!(res.diagnostics.is_empty());
         let ids: Vec<&str> = res.ordered_mods.iter().map(|m| m.mod_id.as_str()).collect();
         assert_eq!(ids, vec!["gcore", "gmenu", "g_special_events"]);
+        // Positions count from 1, as the launcher shows them (its mock does the same).
+        let at: Vec<usize> = res.ordered_mods.iter().map(|m| m.order_index).collect();
+        assert_eq!(at, vec![1, 2, 3]);
         assert!(res.ordered_mods[2]
             .reasons
             .iter()

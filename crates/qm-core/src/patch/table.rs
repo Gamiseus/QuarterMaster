@@ -120,6 +120,8 @@ pub struct PatchTable {
     pub vars: HashMap<String, String>,
     /// `[vars]` names two mods set to different values (G12); `vars` keeps the last.
     pub var_collisions: Vec<crate::patch::loader::VarCollision>,
+    /// Image rules and weapon tags two mods set differently (the launcher's checks warn).
+    pub name_collisions: Vec<crate::patch::loader::NameCollision>,
     /// The profile's patch order rules (`load-order.json` `patch_order`).
     pub order_rules: Vec<OrderRule>,
     /// Mods skipped because they failed to load, or require one that did (D15).
@@ -287,6 +289,8 @@ struct InnerApply {
     lines: LineMap,
     /// Per journal edit, the lines it removed (only with a journal).
     removed: Vec<Vec<Removed>>,
+    /// Variable interpolation changed the line count, so `lines` no longer fits `text`.
+    vars_moved_lines: bool,
 }
 
 impl Default for PatchTable {
@@ -297,6 +301,7 @@ impl Default for PatchTable {
             patches: Vec::new(),
             vars: HashMap::new(),
             var_collisions: Vec::new(),
+            name_collisions: Vec::new(),
             order_rules: Vec::new(),
             load_errors: Vec::new(),
             plan_report: PlanReport::default(),
@@ -380,6 +385,7 @@ impl PatchTable {
             patches: a.patches,
             vars: a.vars,
             var_collisions: a.var_collisions,
+            name_collisions: a.name_collisions,
             order_rules: a.order_rules,
             load_errors: a.load_errors,
             plan_report: a.report,
@@ -862,9 +868,10 @@ impl PatchTable {
         let repo = "https://github.com/mnb-modding/QuarterMaster";
 
         use crate::{
-            apply_patches, dump_patched, dump_vanilla, get_log_path, getvar, is_dump_all,
-            record_asset_winners, record_clean_exit, record_diagnostics, record_lua_crash,
-            reload_patches, removevar, set_dump_all, setvar,
+            apply_patches, crash_line_exprs, dump_patched, dump_vanilla, get_log_path, getvar,
+            is_dump_all, mod_at, record_asset_winners, record_clean_exit, record_diagnostics,
+            record_lua_crash, record_runtime_warnings, reload_patches, removevar, set_dump_all,
+            setvar,
         };
 
         let log_path_str = get_log_path().unwrap_or_default();
@@ -906,6 +913,16 @@ impl PatchTable {
                 .add_var("set_dump_all", set_dump_all as LuaFunc)
                 .add_var("is_dump_all", is_dump_all as LuaFunc)
                 .add_var("record_lua_crash", record_lua_crash as LuaFunc)
+                .add_var("crash_line_exprs", crash_line_exprs as LuaFunc)
+                .add_var("mod_at", mod_at as LuaFunc)
+                .add_var(
+                    "record_runtime_warnings",
+                    record_runtime_warnings as LuaFunc,
+                )
+                .add_var(
+                    "prelude_lines",
+                    isize::try_from(crate::patch::loader::PRELUDE_LINES).unwrap_or(0),
+                )
                 .add_var("record_clean_exit", record_clean_exit as LuaFunc)
                 .add_var("record_asset_winners", record_asset_winners as LuaFunc)
                 .add_var("save_info", save_info.clone())
@@ -979,8 +996,15 @@ impl PatchTable {
     ) -> Result<BufferApply, String> {
         let inner =
             self.apply_patches_inner(&self.fitting(prep), target, BufferIn::prepared(buf), None)?;
+        // No line is blamed on a patch when a variable's newlines moved the lines.
+        let line_records = if inner.vars_moved_lines {
+            warn!("variable interpolation changed the line count of '{target}'; no crash line is attributed to a patch");
+            Vec::new()
+        } else {
+            inner.lines.line_records()
+        };
         Ok(BufferApply {
-            line_records: inner.lines.line_records(),
+            line_records,
             text: inner.text,
             debug: inner.debug,
             records: inner.records,
@@ -1585,8 +1609,11 @@ impl PatchTable {
         let mut patched = rope.to_string();
         let raw_text = journal.is_some().then(|| patched.clone());
 
+        let mut vars_moved_lines = false;
         if !self.vars.is_empty() {
+            let before = patched.matches('\n').count();
             vars::apply_var_interp(&mut patched, &self.vars);
+            vars_moved_lines = patched.matches('\n').count() != before;
         }
 
         if patch_count == 1 {
@@ -1602,6 +1629,7 @@ impl PatchTable {
             records,
             lines,
             removed: removed_log,
+            vars_moved_lines,
         })
     }
 
@@ -2665,6 +2693,38 @@ match_indent = true
             .unwrap();
         assert_eq!(traced.lines.line_records(), a.line_records);
         assert_eq!(traced.text, a.text);
+    }
+
+    #[test]
+    fn a_variable_with_a_newline_blames_no_line() {
+        let mut t = line_table(vec![line_patch(
+            "a:1",
+            "first",
+            InsertPosition::After,
+            "{{qm:two}}\nz",
+            None,
+            OnFailurePolicy::Warn,
+        )]);
+        t.vars.insert("two".into(), "x\ny".into());
+        let prep = t.prepare();
+        let buf = crate::prepare::PreparedBuffer {
+            text: "first\nlast\n".to_string(),
+            ..Default::default()
+        };
+        let a = t.apply_prepared_buffer(&prep, "main.lua", &buf).unwrap();
+        assert_eq!(a.text, "first\nx\ny\nz\nlast\n");
+        assert!(a.line_records.is_empty(), "{:?}", a.line_records);
+    }
+
+    #[test]
+    fn an_empty_target_names_no_file() {
+        for empty in ["", "./", "@"] {
+            let t = Target::Single(empty.to_string());
+            assert!(!t.can_apply("main.lua"), "{empty:?}");
+            assert!(!t.can_apply("@urb_engine.lua"), "{empty:?}");
+        }
+        assert!(Target::Single("./main.lua".into()).can_apply("@main.lua"));
+        assert!(Target::Multi(vec!["".into(), "main.lua".into()]).can_apply("main.lua"));
     }
 
     #[test]

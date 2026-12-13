@@ -20,7 +20,7 @@ pub struct TauriSink(pub AppHandle);
 impl EventSink for TauriSink {
     fn emit(&self, event: QmEvent) {
         if let Err(e) = self.0.emit(QM_EVENT, &event) {
-            tracing::warn!("failed to emit {QM_EVENT}: {e}");
+            log::warn!("failed to emit {QM_EVENT}: {e}");
         }
     }
 }

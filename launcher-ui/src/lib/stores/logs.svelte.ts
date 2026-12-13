@@ -18,7 +18,9 @@ const empty = (): Record<LogSource, LogEntry[]> => ({ runtime: [], runtime_error
 
 /** One ring of recent lines per log source: seeded from the file, then fed by `log_line` events. */
 class LogsStore {
-  lines = $state<Record<LogSource, LogEntry[]>>(empty());
+  // Raw: each source's lines are replaced whole, never edited, so nothing needs a deep proxy;
+  // a deep one re-wrapped every kept line on each new one (about 0.5 ms a line at the cap).
+  lines = $state.raw<Record<LogSource, LogEntry[]>>(empty());
   #seq = 0;
   /** Live lines that arrived while a seed was being read; appended after it. */
   #buffers = new Map<LogSource, LogEntry[]>();
@@ -30,7 +32,7 @@ class LogsStore {
   }
 
   #set(source: LogSource, entries: LogEntry[]): void {
-    this.lines[source] = entries.length > LOG_CAP ? entries.slice(entries.length - LOG_CAP) : entries;
+    this.lines = { ...this.lines, [source]: entries.length > LOG_CAP ? entries.slice(entries.length - LOG_CAP) : entries };
   }
 
   /** Seeds `source` from its file; events that arrive meanwhile are kept and appended. */
@@ -59,7 +61,7 @@ class LogsStore {
   }
 
   clear(source: LogSource): void {
-    this.lines[source] = [];
+    this.lines = { ...this.lines, [source]: [] };
   }
 
   handle(e: QmEvent): void {

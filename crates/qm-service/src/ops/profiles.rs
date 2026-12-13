@@ -41,7 +41,7 @@ impl Service {
     /// Unreadable profile files that were set aside, shown to the user.
     pub(crate) fn report_profile_notices(&self, notices: Vec<String>) {
         for summary in notices {
-            tracing::warn!("{summary}");
+            log::warn!("{summary}");
             self.inner
                 .sink
                 .emit(crate::events::QmEvent::Recovered { summary });
@@ -89,7 +89,7 @@ impl Service {
         match activation {
             Ok(a) => {
                 for summary in a.warnings {
-                    tracing::warn!("{summary}");
+                    log::warn!("{summary}");
                     self.inner
                         .sink
                         .emit(crate::events::QmEvent::Recovered { summary });
@@ -175,6 +175,7 @@ impl Service {
         if id == VANILLA_ID {
             return Err(vanilla_profile_error());
         }
+        let _edit = self.lock_profile_edit();
         self.profile_get(id)?;
         let active = self.is_active_profile(id);
         if active {
@@ -203,6 +204,7 @@ impl Service {
         if patch.linked_save_profile_id.as_deref() == Some(VANILLA_ID) {
             return Err(vanilla_slot_error());
         }
+        let _edit = self.lock_profile_edit();
         let mut p = self.profile_get(id)?;
         if let Some(save_id) = patch
             .linked_save_profile_id
@@ -245,7 +247,7 @@ impl Service {
             }
             Ok(p)
         } else {
-            p.updated_at = jiff::Zoned::now().to_string();
+            p.updated_at = qm_core::time::LocalTime::now().to_string();
             self.save_profile(&p).or_kind(ErrorKind::Io)?;
             self.notify(Scope::Profiles);
             Ok(p)
@@ -283,6 +285,7 @@ impl Service {
     /// set to "New slot on first launch" gets its slot now, and the notice says so.
     pub fn profile_activate(&self, id: &str) -> QmResult<ModProfile> {
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         self.profile_get(id)?;
         if let Some(name) = self.paths().ensure_linked_slot(id).or_kind(ErrorKind::Io)? {
             self.inner.sink.emit(crate::events::QmEvent::Recovered {
@@ -339,6 +342,7 @@ impl Service {
             ));
         }
         self.ensure_not_running()?;
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         // The Vanilla profile has nothing to tell.
         if p.id == VANILLA_ID || !p.mark_notice_seen(key) {
@@ -363,7 +367,7 @@ impl Service {
             return Err(vanilla_profile_error());
         }
         self.ensure_not_running()?;
-        profile.updated_at = jiff::Zoned::now().to_string();
+        profile.updated_at = qm_core::time::LocalTime::now().to_string();
         // Fixes made or accepted in this write are stamped with the game files now (D74).
         self.stamp_fresh_fixes(&mut profile);
         // A zip's stem id moves to its mod.json id on the next save (D62).
@@ -379,7 +383,7 @@ impl Service {
                 "Zip mod \"{}\" is now \"{}\", the id in its mod.json. This profile uses the new id.",
                 z.stem, z.id
             );
-            tracing::info!("{summary}");
+            log::info!("{summary}");
             self.inner
                 .sink
                 .emit(crate::events::QmEvent::Recovered { summary });

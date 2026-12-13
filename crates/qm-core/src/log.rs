@@ -8,7 +8,7 @@
     )
 )]
 
-use jiff::Zoned;
+use crate::time::LocalTime;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -36,10 +36,11 @@ impl Log for QMLogger {
 
     fn log(&self, record: &Record) {
         let args = format!("{}", record.args());
-        let is_game = args.starts_with("[G]");
-        let tag = if is_game { "" } else { " [QM]" };
+        // A game line has "[G]"; QuarterMaster's Lua lines have their own "[QM]..." tag.
+        let tagged = args.starts_with("[G]") || args.starts_with("[QM]");
+        let tag = if tagged { "" } else { " [QM]" };
 
-        let now = Zoned::now();
+        let now = LocalTime::now();
         let time_str = now.strftime("%H:%M:%S");
 
         let line = format!("[{time_str}] {} -{tag} {args}\n", record.level());
@@ -138,6 +139,22 @@ pub fn get_log_path() -> Option<String> {
     LOGGER.get().map(|x| x.latest_path.clone())
 }
 
+/// The last `n` lines of latest.log (empty without a logger or a file).
+pub fn tail_lines(n: usize) -> Vec<String> {
+    let Some(logger) = LOGGER.get() else {
+        return Vec::new();
+    };
+    logger.flush();
+    let text = fs::read_to_string(logger.log_dir.join("latest.log")).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .get(lines.len().saturating_sub(n)..)
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l.to_string())
+        .collect()
+}
+
 /// Record a crash in the crashes/ subdirectory and prune oldest entries if > 10.
 pub fn record_crash(panic_info: &str) {
     let Some(logger) = LOGGER.get() else { return };
@@ -148,7 +165,7 @@ pub fn record_crash(panic_info: &str) {
         let _ = fs::create_dir_all(&crashes_dir);
     }
 
-    let now = Zoned::now();
+    let now = LocalTime::now();
     let timestamp = now.strftime("%Y.%m.%d-%H.%M.%S");
     let crash_file_path = crashes_dir.join(format!("crash-{timestamp}.log"));
 
@@ -205,14 +222,6 @@ fn prune_crashes(crashes_dir: &Path, max_count: usize) {
         for (path, _) in crash_files.into_iter().take(delete_count) {
             let _ = fs::remove_file(path);
         }
-    }
-}
-
-/// Record clean shutdown in latest.log
-pub fn record_clean_shutdown() {
-    info!("Clean shutdown complete.");
-    if let Some(logger) = LOGGER.get() {
-        logger.flush();
     }
 }
 

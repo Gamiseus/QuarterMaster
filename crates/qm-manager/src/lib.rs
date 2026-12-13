@@ -34,9 +34,9 @@ pub use conflict::{
     SimulatedFileResult, SimulationOptions, SimulationReport, StackBlock,
 };
 pub use devtools::{
-    decode_profile_code, encode_profile_code, lint_mod_directory, package_mod_release,
-    register_windows_protocols, scaffold_new_mod, ModLintReport, ModpackImportPreview,
-    ModpackManifest, ModpackModEntry,
+    decode_profile_code, encode_profile_code, fold_requested_features, lint_mod_directory,
+    package_mod_release, register_windows_protocols, requested_feature, scaffold_new_mod,
+    ModLintReport, ModpackImportPreview, ModpackManifest, ModpackModEntry,
 };
 pub use library::{
     copy_directory_clean, extract_zip_safely, inspect_mod_directory, validate_safe_relative_path,

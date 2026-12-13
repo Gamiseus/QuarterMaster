@@ -181,11 +181,13 @@ pub const SITES: &[Site] = &[
         keys: &["pellets"],
     },
     Site {
+        // The game hits deployedTroops[tgt] here, a global left over from other code (the caller keeps
+        // its tgt local), so the morale hit went to a stale soldier; `target` is the one shot at.
         id: "qm_weapons_misses",
         name: "QuarterMaster Weapons: a miss's tracer and its morale hit",
         target: "includes/urb_engine.lua",
         pattern: r#"elseif\(shooter\.weapon\.class == "atRifle"\) then(\s+)tracerType = "tracerAA"(\s+)moraleHit\(player\.deployedTroops\[tgt\], 1\)"#,
-        payload: r#"elseif(__qm_wk_tracer(shooter.weapon) ~= "tracer" or __qm_wk_miss_morale(shooter.weapon)) then${1}tracerType = __qm_wk_tracer(shooter.weapon)${2}if(__qm_wk_miss_morale(shooter.weapon)) then moraleHit(player.deployedTroops[tgt], 1) end"#,
+        payload: r#"elseif(__qm_wk_tracer(shooter.weapon) ~= "tracer" or __qm_wk_miss_morale(shooter.weapon)) then${1}tracerType = __qm_wk_tracer(shooter.weapon)${2}if(__qm_wk_miss_morale(shooter.weapon)) then moraleHit(target, 1) end"#,
         times: 1,
         keys: &["tracer", "miss_morale"],
     },
@@ -209,7 +211,7 @@ pub const SITES: &[Site] = &[
     },
     Site {
         id: "qm_weapons_vehicle_burst",
-        name: "QuarterMaster Weapons: a hit on a vehicle bursts",
+        name: "QuarterMaster Weapons: a miss bursts by the target",
         target: "includes/urb_engine.lua",
         pattern: r#"if\(shooter\.weapon\.tag == "boysRifle"\) then(\s+)createExplosion\("flakExplosion", ([^\n]*?)\)(\s+)elseif\(shooter\.weapon\.tag == "pz39"\) then\s+createExplosion\("pzExplosion", [^\n]*\)"#,
         payload: r#"if(__qm_wk_burst(shooter.weapon)) then${1}createExplosion(__qm_wk_burst(shooter.weapon), ${2})"#,

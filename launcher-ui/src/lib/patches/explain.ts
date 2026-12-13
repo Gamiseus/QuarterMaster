@@ -54,8 +54,8 @@ export function versionText(text: string | null | undefined): { text: string; co
 /** An info note (`multi_match`): shown with its patch, never counted as a conflict. */
 export const isNote = (c: DetectedConflict): boolean => c.severity === "info";
 
-/** Kinds with no patch record in a file: a module, or a `[vars]` name. */
-const RECORDLESS = new Set(["duplicate_module", "shadowed_file", "var_collision", "replaced_module_compile_error"]);
+/** Kinds with no patch record in a file: a module, a `[vars]` name, an image rule or a weapon tag. */
+const RECORDLESS = new Set(["duplicate_module", "shadowed_file", "var_collision", "same_key", "replaced_module_compile_error"]);
 
 /** A mod module that does not compile (plan 2e Phase D 6.2), not a patched file. */
 export const isModuleCompileError = (c: DetectedConflict): boolean => c.kind === "compile_error" && c.id.startsWith("compile-module:");
@@ -207,6 +207,11 @@ export function explainConflict(c: DetectedConflict, ctx: ExplainContext): strin
       return `${modA}'s "${patchA}" targets ${file}, which is ${modB}'s module, not a game file. Modules are not patch targets, so the patch never runs.`;
     case "var_collision":
       return `${modA} and ${modB} set the same variable to different values. The game uses ${modB}'s value in every patch.`;
+    case "same_key": {
+      const name = c.patch_a_id.slice(c.patch_a_id.indexOf(":") + 1);
+      if (c.patch_a_id.startsWith("weapon:")) return `${modA} and ${modB} both define the weapon ${name} in their factions. The game keeps ${modB}'s.`;
+      return `${modA} and ${modB} both give the image ${name} a size or place of its own ([sprites]), and they differ. The game uses only one of them.`;
+    }
     case "capture_before_define": {
       const name = semanticName(c) || "a function";
       return `${modA}'s "${patchA}" keeps a copy of ${name} from before ${modB} defines it, so it calls the old ${name} (or nothing), not ${modB}'s.`;

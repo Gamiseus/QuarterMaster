@@ -1,4 +1,4 @@
-import type { GameStatus, LaunchRequest, StartupStatus } from "../../bindings";
+import type { GameStatus, LaunchRequest, PickRequest, StartupStatus } from "../../bindings";
 import { appInfo } from "../fixtures";
 import { fail, isGameBusy, jobs, log, setGame, state, type Handlers } from "../state";
 
@@ -16,11 +16,27 @@ function launch(req: LaunchRequest): GameStatus {
   return status;
 }
 
-/** Next queued answer from `__qmMockInit.dialog`, else a fixed path for the dialog kind. */
-function dialogOpen(options: { directory?: boolean } | undefined): string | null {
+/** Next queued answer from `__qmMockInit.dialog`, else a fixed path for the picker kind. */
+function pathsPick(req: PickRequest | undefined): string[] {
   const queue = state.init.dialog;
-  if (queue && queue.length > 0) return queue.shift() ?? null;
-  return options?.directory ? "C:\\Mods\\NewMod" : "C:\\Games\\Mud and Blood\\mnb.exe";
+  if (queue && queue.length > 0) {
+    const answer = queue.shift();
+    return answer ? [answer] : [];
+  }
+  return [req?.folders ? "C:\\Mods\\NewMod" : "C:\\Games\\Mud and Blood\\mnb.exe"];
+}
+
+/** Opens only https links with a host, as the launcher does. */
+function urlOpen(url: string): null {
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    parsed = null;
+  }
+  if (parsed?.protocol !== "https:" || !parsed.hostname) fail("invalid_input", "Could not open the link.");
+  log.openedUrls.push(url);
+  return null;
 }
 
 export const handlers: Handlers = {
@@ -29,9 +45,6 @@ export const handlers: Handlers = {
   game_status: () => state.game,
   game_launch: (args) => launch(args.req as LaunchRequest),
   jobs_list: () => jobs,
-  "plugin:opener|open_url": (args) => {
-    log.openedUrls.push(String(args.url));
-    return null;
-  },
-  "plugin:dialog|open": (args) => dialogOpen(args.options),
+  url_open: (args) => urlOpen(String(args.url)),
+  paths_pick: (args) => pathsPick(args.req as PickRequest | undefined),
 };

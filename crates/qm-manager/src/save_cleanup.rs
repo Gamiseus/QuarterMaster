@@ -11,7 +11,7 @@ use std::fs;
 
 use qm_core::compile::LuaCompiler;
 use qm_core::handshake::write_file_atomic;
-use qm_schema::{SaveSummary, SerDocument};
+use qm_schema::{mod_save_field, SaveSummary, SerDocument};
 use serde::{Deserialize, Serialize};
 
 use crate::save_fields::{leftovers, LeftoverFields};
@@ -115,6 +115,40 @@ impl QuarterMasterPaths {
                 "'{f}' cannot be cleaned up: it is not a value one removed mod alone left in this save."
             ));
         }
+        self.cut_root_fields(slot_id, &file, &raw, fields, compiler)
+    }
+
+    /// Removes mod `mod_id`'s `QM.Save` data from slot `slot_id`'s save, whether or not the
+    /// mod is still enabled, with Clean up's backup and checks.
+    pub fn remove_mod_data(
+        &self,
+        slot_id: &str,
+        mod_id: &str,
+        compiler: Option<&LuaCompiler>,
+    ) -> Result<SaveCleanup, String> {
+        let file = self
+            .slot_save_file(slot_id)
+            .ok_or_else(|| "This save slot has no save file.".to_string())?;
+        let raw = fs::read_to_string(&file)
+            .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+        let field = mod_save_field(mod_id);
+        let summary = SaveSummary::from_ser_str("saveMNB3.lua", &raw)?;
+        if !summary.mod_data.iter().any(|d| d.field == field) {
+            return Err(format!("This save has no data of the mod '{mod_id}'."));
+        }
+        self.cut_root_fields(slot_id, &file, &raw, &[field], compiler)
+    }
+
+    /// The save without the root entries `fields`: a backup first, the entries cut out byte
+    /// for byte, the result parsed again and loaded with the game's Lua, and only then written.
+    fn cut_root_fields(
+        &self,
+        slot_id: &str,
+        file: &std::path::Path,
+        raw: &str,
+        fields: &[String],
+        compiler: Option<&LuaCompiler>,
+    ) -> Result<SaveCleanup, String> {
         let compiler = compiler.ok_or_else(|| {
             "The game's Lua could not be loaded, so the cleaned save could not be checked."
                 .to_string()
@@ -123,7 +157,7 @@ impl QuarterMasterPaths {
         let backup = self.create_save_backup_strict(slot_id, CLEANUP_BACKUP_LABEL)?;
 
         let keys: Vec<&str> = fields.iter().map(String::as_str).collect();
-        let (text, removed) = SerDocument::remove_root_keys(&raw, &keys)?;
+        let (text, removed) = SerDocument::remove_root_keys(raw, &keys)?;
         if removed.len() != fields.len() {
             return Err(
                 "Not every chosen value was found in the save; nothing was changed.".to_string(),
@@ -137,7 +171,7 @@ impl QuarterMasterPaths {
                 .map(|e| e.key)
                 .collect())
         };
-        let expected: Vec<Option<String>> = keys_of(&raw)?
+        let expected: Vec<Option<String>> = keys_of(raw)?
             .into_iter()
             .filter(|k| !k.as_deref().is_some_and(|k| keys.contains(&k)))
             .collect();
@@ -153,7 +187,7 @@ impl QuarterMasterPaths {
             )
         })?;
 
-        write_file_atomic(&file, text.as_bytes())?;
+        write_file_atomic(file, text.as_bytes())?;
         Ok(SaveCleanup {
             removed,
             backup_id: backup.id,
@@ -262,6 +296,41 @@ mod tests {
             &paths.slot_enabled_mods(&id),
         );
         assert_eq!(left.cleanable, ["gone_a"]);
+    }
+
+    /// QM.Save data: a removed mod's is a leftover Clean up may take out, and any mod's can
+    /// be removed on its own, enabled or not.
+    #[test]
+    fn mod_save_data_is_a_leftover_and_can_be_removed() {
+        const MODDED: &str = "local _={}
+_[2]={\"mod_save_gone\"}
+_[3]={\"mod_save_kept\"}
+_[1]={gone=_[2],kept=_[3]}
+_[4]={cash=5}
+_[5]={wave=2}
+return {rank=4,mod_save_gone=_[4],mod_save_kept=_[5],_qm_meta={profile_id=\"p\",fields=_[1]},dayz=9}";
+        let left = leftovers_of(&stamped_fields(MODDED).unwrap(), &["kept".to_string()]);
+        assert_eq!(left.cleanable, ["mod_save_gone"]);
+        let Some(lua) = game_lua() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, file) = slot(temp.path());
+        fs::write(&file, MODDED).unwrap();
+        let id = slot_id(&paths);
+        let done = paths.remove_mod_data(&id, "kept", Some(&lua)).unwrap();
+        assert_eq!(done.removed, ["mod_save_kept"]);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            MODDED.replace("mod_save_kept=_[5],", "")
+        );
+        let e = paths.remove_mod_data(&id, "kept", Some(&lua)).unwrap_err();
+        assert!(e.contains("no data of the mod 'kept'"), "{e}");
+        let done = paths
+            .clean_save(&id, &["mod_save_gone".to_string()], Some(&lua))
+            .unwrap();
+        assert_eq!(done.removed, ["mod_save_gone"]);
     }
 
     #[test]

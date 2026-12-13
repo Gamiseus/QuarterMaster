@@ -27,4 +27,4 @@ export { default as TextField } from "./TextField.svelte";
 export { default as Tooltip } from "./Tooltip.svelte";
 export { default as VirtualList } from "./VirtualList.svelte";
 // Spread trigger props with mergeProps(props, yours); never override bits handlers.
-export { mergeProps } from "svelte-toolbelt";
+export { mergeProps } from "./merge-props";

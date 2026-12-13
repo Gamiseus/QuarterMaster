@@ -26,17 +26,17 @@ fn restore_game(paths: QuarterMasterPaths) -> i32 {
         fn emit(&self, _event: QmEvent) {}
     }
     if Win32Probe.find_game().is_some() {
-        tracing::warn!("--restore-game: the game is running; its folder was left as it is");
+        log::warn!("--restore-game: the game is running; its folder was left as it is");
         return 2;
     }
     let svc = Service::new(paths, Arc::new(Quiet), Arc::new(Win32Probe));
     match svc.tx_restore_clean() {
         Ok(()) => {
-            tracing::info!("--restore-game: the game folder is clean");
+            log::info!("--restore-game: the game folder is clean");
             0
         }
         Err(e) => {
-            tracing::warn!("--restore-game: {}", e.message);
+            log::warn!("--restore-game: {}", e.message);
             1
         }
     }
@@ -83,24 +83,15 @@ fn main() {
     if has("--remove-data") {
         std::process::exit(remove_data(paths));
     }
-    let log_guard = logging::init(&paths.logs_dir);
+    logging::init(&paths.logs_dir);
     logging::install_panic_hook(paths.logs_dir.clone());
-    tracing::info!("QuarterMaster {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("QuarterMaster {} starting", env!("CARGO_PKG_VERSION"));
     if has("--restore-game") {
-        let code = restore_game(paths);
-        drop(log_guard);
-        std::process::exit(code);
+        std::process::exit(restore_game(paths));
     }
 
     let builder = bindings::specta_builder();
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        // The UI opens links itself (https only); no injected click handler.
-        .plugin(
-            tauri_plugin_opener::Builder::new()
-                .open_js_links_on_click(false)
-                .build(),
-        )
         .plugin(navigation::plugin())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -119,6 +110,16 @@ fn main() {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.visible(false);
             if paths.is_portable {
                 window = window.data_directory(data_root.join("webview"));
+            }
+            // Test builds only (`--features webview-debug`): the webview listens for a
+            // debugger on QM_WEBVIEW_DEBUG_PORT, so a UI test can drive the real launcher.
+            #[cfg(feature = "webview-debug")]
+            if let Ok(port) = std::env::var("QM_WEBVIEW_DEBUG_PORT") {
+                if port.parse::<u16>().is_ok() {
+                    window = window.additional_browser_args(&format!(
+                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                    ));
+                }
             }
             let window = window.build()?;
             window_state::restore(&window, &data_root);
@@ -139,7 +140,7 @@ fn main() {
                 .spawn(move || {
                     let report = run_startup(|| svc.start());
                     if let Some(summary) = &report.recovered {
-                        tracing::info!("startup recovery: {summary}");
+                        log::info!("startup recovery: {summary}");
                     }
                     let state = handle.state::<Startup>();
                     *state.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
@@ -151,17 +152,13 @@ fn main() {
     let app = match app {
         Ok(app) => app,
         Err(e) => {
-            tracing::error!("tauri failed to start: {e}");
-            drop(log_guard);
+            log::error!("tauri failed to start: {e}");
             return;
         }
     };
-    // `App::run` ends with process::exit, so flush the log writer on Exit.
-    let mut log_guard = Some(log_guard);
     app.run(move |_handle, event| {
         if let RunEvent::Exit = event {
-            tracing::info!("QuarterMaster exiting");
-            drop(log_guard.take());
+            log::info!("QuarterMaster exiting");
         }
     });
 }

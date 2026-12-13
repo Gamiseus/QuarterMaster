@@ -18,6 +18,8 @@ const WINDOW_MOD_VERSION: &str = "1.0.0";
 /// The folder of the full game dump inside the workspace mods folder (never read as a mod).
 pub const GAME_DUMP_DIR: &str = "_game_dump";
 const UNLINKED_PREFIX: &str = "unlinked-mods-";
+/// Largest picture a readme shows from the mod's folder.
+const MAX_README_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 /// Largest file a preview reads.
 const MAX_VIEW_BYTES: u64 = 12 * 1024 * 1024;
 const MOD_COLOURS: std::ops::RangeInclusive<u8> = 1..=8;
@@ -212,6 +214,7 @@ impl Service {
         drop(std::fs::remove_dir_all(&stage));
         // First use: on in the active profile. Later the user's own choice stands.
         if !installed {
+            let _edit = self.lock_profile_edit();
             if let Ok(mut p) = self.active_profile() {
                 if p.id != VANILLA_ID && !p.enabled_mods.iter().any(|m| m == WINDOW_MOD_ID) {
                     p.enabled_mods.push(WINDOW_MOD_ID.to_string());
@@ -400,6 +403,42 @@ impl Service {
         })
     }
 
+    /// A picture a mod's readme shows from the folder the readme comes from, as a data URL.
+    /// `None` when the folder has no such file, or it is not a png, jpg, gif or webp of at most
+    /// 2 MiB, or a link is on its path: the readme then keeps a link to it.
+    pub fn mod_readme_image(&self, mod_id: &str, path: &str) -> QmResult<Option<String>> {
+        if !is_plain_id(mod_id) {
+            return Err(invalid(format!("'{mod_id}' is not a mod id.")));
+        }
+        let rel = clean_relative(path)?;
+        let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let mime = match ext.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => return Ok(None),
+        };
+        let mut file = self.installed_mod(mod_id)?.install_path;
+        for part in rel.components() {
+            file.push(part);
+            // A link inside the folder could point anywhere on the disk.
+            match std::fs::symlink_metadata(&file) {
+                Ok(m) if !m.file_type().is_symlink() => {}
+                _ => return Ok(None),
+            }
+        }
+        match std::fs::metadata(&file) {
+            Ok(m) if m.is_file() && m.len() <= MAX_README_IMAGE_BYTES => {}
+            _ => return Ok(None),
+        }
+        let bytes = std::fs::read(&file).or_kind(ErrorKind::Io)?;
+        Ok(Some(format!(
+            "data:{mime};base64,{}",
+            crate::ops::sprites::base64(&bytes)
+        )))
+    }
+
     /// The folder of a mod as the active profile uses it: the staged copy, else the library's.
     fn mod_dir_of(&self, source: &str) -> QmResult<PathBuf> {
         let id = match source.strip_prefix("faction:") {
@@ -438,6 +477,7 @@ impl Service {
         if conflict_id.is_empty() || conflict_id.len() > 512 {
             return Err(invalid("That is not a conflict.".to_string()));
         }
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         let had = p.dismissed_conflicts.iter().any(|c| c == conflict_id);
         if had == dismissed {
@@ -450,7 +490,7 @@ impl Service {
         }
         // Not a mod, order or patch edit: the staged files and the simulation stay as they are.
         self.ensure_not_running()?;
-        p.updated_at = jiff::Zoned::now().to_string();
+        p.updated_at = qm_core::time::LocalTime::now().to_string();
         self.with_profile_write(|| self.paths().save_profile(&p))
             .or_kind(ErrorKind::Io)?;
         self.notify(Scope::Profiles);
@@ -490,6 +530,7 @@ impl Service {
             .is_ok_and(|p| p.enabled_mods.iter().any(|x| x == id));
         {
             let _install = self.lock_install();
+            let _edit = self.lock_profile_edit();
             self.paths()
                 .remove_mod_version(id, version)
                 .or_kind(ErrorKind::Io)?;
@@ -511,6 +552,7 @@ impl Service {
     pub fn mod_version_set(&self, id: &str, version: Option<String>) -> QmResult<ModSummary> {
         self.ensure_not_running()?;
         let m = self.installed_mod(id)?;
+        let _edit = self.lock_profile_edit();
         let mut p = self.active_profile()?;
         match &version {
             // The newest needs no pin, so a later update is picked up.

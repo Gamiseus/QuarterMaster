@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use toml_edit::{Array, Document as DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
 
 /// Largest image the preview reads.
 pub const MAX_SPRITE_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
@@ -151,6 +151,40 @@ pub struct SpriteSaved {
     pub feature_added: Option<String>,
 }
 
+/// What a workspace mod shows at the game's images (`Service::mod_image_map`).
+pub(crate) struct ModImageMap {
+    images: Option<Arc<GameImages>>,
+    /// Game global -> the mod's file shown there, and the file its place is saved in.
+    files: BTreeMap<String, (SpriteItem, SpriteTarget)>,
+    qm_rules: BTreeMap<String, SpriteRule>,
+    faction_rules: BTreeMap<String, SpriteRule>,
+    /// The mod's faction.toml, checked, when it has one.
+    pub faction: Option<qm_schema::faction::FactionReport>,
+}
+
+impl ModImageMap {
+    /// The mod sets an image at `global`.
+    pub fn sets(&self, global: &str) -> bool {
+        self.files.contains_key(global)
+    }
+}
+
+/// One game image as the game shows it with a mod on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct ShownImage {
+    /// The game global (`shermanBody`).
+    pub global: String,
+    /// The picture drawn: the mod's file, or the game's own.
+    pub image: SpriteItem,
+    /// Where it comes from: `faction`, `assets` or `game`.
+    pub from: String,
+    /// The box the game's code sees, in game pixels.
+    pub box_width: f64,
+    pub box_height: f64,
+    /// Where the picture sits in it.
+    pub place: SpritePlace,
+}
+
 /// The game's images by global, read from its Lua: `name = love.graphics.newImage("...")`
 /// and the numbered loops (`_G["rank"..z] = love.graphics.newImage("sprites/rank"..z..".png")`).
 #[derive(Debug, Default)]
@@ -170,14 +204,14 @@ impl GameImages {
     ) -> Self {
         let mut out = GameImages::default();
         let (Ok(direct), Ok(looped), Ok(for_re)) = (
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r#"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*love\.graphics\.newImage[ \t]*\([ \t]*"([^"]+)"[ \t]*\)"#,
             ),
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r#"(?m)^[ \t]*_G\[[ \t]*"([A-Za-z_][A-Za-z0-9_]*)"[ \t]*\.\.[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\.\.[ \t]*"([A-Za-z0-9_]*)"[ \t]*)?\][ \t]*=[ \t]*love\.graphics\.newImage[ \t]*\([ \t]*"([^"]+)"[ \t]*(?:\.\.[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*\.\.[ \t]*"([^"]*)"[ \t]*)?\)"#,
             ),
             // `for z = 1, 3 do`; the bounds are kept only when they are numbers.
-            regex_lite::Regex::new(
+            regex::Regex::new(
                 r"for[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*([^,]*),[ \t]*([^ \t,]*)",
             ),
         ) else {
@@ -536,6 +570,7 @@ impl Service {
                             rotate: s.rotate,
                             flip: s.flip.clone(),
                             draw_size: s.draw_size,
+                            ..SpriteRule::default()
                         });
                         uses.push(self.sprite_use(images_ref, &global, SpriteTarget::Faction, rule.as_ref(), (fw, fh)));
                     }
@@ -713,7 +748,7 @@ impl Service {
     }
 
     /// A game image as an item, its size from the listing or the file's header.
-    fn game_item(&self, path: &str) -> SpriteItem {
+    pub(crate) fn game_item(&self, path: &str) -> SpriteItem {
         let listed = self
             .vanilla_files()
             .and_then(|v| v.listing.clone())
@@ -746,6 +781,126 @@ impl Service {
                 path,
             },
         }
+    }
+
+    /// The globals the game loads its image file `path` as.
+    pub(crate) fn game_globals_of(&self, path: &str) -> Vec<String> {
+        self.game_images()
+            .and_then(|i| i.by_cat_stem.get(&cat_stem_of(path)).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Every global the game loads an image as.
+    pub(crate) fn game_image_globals(&self) -> Vec<String> {
+        self.game_images()
+            .map(|i| i.by_global.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The game's image loaded as `global`, with its size; None when the game loads none.
+    pub(crate) fn game_image_of(&self, global: &str) -> Option<SpriteItem> {
+        let images = self.game_images()?;
+        let path = images.by_global.get(global)?.clone();
+        Some(self.game_item(&path))
+    }
+
+    /// Which of its image files a workspace mod shows at which game image: a faction's (both
+    /// sides), else the asset autoloader's; with the size and place rules of each.
+    pub(crate) fn mod_image_map(&self, folder: &str) -> QmResult<ModImageMap> {
+        let dir = self.engine_project_dir(folder)?;
+        let images = self.game_images();
+        let empty = GameImages::default();
+        let images_ref = images.as_deref().unwrap_or(&empty);
+        let mut files: BTreeMap<String, (SpriteItem, SpriteTarget)> = BTreeMap::new();
+        let mut faction_rules: BTreeMap<String, SpriteRule> = BTreeMap::new();
+        let report = std::fs::read_to_string(dir.join("faction.toml"))
+            .ok()
+            .map(|text| qm_schema::faction::check_faction(&text, &dir));
+        let items = self
+            .engine_sprite_catalog(SpriteSource::Workspace, folder)?
+            .items;
+        // The asset autoloader's first, then a faction's over them, as the game loads them.
+        for item in &items {
+            if let Some(asset) = classify_asset_relative_path(&item.sprite.path) {
+                for global in images_ref.autoload_targets(&asset) {
+                    files.insert(global, (item.clone(), SpriteTarget::Qm));
+                }
+            }
+        }
+        for f in report.iter().flat_map(|r| r.halves()) {
+            for item in &items {
+                for global in faction_globals(f, &item.sprite.path) {
+                    files.insert(global, (item.clone(), SpriteTarget::Faction));
+                }
+            }
+            for (global, s) in &f.sprite_sizes {
+                faction_rules.insert(
+                    global.clone(),
+                    SpriteRule {
+                        size: s.size,
+                        scale: s.scale,
+                        like: s.like.clone(),
+                        offset: s.offset,
+                        rotate: s.rotate,
+                        flip: s.flip.clone(),
+                        draw_size: s.draw_size,
+                        ..SpriteRule::default()
+                    },
+                );
+            }
+        }
+        Ok(ModImageMap {
+            images,
+            files,
+            qm_rules: read_qm_sprite_rules(&dir),
+            faction_rules,
+            faction: report,
+        })
+    }
+
+    /// What the game shows at `global` with the mod on: the mod's file or the game's own, in
+    /// its box at its place. None when neither has an image there.
+    pub(crate) fn shown_image(&self, map: &ModImageMap, global: &str) -> Option<ShownImage> {
+        let empty = GameImages::default();
+        let images = map.images.as_deref().unwrap_or(&empty);
+        let (item, target, from) = match map.files.get(global) {
+            Some((item, SpriteTarget::Faction)) => (item.clone(), SpriteTarget::Faction, "faction"),
+            Some((item, SpriteTarget::Qm)) => (item.clone(), SpriteTarget::Qm, "assets"),
+            None => (self.game_image_of(global)?, SpriteTarget::Qm, "game"),
+        };
+        let rule = match target {
+            SpriteTarget::Faction => map.faction_rules.get(global),
+            SpriteTarget::Qm => map.qm_rules.get(global),
+        };
+        let u = self.sprite_use(images, global, target, rule, (item.width, item.height));
+        Some(ShownImage {
+            global: global.to_string(),
+            image: item,
+            from: from.to_string(),
+            box_width: u.box_width,
+            box_height: u.box_height,
+            place: u.place,
+        })
+    }
+
+    /// An image file of workspace mod `folder` as an item, with its size.
+    pub(crate) fn workspace_item(&self, folder: &str, path: &str) -> Option<SpriteItem> {
+        let dir = self.engine_project_dir(folder).ok()?;
+        let (file, shown) = Service::engine_file_path(&dir, path).ok()?;
+        if !file.is_file() || !is_image(&shown) {
+            return None;
+        }
+        let (width, height) = png_size_of_file(&file).unwrap_or((0, 0));
+        Some(SpriteItem {
+            name: stem_of(&shown),
+            width,
+            height,
+            sprite: SpriteRef {
+                source: SpriteSource::Workspace,
+                owner: folder.to_string(),
+                path: shown,
+            },
+        })
     }
 
     /// The game's images by global, read once per game version.
@@ -1013,8 +1168,14 @@ fn save_faction(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmR
                     if PLACE_KEYS.contains(&k) {
                         continue;
                     }
+                    // Kept as they are: a value, and a table or list of tables written as
+                    // its own section (`[[sprites.car.variants]]`), made inline.
                     if let Some(v) = v.as_value() {
                         table.insert(k, v.clone());
+                    } else if let Some(a) = v.as_array_of_tables() {
+                        table.insert(k, Value::Array(a.clone().into_array()));
+                    } else if let Some(t) = v.as_table() {
+                        table.insert(k, Value::InlineTable(t.clone().into_inline_table()));
                     }
                 }
             } else {
@@ -1292,6 +1453,56 @@ mod tests {
             "an image in another folder is a sprite"
         );
         assert!(t("assets/sprites/brand_new.png").is_empty());
+    }
+
+    /// A place saved into a [sprites] entry keeps its other keys, variants written as their
+    /// own sections too.
+    #[test]
+    fn a_save_keeps_the_entrys_variants() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            d.path().join("faction.toml"),
+            "[sprites.car]
+file = \"art/car.png\"
+
+[[sprites.car.variants]]
+file = \"art/sedan.png\"
+weight = 2
+",
+        )
+        .unwrap();
+        save_faction(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
+        let t = std::fs::read_to_string(d.path().join("faction.toml")).unwrap();
+        let v: toml::Value = toml::from_str(&t).unwrap();
+        let car = &v["sprites"]["car"];
+        assert_eq!(car["rotate"].as_integer(), Some(90), "{t}");
+        assert_eq!(
+            car["variants"][0]["file"].as_str(),
+            Some("art/sedan.png"),
+            "{t}"
+        );
+        assert_eq!(car["variants"][0]["weight"].as_integer(), Some(2), "{t}");
+        assert_eq!(car["file"].as_str(), Some("art/car.png"), "{t}");
+
+        std::fs::write(
+            d.path().join("qm.toml"),
+            "[manifest]
+version = \"1.0.0\"
+
+[sprites.car]
+variants = [{ file = \"art/sedan.png\" }]
+",
+        )
+        .unwrap();
+        save_qm(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
+        let t = std::fs::read_to_string(d.path().join("qm.toml")).unwrap();
+        let v: toml::Value = toml::from_str(&t).unwrap();
+        assert_eq!(
+            v["sprites"]["car"]["variants"][0]["file"].as_str(),
+            Some("art/sedan.png"),
+            "{t}"
+        );
+        assert_eq!(v["sprites"]["car"]["rotate"].as_integer(), Some(90), "{t}");
     }
 
     #[test]
