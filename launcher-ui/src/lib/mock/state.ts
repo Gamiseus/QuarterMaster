@@ -104,6 +104,10 @@ export interface MockInit {
   loadErrors?: LoadError[];
   /** The active profile is from before stacking: no mode set and the stacking notice unseen (D3). */
   stackingUnseen?: boolean;
+  /** The newer line rules change the active profile's game text and it has no answer yet: the notice shows (D51). */
+  lineRulesUnseen?: boolean;
+  /** Tactical HUD's and AI Tweaks' conflict is two changes to one line, with each version of the line (D49). */
+  sameLine?: boolean;
   /** The active profile has a Disable fix whose patch its mod changed since (Needs review), and a working order fix. */
   driftedFix?: boolean;
   /** The active profile has a Disable fix that a GMenu update made Ambiguous: Review asks which patch it is for (§9.3). */

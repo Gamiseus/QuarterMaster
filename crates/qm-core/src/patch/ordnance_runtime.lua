@@ -1000,6 +1000,17 @@ do
       return g ~= nil and (g.kind == "rifle" or g.kind == "launcher")
     end
 
+    -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
+    -- part back around a mod's function when a mod replaces it later; a plain wrap when the
+    -- startup code is not there.
+    local function wrap_game(name, make)
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then return w(name, make) end
+      local f = make(rawget(_G, name))
+      rawset(_G, name, f)
+      return f
+    end
+
     -- After love.load (and again when something is registered later): the wraps the
     -- registered ordnance and skills need, each once.
     function G.install()
@@ -1007,21 +1018,19 @@ do
       if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop") or hasKind("lands")) then
         G.queueInstalled = true
         if type(delayUpdate) == "function" then
-          local game = delayUpdate
-          delayUpdate = function(dt, ...)
+          wrap_game("delayUpdate", function(game) return function(dt, ...)
             pcall(G.tick, dt)
             return game(dt, ...)
-          end
+          end end)
         else
           warn("the game has no delayUpdate; what is called in never comes")
         end
         if type(mapReset) == "function" then
-          local game = mapReset
-          mapReset = function(...)
+          wrap_game("mapReset", function(game) return function(...)
             G.queue, G.landing = {}, {}
             if _G.QM.Air and _G.QM.Air.reset then _G.QM.Air.reset() end
             return game(...)
-          end
+          end end)
         end
       end
       if not G.airInstalled and hasKind("airstrike") then
@@ -1035,9 +1044,8 @@ do
           axisStrafe = { "axis", "strafeSwaps" },
         }
         for name, run in pairs(runs) do
-          local game = _G[name]
-          if type(game) == "function" then
-            _G[name] = function(...)
+          if type(rawget(_G, name)) == "function" then
+            wrap_game(name, function(game) return function(...)
               local g = G[run[2]][run[1]]
               if not g or type(createExplosion) ~= "function" then return game(...) end
               local list = player.delayedAction
@@ -1055,18 +1063,17 @@ do
               end
               if not r[1] then error(r[2], 0) end
               return (table.unpack or unpack)(r, 2)
-            end
+            end end)
           end
         end
       end
       if not G.dropInstalled and hasKind("drop") then
         G.dropInstalled = true
         for _, name in ipairs({ "cargoCratezButton", "cargoCrateOpening" }) do
-          local game = _G[name]
-          if type(game) == "function" then
-            _G[name] = function(...)
+          if type(rawget(_G, name)) == "function" then
+            wrap_game(name, function(game) return function(...)
               return G.openWith(game, ...)
-            end
+            end end)
           end
         end
       end
@@ -1075,9 +1082,8 @@ do
         -- The game's barrages queue their shells' createExplosion("artyExplosion") in these;
         -- a side's swap changes the explosion.
         for name, side in pairs({ alliedArtyIncoming = "allied", germanArtyIncoming = "axis" }) do
-          local game = _G[name]
-          if type(game) == "function" then
-            _G[name] = function(...)
+          if type(rawget(_G, name)) == "function" then
+            wrap_game(name, function(game) return function(...)
               local list = player.delayedAction
               local n = #list
               local r = { game(...) }
@@ -1088,7 +1094,7 @@ do
                 G.markQueued(a, g)
               end
               return (table.unpack or unpack)(r)
-            end
+            end end)
           end
         end
       end
@@ -1099,8 +1105,7 @@ do
         local fn = G.THROWS[name]
         if fn and next(per) and not G.throwInstalled[fn] and type(rawget(_G, fn)) == "function" then
           G.throwInstalled[fn] = true
-          local game = rawget(_G, fn)
-          _G[fn] = function(i, gear, x, y, ...)
+          wrap_game(fn, function(game) return function(i, gear, x, y, ...)
             local dude = player.deployedTroops[i]
             local g = type(dude) == "table" and per[dude.faction] or nil
             if not g then return game(i, gear, x, y, ...) end
@@ -1112,18 +1117,19 @@ do
             local events = _G.QM.Events
             if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
             return (table.unpack or unpack)(r)
-          end
+          end end)
         end
       end
       if not G.rifleInstalled and hasRifle() and type(rifling) == "function" then
-        local game = rifling
-        G.gameRifling = game
         -- The game's delayed actions call _G["rifling"], the player's click rifling(...): both
         -- come here. A side's swap tags the rifle grenade the game just fired.
-        rifling = function(dude, x, y, ...)
-          local g = type(dude) == "table" and G.rifleSwaps[dude.faction] or nil
-          return G.fireWith(game, g, dude, x, y, ...)
-        end
+        wrap_game("rifling", function(game)
+          G.gameRifling = game
+          return function(dude, x, y, ...)
+            local g = type(dude) == "table" and G.rifleSwaps[dude.faction] or nil
+            return G.fireWith(game, g, dude, x, y, ...)
+          end
+        end)
         G.rifleInstalled = true
       end
       local S = _G.QM.Skills

@@ -629,6 +629,73 @@ fn vehicle_names_and_voice_rules() {
     assert!(errors(&r)[0].contains("needs folder"));
 }
 
+/// [voices] as sound lines, by the game's file names (any letter case): a set's numbered
+/// recordings all picked from, a single line by its own file's name (bestOfUs.wav is the
+/// game's newGuy), a set named by its files' prefix (fs_1.wav: enemyFJ); without fill_missing
+/// each recording for its own number; a recording no game line takes is said.
+#[test]
+fn voices_become_sound_lines_by_the_games_file_names() {
+    let dir = mod_with(&[
+        "vo/Contact1.wav",
+        "vo/contact7.ogg",
+        "vo/bestOfUs.wav",
+        "vo/fs_2.wav",
+        "vo/reloading4.wav",
+        "vo/hello.wav",
+    ]);
+    let lines_of = |text: &str| {
+        let r = check_faction(&format!("{HEADER}{text}"), dir.path());
+        let f = r.faction.clone().expect("checked");
+        let lines: Vec<(String, u32, Vec<String>)> = f.voices[0]
+            .lines
+            .iter()
+            .map(|l| (l.name.clone(), l.count, l.files.clone()))
+            .collect();
+        (lines, warnings(&r))
+    };
+    let (lines, warns) = lines_of("[voices]\nfolder = \"vo\"\n");
+    let find = |n: &str| lines.iter().find(|l| l.0 == n).cloned();
+    assert_eq!(
+        find("contact"),
+        Some((
+            "contact".into(),
+            35,
+            vec!["vo/Contact1.wav".into(), "vo/contact7.ogg".into()]
+        ))
+    );
+    assert_eq!(
+        find("newGuy").map(|l| l.2),
+        Some(vec!["vo/bestOfUs.wav".into()])
+    );
+    assert_eq!(
+        find("enemyFJ").map(|l| l.2),
+        Some(vec!["vo/fs_2.wav".into()])
+    );
+    // reloading4.wav fills the set, and the single the game loads from reloading1.wav.
+    assert!(
+        find("reloading").is_some() && find("reloadingz").is_some(),
+        "{lines:?}"
+    );
+    assert!(
+        warns
+            .iter()
+            .any(|w| w
+                .contains("vo/hello.wav is not one of the game's voice lines in sounds/vo/allied")),
+        "{warns:?}"
+    );
+
+    let (lines, _) = lines_of("[voices]\nfolder = \"vo\"\nfill_missing = false\n");
+    let names: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+    assert!(
+        names.contains(&"contact1") && names.contains(&"contact7") && !names.contains(&"contact"),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"reloadingz"),
+        "no recording of reloading1: {names:?}"
+    );
+}
+
 #[test]
 fn frame_lists_match_the_game() {
     let base = vanilla::frames(Side::Allied, "base");
@@ -4141,7 +4208,7 @@ armour = 3
     assert!(
         text.iter()
             .any(|t| t.starts_with("buffs.worse.armour: not a buff number")
-                && t.contains("plates, morale_resist, bleed_resist, wall_pass_bonus")),
+                && t.contains("plates, morale_resist, bleed_resist, wall_pass_bonus, block_front")),
         "{text:?}"
     );
 }
@@ -6168,4 +6235,493 @@ fn held_launchers() {
         "{:?}",
         r.diagnostics
     );
+}
+
+/// `[[faction]]` blocks: one per side, each with its own id and name, the shared keys at the
+/// top level. They read as the older layout, so the same file in both layouts gives the same
+/// faction; a block in the wrong place or with a shared key says where it goes.
+#[test]
+fn faction_blocks_hold_one_side_each() {
+    let dir = mod_with(&["v/tiger.png"]);
+    let blocks = "schema = 1
+
+[[weapons]]
+tag = \"k98_east\"
+based_on = \"k98\"
+
+[buffs.steady]
+pin_resist = 10
+
+[[faction]]
+id = \"red_army\"
+name = \"Red Army\"
+replaces = \"allied\"
+side_name = \"Soviet\"
+
+[faction.ranks]
+soldier = [\"Ryadovoy\"]
+
+[[faction]]
+id = \"east_army\"
+name = \"East Army\"
+replaces = \"axis\"
+side_name = \"German\"
+spawn_swap = { k98 = \"k98_east\" }
+
+[[faction.vehicles]]
+reskin = \"tiger\"
+body = \"v/tiger.png\"
+
+[[faction.waves]]
+wave = [1, 3]
+units = [{ unit = \"ss\", count = 2 }]
+";
+    let r = check_faction(blocks, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let allied = r.faction.as_ref().unwrap();
+    let axis = r.other.as_ref().unwrap();
+    assert_eq!((allied.replaces, axis.replaces), (Side::Allied, Side::Axis));
+    assert_eq!(
+        (allied.side_id.as_str(), axis.side_id.as_str()),
+        ("red_army", "east_army")
+    );
+    assert_eq!(
+        axis.id, "red_army",
+        "shared entries are named by the first block's id"
+    );
+    assert_eq!(
+        (axis.name.as_str(), axis.side_name.as_deref()),
+        ("East Army", Some("German"))
+    );
+    assert_eq!(axis.vehicles.len(), 1);
+    assert_eq!(
+        axis.spawn_swap.get("k98").map(String::as_str),
+        Some("k98_east")
+    );
+    assert!(allied.spawn_swap.is_empty() && allied.vehicles.is_empty());
+    assert!(
+        !axis.waves.is_empty(),
+        "a block's waves are the file's, used by the Axis side"
+    );
+    assert!(allied.weapons.iter().any(|w| w.tag == "k98_east"));
+
+    // The older layout gives the half its own id too.
+    let old = format!("{HEADER}\n[axis]\nid = \"east_army\"\nname = \"East Army\"\n");
+    let r = check_faction(&old, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert_eq!(r.other.as_ref().unwrap().side_id, "east_army");
+    assert_eq!(r.faction.as_ref().unwrap().side_id, "red_army");
+    let bad_id = format!("{HEADER}\n[axis]\nid = \"East Army\"\n");
+    assert!(errors(&check_faction(&bad_id, dir.path()))
+        .iter()
+        .any(|m| m.contains("axis.id \"East Army\" must use only lowercase")));
+
+    // What goes where.
+    let wrong = "schema = 1
+units = { base = { folder = \"u\" } }
+
+[[faction]]
+id = \"a\"
+name = \"A\"
+replaces = \"allied\"
+weapons = []
+
+[[faction]]
+id = \"b\"
+name = \"B\"
+replaces = \"allied\"
+
+[axis]
+name = \"x\"
+";
+    let e = errors(&check_faction(wrong, dir.path()));
+    let has = |s: &str| e.iter().any(|m| m.contains(s));
+    assert!(has("units: with [[faction]] blocks, units is one side's; put it in that side's block (faction.units)."), "{e:?}");
+    assert!(has("[[faction]] block 1 (allied): weapons is shared by both sides; put it at the top level"), "{e:?}");
+    assert!(
+        has("[[faction]] block 2 (allied): two blocks replace the allied side."),
+        "{e:?}"
+    );
+    assert!(
+        has("[axis]: with [[faction]] blocks, that side is a [[faction]] block of its own"),
+        "{e:?}"
+    );
+    let single = "schema = 1\n[faction]\nid = \"a\"\n";
+    assert!(errors(&check_faction(single, dir.path()))
+        .iter()
+        .any(|m| m.contains("write each side as a [[faction]] block, with double brackets")));
+
+    // The header reads either layout.
+    std::fs::write(dir.path().join(FACTION_FILE), blocks).unwrap();
+    let h = read_faction_header(dir.path()).unwrap();
+    assert_eq!(
+        (h.id.as_str(), h.replaces, h.other),
+        ("red_army", Side::Allied, Some(Side::Axis))
+    );
+}
+
+/// The editor schema's `[[faction]]` block and half take the keys the loader reads there.
+#[test]
+fn json_schema_knows_the_blocks() {
+    let schema: serde_json::Value = serde_json::from_str(FACTION_JSON_SCHEMA).unwrap();
+    let keys = |def: &str| -> BTreeSet<String> {
+        schema["definitions"][def]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    let mut block: BTreeSet<String> = BLOCK_HEADER_KEYS
+        .iter()
+        .chain(SIDE_KEYS)
+        .map(|k| k.to_string())
+        .collect();
+    block.extend(["campaign", "waves", "civilians"].map(String::from));
+    assert_eq!(keys("faction_block"), block);
+    let mut half: BTreeSet<String> = SIDE_KEYS.iter().map(|k| k.to_string()).collect();
+    half.extend(["id", "name", "side_name", "description"].map(String::from));
+    assert_eq!(keys("side_half"), half);
+    assert!(schema["properties"]["faction"]["items"]["$ref"] == "#/definitions/faction_block");
+}
+
+/// `vanilla::VEHICLE_DRAW` is what the game's spawn functions set: a tag's turret, and whether
+/// it draws its driver and gunner images.
+#[test]
+fn vehicle_draw_matches_the_spawns() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        eprintln!("decompile/ not found; skipped");
+        return;
+    };
+    let tag_re = regex::Regex::new(
+        r#"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*"([A-Za-z0-9_]+)""#,
+    )
+    .unwrap();
+    let flag_re = regex::Regex::new(r"\]\.(showDriver|showGunner|turret)\s*=\s*(\d+)").unwrap();
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lua"))
+        .collect();
+    files.sort();
+    let mut seen: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new();
+    for f in files {
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned();
+        let mut tag: Option<String> = None;
+        for line in text.lines() {
+            if let Some(c) = tag_re.captures(line) {
+                tag = Some(c[1].to_string());
+            }
+            if let (Some(c), Some(t)) = (flag_re.captures(line), tag.as_ref()) {
+                let e = seen.entry(t.clone()).or_default();
+                let on = &c[2] == "1";
+                match &c[1] {
+                    "turret" => e.0 = on,
+                    "showDriver" => e.1 = on,
+                    _ => e.2 = on,
+                }
+            }
+            if line.starts_with("function ") {
+                tag = None;
+            }
+        }
+    }
+    let table: BTreeMap<String, (bool, bool, bool)> = vanilla::VEHICLE_DRAW
+        .iter()
+        .map(|(t, a, b, c)| (t.to_string(), (*a, *b, *c)))
+        .collect();
+    assert_eq!(table, seen);
+    assert_eq!(vanilla::vehicle_draw("jeep"), Some((true, true, true)));
+    assert_eq!(vanilla::vehicle_draw("sherman"), Some((true, false, false)));
+}
+
+/// VEHICLE_TURRET is each tag's last turretSpeed and armor in the decompile's spawns.
+#[test]
+fn vehicle_turret_matches_the_spawns() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        eprintln!("decompile/ not found; skipped");
+        return;
+    };
+    let tag_re = regex::Regex::new(
+        r#"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*"([A-Za-z0-9_]+)""#,
+    )
+    .unwrap();
+    let flag_re =
+        regex::Regex::new(r"\]\.(turretSpeed|armor)\s*=\s*([0-9.]+)\s*(?:--.*)?$").unwrap();
+    let mut files: Vec<_> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lua"))
+        .collect();
+    files.sort();
+    let mut seen: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
+    for f in files {
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned();
+        let mut tag: Option<String> = None;
+        for line in text.lines() {
+            if let Some(c) = tag_re.captures(line) {
+                tag = Some(c[1].to_string());
+            }
+            if let (Some(c), Some(t)) = (flag_re.captures(line.trim_end()), tag.as_ref()) {
+                let e = seen.entry(t.clone()).or_default();
+                if &c[1] == "turretSpeed" {
+                    e.0 = Some(c[2].to_string());
+                } else {
+                    e.1 = Some(c[2].to_string());
+                }
+            }
+            if line.starts_with("function ") {
+                tag = None;
+            }
+        }
+    }
+    let seen: BTreeMap<String, (f64, u8)> = seen
+        .into_iter()
+        .map(|(t, (s, a))| {
+            (
+                t,
+                (s.unwrap().parse().unwrap(), a.unwrap().parse().unwrap()),
+            )
+        })
+        .collect();
+    let table: BTreeMap<String, (f64, u8)> = vanilla::VEHICLE_TURRET
+        .iter()
+        .map(|(t, s, a)| (t.to_string(), (*s, *a)))
+        .collect();
+    assert_eq!(table, seen);
+    assert_eq!(vanilla::vehicle_turret("sherman"), Some((0.418, 2)));
+}
+
+/// vanilla_sounds.txt is the decompile's sounds, read by the rules of
+/// tools/gen_vanilla_sounds.py: each global loaded with newSource (a loop's numbers spelled
+/// out), numbered globals made a set when there are two or more or the code rolls the name, the
+/// counts rolled, and the functions that play each.
+#[test]
+fn vanilla_sounds_match_the_decompile() {
+    use std::collections::BTreeSet;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    if !dir.join("main.lua").is_file() {
+        eprintln!("decompile/ not found; skipped");
+        return;
+    }
+    let direct = regex::Regex::new(
+        r#"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*love\.audio\.newSource\(\s*"([^"]+)""#,
+    )
+    .unwrap();
+    let looped = regex::Regex::new(
+        r#"_G\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\.\.\s*([A-Za-z_]\w*)\s*\]\s*=\s*love\.audio\.newSource\(\s*"([^"]*)""#,
+    )
+    .unwrap();
+    let for_re =
+        regex::Regex::new(r"\bfor\s+([A-Za-z_]\w*)\s*=\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?do\b")
+            .unwrap();
+    let func = regex::Regex::new(r"^\s*(?:local\s+)?function\s+([\w.:]+)").unwrap();
+    let rolled_re =
+        regex::Regex::new(r#""([A-Za-z_][A-Za-z0-9_]*)"\s*\.\.\s*randNbr\((\d+)\)"#).unwrap();
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "moonshine") {
+                    stack.push(p);
+                }
+            } else if p.extension().is_some_and(|x| x == "lua") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let texts: Vec<(String, Vec<String>)> = files
+        .iter()
+        .map(|f| {
+            let t = String::from_utf8_lossy(&std::fs::read(f).unwrap()).into_owned();
+            (
+                f.file_name().unwrap().to_string_lossy().into_owned(),
+                t.lines().map(str::to_string).collect(),
+            )
+        })
+        .collect();
+    let folder_of = |p: &str| {
+        p.rsplit_once('/')
+            .map_or(String::new(), |(d, _)| d.to_string())
+    };
+    // global -> (folder, file, from a loop)
+    type Member = (String, String, bool);
+    let mut members: BTreeMap<String, Member> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    let mut add = |members: &mut BTreeMap<String, Member>, g: String, folder: Member| {
+        if let std::collections::btree_map::Entry::Vacant(e) = members.entry(g.clone()) {
+            order.push(g);
+            e.insert(folder);
+        }
+    };
+    for (_, lines) in &texts {
+        for (i, line) in lines.iter().enumerate() {
+            if line.trim_start().starts_with("--") {
+                continue;
+            }
+            if let Some(m) = direct.captures(line) {
+                let base = m[2].rsplit('/').next().unwrap_or("");
+                let stem = base.rsplit_once('.').map_or(base, |(s, _)| s).to_string();
+                add(
+                    &mut members,
+                    m[1].to_string(),
+                    (folder_of(&m[2]), stem, false),
+                );
+                continue;
+            }
+            let Some(m) = looped.captures(line) else {
+                continue;
+            };
+            let bounds = (i.saturating_sub(39)..=i).rev().find_map(|j| {
+                for_re
+                    .captures_iter(&lines[j])
+                    .filter(|c| c[1] == m[2])
+                    .last()
+                    .map(|c| (c[2].parse::<u32>().unwrap(), c[3].parse::<u32>().unwrap()))
+            });
+            let (a, b) = bounds.expect("a looped load without its loop");
+            for n in a..=b {
+                let base = m[3].rsplit('/').next().unwrap_or("").to_string();
+                add(
+                    &mut members,
+                    format!("{}{n}", &m[1]),
+                    (folder_of(&m[3]), base, true),
+                );
+            }
+        }
+    }
+    let mut rolled: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+    for (_, lines) in &texts {
+        for line in lines.iter().filter(|l| !l.trim_start().starts_with("--")) {
+            for c in rolled_re.captures_iter(line) {
+                rolled
+                    .entry(c[1].to_string())
+                    .or_default()
+                    .insert(c[2].parse().unwrap());
+            }
+        }
+    }
+    let split = |g: &str| {
+        let digits = g.len() - g.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        (digits > 0 && digits < g.len()).then(|| g.split_at(g.len() - digits).0.to_string())
+    };
+    let mut by_prefix: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for g in &order {
+        if let Some(p) = split(g) {
+            by_prefix.entry(p).or_default().push(g.clone());
+        }
+    }
+    // name -> (pool, folder, files, file)
+    let mut fams: BTreeMap<String, (bool, String, u32, String)> = BTreeMap::new();
+    for (p, gs) in &by_prefix {
+        if gs.len() >= 2 || rolled.contains_key(p) {
+            let (folder, file, looped) = members[&gs[0]].clone();
+            let file = if looped {
+                file
+            } else {
+                file.trim_end_matches(|c: char| c.is_ascii_digit())
+                    .to_string()
+            };
+            fams.insert(p.clone(), (true, folder, gs.len() as u32, file));
+        }
+    }
+    let taken: BTreeSet<&String> = by_prefix
+        .iter()
+        .filter(|(p, _)| fams.contains_key(*p))
+        .flat_map(|(_, gs)| gs)
+        .collect();
+    for g in &order {
+        if !taken.contains(g) && !fams.contains_key(g) {
+            let (folder, file, _) = members[g].clone();
+            fams.insert(g.clone(), (false, folder, 1, file));
+        }
+    }
+    let mut played: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let pats: Vec<(String, regex::Regex)> = fams
+        .iter()
+        .map(|(n, (pool, _, _, _))| {
+            let e = regex::escape(n);
+            let re = if *pool {
+                format!(r#""{e}"\s*\.\."#)
+            } else {
+                format!(r#"(?:^|[^\w.]){e}\s*[:.]\s*(?:play|clone)\b|_G\[\s*"{e}"\s*\]"#)
+            };
+            (n.clone(), regex::Regex::new(&re).unwrap())
+        })
+        .collect();
+    for (file, lines) in &texts {
+        let mut at = "?".to_string();
+        for line in lines {
+            if let Some(c) = func.captures(line) {
+                at = c[1].to_string();
+            }
+            if line.trim_start().starts_with("--") || line.contains("newSource") {
+                continue;
+            }
+            for (n, re) in &pats {
+                if line.contains(n.as_str()) && re.is_match(line) {
+                    played
+                        .entry(n.clone())
+                        .or_default()
+                        .insert(format!("{file}:{at}"));
+                }
+            }
+        }
+    }
+    // name, pool, folder, files, rolled, played, file
+    type Row = (String, bool, String, u32, Vec<u32>, Vec<String>, String);
+    let mut want: Vec<Row> = fams
+        .iter()
+        .map(|(n, (pool, folder, count, file))| {
+            let r = if *pool {
+                rolled
+                    .get(n)
+                    .map(|s| s.iter().copied().collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let p = played
+                .get(n)
+                .map(|s| s.iter().cloned().collect())
+                .unwrap_or_default();
+            (n.clone(), *pool, folder.clone(), *count, r, p, file.clone())
+        })
+        .collect();
+    want.sort_by_key(|w| (w.0.to_ascii_lowercase(), w.0.clone()));
+    let have: Vec<Row> = vanilla::game_sounds()
+        .iter()
+        .map(|s| {
+            (
+                s.name.to_string(),
+                s.pool,
+                s.folder.to_string(),
+                s.files,
+                s.rolled.clone(),
+                s.played.iter().map(|p| p.to_string()).collect(),
+                s.file.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(have.len(), want.len());
+    for (h, w) in have.iter().zip(&want) {
+        assert_eq!(h, w);
+    }
+    let contact = vanilla::game_sound("contact").unwrap();
+    assert_eq!(
+        (contact.pool, contact.files, contact.folder),
+        (true, 35, "sounds/vo/allied")
+    );
+    assert_eq!(
+        vanilla::game_sound("alliedHurt").unwrap().rolled,
+        [10, 30, 35]
+    );
+    assert!(vanilla::is_game_sound("contact35") && !vanilla::is_game_sound("contact36"));
+    assert!(vanilla::is_game_sound("rainSound") && !vanilla::is_game_sound("rainSound1"));
+    assert_eq!(vanilla::near_sounds("Contact").first(), Some(&"contact"));
 }

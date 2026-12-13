@@ -137,6 +137,7 @@
     margin: 0;
     padding: 0;
     list-style: none;
+    container-type: inline-size;
   }
 
   .row {
@@ -153,6 +154,22 @@
   /* The actions' own top line closes the list, so the last row needs none. */
   .row:last-child {
     border-bottom: none;
+  }
+
+  /* A narrow card (a small window): the label and badge on one line, the text under them at
+     the card's full width, instead of a column a few words wide. */
+  @container (max-width: 32rem) {
+    .row {
+      grid-template-columns: auto 1fr;
+      row-gap: var(--qm-space-1);
+    }
+    .row > :global(.badge) {
+      grid-row: 1;
+      grid-column: 2;
+    }
+    .detail {
+      grid-column: 1 / -1;
+    }
   }
 
   .row > :global(.badge) {

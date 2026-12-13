@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Checkbox, Select } from "../../../components/ui";
   import type { StructureZone } from "../../../lib/bindings";
-  import { DEFAULT_THICKNESS, KINDS, STATES, fmt, kindOf, reshapedAs, round, statesOf, withCorner, withoutCorner, type Shape, type State } from "../../../lib/engine/structures";
+  import { DEFAULT_THICKNESS, KINDS, STATES, fmt, kindOf, reshapedAs, round, standable, statesOf, tidied, withCorner, withoutCorner, type Shape, type State } from "../../../lib/engine/structures";
 
   interface Props {
     zone: StructureZone;
@@ -10,12 +10,15 @@
     onchange: (z: StructureZone) => void;
     onmove: (dir: -1 | 1) => void;
     onduplicate: () => void;
+    oncoverbeside: () => void;
     ondelete: () => void;
   }
 
-  let { zone, index, count, onchange, onmove, onduplicate, ondelete }: Props = $props();
+  let { zone, index, count, onchange, onmove, onduplicate, oncoverbeside, ondelete }: Props = $props();
 
   const kind = $derived(kindOf(zone));
+  const isCover = $derived(kind.value === "cover");
+  const canStand = $derived(standable(zone));
   const kindItems = KINDS.map((k) => ({ value: k.value, label: k.label }));
   const shapeItems: { value: Shape; label: string }[] = [
     { value: "line", label: "Line" },
@@ -52,7 +55,7 @@
   const states = $derived(statesOf(zone));
 
   function set(part: Partial<StructureZone>) {
-    onchange({ ...zone, ...part });
+    onchange(tidied({ ...zone, ...part }));
   }
 
   /** A typed number, or null for an empty box; the box shows the value again otherwise. */
@@ -120,13 +123,19 @@
   </label>
   <Select label="Kind" items={kindItems} bind:value={() => zone.kind ?? "cover", (v) => v !== undefined && set({ kind: v === "cover" ? null : v })} />
   <p class="qm-muted small">{kind.text}</p>
-  <Select label="Sight" items={sightItems} bind:value={() => triOf(zone.sight), (v) => v !== undefined && set({ sight: fromTri(v) })} />
-  <Select label="Movement" items={moveItems} bind:value={() => triOf(zone.move), (v) => v !== undefined && set({ move: fromTri(v) })} />
+  <Select label="Sight" items={sightItems} bind:value={() => triOf(zone.sight), (v) => v !== undefined && set({ sight: fromTri(v) })} disabled={isCover} />
+  <Select label="Movement" items={moveItems} bind:value={() => triOf(zone.move), (v) => v !== undefined && set({ move: fromTri(v) })} disabled={isCover} />
+  {#if isCover}
+    <p class="qm-muted small">A soldier stands here, so sight and movement always pass. Draw the object that gives the cover as its own zone.</p>
+  {/if}
 
   <div class="nums">
-    <label title="Cover for a soldier in the zone, 0 to 100, as the game's cover areas. Empty: none."><span>Cover</span><input type="number" min="0" max="100" step="1" value={zone.cover === null ? "" : fmt(zone.cover)} placeholder="none" onchange={(e) => setNum("cover", e.currentTarget, 0, 100)} aria-label="Cover" /></label>
-    <label title="Taken off the shooter's penetration for a soldier in the zone, 0 to 100."><span>Resist</span><input type="number" min="0" max="100" step="1" value={zone.resist === null ? "" : fmt(zone.resist)} placeholder="none" onchange={(e) => setNum("resist", e.currentTarget, 0, 100)} aria-label="Resist" /></label>
+    <label title="Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas. Empty: none."><span>Cover</span><input type="number" min="0" max="100" step="1" value={zone.cover === null ? "" : fmt(zone.cover)} placeholder="none" disabled={!canStand} onchange={(e) => setNum("cover", e.currentTarget, 0, 100)} aria-label="Cover" /></label>
+    <label title="Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100."><span>Resist</span><input type="number" min="0" max="100" step="1" value={zone.resist === null ? "" : fmt(zone.resist)} placeholder="none" disabled={!canStand} onchange={(e) => setNum("resist", e.currentTarget, 0, 100)} aria-label="Resist" /></label>
   </div>
+  {#if !canStand}
+    <p class="qm-muted small">Soldiers can't stand in it, so it gives no cover. Use Cover beside to lay cover on either side of it.</p>
+  {/if}
   <Select label="Covers against shooters" items={facingItems} bind:value={() => zone.facing ?? "all", (v) => v !== undefined && set({ facing: v === "all" ? null : v })} disabled={!((zone.cover ?? 0) > 0)} />
 
   <fieldset class="states">
@@ -163,6 +172,7 @@
     <Button size="sm" disabled={index === 0} title="Earlier zones decide a soldier's cover first." onclick={() => onmove(-1)}>Earlier</Button>
     <Button size="sm" disabled={index === count - 1} onclick={() => onmove(1)}>Later</Button>
     <Button size="sm" onclick={onduplicate}>Duplicate</Button>
+    <Button size="sm" title="Lay a strip of cover along each long side of this object, facing it. Drag a strip's ends for its length; set its width for its depth." onclick={oncoverbeside}>Cover beside</Button>
     <Button size="sm" variant="danger" onclick={ondelete}>Delete</Button>
   </div>
 </section>

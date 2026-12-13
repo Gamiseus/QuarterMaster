@@ -13,7 +13,7 @@
   "qm_features": [
     "ordnance",
     "ordnance_speed",
-    "faction_sides",
+    "faction_blocks",
     "ordnance_replaces"
   ]
 }

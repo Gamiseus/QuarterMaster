@@ -42,7 +42,7 @@ const ZONE_KEYS: [&str; 13] = [
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct StructureZone {
     pub name: Option<String>,
-    /// wall, window, door, closed_door, opening, cover; None is cover.
+    /// wall, window, door, closed_door, opening, obstacle, cover; None is cover.
     pub kind: Option<String>,
     /// line, box, circle or poly.
     pub shape: String,
@@ -117,9 +117,15 @@ pub struct StructureOpened {
     pub image: Option<SpriteRef>,
     pub width: u32,
     pub height: u32,
-    /// A building's fortified floor image, and the wreck it leaves.
+    /// A building's fortified floor image, and the wreck it leaves, each with its own size: the
+    /// game draws a wreck centred on the object, and QuarterMaster centres a fortified floor of
+    /// another size on the building (the game alone draws it about the plain floor's middle).
     pub fortified_image: Option<SpriteRef>,
+    pub fortified_width: u32,
+    pub fortified_height: u32,
     pub destroyed_image: Option<SpriteRef>,
+    pub destroyed_width: u32,
+    pub destroyed_height: u32,
     /// The wreck's own key (`church_destroyed`), which takes its own profile when it has one.
     pub destroyed_key: Option<String>,
     /// The game's floors under a building.
@@ -231,7 +237,11 @@ impl Service {
             width: 0,
             height: 0,
             fortified_image: None,
+            fortified_width: 0,
+            fortified_height: 0,
             destroyed_image: None,
+            destroyed_width: 0,
+            destroyed_height: 0,
             destroyed_key: None,
             floors: Vec::new(),
             profile: StructureProfile {
@@ -279,12 +289,16 @@ impl Service {
             out.width = floor.width;
             out.height = floor.height;
             out.image = Some(floor.sprite);
-            out.fortified_image = self
-                .game_image_of(&format!("fortified_{key}_floor"))
-                .map(|i| i.sprite);
+            if let Some(i) = self.game_image_of(&format!("fortified_{key}_floor")) {
+                out.fortified_width = i.width;
+                out.fortified_height = i.height;
+                out.fortified_image = Some(i.sprite);
+            }
             let wreck = format!("{key}_destroyed");
-            out.destroyed_image = self.game_image_of(&wreck).map(|i| i.sprite);
-            if out.destroyed_image.is_some() {
+            if let Some(i) = self.game_image_of(&wreck) {
+                out.destroyed_width = i.width;
+                out.destroyed_height = i.height;
+                out.destroyed_image = Some(i.sprite);
                 out.destroyed_key = Some(wreck);
             }
             out.floors = self
@@ -298,6 +312,8 @@ impl Service {
             out.image = Some(img.sprite);
             for wreck in [format!("{key}_destroyed"), format!("{key}Destroyed")] {
                 if let Some(i) = self.game_image_of(&wreck) {
+                    out.destroyed_width = i.width;
+                    out.destroyed_height = i.height;
                     out.destroyed_image = Some(i.sprite);
                     out.destroyed_key = Some(wreck);
                     break;
@@ -1076,7 +1092,7 @@ pub fn game_floors(files: &HashMap<String, String>) -> BTreeMap<String, Vec<Stru
 mod tests {
     use super::*;
 
-    const FILE: &str = "# Profiles of the game's buildings.\n\n# The church.\n[church]\nfloor_cover = 50 # all round\n\n# North wall.\n[[church.zones]]\nkind = \"wall\"\nline = [[-283, -110], [417, -110]]\nthickness = 10\n\n# A window.\n[[church.zones]]\nkind = \"window\"\nline = [[-100, -110], [-60, -110]]\ncover = 60 # good\n\n[sandBags]\n[[sandBags.zones]]\ncover = 45\nbox = [-10, -10, 10, 10]\n";
+    const FILE: &str = "# Profiles of the game's buildings.\n\n# The church.\n[church]\nfloor_cover = 50 # all round\n\n# North wall.\n[[church.zones]]\nkind = \"wall\"\nline = [[-283, -110], [417, -110]]\nthickness = 10\n\n# Under a window.\n[[church.zones]]\nline = [[-100, -90], [-60, -90]]\nthickness = 30\ncover = 60 # good\n\n[sandBags]\n[[sandBags.zones]]\ncover = 45\nbox = [-10, 10, 10, 30]\n";
 
     fn round(doc: &str, key: &str, f: impl FnOnce(&mut StructureProfile)) -> (String, String) {
         let table: toml::Table = doc.parse().unwrap();
@@ -1107,7 +1123,7 @@ mod tests {
                 ..Default::default()
             });
         });
-        let window = out.find("# A window.").unwrap();
+        let window = out.find("# Under a window.").unwrap();
         let wall = out.find("# North wall.").unwrap();
         let door = out.find("kind = \"door\"").unwrap();
         let bags = out.find("[sandBags]").unwrap();

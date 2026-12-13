@@ -3,7 +3,7 @@
   import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Select } from "../../../components/ui";
   import type { SpriteItem, StructureZone } from "../../../lib/bindings";
   import { ZOOMS } from "../../../lib/engine/sprites";
-  import { LEGEND, clone, colourOf, coverAt, fmt, placedZone, round, sight, zoneLabel, type State } from "../../../lib/engine/structures";
+  import { LEGEND, clone, colourOf, coverAt, coverBeside, fmt, placedZone, round, sight, zoneLabel, type State } from "../../../lib/engine/structures";
   import { engine, isDirty } from "../../../lib/stores/engine.svelte";
   import type { Ground } from "../../../lib/stores/sprites.svelte";
   import { sprites } from "../../../lib/stores/sprites.svelte";
@@ -123,6 +123,15 @@
     const z = clone(profile.zones[i]);
     const copy = { ...z, origin: null, name: z.name ? `${z.name} copy` : null, points: z.points.map(([x, y]) => [x + 10, y + 10] as [number, number]) };
     const zones = [...profile.zones.slice(0, i + 1), copy, ...profile.zones.slice(i + 1)];
+    structures.set({ ...profile, zones });
+    structures.selected = i + 1;
+  }
+
+  /** The object at `i`, then a strip of cover along each long side of it. */
+  function coverBesideZone(i: number) {
+    if (!profile) return;
+    const [object, ...strips] = coverBeside(profile.zones[i]);
+    const zones = [...profile.zones.slice(0, i), object, ...strips, ...profile.zones.slice(i + 1)];
     structures.set({ ...profile, zones });
     structures.selected = i + 1;
   }
@@ -336,6 +345,7 @@
             onchange={(z) => setZone(i, z)}
             onmove={(d) => moveZone(i, d)}
             onduplicate={() => duplicateZone(i)}
+            oncoverbeside={() => coverBesideZone(i)}
             ondelete={() => deleteZone(i)}
           />
         {/if}

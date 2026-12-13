@@ -5,6 +5,7 @@
   import { centredOn, fmt, normalTurn, sizedAround, wholeBox, ZOOMS } from "../../../lib/engine/sprites";
   import { engine, isDirty } from "../../../lib/stores/engine.svelte";
   import { refKey, sprites, type Ground } from "../../../lib/stores/sprites.svelte";
+  import CraterMaker from "./CraterMaker.svelte";
   import DebrisMaker from "./DebrisMaker.svelte";
   import WreckMaker from "./WreckMaker.svelte";
   import LayerCard from "./LayerCard.svelte";
@@ -30,6 +31,7 @@
   /** The debris maker is open. */
   let debris = $state(false);
   let wrecking = $state(false);
+  let cratering = $state(false);
 
   $effect(() => {
     const f = folder;
@@ -403,6 +405,7 @@
       <button type="button" class="toggle" aria-pressed={sprites.blinking} disabled={!sprites.mine || !sprites.other} title="Shows one image, then the other, to spot what differs." onclick={() => (sprites.blinking = !sprites.blinking)}>Blink</button>
       <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title="Cut jagged pieces from your sprite, sized like a vehicle's debris, as a start for its debris images." onclick={() => (debris = true)}>Make debris</Button>
       <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title="Draw a burnt wreck from your vehicle's body, the size of the game's wreck for it, as a start for its wreck image." onclick={() => (wrecking = true)}>Make wreck</Button>
+      <Button size="sm" variant="ghost" title="Draw a crater in the game's look, the size of the game's crater, to replace it." onclick={() => (cratering = true)}>Make crater</Button>
       {#if box && sprites.mine}
         <span class="legend small" title="The space the game gives the image. Its code sees this size; your sprite is placed inside it.">
           <span class="swatch box-swatch" aria-hidden="true"></span>Game's box {fmt(box.w)} x {fmt(box.h)}
@@ -432,6 +435,8 @@
   path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
   global={use?.global ?? null}
 />
+
+<CraterMaker bind:open={cratering} {folder} />
 
 <DebrisMaker
   bind:open={debris}

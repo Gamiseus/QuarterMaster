@@ -63,7 +63,7 @@
     {#if !resolution}
       <Skeleton lines={2} />
     {:else if entry}
-      <p class="position">Loads at position {entry.order_index + 1}</p>
+      <p class="position">Loads at position {entry.order_index}</p>
       {#if entry.reasons.length === 1}
         <p class="qm-muted">{entry.reasons[0]}</p>
       {:else if entry.reasons.length > 1}

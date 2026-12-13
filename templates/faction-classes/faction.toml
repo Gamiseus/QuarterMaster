@@ -77,6 +77,11 @@ plates = 2                              # stops two bullets; filled again at a s
 morale_resist = 0.25                    # a quarter less morale lost
 bleed_resist = 0.5                      # half the chance to bleed while down
 
+[buffs.riot_shield]
+name = "Riot shield"
+time = "lasting"
+block_front = 0.6                       # stops 6 bullets in 10 from in front of him
+
 [[skills]]
 class = "gunner"
 slot = 4

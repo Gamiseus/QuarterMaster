@@ -101,7 +101,7 @@
         <h2 class="qm-stencil head">2. Changelog</h2>
         <label class="area">
           <span>What changed, one line each. They go into CHANGELOG.md under the new version.</span>
-          <textarea rows="4" bind:value={notes} placeholder="Longer radio range"></textarea>
+          <textarea rows="4" bind:value={notes} placeholder="What a player notices, such as: fixed the menu closing on Escape"></textarea>
         </label>
         <div class="row">
           <Button variant="primary" disabled={busy || !version.trim()} onclick={prepare}>Write version and changelog</Button>

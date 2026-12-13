@@ -250,7 +250,7 @@ function R.load_frames(f)
   R.counts.frames = (R.counts.frames or 0) + n
   if sized > 0 then
     if type(_G.__qm_sprite_rules) == "function" then
-      _G.__qm_sprite_rules("faction:" .. f.id, sizes)
+      _G.__qm_sprite_rules("faction:" .. f.id, sizes, f.mod_id)
     else
       R.log("this QuarterMaster has no sprite sizes; own_size and worn frames keep the game frame's size")
     end
@@ -285,7 +285,7 @@ function R.load_sprites_and_sounds(f)
   end
   if n > 0 then
     if type(_G.__qm_sprite_rules) == "function" then
-      _G.__qm_sprite_rules("faction:" .. f.id, sizes)
+      _G.__qm_sprite_rules("faction:" .. f.id, sizes, f.mod_id)
     else
       R.log("this QuarterMaster has no sprite sizes; the faction's sizes are left out")
     end
@@ -469,7 +469,7 @@ function R.load_weapons(f)
     local b = w.behaviour
     if type(b) == "table" and next(b) ~= nil then
       local W = _G.QM and _G.QM.Weapons
-      if W and W.set then W.set(tag, b) else R.log("weapon " .. tag .. ": this QuarterMaster has no QM.Weapons; its behaviour is left out") end
+      if W and W.set then W.set(tag, b, f.mod_id) else R.log("weapon " .. tag .. ": this QuarterMaster has no QM.Weapons; its behaviour is left out") end
     end
     if w.top and not R.left_out(f, "top_" .. tag) then
       local img = R.image(f.root, w.top)
@@ -565,36 +565,56 @@ function R.load_classes(f)
   end
 end
 
--- Spreads the faction's voice files over the vanilla voice files they replace.
+-- Its [voices] as sound lines (QM.Sounds), one for each game voice line or numbered set the
+-- folder has recordings for (the checker works out which, by the game's file names): each play
+-- picks one of its recordings. A number of a set the player gave to another mod or the game is
+-- left to it.
 function R.load_voices(f)
-  if type(_G.__qm_auto_asset) ~= "function" then
-    R.log("voice replacement needs the QuarterMaster asset loader; voices skipped")
+  local Snd = _G.QM and _G.QM.Sounds
+  if not (Snd and Snd.line) then
+    R.log("voices need QuarterMaster's sound lines; voices skipped")
     return
   end
   local n = 0
   for _, dir in ipairs(f.voices or {}) do
-    local items = love.filesystem.getDirectoryItems(dir.vanilla_dir) or {}
-    for _, item in ipairs(items) do
-      local stem, ext = item:match("^(.+)%.([^%.]+)$")
-      ext = ext and ext:lower() or ""
-      if stem and (ext == "wav" or ext == "ogg" or ext == "mp3") then
-        local rel = dir.exact[stem]
-        if not rel and dir.fill_missing then
-          local prefix, num = stem:match("^(.-)(%d+)$")
-          local pool = prefix and prefix ~= "" and dir.pools[prefix]
-          if pool and #pool > 0 then
-            rel = pool[((tonumber(num) - 1) % #pool) + 1]
-          end
+    for _, l in ipairs(dir.lines or {}) do
+      local except, keep = {}, true
+      if (l.count or 0) > 0 then
+        for i = 1, l.count do
+          if R.left_out(f, dir.vanilla_dir .. "/" .. l.file .. i) then except[#except + 1] = l.name .. i end
         end
-        if rel and not R.left_out(f, dir.vanilla_dir .. "/" .. stem) then
-          if _G.__qm_auto_asset(f.root, rel, dir.vanilla_dir, stem, R.ext(rel), "stream", "faction:" .. f.id) then
-            n = n + 1
-          end
-        end
+        keep = #except < l.count
+      else
+        keep = not R.left_out(f, dir.vanilla_dir .. "/" .. l.file)
+      end
+      if keep then
+        local files = {}
+        for _, rel in ipairs(l.files or {}) do files[#files + 1] = { path = f.root .. "/" .. rel, weight = 1 } end
+        Snd.line(f.id .. ":voices/" .. l.name, { files = files, replaces = { l.name }, except = except }, "faction:" .. f.id, f.mod_id)
+        n = n + ((l.count or 0) > 0 and (l.count - #except) or 1)
       end
     end
   end
   R.counts.voices = (R.counts.voices or 0) + n
+end
+
+-- Its [sound_lines], after its voices, so a line holds over the voices for the same sound.
+function R.load_sound_lines(f)
+  local Snd = _G.QM and _G.QM.Sounds
+  if f.sound_lines and Snd and Snd.line then
+    local ids = {}
+    for id in pairs(f.sound_lines) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local def = f.sound_lines[id]
+      local files = {}
+      for _, x in ipairs(def.files or {}) do
+        local rel = type(x) == "table" and x.file or x
+        files[#files + 1] = { path = f.root .. "/" .. tostring(rel), weight = type(x) == "table" and x.weight or 1 }
+      end
+      Snd.line(f.id .. ":" .. id, { files = files, replaces = def.replaces }, "faction:" .. f.id, f.mod_id)
+    end
+  end
 end
 
 function R.load_vehicles(f)
@@ -1224,9 +1244,10 @@ function R.apply_profile(p)
     if def.mode == "new" then p.qmFactionWeaponBases[tag] = def.based_on end
   end
   for side, f in pairs(R.factions) do
-    if p.qmFaction[side] ~= f.id or type(p.qmFactionVanilla[side]) ~= "table" then
+    local id = f.side_id or f.id
+    if p.qmFaction[side] ~= id or type(p.qmFactionVanilla[side]) ~= "table" then
       p.qmFactionVanilla[side] = { unlock = R.copy(p.unlock) }
-      p.qmFaction[side] = f.id
+      p.qmFaction[side] = id
     end
   end
   local allied = R.factions.allied
@@ -1418,34 +1439,40 @@ function R.apply(data)
   for _, f in ipairs(data.factions) do
     R.factions[f.replaces] = f
   end
-  for side, f in pairs(R.factions) do
-    R.current = f
-    local label = f.name .. " (" .. f.id .. ")"
-    R.try(label .. " unit art", R.load_frames, f)
-    R.try(label .. " unit variants and class looks", R.load_unit_art, f)
-    R.try(label .. " sprites and sounds", R.load_sprites_and_sounds, f)
-    R.try(label .. " text", R.apply_text, f)
-    R.try(label .. " strings", R.apply_strings, f)
-    R.try(label .. " resources", R.load_resources, f)
-    R.try(label .. " buffs", R.load_buffs, f)
-    R.try(label .. " weapons", R.load_weapons, f)
-    R.try(label .. " classes", R.load_classes, f)
-    R.try(label .. " voices", R.load_voices, f)
-    R.try(label .. " vehicles", R.load_vehicles, f)
-    R.try(label .. " vehicle variants", R.load_vehicle_variants, f)
-    R.try(label .. " perks", R.load_perks, f)
-    R.try(label .. " ordnance", R.load_ordnance, f)
-    R.try(label .. " skills", R.load_skills, f)
-    R.try(label .. " abilities", R.load_abilities, f)
-    R.try(label .. " conditions", R.load_conditions, f)
-    R.try(label .. " campaign", R.load_campaign, f)
-    R.try(label .. " waves", R.load_waves, f)
-    R.try(label .. " civilians", R.load_civilians, f)
-    R.try(label .. " ranks", R.load_ranks, f)
-    R.try(label .. " intro", R.load_intro, f)
-    R.try(label .. " names", R.wrap_names, f)
-    R.try(label .. " hooks", R.load_hooks, f)
-    R.log(f.name .. " replaces the " .. (side == "allied" and "Allies" or "Germans") .. ": " .. R.summary(f))
+  -- Allied first, then Axis, always: where both set the same name (a weapon tag), the Axis
+  -- faction's is kept, as the launcher's checks say.
+  for _, side in ipairs({ "allied", "axis" }) do
+    local f = R.factions[side]
+    if f then
+      R.current = f
+      local label = f.name .. " (" .. (f.side_id or f.id) .. ")"
+      R.try(label .. " unit art", R.load_frames, f)
+      R.try(label .. " unit variants and class looks", R.load_unit_art, f)
+      R.try(label .. " sprites and sounds", R.load_sprites_and_sounds, f)
+      R.try(label .. " text", R.apply_text, f)
+      R.try(label .. " strings", R.apply_strings, f)
+      R.try(label .. " resources", R.load_resources, f)
+      R.try(label .. " buffs", R.load_buffs, f)
+      R.try(label .. " weapons", R.load_weapons, f)
+      R.try(label .. " classes", R.load_classes, f)
+      R.try(label .. " voices", R.load_voices, f)
+      R.try(label .. " sound lines", R.load_sound_lines, f)
+      R.try(label .. " vehicles", R.load_vehicles, f)
+      R.try(label .. " vehicle variants", R.load_vehicle_variants, f)
+      R.try(label .. " perks", R.load_perks, f)
+      R.try(label .. " ordnance", R.load_ordnance, f)
+      R.try(label .. " skills", R.load_skills, f)
+      R.try(label .. " abilities", R.load_abilities, f)
+      R.try(label .. " conditions", R.load_conditions, f)
+      R.try(label .. " campaign", R.load_campaign, f)
+      R.try(label .. " waves", R.load_waves, f)
+      R.try(label .. " civilians", R.load_civilians, f)
+      R.try(label .. " ranks", R.load_ranks, f)
+      R.try(label .. " intro", R.load_intro, f)
+      R.try(label .. " names", R.wrap_names, f)
+      R.try(label .. " hooks", R.load_hooks, f)
+      R.log(f.name .. " replaces the " .. (side == "allied" and "Allies" or "Germans") .. ": " .. R.summary(f))
+    end
   end
   R.current = nil
   R.try("weapons", R.wrap_weapon_creator)
@@ -1471,7 +1498,7 @@ function R.apply(data)
   -- Public, read-only view for other mods.
   local api = { active = {}, version = 1 }
   for side, f in pairs(R.factions) do
-    api.active[side] = { id = f.id, name = f.name, side_name = f.side_name, replaces = f.replaces, mod_id = f.mod_id, root = f.root }
+    api.active[side] = { id = f.side_id or f.id, file_id = f.id, name = f.name, side_name = f.side_name, replaces = f.replaces, mod_id = f.mod_id, root = f.root }
   end
   function api.get(side) return api.active[side] end
   function api.weapon(tag)

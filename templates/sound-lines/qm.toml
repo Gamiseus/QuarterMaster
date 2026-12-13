@@ -1,0 +1,23 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: sound lines. No code.
+# A sound line plays the mod's own files in place of game sounds, whatever their shape. "spotted"
+# stands in for all 35 of the game's contact calls with two files, the second picked three times
+# as often; "medic" gives one file to two of the game's sets, a soldier down and one bleeding;
+# "quiet" silences the crate jokes. The files are short placeholder tones.
+# Change first: the files, and the game sounds each line replaces.
+# Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#sound-lines-sound_lines
+
+[manifest]
+version = "1.0.0"
+
+[sound_lines.spotted]
+files = ["vo/spotted_a.wav", { file = "vo/spotted_b.wav", weight = 3 }]
+replaces = ["contact"]
+
+[sound_lines.medic]
+files = ["vo/medic.wav"]
+replaces = ["manDown", "bleeding"]
+
+[sound_lines.quiet]
+files = []
+replaces = ["crateJoke"]

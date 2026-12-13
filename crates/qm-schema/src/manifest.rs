@@ -1147,7 +1147,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "buffs": {
                 "type": "object",
-                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist and bleed_resist 0 to 1; wall_pass_bonus -100 to 100, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
+                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
@@ -1267,6 +1267,11 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                 }
             },
             "map_types": map_types_schema(),
+            "sound_lines": {
+                "type": "object",
+                "description": "Sound lines, for any mod: a sound of the mod's own, one file or a set picked from by weight, played in place of one or more of the game's sounds. Needs \"sound_lines\" in qm_features; a sounds.toml beside qm.toml takes the same tables. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+                "additionalProperties": crate::sounds::sound_line_schema()
+            },
             "resources": crate::faction::resources::resources_schema("Amounts kept for each soldier or for the commander, for any mod: a battery, stamina, command points. Skills and weapons (QM.Skills, QM.Weapons) and abilities cost them (cost), buffs drain them (drain); short, the skill or ability is refused, the gun does not fire and the buff comes off. \"<mod id>:<key>\" in Lua, and the key alone when no other resource has it. Needs \"resources\" in qm_features. See the modding wiki's Resources page: https://gamiseus.github.io/wiki/resources/"),
             "vehicles": {
                 "type": "object",

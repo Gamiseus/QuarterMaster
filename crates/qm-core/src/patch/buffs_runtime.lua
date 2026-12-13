@@ -22,7 +22,11 @@
 -- QuarterMaster acts on them: plates stop a hit before its damage (one hook in soldierHit), and
 -- fill when the buff starts, at a battle's start and when the soldier takes an item;
 -- morale_resist takes a share off each morale loss (moraleHit); bleed_resist a share off the
--- chance to bleed (ribNoBleed); wall_pass_bonus is added to his grenades' wall_pass.
+-- chance to bleed (ribNoBleed); wall_pass_bonus is added to his grenades' wall_pass;
+-- block_front stops a share of the bullets from in front of him (the plate hook); morale_damage
+-- makes the morale his shots take larger or smaller (moraleHit, told who fired); ammo_bonus is
+-- added to his penetration against cover on the ground (savedByCover), as the game's special
+-- ammo adds 10; max_ammo_bonus makes his magazine larger or smaller, kept in step once a second.
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Buffs then
@@ -46,8 +50,12 @@ do
     -- QuarterMaster's own buff numbers and the fields they take on a buff.
     B.NUMBERS = {
       plates = "qmPlates", morale_resist = "qmMoraleResist", bleed_resist = "qmBleedResist",
-      wall_pass_bonus = "qmWallPassBonus",
+      wall_pass_bonus = "qmWallPassBonus", block_front = "qmBlockFront",
+      morale_damage = "qmMoraleDamage", ammo_bonus = "qmAmmoBonus",
+      max_ammo_bonus = "qmMaxAmmoBonus",
     }
+    -- The numbers some buff uses: only those get their wrappers.
+    B.used = {}
 
     -- The game's buffs (urb_engine.lua buffer), what like copies: time, then numbers.
     B.GAME = {
@@ -99,7 +107,10 @@ do
       for k, v in pairs(fields) do
         if B.STATS[k] or B.NUMBERS[k] then
           if type(v) == "number" then d.stats[k] = v else warn(name .. ": " .. k .. " is a number") end
-          if B.NUMBERS[k] then B.numbers = true end
+          if B.NUMBERS[k] then
+            B.numbers = true
+            B.used[k] = true
+          end
         elseif k ~= "like" and k ~= "name" and k ~= "time" and k ~= "stack" and k ~= "aura" and k ~= "held_by"
           and k ~= "drain" then
           warn(name .. ": " .. tostring(k) .. " is not a buff number; left out")
@@ -458,16 +469,19 @@ do
       return most
     end
 
-    -- soldierHit asks this before a bullet's damage: true when a plate stopped it.
-    _G.__qm_plate_stop = function(dude, shooter)
-      local left = B.plates(dude)
-      if left < 1 then return false end
-      dude.qmPlatesLeft = left - 1
-      local floaty = rawget(_G, "floatyText")
-      if type(floaty) == "function" then
-        pcall(floaty, dude, left - 1 == 0 and "plate stopped it, none left" or ("plate stopped it, " .. (left - 1) .. " left"))
-      end
-      local snd = rawget(_G, "vetSave")
+    -- Whether `from` stands in the front third of the way `dude` faces (120 degrees). The game
+    -- turns a soldier to face a target at atan2(dude - target) + pi/2.
+    function B.in_front(dude, from)
+      if type(dude) ~= "table" or type(from) ~= "table" then return false end
+      local x, y, fx, fy = tonumber(dude.x), tonumber(dude.y), tonumber(from.x), tonumber(from.y)
+      if not (x and y and fx and fy) then return false end
+      local to = (math.atan2 or math.atan)(y - fy, x - fx)
+      local d = (to - ((tonumber(dude.rotation) or 0) - math.pi / 2) + math.pi) % (2 * math.pi) - math.pi
+      return math.abs(d) <= math.pi / 3
+    end
+
+    local function play(name)
+      local snd = rawget(_G, name)
       if snd and snd.clone then
         pcall(function()
           local s = snd:clone()
@@ -475,7 +489,38 @@ do
           s:play()
         end)
       end
+    end
+
+    -- soldierHit asks this before a bullet's damage: true when a block from the front or a
+    -- plate stopped it.
+    _G.__qm_plate_stop = function(dude, shooter)
+      local block = share(dude, "block_front")
+      if block > 0 and math.random() < block and B.in_front(dude, shooter) then
+        local floaty = rawget(_G, "floatyText")
+        if type(floaty) == "function" then pcall(floaty, dude, "blocked") end
+        play("cqcParry" .. math.random(3))
+        return true
+      end
+      local left = B.plates(dude)
+      if left < 1 then return false end
+      dude.qmPlatesLeft = left - 1
+      local floaty = rawget(_G, "floatyText")
+      if type(floaty) == "function" then
+        pcall(floaty, dude, left - 1 == 0 and "plate stopped it, none left" or ("plate stopped it, " .. (left - 1) .. " left"))
+      end
+      play("vetSave")
       return true
+    end
+
+    -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
+    -- part back around a mod's function when a mod replaces it later; a plain wrap when the
+    -- startup code is not there.
+    local function wrap_game(name, make)
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then return w(name, make) end
+      local f = make(rawget(_G, name))
+      rawset(_G, name, f)
+      return f
     end
 
     -- The game functions QuarterMaster's numbers work through, wrapped once a buff uses one.
@@ -484,20 +529,88 @@ do
       local morale, bleed, loot = rawget(_G, "moraleHit"), rawget(_G, "ribNoBleed"), rawget(_G, "applyLoot")
       if type(morale) ~= "function" or type(bleed) ~= "function" or type(loot) ~= "function" then return end
       B.wrapped_numbers = true
-      _G.moraleHit = function(dude, hit, ...)
-        if type(hit) == "number" and hit > 0 then hit = hit * (1 - share(dude, "morale_resist")) end
+      wrap_game("moraleHit", function(morale) return function(dude, hit, ...)
+        if type(hit) == "number" and hit > 0 then
+          hit = hit * (1 - share(dude, "morale_resist"))
+          local by = B.shooter
+          if by ~= nil and by ~= dude then
+            local more = B.total(by, "morale_damage")
+            if more ~= 0 then hit = hit * math.max(0, 1 + more) end
+          end
+        end
         return morale(dude, hit, ...)
-      end
-      _G.ribNoBleed = function(soldier, ...)
+      end end)
+      wrap_game("ribNoBleed", function(bleed) return function(soldier, ...)
         local r = share(soldier, "bleed_resist")
         if r > 0 and math.random() < r then return true end
         return bleed(soldier, ...)
-      end
-      _G.applyLoot = function(dude, ...)
+      end end)
+      wrap_game("applyLoot", function(loot) return function(dude, ...)
         local r = loot(dude, ...)
         B.refill(dude)
         return r
+      end end)
+      B.wrap_more()
+    end
+
+    -- The numbers that wrap more of the game, once a buff uses them (a buff defined later
+    -- comes here again through B.wrap).
+    local function shooter_is(prev, ...)
+      B.shooter = prev
+      return ...
+    end
+    function B.wrap_more()
+      if not B.wrapped_numbers then return end
+      -- morale_damage: who is firing, for moraleHit. The game's own fire: a shot as it leaves
+      -- (weaponFiring), its hit or miss (soldierHit, soldierMissed), a miss's spray (smallArmMiss).
+      if B.used.morale_damage and not B.wrapped_shooter then
+        B.wrapped_shooter = true
+        local troops = function() return _G.player and _G.player.deployedTroops or {} end
+        local conv = function(id) local f = rawget(_G, "convertedId") return type(f) == "function" and f(id) or id end
+        local by = {
+          weaponFiring = function(idz) return troops()[idz] end,
+          soldierHit = function(a) return troops()[conv(a)] end,
+          soldierMissed = function(a) return troops()[conv(a)] end,
+          smallArmMiss = function(shooter) return shooter end,
+        }
+        for name, who in pairs(by) do
+          if type(rawget(_G, name)) == "function" then
+            wrap_game(name, function(game) return function(a, ...)
+              local prev = B.shooter
+              B.shooter = who(a)
+              return shooter_is(prev, game(a, ...))
+            end end)
+          end
+        end
       end
+      -- ammo_bonus: the shooter's penetration against cover on the ground, for this roll only.
+      if B.used.ammo_bonus and not B.wrapped_cover and type(rawget(_G, "savedByCover")) == "function" then
+        B.wrapped_cover = true
+        wrap_game("savedByCover", function(game) return function(dude, shooter, ...)
+          local bonus = type(shooter) == "table" and B.total(shooter, "ammo_bonus") or 0
+          if bonus == 0 then return game(dude, shooter, ...) end
+          local was = shooter.penetration
+          shooter.penetration = (tonumber(was) or 0) + bonus
+          local r = game(dude, shooter, ...)
+          shooter.penetration = was
+          return r
+        end end)
+      end
+    end
+
+    -- max_ammo_bonus: his gun's magazine from the size the game gave it. A gun the game made
+    -- again (another weapon, a reload of the table) is read afresh; ammo above the new size goes.
+    function B.magazine(dude)
+      local w = type(dude) == "table" and dude.weapon
+      if type(w) ~= "table" or type(w.maxAmmo) ~= "number" then return end
+      local more = B.total(dude, "max_ammo_bonus")
+      if w.qmMagTag ~= w.tag or w.maxAmmo ~= w.qmMagSet then
+        if more == 0 and w.qmMagBase == nil then return end
+        w.qmMagBase, w.qmMagTag = w.maxAmmo, w.tag
+      end
+      local size = math.max(1, math.floor(w.qmMagBase * (1 + more) + 0.5))
+      w.maxAmmo, w.qmMagSet = size, size
+      if type(w.ammo) == "number" and w.ammo > size then w.ammo = size end
     end
 
     -- Every deployed soldier's held buffs and the auras that reach him, put on and off. The
@@ -513,31 +626,39 @@ do
       for i, dude in ipairs(troops) do
         if wants[i] then B.hold(dude, wants[i]) end
       end
+      if B.used.max_ammo_bonus then
+        for _, dude in ipairs(troops) do B.magazine(dude) end
+      end
     end
 
     -- buffer knows the mods' buffs, and buffUpdate puts held buffs on and off first.
     -- (The game's buffUpdate goes over the deployed soldiers; vehicles keep their own.)
     function B.wrap()
-      if B.numbers then B.wrap_numbers() end
+      if B.numbers then
+        B.wrap_numbers()
+        B.wrap_more()
+      end
       if not B.wrapped_buffer then
         local orig = rawget(_G, "buffer")
         if type(orig) == "function" then
           B.wrapped_buffer = true
-          B.original_buffer = orig
-          _G.buffer = function(dude, buffType, ...)
-            if B.defs[buffType] then return B.give(dude, buffType) end
-            return orig(dude, buffType, ...)
-          end
+          wrap_game("buffer", function(orig)
+            B.original_buffer = orig
+            return function(dude, buffType, ...)
+              if B.defs[buffType] then return B.give(dude, buffType) end
+              return orig(dude, buffType, ...)
+            end
+          end)
         end
       end
       if not B.wrapped_update then
         local orig = rawget(_G, "buffUpdate")
         if type(orig) == "function" then
           B.wrapped_update = true
-          _G.buffUpdate = function(...)
+          wrap_game("buffUpdate", function(orig) return function(...)
             B.hold_all()
             return orig(...)
-          end
+          end end)
         end
       end
     end

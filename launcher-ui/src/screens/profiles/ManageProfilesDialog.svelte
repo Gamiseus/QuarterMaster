@@ -230,7 +230,7 @@
           <Select label="Save slot" items={saveItems} bind:value={saveId} disabled={!canEdit} placeholder="No save slot" />
           <Select label="Start the game with" items={METHODS} bind:value={method} disabled={!canEdit} />
         </div>
-        <TextField label="Launch arguments" placeholder="-windowed -novid" bind:value={args} disabled={!canEdit} />
+        <TextField label="Launch arguments" bind:value={args} disabled={!canEdit} />
         <p class="hint">Extra options passed to the game, separated by spaces. Quotes are not supported. The console window is one setting for all profiles, under Settings > Launch.</p>
         <div class="row end">
           <Button variant="primary" disabled={!canEdit || !settingsDirty} onclick={saveSettings}>Save settings</Button>

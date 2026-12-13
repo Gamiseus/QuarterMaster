@@ -45,6 +45,7 @@ pub const QM_FEATURES: &[&str] = &[
     "weapon_traits",
     "weapon_kinds",
     "faction_sides",
+    "faction_blocks",
     "ordnance_replaces",
     "ordnance_effects",
     "ordnance_speed",
@@ -96,6 +97,7 @@ pub const QM_FEATURES: &[&str] = &[
     "vehicle_turrets",
     "debrief_lines",
     "structures",
+    "sound_lines",
 ];
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the

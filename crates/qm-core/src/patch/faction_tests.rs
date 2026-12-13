@@ -97,6 +97,10 @@ body = "vehicles/t34/body.png"
 debris = "vehicles/t34/debris"
 call_signs = ["Za Stalina"]
 
+[sound_lines.hurt]
+files = [{ file = "voices/contact2.wav", weight = 2 }]
+replaces = ["alliedHurt"]
+
 [hooks]
 lua = "hooks.lua"
 "#;
@@ -2510,4 +2514,250 @@ fn faction_load_problems_reach_the_notes() {
         notes.iter().all(|n| !n.contains("was not loaded")),
         "{notes:?}"
     );
+}
+
+/// Two active factions of different mods with the same weapon: the Axis one's is kept. The
+/// same mod's two halves, or a rule that is the same in both mods, are no collision.
+#[test]
+fn weapon_tags_and_sprite_rules_of_two_mods_collide() {
+    use crate::patch::loader::name_collisions;
+    use crate::patch::SpriteRule;
+    let dir = tempfile::tempdir().unwrap();
+    let allied = loaded(&red_army_mod(dir.path()));
+    let tag = allied.faction.weapons[0].tag.clone();
+    let mut axis = allied.clone();
+    axis.mod_id = "other_mod".into();
+    axis.faction.replaces = qm_schema::faction::Side::Axis;
+    // Axis listed first: the order of the list does not decide.
+    let found = name_collisions(&[], &[axis.clone(), allied.clone()]);
+    let w = found
+        .iter()
+        .find(|c| c.kind == "weapon_tag" && c.name == tag)
+        .expect("the weapon");
+    assert_eq!(w.mods, vec!["redarmy".to_string(), "other_mod".to_string()]);
+    assert_eq!(w.used.as_deref(), Some("other_mod"));
+    let mut same_mod = axis.clone();
+    same_mod.mod_id = "redarmy".into();
+    assert!(name_collisions(&[], &[allied, same_mod])
+        .iter()
+        .all(|c| c.kind != "weapon_tag"));
+
+    let rule = |w: f64| SpriteRule {
+        size: Some([w, 10.0]),
+        ..SpriteRule::default()
+    };
+    let rules = vec![
+        ("example_mod".to_string(), "top_m1".to_string(), rule(20.0)),
+        ("other_mod".to_string(), "top_m1".to_string(), rule(30.0)),
+        ("example_mod".to_string(), "side_m1".to_string(), rule(20.0)),
+        ("other_mod".to_string(), "side_m1".to_string(), rule(20.0)),
+    ];
+    let found = name_collisions(&rules, &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].kind.as_str(), found[0].name.as_str()),
+        ("sprite_rule", "top_m1")
+    );
+    assert_eq!(found[0].used, None);
+}
+
+/// A half with its own id: the profile picks the side by it and the save remembers it, while
+/// the shared entries keep the file's id; civilians are added by one side only.
+#[test]
+fn a_side_with_its_own_id_is_picked_and_saved_by_it() {
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    let half = "\n[axis]\nid = \"east_army\"\nname = \"East Army\"\n";
+    write(&root, "faction.toml", &format!("{RED_ARMY}{half}"));
+    let mut halves = load_mod_faction("redarmy", 50, &root);
+    assert_eq!(halves.len(), 2);
+    assert_eq!(
+        (
+            halves[1].faction.id.as_str(),
+            halves[1].faction.side_id.as_str()
+        ),
+        ("red_army", "east_army")
+    );
+    // Civilians are the file's: on both copies until picked, then on the Allied one only.
+    let people = vec![qm_schema::faction::civilians::ResolvedCivilians {
+        count: [1, 1],
+        chance: None,
+        r#where: None,
+        spawn: "edge".into(),
+        looks: Vec::new(),
+        speed: 1.0,
+        health: 1.0,
+        stray: 0.0,
+        scale: 1.0,
+        penalty_xp: None,
+        hidden: None,
+    }];
+    halves[1].faction.civilians = people.clone();
+    halves[0].faction.civilians = people;
+
+    let plan = plan_of(r#", "factions": {"axis": "east_army"}"#);
+    let p = pick_active_for(halves.clone(), Some(&plan));
+    assert!(p.notes.is_empty(), "{:?}", p.notes);
+    let axis = p
+        .active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Axis)
+        .unwrap();
+    let allied = p
+        .active
+        .iter()
+        .find(|lf| lf.faction.replaces == Side::Allied)
+        .unwrap();
+    assert!(axis.faction.civilians.is_empty() && allied.faction.civilians.len() == 1);
+    // The file's id names no Axis side.
+    let plan = plan_of(r#", "factions": {"axis": "red_army"}"#);
+    assert_eq!(pick_active_for(halves.clone(), Some(&plan)).notes.len(), 1);
+
+    let patches = build_faction_patches(&p.active, None);
+    let text: String = patches.iter().map(|p| format!("{p:?}")).collect();
+    assert!(
+        text.contains(r#"[\"axis\"]=\"east_army\""#) || text.contains(r#"["axis"]="east_army""#),
+        "the save check expects the side's id"
+    );
+}
+
+/// Finding 4 of the 2026-12-12 test campaign: with only one side of a two-sided file running,
+/// the other side's pools and (for the Allies) the ordnance's class skills stay out, so they
+/// don't arm or bind another mod's faction; neutral and own-side edits stay.
+#[test]
+fn a_half_running_alone_leaves_out_the_other_sides_edits() {
+    let dir = TempDir::new().unwrap();
+    let root = red_army_mod(dir.path());
+    put(&root, &["grenades/g.png"]);
+    let extra = "\n[pools.axis]\nremove = [\"k98\"]\n\n[[ordnance]]\nid = \"g\"\nsprite = \"grenades/g.png\"\nexplosion = \"faust\"\nskill = { class = \"rifle\", slot = 2 }\n\n[sound_lines.voice]\nfiles = [\"voices/contact1.wav\"]\nreplaces = [\"contact\", \"axisHurt\", \"rainSound\"]\n";
+    let half = "\n[axis]\nname = \"Wehrmacht\"\nspawn_swap = { k98 = \"pps43\" }\n";
+    write(&root, "faction.toml", &format!("{RED_ARMY}{extra}{half}"));
+    let halves = load_mod_faction("redarmy", 50, &root);
+    assert_eq!(halves.len(), 2, "both halves load");
+    let other = |id: &str, side: &str| {
+        let r = dir.path().join(id);
+        write(
+            &r,
+            "faction.toml",
+            &format!("schema = 1\nid = \"{id}\"\nname = \"{id}\"\nreplaces = \"{side}\"\n"),
+        );
+        load_mod_faction(id, 60, &r)
+    };
+    let half_of = |p: &FactionPick, side: Side| {
+        p.active
+            .iter()
+            .find(|lf| lf.faction.replaces == side)
+            .unwrap()
+            .clone()
+    };
+    let skill_of = |lf: &LoadedFaction| lf.faction.ordnance[0].skill_class.clone();
+
+    // Both halves run: nothing is left out.
+    let both = pick_active_for(halves.clone(), None);
+    let allied = half_of(&both, Side::Allied);
+    assert!(
+        allied.faction.pools.contains_key("grunt") && allied.faction.pools.contains_key("axis")
+    );
+    assert_eq!(skill_of(&allied).as_deref(), Some("rifle"));
+    assert!(both.trimmed.is_empty(), "{:?}", both.trimmed);
+
+    // Another mod's Allies: the Germans run alone, without the Allied pool or the skill.
+    let mut c = other("usa", "allied");
+    c.extend(halves.clone());
+    let p = pick_active_for(c, None);
+    let axis = half_of(&p, Side::Axis);
+    assert_eq!(axis.mod_id, "redarmy");
+    assert!(!axis.faction.pools.contains_key("grunt"));
+    assert!(
+        axis.faction.pools.contains_key("axis"),
+        "its own side's pool stays"
+    );
+    assert_eq!(skill_of(&axis), None);
+    assert_eq!(axis.faction.ordnance.len(), 1, "the grenade itself stays");
+    assert_eq!(
+        axis.faction.sound_lines["voice"].replaces,
+        ["axisHurt", "rainSound"],
+        "the Allies' voices go; the Germans' and other sounds stay"
+    );
+    assert_eq!(
+        p.trimmed,
+        ["Faction mod 'redarmy': its side for the Allies is not picked, so its edits for the Allies are left out: [pools.allied], [pools.grunt], [sound_lines.hurt]'s voices of the Allies, [sound_lines.voice]'s voices of the Allies, red_army:g's class skill."]
+    );
+
+    // Another mod's Germans: the Allies run alone, without the Axis pool; the skill stays.
+    let mut c = other("wehr", "axis");
+    c.extend(halves);
+    let p = pick_active_for(c, None);
+    let allied = half_of(&p, Side::Allied);
+    assert_eq!(allied.mod_id, "redarmy");
+    assert!(!allied.faction.pools.contains_key("axis"));
+    assert!(allied.faction.pools.contains_key("grunt"));
+    assert_eq!(skill_of(&allied).as_deref(), Some("rifle"));
+    assert_eq!(
+        allied.faction.sound_lines["voice"].replaces,
+        ["contact", "rainSound"]
+    );
+    assert_eq!(p.trimmed.len(), 1);
+}
+
+/// `[sound_lines]` in qm.toml and a sounds.toml reach QM.Data with each file's full path and
+/// weight; a line whose file is missing is left out (its warning: qm-schema's sounds tests).
+#[test]
+fn sound_lines_reach_the_game() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["sound_lines"]}"#,
+    );
+    put(&m, &["vo/a.ogg", "vo/b.ogg", "vo/c.wav"]);
+    write(
+        &m,
+        "qm.toml",
+        r#"
+[manifest]
+version = "1.0.0"
+
+[sound_lines.contact]
+files = ["vo/a.ogg", { file = "vo/b.ogg", weight = 3 }]
+replaces = ["contact", "manDown"]
+
+[sound_lines.lost]
+files = ["vo/none.ogg"]
+replaces = ["bleeding"]
+"#,
+    );
+    write(
+        &m,
+        "sounds.toml",
+        "[sound_lines.quiet]\nfiles = []\nreplaces = [\"crateJoke\"]\n\n[sound_lines.rain]\nfiles = [\"vo/c.wav\"]\nreplaces = [\"rainSound\"]\n",
+    );
+    let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
+    let payload_of = |id: &str| {
+        loaded
+            .iter()
+            .find_map(|(p, ..)| match p {
+                Patch::Pattern(pp) if pp.id.as_deref() == Some(id) => Some(pp.payload.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{id}: {errs:?}"))
+    };
+    let data = payload_of("example_mod_data");
+    let full = m.join("vo/b.ogg").to_string_lossy().replace('\\', "/");
+    assert!(
+        data.contains(r#"["sound_lines"]="#)
+            && data.contains(r#"["contact"]="#)
+            && data.contains(&full)
+            && data.contains(r#"["weight"]=3"#)
+            && data.contains(r#""manDown""#)
+            && !data.contains(r#"["lost"]="#),
+        "{data}"
+    );
+    let sounds = payload_of("example_mod_sounds");
+    assert!(
+        sounds.contains(r#"["quiet"]="#) && sounds.contains(r#"["rain"]="#),
+        "{sounds}"
+    );
+    assert!(errs.is_empty(), "{errs:?}");
 }

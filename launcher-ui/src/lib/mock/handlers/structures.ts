@@ -1,4 +1,5 @@
 import type { SpriteRef, StructureOpened, StructureProfile, StructureSaveRequest, StructureSaved, StructureZone, StructuresList } from "../../bindings";
+import { standable } from "../../engine/structures";
 import { settings } from "../fixtures";
 import { fail, type Handlers } from "../state";
 import { mockFileText, mockWorkspace, mockWriteFile } from "./engine";
@@ -86,7 +87,11 @@ function opened(folder: string, key: string): StructureOpened {
     width: 0,
     height: 0,
     fortified_image: null,
+    fortified_width: 0,
+    fortified_height: 0,
     destroyed_image: null,
+    destroyed_width: 0,
+    destroyed_height: 0,
     destroyed_key: null,
     floors: [],
     profile: p ? clone(p) : { key: k, floor_standing: null, floor_fortified: null, zones: [] },
@@ -111,10 +116,17 @@ function opened(folder: string, key: string): StructureOpened {
     out.image = floor.sprite;
     out.width = floor.width;
     out.height = floor.height;
-    out.fortified_image = game(`fortified_${k}_floor`)?.sprite ?? null;
+    const fort = game(`fortified_${k}_floor`);
+    if (fort) {
+      out.fortified_image = fort.sprite;
+      out.fortified_width = fort.width;
+      out.fortified_height = fort.height;
+    }
     const wreck = game(`${k}_destroyed`);
     if (wreck) {
       out.destroyed_image = wreck.sprite;
+      out.destroyed_width = wreck.width;
+      out.destroyed_height = wreck.height;
       out.destroyed_key = `${k}_destroyed`;
     }
     out.floors = FLOORS[k] ?? [];
@@ -140,6 +152,7 @@ function save(folder: string, req: StructureSaveRequest): StructureSaved {
   }
   for (const [i, z] of req.profile.zones.entries()) {
     for (const v of [z.cover, z.resist]) if (v !== null && (v < 0 || v > 100)) fail("invalid_input", `The profile was not saved: structures.toml.${key}.zones[${i}]: cover: a value from 0 to 100`);
+    if (!standable(z) && ((z.cover ?? 0) > 0 || (z.resist ?? 0) > 0)) fail("invalid_input", `The profile was not saved: structures.toml.${key}.zones[${i}]: soldiers can't stand in a zone that blocks movement, so it can't give cover or resist; put them on a cover zone beside it, where a soldier stands`);
   }
   const p: StructureProfile = { ...clone(req.profile), key, zones: req.profile.zones.map((z, i) => ({ ...clone(z), origin: i })) };
   m.set(key, p);

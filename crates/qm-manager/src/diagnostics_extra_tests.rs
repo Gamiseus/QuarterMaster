@@ -658,3 +658,48 @@ fn a_patch_on_a_module_source_warns() {
         r.conflicts
     );
 }
+
+/// Two mods' image rule or weapon tag: a warning naming both, and the one kept when known.
+#[test]
+fn name_collisions_are_warnings_naming_the_mods() {
+    use qm_core::patch::loader::NameCollision;
+    let table = PatchTable {
+        name_collisions: vec![
+            NameCollision {
+                kind: "weapon_tag".into(),
+                name: "m1".into(),
+                mods: vec!["example_mod".into(), "other_mod".into()],
+                used: Some("other_mod".into()),
+            },
+            NameCollision {
+                kind: "sprite_rule".into(),
+                name: "top_m1".into(),
+                mods: vec!["a_mod".into(), "b_mod".into(), "c_mod".into()],
+                used: None,
+            },
+        ],
+        ..PatchTable::default()
+    };
+    let c = name_conflicts(&table);
+    assert_eq!(c.len(), 2);
+    assert_eq!(
+        (c[0].kind.as_str(), c[0].severity.as_str()),
+        ("same_key", "warning")
+    );
+    assert_eq!(
+        (c[0].mod_a_id.as_str(), c[0].mod_b_id.as_deref()),
+        ("example_mod", Some("other_mod"))
+    );
+    assert_eq!(c[0].patch_a_id, "weapon:m1");
+    assert_eq!(
+        c[0].description,
+        "example_mod and other_mod both define the weapon 'm1' in their faction.toml. The game keeps other_mod's. Give one of them a tag of its own, or leave it to one faction."
+    );
+    assert_eq!(c[1].patch_a_id, "sprites:top_m1");
+    assert!(
+        c[1].description
+            .starts_with("a_mod, b_mod and c_mod all give the image 'top_m1'"),
+        "{}",
+        c[1].description
+    );
+}

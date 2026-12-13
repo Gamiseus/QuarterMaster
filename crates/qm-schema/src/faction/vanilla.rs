@@ -725,12 +725,19 @@ pub const BUFF_STATS: &[&str] = &[
 /// `plates`: hits stopped before damage, filled when the buff starts, at a battle's start and
 /// from a supply crate. `morale_resist` and `bleed_resist`: the share of morale lost and of the
 /// chance to bleed taken away. `wall_pass_bonus`: added to the chance in 100 that the holder's
-/// grenades go through a building's wall.
+/// grenades go through a building's wall. `block_front`: the share of bullets from in front of
+/// him stopped. `morale_damage`: the morale his shots take, more (or less) by this share.
+/// `ammo_bonus`: added to his penetration against cover on the ground, as the game's special
+/// ammo adds 10. `max_ammo_bonus`: his magazine, larger (or smaller) by this share.
 pub const QM_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
     ("plates", 0.0, 20.0, true),
     ("morale_resist", 0.0, 1.0, false),
     ("bleed_resist", 0.0, 1.0, false),
     ("wall_pass_bonus", -100.0, 100.0, false),
+    ("block_front", 0.0, 1.0, false),
+    ("morale_damage", -1.0, 2.0, false),
+    ("ammo_bonus", -100.0, 100.0, false),
+    ("max_ammo_bonus", -1.0, 3.0, false),
 ];
 
 /// The feature name a mod lists to use `QM_BUFF_STATS`.
@@ -1609,6 +1616,124 @@ pub const TURRETLESS_VEHICLES: &[&str] = &[
     "wespe",
 ];
 
+/// Each game vehicle as its spawn sets it up for drawing: (tag, it has a turret the game turns
+/// and draws as `<tag>Turret`, it draws `<tag>Driver` while the driver is in, it draws
+/// `<tag>Gunner` while the gunner is in). Read from the `spawn*` functions: the last value a
+/// tag's spawns set.
+pub const VEHICLE_DRAW: &[(&str, bool, bool, bool)] = &[
+    ("ambulance", false, false, false),
+    ("armoredCannon", true, false, false),
+    ("benz", true, true, true),
+    ("bike", false, true, true),
+    ("bofor", true, true, true),
+    ("brestCannon", true, false, false),
+    ("churchill", true, false, false),
+    ("clownCar", false, false, false),
+    ("deuce", false, false, false),
+    ("flak30", false, true, true),
+    ("flak38", true, false, true),
+    ("flakPanzer", true, false, true),
+    ("germHowitzer", false, true, true),
+    ("goliath", false, false, false),
+    ("greyHound", true, true, true),
+    ("halfTrack", true, false, true),
+    ("horseCart", false, false, true),
+    ("howitzer", false, true, true),
+    ("jeep", true, true, true),
+    ("kubel", true, true, true),
+    ("landMattress", false, true, true),
+    ("m10", true, true, true),
+    ("m20", true, true, true),
+    ("m2hb", true, false, true),
+    ("m5", false, true, true),
+    ("nebel", false, true, true),
+    ("opel", false, false, false),
+    ("pak36", false, true, true),
+    ("pak38", false, true, true),
+    ("pak88", true, true, true),
+    ("panther", true, false, false),
+    ("panzer4", true, false, false),
+    ("puma", true, true, false),
+    ("r35", true, false, false),
+    ("sdkfz", true, false, true),
+    ("sdkfz2", false, true, true),
+    ("sdkfz222", true, false, true),
+    ("sherman", true, false, false),
+    ("stuart", true, false, false),
+    ("stug", false, false, false),
+    ("tiger", true, false, false),
+    ("weasel", false, true, false),
+    ("wespe", false, true, true),
+    ("zb60", true, false, true),
+];
+
+/// How the game draws a vehicle: (turret, driver image, gunner image); `None` for a tag no
+/// spawn sets up.
+pub fn vehicle_draw(tag: &str) -> Option<(bool, bool, bool)> {
+    VEHICLE_DRAW
+        .iter()
+        .find(|(t, ..)| *t == tag)
+        .map(|(_, turret, driver, gunner)| (*turret, *driver, *gunner))
+}
+
+/// Each game vehicle's turret as its spawn sets it: (tag, `turretSpeed` in radians a second,
+/// `armor`: 1 soft skin, 2 armoured, which `turretManned` reads). Read from the `spawn*`
+/// functions: the last value a tag's spawns set.
+pub const VEHICLE_TURRET: &[(&str, f64, u8)] = &[
+    ("ambulance", 0.5, 1),
+    ("armoredCannon", 0.15, 2),
+    ("benz", 0.5, 1),
+    ("bike", 0.0, 1),
+    ("bofor", 0.75, 1),
+    ("brestCannon", 0.15, 2),
+    ("churchill", 0.25, 2),
+    ("clownCar", 0.5, 1),
+    ("deuce", 0.5, 1),
+    ("flak30", 0.1, 1),
+    ("flak38", 0.4, 1),
+    ("flakPanzer", 0.28, 1),
+    ("germHowitzer", 0.1, 1),
+    ("goliath", 0.0, 2),
+    ("greyHound", 0.25, 1),
+    ("halfTrack", 0.5, 1),
+    ("horseCart", 0.0, 1),
+    ("howitzer", 0.1, 1),
+    ("jeep", 0.5, 1),
+    ("kubel", 0.5, 1),
+    ("landMattress", 0.1, 1),
+    ("m10", 0.039, 1),
+    ("m20", 0.4, 1),
+    ("m2hb", 0.75, 1),
+    ("m5", 0.1, 1),
+    ("nebel", 0.1, 1),
+    ("opel", 0.5, 1),
+    ("pak36", 0.1, 1),
+    ("pak38", 0.1, 1),
+    ("pak88", 0.44, 1),
+    ("panther", 0.1, 2),
+    ("panzer4", 0.24, 2),
+    ("puma", 0.2, 2),
+    ("r35", 0.15, 2),
+    ("sdkfz", 0.5, 1),
+    ("sdkfz2", 0.0, 1),
+    ("sdkfz222", 0.5, 1),
+    ("sherman", 0.418, 2),
+    ("stuart", 0.4, 2),
+    ("stug", 0.0, 2),
+    ("tiger", 0.19, 2),
+    ("weasel", 0.0, 1),
+    ("wespe", 0.0, 1),
+    ("zb60", 0.5, 1),
+];
+
+/// A vehicle's turret speed (radians a second) and armour, as its spawn sets them.
+pub fn vehicle_turret(tag: &str) -> Option<(f64, u8)> {
+    VEHICLE_TURRET
+        .iter()
+        .find(|(t, ..)| *t == tag)
+        .map(|(_, speed, armor)| (*speed, *armor))
+}
+
 /// The vehicle a turret image belongs to, when the game never draws that turret.
 pub fn undrawn_turret(global: &str) -> Option<&'static str> {
     let tag = global.strip_suffix("Turret")?;
@@ -1867,6 +1992,109 @@ pub const GAME_EFFECTS: &[&str] = &[
     "molotov",
     "blendkorper",
 ];
+
+/// The game's sounds, one per line, tab-separated: name, `single` or `pool`, folder, files, the
+/// counts the code picks from (comma-separated), the functions that play it (comma-separated).
+/// A pool is a numbered set (`contact` for `contact1` to `contact35`). Written by
+/// `tools/gen_vanilla_sounds.py` from the game's sources; `vanilla_sounds_match_the_decompile`
+/// checks it.
+pub const SOUNDS: &str = include_str!("vanilla_sounds.txt");
+
+/// A sound the game loads: one global, or a numbered set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GameSound {
+    pub name: &'static str,
+    /// A numbered set (`name1`, `name2` ...) the code picks from at random.
+    pub pool: bool,
+    /// The game folder its files are in (`sounds/vo/allied`).
+    pub folder: &'static str,
+    pub files: u32,
+    /// The counts the code picks from: fewer than `files` means some are never played.
+    pub rolled: Vec<u32>,
+    /// The functions that play it (`ai.lua:soldierAI`); empty when the game plays it by a name
+    /// it builds (a weapon's sound, by its tag).
+    pub played: Vec<&'static str>,
+    /// Its game file's name without the extension; a set's, the part before the number
+    /// (`fs_` for `enemyFJ`, loaded from `fs_1.wav` on).
+    pub file: &'static str,
+}
+
+/// Every sound the game loads, in name order.
+pub fn game_sounds() -> &'static [GameSound] {
+    static LIST: std::sync::OnceLock<Vec<GameSound>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| {
+        let list = |s: &'static str| -> Vec<&'static str> {
+            s.split(',').filter(|x| !x.is_empty()).collect()
+        };
+        SOUNDS
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&'static str> = l.split('\t').collect();
+                (f.len() == 7).then(|| GameSound {
+                    name: f[0],
+                    pool: f[1] == "pool",
+                    folder: f[2],
+                    files: f[3].parse().unwrap_or(1),
+                    rolled: list(f[4]).iter().filter_map(|n| n.parse().ok()).collect(),
+                    played: list(f[5]),
+                    file: f[6],
+                })
+            })
+            .collect()
+    })
+}
+
+/// The game's sound or numbered set of this name.
+pub fn game_sound(name: &str) -> Option<&'static GameSound> {
+    game_sounds().iter().find(|s| s.name == name)
+}
+
+/// Whether the game has a sound of this name: a single sound, a numbered set, or one of a
+/// set's numbers (`contact7`).
+pub fn is_game_sound(name: &str) -> bool {
+    if game_sound(name).is_some() {
+        return true;
+    }
+    let digits = name.len() - name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let (prefix, n) = name.split_at(name.len() - digits);
+    digits > 0
+        && n.parse::<u32>()
+            .is_ok_and(|n| game_sound(prefix).is_some_and(|s| s.pool && n >= 1 && n <= s.files))
+}
+
+/// The side whose soldiers speak a voice line: the Allies' (`sounds/vo/allied`, and the French
+/// resistance's `vo/frenchies`, who fight with them) or the Germans' (`vo/axis`). None for any
+/// other sound. A set's number (`contact7`) is its set's.
+pub fn sound_side(name: &str) -> Option<Side> {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let s = game_sound(name).or_else(|| game_sound(base).filter(|s| s.pool))?;
+    match s.folder {
+        "sounds/vo/allied" | "sounds/vo/frenchies" => Some(Side::Allied),
+        "sounds/vo/axis" => Some(Side::Axis),
+        _ => None,
+    }
+}
+
+/// The game's sounds nearest a name it doesn't have, at most five: the same name in other
+/// letter case, then names that start with it, then names it starts with.
+pub fn near_sounds(name: &str) -> Vec<&'static str> {
+    let low = name.to_ascii_lowercase();
+    let mut out: Vec<&'static str> = Vec::new();
+    let all = game_sounds();
+    let mut add = |pred: &dyn Fn(&str) -> bool| {
+        for s in all {
+            if out.len() < 5 && !out.contains(&s.name) && pred(&s.name.to_ascii_lowercase()) {
+                out.push(s.name);
+            }
+        }
+    };
+    add(&|n| n == low);
+    if low.len() >= 3 {
+        add(&|n| n.starts_with(&low));
+        add(&|n| n.len() >= 3 && low.starts_with(n));
+    }
+    out
+}
 
 /// The images the game loads, by their global name, one per line (`tools/gen_vanilla_images.py`
 /// writes it from the game's sources, its numbered sets spelled out).

@@ -11,6 +11,7 @@
   import ReleaseView from "./ReleaseView.svelte";
   import SpriteView from "./sprites/SpriteView.svelte";
   import StructuresView from "./structures/StructuresView.svelte";
+  import VehiclesView from "./vehicles/VehiclesView.svelte";
   import StudioView from "./studio/StudioView.svelte";
   import TemplateDialog from "./TemplateDialog.svelte";
   import TestPanel from "./TestPanel.svelte";
@@ -71,6 +72,7 @@
         <button type="button" title="Edit the mod's files" aria-pressed={engine.view === "files"} onclick={() => (engine.view = "files")}>Files</button>
         <button type="button" title="Build a patch to the game's code and preview the result" aria-pressed={engine.view === "studio"} onclick={() => (engine.view = "studio")}>Patch Studio</button>
         <button type="button" title="Line a sprite up against the game's image it replaces" aria-pressed={engine.view === "sprites"} onclick={() => (engine.view = "sprites")}>Sprites</button>
+        <button type="button" title="Put a vehicle together as the game draws it: its images, the mod's turrets and overlays, their arcs" aria-pressed={engine.view === "vehicles"} onclick={() => (engine.view = "vehicles")}>Vehicles</button>
         <button type="button" title="Draw walls, windows, doors and cover zones on a building or map object" aria-pressed={engine.view === "structures"} onclick={() => (engine.view = "structures")}>Structures</button>
         <button type="button" title="Sketch the mod's map types: where a seed puts the roads, buildings and rooftops" aria-pressed={engine.view === "maps"} onclick={() => (engine.view = "maps")}>Maps</button>
         <button type="button" title="Pack the mod and open its release page" aria-pressed={engine.view === "release"} onclick={() => (engine.view = "release")}>Release</button>
@@ -107,6 +109,10 @@
       {:else if engine.target?.kind === "workspace" && engine.view === "sprites"}
         <div class="studio-col">
           <SpriteView folder={engine.target.folder} />
+        </div>
+      {:else if engine.target?.kind === "workspace" && engine.view === "vehicles"}
+        <div class="studio-col">
+          <VehiclesView folder={engine.target.folder} />
         </div>
       {:else if engine.target?.kind === "workspace" && engine.view === "structures"}
         <div class="studio-col">
@@ -192,6 +198,7 @@
 
   .views button {
     padding: var(--qm-space-1) var(--qm-space-3);
+    white-space: nowrap;
     border: 0;
     background: none;
     color: var(--qm-text-muted);

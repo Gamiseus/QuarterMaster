@@ -143,6 +143,7 @@ pub const DATA_TABLES: &[&str] = &[
     "civilians",
     "map_types",
     "resources",
+    "sound_lines",
 ];
 
 /// `qm.toml` as written. A patch is either an entry of `[[patches]]` holding one table named
@@ -200,6 +201,8 @@ struct RawPatchFile {
     map_types: Option<toml::Value>,
     #[serde(default)]
     resources: Option<toml::Value>,
+    #[serde(default)]
+    sound_lines: Option<toml::Value>,
 }
 
 impl From<RawPatchFile> for PatchFile {
@@ -255,6 +258,7 @@ impl From<RawPatchFile> for PatchFile {
                 ("civilians", raw.civilians),
                 ("map_types", raw.map_types),
                 ("resources", raw.resources),
+                ("sound_lines", raw.sound_lines),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_string(), v)))

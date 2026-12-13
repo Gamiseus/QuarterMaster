@@ -749,35 +749,13 @@ impl QuarterMasterPaths {
             let now = qm_core::time::LocalTime::now().to_string();
             let default_prof = ModProfile {
                 id: "default".to_string(),
-                name: "Default Tactical Loadout".to_string(),
-                description: "Standard modded profile with all core frameworks and gameplay mods."
-                    .to_string(),
+                name: "Default".to_string(),
+                description: String::new(),
                 created_at: now.clone(),
                 updated_at: now.clone(),
                 enabled_mods,
-                separators: vec![
-                    ProfileSeparator {
-                        id: "sep-core".to_string(),
-                        title: "CORE FRAMEWORKS".to_string(),
-                        color: "#d97706".to_string(),
-                        insert_before_mod_id: Some("gcore".to_string()),
-                        collapsed: false,
-                    },
-                    ProfileSeparator {
-                        id: "sep-gameplay".to_string(),
-                        title: "GAMEPLAY & EVENTS".to_string(),
-                        color: "#16a34a".to_string(),
-                        insert_before_mod_id: Some("g_special_events".to_string()),
-                        collapsed: false,
-                    },
-                    ProfileSeparator {
-                        id: "sep-tools".to_string(),
-                        title: "DEVELOPER & DIAGNOSTICS".to_string(),
-                        color: "#3b82f6".to_string(),
-                        insert_before_mod_id: Some("gconsole".to_string()),
-                        collapsed: false,
-                    },
-                ],
+                // No separators: the player adds their own sections.
+                separators: Vec::new(),
                 mod_priorities: HashMap::new(),
                 user_load_after: HashMap::new(),
                 patch_priorities: HashMap::new(),
@@ -3083,6 +3061,21 @@ mod tests {
         assert_eq!(cloned.id, "tactical_hardcore");
         assert_eq!(cloned.linked_save_profile_id, "slot_2");
         assert_eq!(cloned.name, "Tactical Hardcore");
+    }
+
+    /// A new data folder's default profile is plain: named Default, with no sections of
+    /// someone else's mods (it used to carry three separators for mods a new player lacks).
+    #[test]
+    fn a_new_default_profile_has_no_separators() {
+        let temp = tempdir().unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        let profiles = paths.list_profiles();
+        let d = profiles
+            .iter()
+            .find(|p| p.id == "default")
+            .expect("a default profile");
+        assert_eq!(d.name, "Default");
+        assert!(d.separators.is_empty() && d.description.is_empty());
     }
 
     #[test]

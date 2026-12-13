@@ -41,8 +41,8 @@ MAKING A MOD
   pack <mod_dir> [--out <folder>]
         Build the release zip (<ModFolder>.zip) and print its SHA-256 entry.
   schema [--out <folder>]
-        Write the editor schemas mod.schema.json, qm.schema.json, faction.schema.json and
-        structures.schema.json (default folder: schemas).
+        Write the editor schemas mod.schema.json, qm.schema.json, faction.schema.json,
+        structures.schema.json and sounds.schema.json (default folder: schemas).
 
 TESTING MODS TOGETHER
   validate [--mod-dir <folder>] [--json]
@@ -1123,8 +1123,10 @@ fn cmd_schema(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&qm_schema::structures::structures_schema()).unwrap();
     std::fs::write(out_dir.join("structures.schema.json"), structures)
         .map_err(|e| e.to_string())?;
+    let sounds = serde_json::to_string_pretty(&qm_schema::sounds::sounds_schema()).unwrap();
+    std::fs::write(out_dir.join("sounds.schema.json"), sounds).map_err(|e| e.to_string())?;
     println!(
-        "Wrote mod.schema.json, qm.schema.json, faction.schema.json and structures.schema.json to {}",
+        "Wrote mod.schema.json, qm.schema.json, faction.schema.json, structures.schema.json and sounds.schema.json to {}",
         out_dir.display()
     );
     Ok(())
@@ -1172,7 +1174,12 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
         match &report.faction {
             Some(f) => {
                 println!();
-                println!("{} ({}) replaces the {}.", f.name, f.id, f.replaces.label());
+                println!(
+                    "{} ({}) replaces the {}.",
+                    f.name,
+                    f.side_id,
+                    f.replaces.label()
+                );
                 for (tag, frames) in f.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                     println!("  unit art for '{tag}': {} frames", frames.len());
                 }
@@ -1264,12 +1271,22 @@ fn cmd_faction(args: &[String]) -> Result<(), String> {
                 }
                 if let Some(o) = &report.other {
                     println!();
+                    // Written as [[faction]] blocks, or as the older [allied] or [axis] table.
+                    let blocks =
+                        std::fs::read_to_string(dir.join(qm_schema::faction::FACTION_FILE))
+                            .is_ok_and(|t| {
+                                t.lines().any(|l| l.trim_start().starts_with("[[faction]]"))
+                            });
+                    let place = if blocks {
+                        "the second [[faction]] block".to_string()
+                    } else {
+                        format!("[{}] in the file", o.replaces.as_str())
+                    };
                     println!(
-                        "{} ({}) also replaces the {} ([{}] in the file).",
+                        "{} ({}) also replaces the {} ({place}).",
                         o.name,
-                        o.id,
-                        o.replaces.label(),
-                        o.replaces.as_str()
+                        o.side_id,
+                        o.replaces.label()
                     );
                     for (tag, frames) in o.frames.iter().filter(|(_, fr)| !fr.is_empty()) {
                         println!("  unit art for '{tag}': {} frames", frames.len());

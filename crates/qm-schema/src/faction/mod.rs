@@ -98,6 +98,9 @@ pub struct FactionFile {
     pub sprites: BTreeMap<String, SpriteEntry>,
     #[serde(default)]
     pub sounds: BTreeMap<String, String>,
+    /// A sound of the faction's, one file or a weighted set, in place of game sounds.
+    #[serde(default)]
+    pub sound_lines: BTreeMap<String, crate::sounds::SoundLine>,
     #[serde(default)]
     pub vehicles: Vec<VehicleDef>,
     #[serde(default)]
@@ -200,6 +203,10 @@ pub fn check_strings(
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SideHalf {
+    /// This side's own id, where a side is named: the profile's faction pick, the save, the
+    /// faction view other mods read. Defaults to the faction's `id`, which names the entries
+    /// both sides share.
+    pub id: Option<String>,
     /// Defaults to the faction's `name`.
     pub name: Option<String>,
     pub side_name: Option<String>,
@@ -239,6 +246,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "strings",
     "sprites",
     "sounds",
+    "sound_lines",
     "explosions",
     "ordnance",
     "launchers",
@@ -3803,33 +3811,45 @@ pub struct VehicleTweak {
 
 /// `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a
 /// machine gun that turns to its target, or a rotor.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct OverlayDef {
     /// An image file in the mod.
     pub file: String,
     /// [width, height] in game pixels (the file's own size).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<[f64; 2]>,
     /// [x, y] game pixels from the middle of the vehicle's image, right and down as the image
     /// lies: where the overlay's pivot sits.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<[f64; 2]>,
     /// [x, y] game pixels from the middle of the overlay: the point it turns about.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pivot: Option<[f64; 2]>,
     /// Degrees a second it turns on its own (a rotor).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub spin: Option<f64>,
     /// body, turret or target.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
     /// above_body, above_turret or top.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub layer: Option<String>,
     /// always, moving, stopped or firing.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// firing: any, main or coax.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub gun: Option<String>,
     /// firing: the seconds it shows after a shot (0.15).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub flash: Option<f64>,
     /// target: how near an enemy it turns to (600).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<f64>,
     /// target: degrees a second it turns (180).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_rate: Option<f64>,
 }
 
@@ -3998,6 +4018,7 @@ pub fn resolve_overlays(
 /// turrets) that travels with what it sits on and may turn and fire on its own. Checked, it is
 /// handed on as it is, with `file` as the caller resolves it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct TurretDef {
     /// Its name among the vehicle's turrets, which a child's `parent` names.
@@ -4049,6 +4070,7 @@ pub struct TurretDef {
 
 /// A turret's `gun`: an ordnance (`fires`), else a machine gun.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct TurretGunDef {
     /// The ordnance each shot leaves as; none for a machine gun.
@@ -4680,7 +4702,11 @@ type UnitArt = (
 /// string the game shows already worked out.
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedFaction {
+    /// The file's id: what the entries both sides share are named by (`<id>:<key>`).
     pub id: String,
+    /// This side's own id: the faction a profile picks and a save remembers for the side.
+    /// The file's `id` unless the side gives its own.
+    pub side_id: String,
     pub name: String,
     pub replaces: Side,
     pub side_name: Option<String>,
@@ -4759,6 +4785,9 @@ pub struct ResolvedFaction {
     pub sprite_variants: BTreeMap<String, ResolvedSpriteVariants>,
     /// Game global -> sound.
     pub sounds: BTreeMap<String, String>,
+    /// The faction's sound lines (`[sound_lines]`), files relative to its folder.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sound_lines: BTreeMap<String, crate::sounds::SoundLine>,
     pub vehicles: Vec<ResolvedVehicle>,
     pub explosions: Vec<ResolvedExplosion>,
     pub ordnance: Vec<ResolvedOrdnance>,
@@ -5218,6 +5247,24 @@ pub struct ResolvedVoiceDir {
     pub exact: BTreeMap<String, String>,
     /// Vanilla stem prefix (`contact`) -> the faction's numbered files in order.
     pub pools: BTreeMap<String, Vec<String>>,
+    /// What the runtime hands to QM.Sounds: a sound line for each of the game's voice lines
+    /// or sets in the folder the faction has recordings for.
+    pub lines: Vec<ResolvedVoiceLine>,
+}
+
+/// One of a faction's `[voices]` as a sound line: the game's voice line or numbered set it
+/// replaces, and the faction's recordings each play picks from.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResolvedVoiceLine {
+    /// The game's sound: a single line (`newGuy`), a numbered set (`enemyFJ`), or with
+    /// `fill_missing = false` one number of a set (`contact3`).
+    pub name: String,
+    /// Its game file's name; a set's, the part before the number (`fs_`): what a choice that
+    /// gives one of its files to another source names.
+    pub file: String,
+    /// A set's numbers; 0 for one sound.
+    pub count: u32,
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5306,6 +5353,11 @@ pub fn read_faction_header(mod_dir: &Path) -> Option<FactionHeader> {
     }
     let text = fs::read_to_string(mod_dir.join(FACTION_FILE)).ok()?;
     let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let table = match blocks_as_halves(&table) {
+        Ok(Some(t)) => t,
+        Ok(None) => table,
+        Err(_) => return None,
+    };
     let halves: Vec<Side> = [Side::Allied, Side::Axis]
         .into_iter()
         .filter(|s| table.get(s.as_str()).is_some_and(|v| v.is_table()))
@@ -5333,6 +5385,118 @@ pub fn load_faction(mod_dir: &Path) -> FactionReport {
                 "{FACTION_FILE}: can't read the file ({e})."
             ))],
         },
+    }
+}
+
+/// The keys of a `[[faction]]` block that say which side it is and who.
+pub const BLOCK_HEADER_KEYS: &[&str] = &["id", "name", "replaces", "side_name", "description"];
+
+/// The keys that belong to one side (a `[[faction]]` block, or the older `[allied]`/`[axis]`
+/// half): its people and vehicles.
+pub const SIDE_KEYS: &[&str] = &[
+    "units",
+    "spawn_swap",
+    "classes",
+    "names",
+    "voices",
+    "vehicles",
+    "vehicle_variants",
+    "skills",
+    "ranks",
+    "intro",
+];
+
+/// Keys the file holds once for both sides, which a block may hold too: moved to the top level.
+const BLOCK_ONCE_KEYS: &[&str] = &["campaign", "waves", "civilians"];
+
+/// A file written as `[[faction]]` blocks (one per side it replaces, the shared keys at the
+/// top level), as the older layout reads: the first block's keys at the top level, the second
+/// block as that side's `[allied]` or `[axis]` half. `Ok(None)` when the file has no blocks;
+/// `Err` with what is wrong with them.
+pub fn blocks_as_halves(table: &toml::Table) -> Result<Option<toml::Table>, Vec<String>> {
+    let Some(blocks) = table.get("faction") else {
+        return Ok(None);
+    };
+    let mut errors = Vec::new();
+    let Some(blocks) = blocks
+        .as_array()
+        .filter(|a| a.iter().all(toml::Value::is_table))
+    else {
+        return Err(vec![
+            "faction: write each side as a [[faction]] block, with double brackets.".into(),
+        ]);
+    };
+    for half in ["allied", "axis"] {
+        if table.contains_key(half) {
+            errors.push(format!(
+                "[{half}]: with [[faction]] blocks, that side is a [[faction]] block of its own (replaces = \"{half}\")."
+            ));
+        }
+    }
+    for k in table.keys() {
+        if BLOCK_HEADER_KEYS.contains(&k.as_str()) || SIDE_KEYS.contains(&k.as_str()) {
+            errors.push(format!(
+                "{k}: with [[faction]] blocks, {k} is one side's; put it in that side's block (faction.{k})."
+            ));
+        }
+    }
+    if blocks.is_empty() || blocks.len() > 2 {
+        errors.push(format!(
+            "faction: {} [[faction]] blocks; a file has one for each side it replaces, one or two.",
+            blocks.len()
+        ));
+    }
+    let mut out = table.clone();
+    out.remove("faction");
+    let mut sides: Vec<String> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let Some(b) = b.as_table() else { continue };
+        let side = b
+            .get("replaces")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("");
+        let at = format!(
+            "[[faction]] block {} ({})",
+            i + 1,
+            if side.is_empty() { "no side" } else { side }
+        );
+        if side != "allied" && side != "axis" {
+            errors.push(format!("{at}: replaces is \"allied\" or \"axis\"."));
+        } else if sides.iter().any(|s| s == side) {
+            errors.push(format!("{at}: two blocks replace the {side} side."));
+        }
+        sides.push(side.to_string());
+        let mut half = toml::Table::new();
+        for (k, v) in b {
+            let key = k.as_str();
+            if BLOCK_ONCE_KEYS.contains(&key) {
+                if out.contains_key(key) {
+                    errors.push(format!("{at}: {key} is given twice; the file holds one."));
+                } else {
+                    out.insert(k.clone(), v.clone());
+                }
+            } else if BLOCK_HEADER_KEYS.contains(&key) || SIDE_KEYS.contains(&key) {
+                if i == 0 {
+                    out.insert(k.clone(), v.clone());
+                } else if key != "replaces" {
+                    half.insert(k.clone(), v.clone());
+                }
+            } else if SHARED_KEYS.contains(&key) {
+                errors.push(format!(
+                    "{at}: {key} is shared by both sides; put it at the top level, above the first [[faction]] block."
+                ));
+            } else {
+                errors.push(format!("{at}: {key} is not a key of a [[faction]] block."));
+            }
+        }
+        if i == 1 {
+            out.insert(side.to_string(), toml::Value::Table(half));
+        }
+    }
+    if errors.is_empty() {
+        Ok(Some(out))
+    } else {
+        Err(errors)
     }
 }
 
@@ -5371,7 +5535,25 @@ pub fn check_faction(text: &str, mod_dir: &Path) -> FactionReport {
         other: None,
         diagnostics,
     };
-    let file: FactionFile = match toml::from_str(text) {
+    // `[[faction]]` blocks are read as the older layout: the first block at the top level, the
+    // second as the other side's half.
+    let blocks = match toml::from_str::<toml::Table>(text).map(|t| blocks_as_halves(&t)) {
+        Ok(Err(errors)) => {
+            return fail(
+                errors
+                    .into_iter()
+                    .map(|e| ManifestDiagnostic::error(format!("{FACTION_FILE}: {e}")))
+                    .collect(),
+            )
+        }
+        Ok(Ok(Some(t))) => Some(t),
+        _ => None,
+    };
+    let parsed = match blocks {
+        Some(t) => toml::Value::Table(t).try_into::<FactionFile>(),
+        None => toml::from_str(text),
+    };
+    let file: FactionFile = match parsed {
         Ok(f) => f,
         Err(e) => {
             // A key that is the whole faction's, put inside a half: say where it goes.
@@ -5627,6 +5809,76 @@ pub fn is_pose_name(s: &str) -> bool {
 pub const POSE_FRAMES: &[&str] = &["bazooka", "bazookaFired"];
 
 /// Splits `contact12` into `("contact", 12)`.
+/// A voice folder's recordings as sound lines, by the game's file names (any letter case):
+/// each of the game's sets in `game_dir` the folder has numbered recordings for, all of them
+/// picked from (with `fill`; else each recording for its own number), and each single line
+/// with a recording of its name (with `fill`, else of its set's).
+fn voice_lines(
+    game_dir: &str,
+    fill: bool,
+    exact: &BTreeMap<String, String>,
+    pools: &BTreeMap<String, Vec<String>>,
+) -> Vec<ResolvedVoiceLine> {
+    let exact_lc: BTreeMap<String, &String> = exact
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
+    let mut pools_lc: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (k, v) in pools {
+        pools_lc
+            .entry(k.to_ascii_lowercase())
+            .or_default()
+            .extend(v.iter().cloned());
+    }
+    pools_lc.retain(|_, v| !v.is_empty());
+    let mut out = Vec::new();
+    for s in vanilla::game_sounds()
+        .iter()
+        .filter(|s| s.folder == game_dir)
+    {
+        let file = s.file.to_ascii_lowercase();
+        if s.pool {
+            if fill {
+                if let Some(pool) = pools_lc.get(&file) {
+                    out.push(ResolvedVoiceLine {
+                        name: s.name.to_string(),
+                        file: s.file.to_string(),
+                        count: s.files,
+                        files: pool.clone(),
+                    });
+                }
+            } else {
+                for n in 1..=s.files {
+                    if let Some(f) = exact_lc.get(&format!("{file}{n}")) {
+                        out.push(ResolvedVoiceLine {
+                            name: format!("{}{n}", s.name),
+                            file: format!("{}{n}", s.file),
+                            count: 0,
+                            files: vec![(*f).clone()],
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+        let files = match exact_lc.get(&file) {
+            Some(f) => vec![(*f).clone()],
+            None if fill => match split_number(&file).and_then(|(p, _)| pools_lc.get(p)) {
+                Some(pool) => pool.clone(),
+                None => continue,
+            },
+            None => continue,
+        };
+        out.push(ResolvedVoiceLine {
+            name: s.name.to_string(),
+            file: s.file.to_string(),
+            count: 0,
+            files,
+        });
+    }
+    out
+}
+
 fn split_number(stem: &str) -> Option<(&str, u32)> {
     let digits = stem.len() - stem.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     if digits == 0 || digits == stem.len() {
@@ -5923,11 +6175,26 @@ impl<'a> Checker<'a> {
             };
             self.in_half = true;
             self.prefix = format!("{}.", other_side.as_str());
-            let r = self.resolve(&g);
+            let mut r = self.resolve(&g);
             self.in_half = false;
             self.prefix.clear();
+            if let (Some(r), Some(id)) = (r.as_mut(), h.id.as_ref()) {
+                r.side_id = id.clone();
+            }
             r
         });
+        if let Some(id) = other.as_ref().and_then(|h| h.id.as_ref()) {
+            let ok = !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+            if !ok {
+                self.error(format!(
+                    "{}.id \"{id}\" must use only lowercase letters, digits and underscores.",
+                    other_side.as_str()
+                ));
+            }
+        }
         (main, half)
     }
 
@@ -6057,6 +6324,16 @@ impl<'a> Checker<'a> {
         let ranks = self.ranks(f.ranks.as_ref(), side);
         let intro = self.intro(f.intro.as_ref(), side);
         let sounds = self.shared(|c| c.globals_map("sounds", &f.sounds, vanilla::AUDIO_EXTS));
+        let sound_lines = self.shared(|c| {
+            let mut diags = Vec::new();
+            let root = c.root;
+            let kept =
+                crate::sounds::check_lines("[sound_lines]", &f.sound_lines, Some(root), &mut diags);
+            for d in diags {
+                c.report(d);
+            }
+            kept
+        });
         let vehicles = self.vehicles(f, side);
         let vehicle_variants = self.vehicle_variants(f, side);
         let explosions = self.shared(|c| c.explosions(f));
@@ -6111,6 +6388,7 @@ impl<'a> Checker<'a> {
 
         Some(ResolvedFaction {
             id: f.id.clone(),
+            side_id: f.id.clone(),
             name: f.name.trim().to_string(),
             replaces: side,
             side_name: f.side_name.clone(),
@@ -6144,6 +6422,7 @@ impl<'a> Checker<'a> {
             sprite_sizes,
             sprite_variants,
             sounds,
+            sound_lines,
             vehicles,
             vehicle_variants,
             explosions,
@@ -9269,18 +9548,47 @@ impl<'a> Checker<'a> {
             if exact.is_empty() {
                 self.warn(format!("{label}: no sound files in \"{dir}\"."));
             }
-            let pools = numbered
+            let pools: BTreeMap<String, Vec<String>> = numbered
                 .into_iter()
                 .map(|(k, mut v)| {
                     v.sort();
                     (k, v.into_iter().map(|(_, p)| p).collect())
                 })
                 .collect();
+            let game_dir = format!("sounds/vo/{vanilla_dir}");
+            let lines = voice_lines(&game_dir, fill, &exact, &pools);
+            // A recording no game line takes: said, with the names the folder's lines have.
+            let used: BTreeSet<&String> = lines.iter().flat_map(|l| &l.files).collect();
+            for (stem, path) in &exact {
+                if used.contains(path) {
+                    continue;
+                }
+                let near: Vec<&str> = vanilla::game_sounds()
+                    .iter()
+                    .filter(|s| s.folder == game_dir)
+                    .map(|s| s.file)
+                    .filter(|f| {
+                        let (f, s) = (f.to_ascii_lowercase(), stem.to_ascii_lowercase());
+                        let base = s.trim_end_matches(|c: char| c.is_ascii_digit());
+                        f.starts_with(base) || base.starts_with(&f)
+                    })
+                    .take(5)
+                    .collect();
+                self.warn(format!(
+                    "{label}: {path} is not one of the game's voice lines in {game_dir} (named {stem}), so it is left out.{}",
+                    if near.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" The game's files there start: {}.", near.join(", "))
+                    }
+                ));
+            }
             out.push(ResolvedVoiceDir {
-                vanilla_dir: format!("sounds/vo/{vanilla_dir}"),
+                vanilla_dir: game_dir,
                 fill_missing: fill,
                 exact,
                 pools,
+                lines,
             });
         }
         out

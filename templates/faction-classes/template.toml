@@ -27,7 +27,7 @@ section = "Perks: `[perks]`"
 block = 1
 file = "faction.toml"
 [[examples]]
-section = "Plates, resists and wall bonus"
+section = "QuarterMaster's buff numbers"
 block = 1
 file = "faction.toml"
 [[examples]]

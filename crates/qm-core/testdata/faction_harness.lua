@@ -294,8 +294,13 @@ if scenario == "excluded" then
   eq(sherman_debris1.bytes, "vehicles/t34/debris1.png", "debris 1 is replaced")
   eq(sherman_debris2.bytes, "vanilla:sprites/sherman_debris2.png", "excluded debris stays")
   eq(sherman_debris3.bytes, "vehicles/t34/debris1.png", "debris 3 wraps around as before")
+  -- Voices are sound lines, applied once the game has loaded: a number of a set given to
+  -- another source is left out of the line.
+  QM.Sounds.apply()
   eq(contact1.bytes, "vanilla:sounds/vo/allied/contact1.wav", "an excluded voice line stays")
-  eq(contact2.bytes, "voices/contact2.wav", "the other voice lines are replaced")
+  check(contact2.bytes:match("^voices/contact[12]%.wav$"), "the other voice lines are replaced")
+  eq(winner_of("sounds/vo/allied/contact1"), nil, "the faction did not win the excluded line")
+  eq(winner_of("sounds/vo/allied/contact2"), "faction:red_army", "it won the others")
   -- Nothing is registered for an excluded file: the game's path still gives the game's file.
   eq(love.graphics.newImage("sprites/allied_idle.png").bytes, "vanilla:sprites/allied_idle.png",
     "no override for an excluded file")
@@ -322,7 +327,6 @@ eq(love.graphics.newImage("sprites/sherman_debris2.png").bytes, "vehicles/t34/de
 eq(love.graphics.newImage("sprites/allied_fire.png").bytes, "vanilla:sprites/allied_fire.png",
   "a file the faction does not replace still loads from the game")
 eq(winner_of("sprites/allied_idle"), "faction:red_army", "the faction is the winner of its frames")
-eq(winner_of("sounds/vo/allied/contact1"), "faction:red_army", "and of its voice lines")
 eq(winner_of("sprites/allied_fire"), nil, "nobody replaced this one")
 
 -- Unit art, with copy_from filling the sergeant from the base unit.
@@ -445,15 +449,30 @@ eq(vehicleNamer(), "Za Rodinu", "vehicle names")
 spawnSherman()
 eq(player.deployedVehicles[#player.deployedVehicles].callSign, "Za Stalina", "per-vehicle call signs")
 
--- Voices: exact files, numbered files spread over vanilla's pool, renamed files.
-eq(contact1.bytes, "voices/contact1.wav", "voice 1")
-eq(contact2.bytes, "voices/contact2.wav", "voice 2")
-eq(contact3.bytes, "voices/contact1.wav", "voice 3 reuses 1")
-eq(contact4.bytes, "voices/contact2.wav", "voice 4 reuses 2")
-eq(contact5.bytes, "voices/contact1.wav", "voice 5 reuses 1")
+-- Voices: each set the folder has recordings for is a sound line (renamed files too), handed
+-- before the faction's own sound lines, which hold over them.
+local vc = QM.Sounds.lines["red_army:voices/contact"]
+check(vc and #vc.files == 2 and vc.replaces[1] == "contact", "the voices' contact set is a line of both recordings")
+local vh = QM.Sounds.lines["red_army:voices/alliedHurt"]
+check(vh and #vh.files == 1 and vh.files[1].path:match("/voices/hurt1%.wav$"), "a renamed recording is the set's line")
+local hurt = QM.Sounds.lines["red_army:hurt"]
+check(hurt and hurt.owner == "faction:red_army", "the faction's sound line reaches QM.Sounds")
+check(hurt and hurt.files[1].path:match("/voices/contact2%.wav$") and hurt.files[1].weight == 2, "with its full path and weight")
+local order = {}
+for i, id in ipairs(QM.Sounds.order) do order[id] = i end
+check(order["red_army:voices/alliedHurt"] < order["red_army:hurt"], "voices before the faction's own lines")
+QM.Sounds.apply()
+-- Every number of the set picks from the recordings, whatever the game's count.
+local seen = {}
+for _ = 1, 200 do
+  for z = 1, 5 do seen[_G["contact" .. z].bytes] = true end
+end
+check(seen["voices/contact1.wav"] and seen["voices/contact2.wav"], "each play of the set picks one of the recordings")
+check(not seen["vanilla:sounds/vo/allied/contact3.wav"], "none of the game's recordings is left")
 eq(contact1.mode, "stream", "voice keeps stream mode")
-eq(alliedHurt1.bytes, "voices/hurt1.wav", "renamed voice")
-eq(alliedHurt3.bytes, "voices/hurt1.wav", "renamed voice fills the pool")
+eq(alliedHurt2.bytes, "voices/contact2.wav", "the faction's own line holds over its voices")
+eq(alliedHurt2.mode, "stream", "at the set's streaming")
+eq(winner_of("sounds/vo/allied/contact1"), "faction:red_army", "the faction is the winner of its voice lines")
 
 -- Text.
 eq(mouseOverRifleSpec, "Rifleman, Strelok.", "class text")

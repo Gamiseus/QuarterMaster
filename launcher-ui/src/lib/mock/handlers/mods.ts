@@ -55,6 +55,13 @@ const ORDER_REPORTS: Pick<SimulationOverview, "overridden_rules" | "unknown_ids"
   }],
 };
 
+/** `MockInit.lineRulesUnseen`: what the newer line rules change (D51). */
+const LINE_RULES_CHANGE = {
+  files: ["scripts/ui/hud.lua"],
+  stacks: ["scripts/ui/hud.lua line 41 after (drawHud): Minimap, Compass -> Compass, Minimap"],
+  rungs: ["scripts/ui/hud.lua AI overlay: line 44 -> inside Minimap's change"],
+};
+
 /** Every conflict-driven write records its conflict, so "Resolved by" finds it (D36). */
 function resolveConflict(s: ConflictResolutionSuggestion, winner: number | null): null {
   ensureNotRunning();
@@ -114,7 +121,7 @@ function fixWrite<T>(write: (p: ModProfile) => T): T {
 /** Adds the conflicts no file lists, when the spec asked for them. */
 function withUnlisted(sim: SimulationOverview): SimulationOverview {
   if (!state.init.unlistedConflicts) return sim;
-  const extra = diagnosticConflicts.filter((c) => c.kind === "shadowed_file" || c.kind === "var_collision");
+  const extra = diagnosticConflicts.filter((c) => c.kind === "shadowed_file" || c.kind === "var_collision" || c.kind === "same_key");
   return { ...sim, conflicts: [...sim.conflicts, ...extra] };
 }
 
@@ -152,6 +159,7 @@ export const handlers: Handlers = {
           plan_error: state.init.planError ?? null,
           load_errors: state.init.loadErrors ?? [],
           ...(state.init.orderReports ? ORDER_REPORTS : {}),
+          ...(state.init.lineRulesUnseen && activeProfile().line_rules_v2 == null ? { line_rules_change: LINE_RULES_CHANGE } : {}),
         }),
   mod_patches_get: (args) => ready(patchesFor(String(args.modId), activeProfile())),
   compat_changes_get: (args) => {

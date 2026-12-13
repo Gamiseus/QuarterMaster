@@ -21,7 +21,7 @@ do
     D.readers = { pools = "Pools", strings = "Strings", buffs = "Buffs", vehicles = "Vehicles", perks = "Perks",
       abilities = "Abilities", conditions = "Conditions", ordnance = "Ordnance", campaign = "Campaign",
       map = "Map", waves = "Waves", civilians = "Civilians", map_types = "Maps",
-      resources = "Resources", structures = "Structures" }
+      resources = "Resources", structures = "Structures", sound_lines = "Sounds" }
 
     -- An image from a file, by its full path: a qm.toml icon that names a file (the loader
     -- gives its path as icon_file). nil, with a log line, when it can't be read.

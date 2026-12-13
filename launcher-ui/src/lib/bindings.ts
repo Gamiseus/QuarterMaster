@@ -1287,6 +1287,28 @@ async engineMapTypes(folder: string, seed: number) : Promise<Result<MapTypesView
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * What the map preview can build: the game's builders and the mod's map types.
+ */
+async engineMapGenerators(folder: string) : Promise<Result<MapGenerators, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_generators", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A whole battle map, built and drawn by the game's own code with the mod on.
+ */
+async engineMapPreview(folder: string, req: MapPreviewRequest) : Promise<Result<MapPreview, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_preview", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async engineSpriteShelves(folder: string) : Promise<Result<SpriteShelf[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_sprite_shelves", { folder }) };
@@ -1410,6 +1432,72 @@ async engineWreckInfo(tag: string) : Promise<Result<WreckInfo, QmError>> {
 async engineWreckSave(folder: string, req: WreckSaveRequest) : Promise<Result<WreckSaved, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_wreck_save", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The game's crater images and their sizes, for the crater maker.
+ */
+async engineCraterInfo() : Promise<Result<CraterInfo, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_crater_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes a crater drawn in the launcher into a workspace mod.
+ */
+async engineCraterSave(folder: string, req: CraterSaveRequest) : Promise<Result<CraterSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_crater_save", { folder, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The game's vehicles, and which of them a workspace mod changes, for the Vehicles view.
+ */
+async engineVehicleList(folder: string) : Promise<Result<VehicleChoice[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_list", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A vehicle put together as the game draws it with a workspace mod on.
+ */
+async engineVehicleView(folder: string, tag: string, variant: string | null, edits: VehicleEdits | null) : Promise<Result<VehicleView, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_view", { folder, tag, variant, edits }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Runs a vehicle's turrets against target markers with the code the game runs.
+ */
+async engineVehicleTurretsRun(folder: string, tag: string, req: TurretRunRequest) : Promise<Result<TurretRun, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_turrets_run", { folder, tag, req }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes a vehicle's edited turrets and overlays back where each list came from.
+ */
+async engineVehicleSave(folder: string, tag: string, variant: string | null, edits: VehicleEdits) : Promise<Result<VehicleSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_save", { folder, tag, variant, edits }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2198,6 +2286,42 @@ value: string;
  * Where a mod's data has this value: `<mod id>: <path>`.
  */
 from?: string[] }
+export type CraterInfo = { craters: CraterTarget[] }
+export type CraterSaveRequest = { 
+/**
+ * The file, inside the mod: `assets/sprites/crater.png` replaces the game's.
+ */
+path: string; 
+/**
+ * The crater, a PNG as base64 (a `data:image/png;base64,` URL is fine too).
+ */
+image: string; 
+/**
+ * The game image it is drawn for (`crater`), for the message.
+ */
+global: string }
+export type CraterSaved = { 
+/**
+ * The file written, inside the mod.
+ */
+file: string; 
+/**
+ * What it does in game, in plain words.
+ */
+message: string }
+export type CraterTarget = { 
+/**
+ * The game global (`crater`).
+ */
+global: string; 
+/**
+ * What leaves it, in plain words.
+ */
+what: string; 
+/**
+ * The game's image: its size is the box a replacement is shown in.
+ */
+item: SpriteItem }
 export type DebrisInfo = { 
 /**
  * The vehicle's tag.
@@ -2896,6 +3020,22 @@ export type GroupKind =
  * Everything else in one folder.
  */
 "folder"
+/**
+ * A gun where a run left it.
+ */
+export type GunCarry = { 
+/**
+ * Rounds left in its burst.
+ */
+left: number; 
+/**
+ * The clock time it may fire again.
+ */
+next: number; 
+/**
+ * Rounds it has left; none for no limit.
+ */
+ammo: number | null }
 export type HealthLogLine = { level: string; line: string; file: string }
 /**
  * `Mods/qm/patch-report.json` as written by winmm.dll.
@@ -3314,6 +3454,100 @@ installed_version: string | null;
 folder: string }
 export type ManualSkipped = { folder: string; reason: string }
 /**
+ * How many of each list the map holds.
+ */
+export type MapCount = { list: string; count: number }
+/**
+ * One draw of the game's: image `image`'s box (0..box_width, 0..box_height) under the matrix
+ * `m` (x' = a x + c y + e, y' = b x + d y + f), tinted by `color` (0 to 1).
+ */
+export type MapDraw = { image: number; m: [number, number, number, number, number, number]; color: [number, number, number, number]; 
+/**
+ * Drawn adding light (the game's "add" blend).
+ */
+add: boolean; 
+/**
+ * The part of the image drawn, in its box: x, y, width, height.
+ */
+quad: [number, number, number, number] | null }
+/**
+ * What builds the map: `sector` (a sector of the Campaign, `name` its key in
+ * `CAMPAIGN_SECTORS`), `classic` (a battle of the Classic mode: `battle`, or `trench` for the
+ * advanced trench mode), `event` (one of the game's events, `name` its `specialEvent`, as in
+ * `GAME_EVENTS`) or `type` (a map type of the mod, `name` its full id `mod:key`).
+ */
+export type MapGenerator = { kind: string; name: string }
+export type MapGeneratorChoice = { generator: MapGenerator; label: string }
+export type MapGenerators = { 
+/**
+ * The Campaign's sectors in order, the Classic mode's battles, then the game's events.
+ */
+game: MapGeneratorChoice[]; 
+/**
+ * The mod's map types.
+ */
+types: MapGeneratorChoice[]; 
+/**
+ * Why no map can be built (the game not set); none when it can.
+ */
+why_not: string | null }
+/**
+ * An image the draws use, as the game shows it with the mod on: the picture drawn in the box
+ * the game's code sees, at its place in it.
+ */
+export type MapImage = { id: number; global: string | null; 
+/**
+ * The picture; none when it can't be read (it is left out).
+ */
+picture: SpriteItem | null; box_width: number; box_height: number; place: SpritePlace | null; 
+/**
+ * Where it comes from: `game`, `assets`, `faction` or `map` (a map type's own file).
+ */
+from: string }
+export type MapOverlay = { image: number; alpha: number }
+export type MapPreview = { 
+/**
+ * Where the battle ends (`player.endLine`); the map is drawn to past it.
+ */
+end_line: number; images: MapImage[]; 
+/**
+ * The game's draws in its order, then its shapes; the backdrop under each screen first.
+ */
+draws: MapDraw[]; shapes: MapShape[]; 
+/**
+ * The backdrop the game draws under each 1280 by 720 screen (its `bg`).
+ */
+backdrop: number | null; 
+/**
+ * The night the game lays over each screen of a night battle (its `nightSky`), at this
+ * alpha (0 to 1).
+ */
+night: MapOverlay | null; counts: MapCount[]; 
+/**
+ * What the game's code or QuarterMaster warned about while it built and drew the map.
+ */
+warnings: string[]; 
+/**
+ * Why the build or the drawing stopped short.
+ */
+errors: string[]; 
+/**
+ * The map type QuarterMaster built it with (`mod:key`), when a mod's `[campaign]` or
+ * `[map]` put one in place of the game's map.
+ */
+map_type: string | null }
+export type MapPreviewRequest = { generator: MapGenerator; seed: number; 
+/**
+ * Draw what a battle keeps hidden until it is spotted (enemy soldiers and vehicles, mines,
+ * crates not found yet).
+ */
+reveal: boolean }
+/**
+ * A shape the game draws on the map: `rectangle` (x, y, w, h), `circle` (x, y, r), `ellipse`
+ * (x, y, rx, ry), `line` or `polygon` (x1, y1, x2, y2, ...), under `m`.
+ */
+export type MapShape = { kind: string; fill: boolean; m: [number, number, number, number, number, number]; color: [number, number, number, number]; nums: number[] }
+/**
  * One map type, planned for a seed.
  */
 export type MapSketch = { key: string; name: string; length: number; background: string | null; start: string | null; snow: boolean | null; roads: MapSketchRoad[]; buildings: MapSketchBuilding[]; lots: MapSketchLot[]; 
@@ -3582,6 +3816,61 @@ export type OnFailurePolicy = "warn" | "skip_patch" | "skip_mod" | "abort"
  * A profile rule: `patch` runs before every patch in `before` and after every patch in `after`.
  */
 export type OrderRule = { patch: string; before?: string[]; after?: string[] }
+/**
+ * `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a
+ * machine gun that turns to its target, or a rotor.
+ */
+export type OverlayDef = { 
+/**
+ * An image file in the mod.
+ */
+file: string; 
+/**
+ * [width, height] in game pixels (the file's own size).
+ */
+size?: [number, number] | null; 
+/**
+ * [x, y] game pixels from the middle of the vehicle's image, right and down as the image
+ * lies: where the overlay's pivot sits.
+ */
+offset?: [number, number] | null; 
+/**
+ * [x, y] game pixels from the middle of the overlay: the point it turns about.
+ */
+pivot?: [number, number] | null; 
+/**
+ * Degrees a second it turns on its own (a rotor).
+ */
+spin?: number | null; 
+/**
+ * body, turret or target.
+ */
+follows?: string | null; 
+/**
+ * above_body, above_turret or top.
+ */
+layer?: string | null; 
+/**
+ * always, moving, stopped or firing.
+ */
+when?: string | null; 
+/**
+ * firing: any, main or coax.
+ */
+gun?: string | null; 
+/**
+ * firing: the seconds it shows after a shot (0.15).
+ */
+flash?: number | null; 
+/**
+ * target: how near an enemy it turns to (600).
+ */
+range?: number | null; 
+/**
+ * target: degrees a second it turns (180).
+ */
+turn_rate?: number | null }
+export type OverlayEdit = { was: number | null; def: OverlayDef }
 /**
  * What became of one compatibility mod's `[[overrides]]` entry (§3.10, §8.1). An entry can
  * give several reports: one for the changes that apply and one for each set of changes a
@@ -4153,7 +4442,11 @@ last_zip: ReleaseZip | null;
  */
 asset_name: string }
 export type ReleaseZip = { name: string; size_bytes: number; sha256: string; version: string }
-export type ResolvedModOrderEntry = { mod_id: string; name: string; version: string; effective_priority: number; order_index: number; 
+export type ResolvedModOrderEntry = { mod_id: string; name: string; version: string; effective_priority: number; 
+/**
+ * The mod's place in the load order, from 1 (the first to load).
+ */
+order_index: number; 
 /**
  * Human-readable "Why is this mod at position #N?" explanation strings.
  */
@@ -4187,6 +4480,14 @@ export type RunAs =
  * As its base mod, at the replaced patch's place in the order.
  */
 "base"
+/**
+ * Where a run ended.
+ */
+export type RunCarry = { 
+/**
+ * The runtime's clock, seconds.
+ */
+time: number; guns: Partial<{ [key in string]: GunCarry }> }
 /**
  * One launch of a profile.
  */
@@ -4526,6 +4827,30 @@ stack_key: string }
  * or inferred from a local helper function in `config.lua`.
  */
 export type ShowIfRule = { option_id: string; equals: ConfigValue[] }
+/**
+ * One game image as the game shows it with a mod on.
+ */
+export type ShownImage = { 
+/**
+ * The game global (`shermanBody`).
+ */
+global: string; 
+/**
+ * The picture drawn: the mod's file, or the game's own.
+ */
+image: SpriteItem; 
+/**
+ * Where it comes from: `faction`, `assets` or `game`.
+ */
+from: string; 
+/**
+ * The box the game's code sees, in game pixels.
+ */
+box_width: number; box_height: number; 
+/**
+ * Where the picture sits in it.
+ */
+place: SpritePlace }
 export type Side = "allied" | "axis"
 export type SimulatedFileResult = { target_file: string; mods_touching: string[]; records: PatchExecutionRecord[]; attributed_lines: AttributedCodeLine[]; original_line_count: number; patched_line_count: number; 
 /**
@@ -4892,9 +5217,11 @@ what: string;
  */
 image: SpriteRef | null; width: number; height: number; 
 /**
- * A building's fortified floor image, and the wreck it leaves.
+ * A building's fortified floor image, and the wreck it leaves, each with its own size: the
+ * game draws a wreck centred on the object, and QuarterMaster centres a fortified floor of
+ * another size on the building (the game alone draws it about the plain floor's middle).
  */
-fortified_image: SpriteRef | null; destroyed_image: SpriteRef | null; 
+fortified_image: SpriteRef | null; fortified_width: number; fortified_height: number; destroyed_image: SpriteRef | null; destroyed_width: number; destroyed_height: number; 
 /**
  * The wreck's own key (`church_destroyed`), which takes its own profile when it has one.
  */
@@ -4948,7 +5275,7 @@ profile: StructureProfile | null }
  */
 export type StructureZone = { name: string | null; 
 /**
- * wall, window, door, closed_door, opening, cover; None is cover.
+ * wall, window, door, closed_door, opening, obstacle, cover; None is cover.
  */
 kind: string | null; 
 /**
@@ -5291,6 +5618,204 @@ label: string;
  */
 name: string; changes: TrialChanges }
 /**
+ * `turrets`: a turret on a vehicle (on its body, on the game's turret or on another of its
+ * turrets) that travels with what it sits on and may turn and fire on its own. Checked, it is
+ * handed on as it is, with `file` as the caller resolves it.
+ */
+export type TurretDef = { 
+/**
+ * Its name among the vehicle's turrets, which a child's `parent` names.
+ */
+id: string; 
+/**
+ * body (the default), turret (the game's) or another turret's id.
+ */
+parent?: string | null; 
+/**
+ * An image file in the mod; none for a bare mount.
+ */
+file?: string | null; 
+/**
+ * [width, height] in game pixels (the file's own size).
+ */
+size?: [number, number] | null; 
+/**
+ * [x, y] game pixels from its parent's pivot, in its parent's frame: where its pivot sits.
+ */
+offset?: [number, number] | null; 
+/**
+ * [x, y] game pixels from the middle of its image: the point it turns about.
+ */
+pivot?: [number, number] | null; 
+/**
+ * Degrees from its parent's front it rests at (0).
+ */
+facing?: number | null; 
+/**
+ * parent (the default: it points as its parent) or target (it turns to its own).
+ */
+aims?: string | null; 
+/**
+ * [from, to]: degrees from its rest it may turn within.
+ */
+arc?: [number, number] | null; 
+/**
+ * Degrees a second it turns (120).
+ */
+turn_rate?: number | null; 
+/**
+ * How near an enemy it takes as a target (600).
+ */
+range?: number | null; 
+/**
+ * any, soldiers or vehicles.
+ */
+targets?: string | null; 
+/**
+ * above_body, above_turret or top; its parent's unless set.
+ */
+layer?: string | null; 
+/**
+ * When its image shows: always (the default), manned or unmanned (while the vehicle's
+ * gunner is in, or out).
+ */
+when?: string | null; 
+/**
+ * A gun on it.
+ */
+gun?: TurretGunDef | null }
+/**
+ * A turret as edited: its place in the list read from the file (none: a new one).
+ */
+export type TurretEdit = { was: number | null; def: TurretDef }
+/**
+ * A turret's `gun`: an ordnance (`fires`), else a machine gun.
+ */
+export type TurretGunDef = { 
+/**
+ * The ordnance each shot leaves as; none for a machine gun.
+ */
+fires?: string | null; 
+/**
+ * A machine gun's hit, in percent of the game's (100).
+ */
+damage?: number | null; 
+/**
+ * [min, max] rounds a burst.
+ */
+burst?: [number, number] | null; 
+/**
+ * Seconds between rounds in a burst.
+ */
+interval?: number | null; 
+/**
+ * Seconds between bursts.
+ */
+reload?: number | null; 
+/**
+ * Rounds it carries; none for no limit.
+ */
+ammo?: number | null; 
+/**
+ * [x, y] from its turret's pivot, in the turret's frame: where the rounds leave.
+ */
+muzzle?: [number, number] | null; 
+/**
+ * Degrees its target must be within of where it points for it to fire (10).
+ */
+cone?: number | null; 
+/**
+ * A game sound's name (a mod's new sound is one); the game's machine-gun sounds unless set.
+ */
+sound?: string | null }
+/**
+ * A target marker, in game pixels from the vehicle's middle.
+ */
+export type TurretMarker = { 
+/**
+ * The turret it is for (`turret`: the game's own); none: one target for all.
+ */
+of: string | null; x: number; y: number }
+export type TurretRun = { 
+/**
+ * Seconds between frames.
+ */
+step: number; frames: TurretRunFrame[]; 
+/**
+ * Why a turret does not hold the marker meant for it, or holds its fire, by id.
+ */
+why: Partial<{ [key in string]: string }>; 
+/**
+ * Why the game's turret does not turn to its marker.
+ */
+game_why: string | null; 
+/**
+ * What the runtime warned about the mod's turrets.
+ */
+warnings: string[]; 
+/**
+ * Where it ended, for the next run to carry on from.
+ */
+carry: RunCarry }
+/**
+ * The turrets at one moment.
+ */
+export type TurretRunFrame = { 
+/**
+ * The game turret's angle from the hull, degrees.
+ */
+turret: number; 
+/**
+ * Each turret's turn from its rest, degrees, by id.
+ */
+turned: Partial<{ [key in string]: number }>; 
+/**
+ * The marker each turret holds as its target (an index into the request's markers), by id.
+ */
+targets: Partial<{ [key in string]: number }>; 
+/**
+ * The turrets whose gun would fire in this frame.
+ */
+fired: string[]; 
+/**
+ * Rounds left, by turret, for a gun that carries a number of them.
+ */
+ammo: Partial<{ [key in string]: number }>; 
+/**
+ * The game's turret has its marker in its machine gun's cone (the game's
+ * turretConeOfVision: 15 degrees, 5 at a vehicle), with its gunner in.
+ */
+sights: boolean; 
+/**
+ * The game's main gun is within a degree of its aim, where the game fires it once loaded.
+ */
+locked: boolean }
+export type TurretRunRequest = { variant: string | null; 
+/**
+ * The hull's angle, and the game turret's from the hull, in degrees.
+ */
+hull: number; turret: number; driver: boolean; gunner: boolean; 
+/**
+ * Where each aiming turret starts, degrees from its rest, by id.
+ */
+turned: Partial<{ [key in string]: number }>; markers: TurretMarker[]; 
+/**
+ * The markers are vehicles (else soldiers).
+ */
+vehicles: boolean; 
+/**
+ * How long to run, in seconds (at most 10).
+ */
+seconds: number; 
+/**
+ * The turrets and overlays as edited and not saved yet.
+ */
+edits: VehicleEdits | null; 
+/**
+ * Where the last run ended, to carry on from: its clock and its guns.
+ */
+carry: RunCarry | null }
+/**
  * What undoing a fix would do.
  */
 export type UndoPreview = { impact: PreviewImpact; 
@@ -5361,6 +5886,134 @@ export type UpdatesReport = { checked_at: string;
  * `normal`, or `busy` when github.com answered 429 and some mods were not checked.
  */
 rate_limit_mode: string; launcher: LauncherUpdateInfo; mods: ModUpdateInfo[] }
+/**
+ * A game vehicle the view can show.
+ */
+export type VehicleChoice = { tag: string; 
+/**
+ * `allied` or `axis`.
+ */
+side: string; 
+/**
+ * The mod changes its images, turrets or overlays.
+ */
+changed: boolean }
+/**
+ * The lists as edited, in the order they are written; none: as the file has it.
+ */
+export type VehicleEdits = { turrets: TurretEdit[] | null; overlays: OverlayEdit[] | null }
+/**
+ * A gun on a turret.
+ */
+export type VehicleGun = { 
+/**
+ * The ordnance it fires; none for a machine gun.
+ */
+fires: string | null; 
+/**
+ * From the turret's pivot, in the turret's frame: where the rounds leave.
+ */
+muzzle: [number, number]; 
+/**
+ * Degrees off its target it still fires at.
+ */
+cone: number; 
+/**
+ * As the mod sets them; unset, the runtime's defaults.
+ */
+burst: [number, number] | null; interval: number | null; reload: number | null; ammo: number | null }
+/**
+ * An overlay of the mod's.
+ */
+export type VehicleOverlay = { image: SpriteItem | null; file: string; size: [number, number] | null; offset: [number, number]; pivot: [number, number]; 
+/**
+ * `body`, `turret` or `target`.
+ */
+follows: string; layer: string; when: string; spin: number; range: number }
+/**
+ * One of the game's images of the vehicle, as it is drawn.
+ */
+export type VehiclePart = { 
+/**
+ * The part: `Body`, `Driver`, `Turret`, `Module1`, `Gunner`.
+ */
+part: string; 
+/**
+ * What it turns with: `body` or `turret`.
+ */
+turns: string; 
+/**
+ * When the game draws it: `always`, or while the `driver`, the `gunner` or the
+ * `passengers` are in.
+ */
+when: string; shown: ShownImage }
+export type VehicleSaved = { message: string; warnings: string[] }
+/**
+ * A turret of the mod's, with the keys it takes from its parent filled in.
+ */
+export type VehicleTurret = { id: string; 
+/**
+ * `body`, `turret` (the game's) or another turret's id.
+ */
+parent: string; image: SpriteItem | null; 
+/**
+ * The size it is shown at, in game pixels (its file's unless set).
+ */
+size: [number, number] | null; offset: [number, number]; pivot: [number, number]; 
+/**
+ * Degrees from its parent's front it rests at.
+ */
+facing: number; 
+/**
+ * `parent` or `target`.
+ */
+aims: string; 
+/**
+ * Degrees either side of its rest it may turn within, clockwise; none: all the way round.
+ */
+arc: [number, number] | null; 
+/**
+ * Degrees a second.
+ */
+turn_rate: number; range: number; targets: string; layer: string; when: string; gun: VehicleGun | null }
+export type VehicleView = { tag: string; side: string; 
+/**
+ * The variant shown, and the variants the mod gives the vehicle.
+ */
+variant: string | null; variants: string[]; 
+/**
+ * The game turns and draws a turret of its own (`<tag>Turret`).
+ */
+game_turret: boolean; 
+/**
+ * The game's images, in the order it draws them.
+ */
+parts: VehiclePart[]; 
+/**
+ * The mod's turrets, parents first.
+ */
+turrets: VehicleTurret[]; overlays: VehicleOverlay[]; 
+/**
+ * Where the turrets and overlays come from, in plain words; none when nothing sets them.
+ */
+turrets_from: string | null; overlays_from: string | null; 
+/**
+ * The turrets and overlays as the mod writes them (edited, when the view was asked with
+ * edits), in the file's order: what the editor changes.
+ */
+turret_defs: TurretDef[]; overlay_defs: OverlayDef[]; 
+/**
+ * Where a save writes each list, in plain words.
+ */
+turrets_saves_to: string; overlays_saves_to: string; 
+/**
+ * Where `fires` leaves the main gun, from the middle of the vehicle, in its turret's frame.
+ */
+muzzle: [number, number] | null; 
+/**
+ * What to know, in plain words.
+ */
+notes: string[] }
 /**
  * A name a diagnostic test run would watch, and the code checks that flagged it.
  */

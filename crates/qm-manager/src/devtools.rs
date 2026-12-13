@@ -1145,6 +1145,19 @@ fn sprite_variant_diagnostics(
     out
 }
 
+/// A mod's `faction.toml` as a value, `[[faction]]` blocks read as the older layout (the first
+/// block at the top level, the second as its side's half), so the checks find a side's keys
+/// in either layout.
+fn faction_value(mod_dir: &Path) -> Option<toml::Value> {
+    let text = fs::read_to_string(mod_dir.join("faction.toml")).ok()?;
+    let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let table = match qm_schema::faction::blocks_as_halves(&table) {
+        Ok(Some(t)) => t,
+        _ => table,
+    };
+    Some(toml::Value::Table(table))
+}
+
 /// Warnings when the mod's Lua uses a QuarterMaster Lua API and `mod.json` does not list its
 /// feature name: `QM.Events` needs `events` (2.1.0); `QM.Ordnance` and `QM.Explosions` need
 /// `ordnance` (2.2.0), which also adds the hooks they work through. Also the 2.2.0 parts of
@@ -1193,10 +1206,24 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's Lua uses QM.Events. Add \"events\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.1.0 has no events, and the mod would load without its handlers.".to_string(),
         ));
     }
-    let faction: Option<toml::Value> = fs::read_to_string(mod_dir.join("faction.toml"))
+    let faction = faction_value(mod_dir);
+    // The file as written, for the checks of its layout.
+    let written: Option<toml::Value> = fs::read_to_string(mod_dir.join("faction.toml"))
         .ok()
-        .and_then(|t| toml::from_str(&t).ok());
-    let has = |key: &str| faction.as_ref().is_some_and(|f| f.get(key).is_some());
+        .and_then(|t| toml::from_str(t.trim_start_matches('\u{feff}')).ok());
+    // A key at the top level or in either side's half.
+    let sides = |f: &toml::Value| -> Vec<toml::Value> {
+        [Some(f), f.get("allied"), f.get("axis")]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    };
+    let has = |key: &str| {
+        faction
+            .as_ref()
+            .is_some_and(|f| sides(f).iter().any(|h| h.get(key).is_some()))
+    };
     // A faction's [[ordnance]] and [[explosions]] need the feature too.
     if (has("ordnance") || has("explosions")) && !listed("ordnance") {
         out.push(ManifestDiagnostic::warning(
@@ -1210,7 +1237,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // A faction's [ranks], and [sprites] entries with a size.
-    if faction.as_ref().is_some_and(|f| f.get("ranks").is_some()) && !listed("ranks") {
+    if has("ranks") && !listed("ranks") {
         out.push(ManifestDiagnostic::warning(
             "faction.toml has [ranks]. Add \"ranks\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.2.0 cannot read it and would leave the whole faction out.".to_string(),
         ));
@@ -1226,11 +1253,16 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // [units.<unit>] for the units added in 2.4.0, and keep_game.
-    let units = faction
+    let units: Vec<toml::Table> = faction
         .as_ref()
-        .and_then(|f| f.get("units"))
-        .and_then(|u| u.as_table());
-    let new_units = units.is_some_and(|u| {
+        .map(|f| {
+            sides(f)
+                .iter()
+                .filter_map(|h| h.get("units").and_then(|u| u.as_table()).cloned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let new_units = units.iter().any(|u| {
         u.iter().any(|(k, v)| {
             qm_schema::faction::vanilla::UNITS_2_4_0.contains(&k.as_str())
                 || v.get("keep_game").is_some()
@@ -1245,7 +1277,9 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // own_size on a unit.
-    let own_size = units.is_some_and(|u| u.values().any(|v| v.get("own_size").is_some()));
+    let own_size = units
+        .iter()
+        .any(|u| u.values().any(|v| v.get("own_size").is_some()));
     if own_size && !listed("unit_own_size") {
         out.push(ManifestDiagnostic::warning(
             "faction.toml has own_size on a unit. Add \"unit_own_size\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 cannot read it and would leave the whole faction out.".to_string(),
@@ -1338,11 +1372,21 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "faction.toml has [weapon_kinds], or a weapon with kind, replaces_pickup or a behaviour key other than heavy_hits, suppressed and reveal_chance",
         ),
         (
-            faction
+            written
                 .as_ref()
                 .is_some_and(|f| f.get("allied").is_some_and(|v| v.is_table()) || f.get("axis").is_some_and(|v| v.is_table())),
             "faction_sides",
             "faction.toml has an [allied] or [axis] half",
+        ),
+        (
+            written.as_ref().is_some_and(|f| {
+                f.get("faction").is_some()
+                    || ["allied", "axis"]
+                        .iter()
+                        .any(|s| f.get(*s).is_some_and(|h| h.get("id").is_some()))
+            }),
+            "faction_blocks",
+            "faction.toml has [[faction]] blocks, or a side with its own id",
         ),
         (
             ordnance
@@ -2318,6 +2362,37 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "{what}. Add \"{structures}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 does not read structure profiles."
         )));
     }
+    // Sound lines: [sound_lines] in qm.toml (checked here, with its files) or faction.toml, a
+    // sounds.toml (checked by the directory lint), or QM.Sounds in the Lua.
+    let sound = qm_schema::sounds::SOUND_LINES_FEATURE;
+    let qm_lines = fs::read_to_string(mod_dir.join("qm.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+        .and_then(|q| q.get("sound_lines").cloned());
+    if let Some(v) = &qm_lines {
+        let (lines, mut diags) = qm_schema::sounds::parse_lines("qm.toml [sound_lines]", v);
+        qm_schema::sounds::check_lines("qm.toml [sound_lines]", &lines, Some(mod_dir), &mut diags);
+        out.extend(diags);
+    }
+    let why = if qm_lines.is_some() {
+        Some("qm.toml has [sound_lines]")
+    } else if faction
+        .as_ref()
+        .is_some_and(|f| f.get("sound_lines").is_some())
+    {
+        Some("faction.toml has [sound_lines]")
+    } else if mod_dir.join(qm_schema::sounds::SOUNDS_FILE).is_file() {
+        Some("The mod has a sounds.toml")
+    } else if uses("QM.Sounds") {
+        Some("The mod's Lua uses QM.Sounds")
+    } else {
+        None
+    };
+    if let Some(what) = why.filter(|_| !listed(sound)) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "{what}. Add \"{sound}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 does not play sound lines, and leaves a faction with them out."
+        )));
+    }
     // Resources ([resources], costs and drains), in qm.toml and a faction: checked, and the
     // feature listed.
     out.extend(resource_diagnostics(
@@ -2533,18 +2608,15 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // Unit variants and class looks: in faction.toml (either side's half too) or the Lua.
-    let in_toml = fs::read_to_string(mod_dir.join("faction.toml"))
-        .ok()
-        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-        .is_some_and(|v| {
-            let halves = [Some(&v), v.get("allied"), v.get("axis")];
-            halves.into_iter().flatten().any(|h| {
-                h.get("units")
-                    .is_some_and(|u| toml_has_key(u, &["variants"]))
-                    || h.get("classes")
-                        .is_some_and(|c| toml_has_key(c, &["folder", "frames"]))
-            })
-        });
+    let in_toml = faction_value(mod_dir).is_some_and(|v| {
+        let halves = [Some(&v), v.get("allied"), v.get("axis")];
+        halves.into_iter().flatten().any(|h| {
+            h.get("units")
+                .is_some_and(|u| toml_has_key(u, &["variants"]))
+                || h.get("classes")
+                    .is_some_and(|c| toml_has_key(c, &["folder", "frames"]))
+        })
+    });
     // QM.Art.launcher and QM.Art.hold alone are held launchers, below.
     let art_lua = [
         "variant",
@@ -2564,20 +2636,17 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     }
     // Held launchers: [launchers] or a hold point in faction.toml (either side's half too), or
     // QM.Art.launcher and QM.Art.hold in the Lua.
-    let held_toml = fs::read_to_string(mod_dir.join("faction.toml"))
-        .ok()
-        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-        .is_some_and(|v| {
-            v.get("launchers").is_some()
-                || [Some(&v), v.get("allied"), v.get("axis")]
-                    .into_iter()
-                    .flatten()
-                    .any(|h| {
-                        ["units", "classes"]
-                            .iter()
-                            .any(|k| h.get(*k).is_some_and(|u| toml_has_key(u, &["hold"])))
-                    })
-        });
+    let held_toml = faction_value(mod_dir).is_some_and(|v| {
+        v.get("launchers").is_some()
+            || [Some(&v), v.get("allied"), v.get("axis")]
+                .into_iter()
+                .flatten()
+                .any(|h| {
+                    ["units", "classes"]
+                        .iter()
+                        .any(|k| h.get(*k).is_some_and(|u| toml_has_key(u, &["hold"])))
+                })
+    });
     let held_lua = uses("QM.Art.launcher") || uses("QM.Art.hold");
     if (held_toml || held_lua) && !listed(qm_schema::faction::vanilla::HELD_LAUNCHERS_FEATURE) {
         out.push(ManifestDiagnostic::warning(
@@ -3037,6 +3106,7 @@ pub fn lint_mod_directory(
         diagnostics.extend(qm_schema::faction::load_faction(mod_dir).diagnostics);
     }
     diagnostics.extend(qm_schema::structures::check_structures_dir(mod_dir));
+    diagnostics.extend(qm_schema::sounds::check_sounds_dir(mod_dir));
 
     let passed = !diagnostics
         .iter()
@@ -4768,6 +4838,45 @@ label = "Flag"
     }
 
     #[test]
+    fn sound_lines_are_checked_with_their_files_and_want_their_feature() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("vo")).unwrap();
+        fs::write(tmp.path().join("vo/a.ogg"), b"x").unwrap();
+        fs::write(
+            tmp.path().join("qm.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n\n[sound_lines.contact]\nfiles = [\"vo/a.ogg\", \"vo/gone.ogg\"]\nreplaces = [\"contact\"]\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(tmp.path(), &[]);
+        let text: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert!(
+            text.iter().any(|m| m.contains(
+                "qm.toml [sound_lines].contact: there is no file vo/gone.ogg in the mod"
+            )),
+            "{text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|m| m.starts_with("qm.toml has [sound_lines]. Add \"sound_lines\"")),
+            "{text:?}"
+        );
+        // A sounds.toml alone wants the feature too; the directory lint checks its lines.
+        let s = tempfile::tempdir().unwrap();
+        fs::write(
+            s.path().join("sounds.toml"),
+            "[sound_lines.q]\nfiles = []\nreplaces = [\"crateJoke\"]\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(s.path(), &[]);
+        assert!(
+            d.iter()
+                .any(|d| d.message.starts_with("The mod has a sounds.toml")),
+            "{d:?}"
+        );
+        assert!(lua_feature_diagnostics(s.path(), &["sound_lines".to_string()]).is_empty());
+    }
+
+    #[test]
     fn lint_warns_when_a_lua_api_is_used_without_its_feature_name() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(
@@ -5036,6 +5145,21 @@ flag = \"f.png\"
         assert!(
             d.iter()
                 .any(|m| m.message.contains("\"faction_sprite_sizes\"")),
+            "{d:?}"
+        );
+        // In [[faction]] blocks, a side's [[skills]] and ranks are found too.
+        let blocks = tempfile::tempdir().unwrap();
+        fs::write(
+            blocks.path().join("faction.toml"),
+            "schema = 1\n\n[[faction]]\nid = \"a\"\nname = \"A\"\nreplaces = \"allied\"\n\n[[faction]]\nid = \"b\"\nname = \"B\"\nreplaces = \"axis\"\n\n[faction.ranks]\nsoldier = [\"A\"]\n\n[[faction.skills]]\nclass = \"rifle\"\nslot = 1\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(blocks.path(), &[]);
+        assert!(
+            d.iter()
+                .any(|m| m.message.contains("faction.toml has [ranks]"))
+                && d.iter()
+                    .any(|m| m.message.contains("faction.toml has [[skills]]")),
             "{d:?}"
         );
         let both = ["ranks".to_string(), "faction_sprite_sizes".to_string()];

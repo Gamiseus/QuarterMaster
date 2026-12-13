@@ -3,6 +3,7 @@
 --   QM.Log.error(area, text[, mod_id[, at]])  launcher (runtime-warnings.json) with the mod it
 --     is about: mod_id, else the code at `at` ("source:line"), else the code that called
 --   QM.Log.where([level])               the first caller outside QuarterMaster: "source:line"
+--   QM.Log.mod_at(at)                   the id of the mod whose code is at "source:line", or nil
 --   QM.Log.watch_api()                  run once at the end of the startup code: every
 --     registering function of the QM tables (define, add, edit, on, ...) notes the names it is
 --     given and who called it, so a crash can say which mod's code gave a name
@@ -44,6 +45,13 @@ do
           return tostring(info.source) .. ":" .. tostring(info.currentline)
         end
       end
+      return nil
+    end
+
+    function L.mod_at(at)
+      if type(at) ~= "string" or type(qm.mod_at) ~= "function" then return nil end
+      local ok, id = pcall(qm.mod_at, at)
+      if ok and type(id) == "string" and id ~= "" then return id end
       return nil
     end
 

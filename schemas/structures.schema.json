@@ -52,7 +52,7 @@
               "type": "array"
             },
             "cover": {
-              "description": "Cover for a soldier in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written.",
+              "description": "Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it.",
               "type": "number"
             },
             "facing": {
@@ -67,13 +67,14 @@
               "type": "string"
             },
             "kind": {
-              "description": "wall: blocks sight and movement. window: sight passes, movement doesn't. door: both pass (sight = false closes it). closed_door: movement passes, sight doesn't. opening: both pass. cover (the default): both pass, cover only.",
+              "description": "wall: blocks sight and movement. window: sight passes, movement doesn't. door: both pass (sight = false closes it). closed_door: movement passes, sight doesn't. opening: both pass. obstacle: a low object (a pew, sandbags, a crate); sight passes, movement doesn't. cover (the default): ground a soldier stands on for cover, drawn beside the object that gives it; sight and movement always pass.",
               "enum": [
                 "wall",
                 "window",
                 "door",
                 "closed_door",
                 "opening",
+                "obstacle",
                 "cover"
               ],
               "type": "string"
@@ -93,7 +94,7 @@
               "type": "array"
             },
             "move": {
-              "description": "true: soldiers can pass; false: they can't. Wins over the kind. QuarterMaster only reports it; a mod that moves soldiers enforces it.",
+              "description": "true: soldiers can pass; false: they can't. Wins over the kind; not for a cover zone, which soldiers always walk. QuarterMaster only reports it; a mod that moves soldiers enforces it.",
               "type": "boolean"
             },
             "name": {
@@ -114,11 +115,11 @@
               "type": "array"
             },
             "resist": {
-              "description": "Taken off the shooter's penetration for a soldier in the zone, 0 to 100: a thick wall keeps its cover against rounds that go through sandbags.",
+              "description": "Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in.",
               "type": "number"
             },
             "sight": {
-              "description": "true: sight passes; false: it is blocked. Wins over the kind.",
+              "description": "true: sight passes; false: it is blocked. Wins over the kind; not for a cover zone, which sight always passes.",
               "type": "boolean"
             },
             "thickness": {

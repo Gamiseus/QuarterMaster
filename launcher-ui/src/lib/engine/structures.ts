@@ -30,36 +30,57 @@ export const KINDS: KindInfo[] = [
   { value: "door", label: "Door", sight: true, move: true, colour: "#57c26b", text: "Sight and movement pass. Set sight off to close it." },
   { value: "closed_door", label: "Closed door", sight: false, move: true, colour: "#e8913a", text: "Soldiers walk through; sight doesn't pass." },
   { value: "opening", label: "Opening", sight: true, move: true, colour: "#a7d86b", text: "A gap: sight and movement pass." },
-  { value: "cover", label: "Cover", sight: true, move: true, colour: "#e8c25a", text: "Cover only: nothing is blocked." },
+  { value: "obstacle", label: "Obstacle", sight: true, move: false, colour: "#b48ade", text: "A low object (a pew, sandbags, a crate): sight passes, soldiers go round. Its cover goes beside it." },
+  { value: "cover", label: "Cover", sight: true, move: true, colour: "#e8c25a", text: "Ground a soldier stands on for cover, beside the object that gives it. Sight and movement always pass." },
 ];
+
+const kindColour = (value: string) => (KINDS.find((k) => k.value === value) as KindInfo).colour;
 
 export function kindOf(z: StructureZone): KindInfo {
   return KINDS.find((k) => k.value === (z.kind ?? "cover")) ?? KINDS[KINDS.length - 1];
 }
 
-/** What passes, the kind's unless the switches say. */
+const isCover = (z: StructureZone) => (z.kind ?? "cover") === "cover";
+
+/** What passes, the kind's unless the switches say; a cover zone always passes both. */
 export function passes(z: StructureZone): { sight: boolean; move: boolean } {
   const k = kindOf(z);
+  if (isCover(z)) return { sight: true, move: true };
   return { sight: z.sight ?? k.sight, move: z.move ?? k.move };
+}
+
+/** Whether a soldier can stand in the zone, and so take cover or resist from it. */
+export function standable(z: StructureZone): boolean {
+  return passes(z).move;
+}
+
+/** The zone kept to the rules QuarterMaster checks: a cover zone has no sight or movement
+ * switches, and a zone soldiers can't stand in has no cover, resist or facing. */
+export function tidied(z: StructureZone): StructureZone {
+  let out = z;
+  if (isCover(out) && (out.sight !== null || out.move !== null)) out = { ...out, sight: null, move: null };
+  if (!standable(out) && (out.cover !== null || out.resist !== null || out.facing !== null)) out = { ...out, cover: null, resist: null, facing: null };
+  return out;
 }
 
 /** The colour of what a zone does, which may differ from its kind's when switched. */
 export function colourOf(z: StructureZone): string {
   const p = passes(z);
-  if (!p.sight && !p.move) return KINDS[0].colour;
-  if (p.sight && !p.move) return KINDS[1].colour;
-  if (!p.sight && p.move) return KINDS[3].colour;
-  if ((z.kind ?? "cover") === "cover") return KINDS[5].colour;
-  return (z.kind === "opening" ? KINDS[4] : KINDS[2]).colour;
+  if (!p.sight && !p.move) return kindColour("wall");
+  if (p.sight && !p.move) return kindColour(z.kind === "obstacle" ? "obstacle" : "window");
+  if (!p.sight && p.move) return kindColour("closed_door");
+  if (isCover(z)) return kindColour("cover");
+  return kindColour(z.kind === "opening" ? "opening" : "door");
 }
 
 /** The legend: one row per colour. */
 export const LEGEND = [
-  { colour: KINDS[0].colour, label: "Blocks sight and movement" },
-  { colour: KINDS[1].colour, label: "See through only" },
-  { colour: KINDS[3].colour, label: "Walk through only" },
-  { colour: KINDS[2].colour, label: "Door or opening" },
-  { colour: KINDS[5].colour, label: "Cover only" },
+  { colour: kindColour("wall"), label: "Blocks sight and movement" },
+  { colour: kindColour("window"), label: "See through only" },
+  { colour: kindColour("obstacle"), label: "Obstacle: see over, go round" },
+  { colour: kindColour("closed_door"), label: "Walk through only" },
+  { colour: kindColour("door"), label: "Door or opening" },
+  { colour: kindColour("cover"), label: "Cover: where a soldier stands" },
 ];
 
 export function statesOf(z: StructureZone): State[] {
@@ -308,17 +329,6 @@ export function sight(zones: StructureZone[], state: State, a: Pt, b: Pt): Sight
   return { blockedBy: i, at: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] };
 }
 
-/** The cover area the game gets for a zone: a circle as it is, anything else its box. */
-export function coverArea(z: StructureZone): { circle: boolean; minx: number; miny: number; maxx: number; maxy: number; cx: number; cy: number; r: number } {
-  const b = boundsOf([z]);
-  const c = z.points[0] ?? [0, 0];
-  return { circle: z.shape === "circle", ...b, cx: c[0], cy: c[1], r: z.radius ?? 0 };
-}
-
-function inArea(a: ReturnType<typeof coverArea>, x: number, y: number): boolean {
-  if (a.circle) return Math.hypot(x - a.cx, y - a.cy) < a.r;
-  return x > a.minx && x < a.maxx && y > a.miny && y < a.maxy;
-}
 
 /** The side a zone's cover holds against: a normal from its middle, or null for all round. */
 export function facingNormal(z: StructureZone): Pt | null {
@@ -382,15 +392,14 @@ export function floorCover(p: StructureProfile, f: StructureFloor, state: State)
 }
 
 /** The cover a soldier at `at` gets against a shooter at `from`, as the game picks it: the
- * first area with cover that holds him (the zones first, in order), a zone facing away left
- * out; then the building's floors. Destroyed buildings have no floors. */
+ * first zone with cover whose shape holds him (in order, only zones he can stand in), a zone
+ * facing away left out; then the building's floors. Destroyed buildings have no floors. */
 export function coverAt(p: StructureProfile, floors: StructureFloor[], state: State, at: Pt, from: Pt, penetration: number): CoverResult {
   const facingAway: number[] = [];
   for (let i = 0; i < p.zones.length; i++) {
     const z = p.zones[i];
-    if (!holdsIn(z, state) || !((z.cover ?? 0) > 0)) continue;
-    const area = coverArea(z);
-    if (!inArea(area, at[0], at[1])) continue;
+    if (!holdsIn(z, state) || !((z.cover ?? 0) > 0) || !standable(z)) continue;
+    if (!holds(z, at[0], at[1])) continue;
     const n = facingNormal(z);
     if (n) {
       const c = centreOf(z);
@@ -481,6 +490,70 @@ export function reshapedAs(z: StructureZone, shape: Shape): StructureZone {
   }
   const o = z.shape === "circle" ? [[b.minx, b.miny], [b.maxx, b.miny], [b.maxx, b.maxy], [b.minx, b.maxy]] : outline(z);
   return { ...base, points: o.map(([x, y]) => [round(x), round(y)]) };
+}
+
+/** How deep a strip of cover beside an object is unless set, in the game's pixels. */
+export const COVER_DEPTH = 30;
+
+/** Cover beside an object, as the game lays it beside a dragon's tooth: a strip along each long
+ * side, `depth` deep, facing the object so it holds against shooters beyond it. Each strip is a
+ * line zone (drag its ends for its length, set its width for its depth). The object keeps its
+ * place; a cover zone becomes an obstacle, and its cover, resist and states go to the strips.
+ * Returns the object and the two strips, in that order. */
+export function coverBeside(z: StructureZone, depth = COVER_DEPTH): StructureZone[] {
+  // The object's long axis (u) and its width across it (n), from its outline.
+  let pts: Pt[];
+  let u: Pt = [1, 0];
+  if (z.shape === "circle") {
+    const b = boundsOf([z]);
+    pts = [[b.minx, b.miny], [b.maxx, b.miny], [b.maxx, b.maxy], [b.minx, b.maxy]];
+  } else {
+    pts = outline(z);
+    if (z.shape === "line") {
+      const [a, b] = z.points as Pt[];
+      u = [b[0] - a[0], b[1] - a[1]];
+    } else {
+      // The longest edge gives the axis; for a box, its longer side.
+      let best = -1;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const q = pts[(i + 1) % pts.length];
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (l > best + 1e-9) {
+          best = l;
+          u = [q[0] - p[0], q[1] - p[1]];
+        }
+      }
+    }
+  }
+  const ul = Math.hypot(u[0], u[1]) || 1;
+  u = [u[0] / ul, u[1] / ul];
+  // Left of u, as QuarterMaster takes a line's left (y down).
+  const n: Pt = [u[1], -u[0]];
+  const along = pts.map((p) => p[0] * u[0] + p[1] * u[1]);
+  const across = pts.map((p) => p[0] * n[0] + p[1] * n[1]);
+  const [u1, u2] = [Math.min(...along), Math.max(...along)];
+  const [n1, n2] = [Math.min(...across), Math.max(...across)];
+  const at = (s: number, t: number): Pt => [round(u[0] * s + n[0] * t), round(u[1] * s + n[1] * t)];
+  const standing = standable(z);
+  const cover = standing && (z.cover ?? 0) > 0 ? z.cover : 50;
+  const resist = standing ? z.resist : null;
+  const base = z.name?.trim() || kindOf(z).label.toLowerCase();
+  const strip = (t: number, facing: string, side: string): StructureZone => ({
+    ...newZone("line", [at(u1, t), at(u2, t)]),
+    kind: null,
+    name: `${base}, cover ${side}`,
+    thickness: round(depth),
+    cover,
+    resist,
+    facing,
+    when: [...z.when],
+  });
+  // A strip on the object's left has the object on its right, and the other way round.
+  const left = strip(n2 + depth / 2, "right", "left");
+  const right = strip(n1 - depth / 2, "left", "right");
+  const object = tidied(isCover(z) ? { ...z, kind: "obstacle", cover: null, resist: null, facing: null } : z);
+  return [object, left, right];
 }
 
 /** `p` pulled to the nearest of `targets` within `reach`, axis by axis. */

@@ -1,7 +1,9 @@
 //! `structures.toml`: the parts of a structure (a building, a bunker, a map object, any image
 //! the game draws on the map), keyed by the image it is drawn with. Each zone is a shape in the
 //! picture's own frame (the game's pixels at size 10, centred on the image) that blocks sight,
-//! movement or both, gives cover, or resists penetration. QuarterMaster matches the profiles to
+//! movement or both, or is ground a soldier stands on for cover or penetration resistance
+//! (so a zone that blocks movement never gives cover: the cover is drawn beside it, where the
+//! soldier stands, as the game lays its own cover beside a dragon's tooth). QuarterMaster matches the profiles to
 //! what is on the map (`structures_runtime.lua`); a mod's own file at the mod's root, any kind
 //! of mod, not part of a faction.
 
@@ -22,6 +24,7 @@ pub const ZONE_KINDS: &[(&str, bool, bool)] = &[
     ("door", true, true),
     ("closed_door", false, true),
     ("opening", true, true),
+    ("obstacle", true, false),
     ("cover", true, true),
 ];
 
@@ -74,7 +77,7 @@ pub struct ZoneDef {
     /// A name to tell it by (the Mod Engine lists it; Lua gets it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// A preset: wall, window, door, closed_door, opening or cover (the default).
+    /// A preset: wall, window, door, closed_door, opening, obstacle or cover (the default).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// A segment from one point to another, `thickness` wide.
@@ -97,13 +100,13 @@ pub struct ZoneDef {
     /// true: soldiers can pass; false: they can't. Wins over the kind.
     #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
     pub r#move: Option<bool>,
-    /// Cover for a soldier in it, 0 to 100.
+    /// Cover for a soldier standing in it, 0 to 100; only where soldiers can stand.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<f64>,
     /// Which shooters the cover holds against: all, out, in, left or right.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facing: Option<String>,
-    /// Taken off the shooter's penetration for a soldier in it, 0 to 100.
+    /// Taken off the shooter's penetration for a soldier standing in it, 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resist: Option<f64>,
     /// The states it holds in; standing and fortified unless set.
@@ -416,9 +419,21 @@ fn check_zone(at: &str, z: &ZoneDef, diags: &mut Vec<ManifestDiagnostic>) {
             }
         }
     }
+    let kind = z.kind.as_deref().unwrap_or("cover");
+    if kind == "cover" && (z.sight.is_some() || z.r#move.is_some()) {
+        err(
+            diags,
+            "a cover zone is ground a soldier stands on, so sight and movement always pass it; draw the object that gives the cover as its own zone (obstacle, wall) and leave sight and move off this one".into(),
+        );
+    }
     let (sight, mv) = z.passes();
+    if !mv && (z.cover.unwrap_or(0.0) > 0.0 || z.resist.unwrap_or(0.0) > 0.0) {
+        err(
+            diags,
+            "soldiers can't stand in a zone that blocks movement, so it can't give cover or resist; put them on a cover zone beside it, where a soldier stands".into(),
+        );
+    }
     if sight && mv && z.cover.unwrap_or(0.0) <= 0.0 && z.resist.unwrap_or(0.0) <= 0.0 {
-        let kind = z.kind.as_deref().unwrap_or("cover");
         // Doors and openings say where the way in is, for a mod that reads them.
         if !matches!(kind, "door" | "opening" | "window") {
             diags.push(ManifestDiagnostic::warning(format!(
@@ -440,17 +455,17 @@ pub fn structures_schema() -> serde_json::Value {
         "description": "One part of the structure: exactly one shape (line, box, circle or poly), in the picture's frame (the game's pixels at size 10, centred on the image).",
         "properties": {
             "name": { "type": "string", "description": "A name to tell the zone by." },
-            "kind": { "type": "string", "enum": kinds, "description": "wall: blocks sight and movement. window: sight passes, movement doesn't. door: both pass (sight = false closes it). closed_door: movement passes, sight doesn't. opening: both pass. cover (the default): both pass, cover only." },
+            "kind": { "type": "string", "enum": kinds, "description": "wall: blocks sight and movement. window: sight passes, movement doesn't. door: both pass (sight = false closes it). closed_door: movement passes, sight doesn't. opening: both pass. obstacle: a low object (a pew, sandbags, a crate); sight passes, movement doesn't. cover (the default): ground a soldier stands on for cover, drawn beside the object that gives it; sight and movement always pass." },
             "line": { "type": "array", "items": point, "minItems": 2, "maxItems": 2, "description": "A segment: [[x1, y1], [x2, y2]], thickness wide." },
             "thickness": num("A line's width, in the game's pixels (8 unless set)."),
             "box": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "A box: [x1, y1, x2, y2]." },
             "circle": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "A circle: [x, y, radius]." },
             "poly": { "type": "array", "items": point, "minItems": 3, "description": "A polygon: three or more [x, y] points." },
-            "sight": { "type": "boolean", "description": "true: sight passes; false: it is blocked. Wins over the kind." },
-            "move": { "type": "boolean", "description": "true: soldiers can pass; false: they can't. Wins over the kind. QuarterMaster only reports it; a mod that moves soldiers enforces it." },
-            "cover": num("Cover for a soldier in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written."),
+            "sight": { "type": "boolean", "description": "true: sight passes; false: it is blocked. Wins over the kind; not for a cover zone, which sight always passes." },
+            "move": { "type": "boolean", "description": "true: soldiers can pass; false: they can't. Wins over the kind; not for a cover zone, which soldiers always walk. QuarterMaster only reports it; a mod that moves soldiers enforces it." },
+            "cover": num("Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it."),
             "facing": { "type": "string", "enum": ZONE_FACINGS, "description": "Which shooters the cover holds against: all (the default), out or in (from the structure's middle), left or right of a line (from its first point to its second)." },
-            "resist": num("Taken off the shooter's penetration for a soldier in the zone, 0 to 100: a thick wall keeps its cover against rounds that go through sandbags."),
+            "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in."),
             "when": { "oneOf": [states.clone(), { "type": "array", "items": states }], "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set." }
         }
     });
@@ -507,8 +522,14 @@ thickness = 10
 [[church.zones]]
 kind = "window"
 line = [[-100, -110], [-60, -110]]
+[[church.zones]]
+line = [[-100, -90], [-60, -90]]
+thickness = 30
 cover = 60
 facing = "out"
+[[church.zones]]
+kind = "obstacle"
+box = [0, 0, 40, 20]
 [[church.zones]]
 kind = "door"
 box = [200, 150, 240, 166]
@@ -532,6 +553,66 @@ when = "destroyed"
         assert_eq!(z[0].passes(), (false, false));
         assert_eq!(z[1].passes(), (true, false));
         assert_eq!(z[2].passes(), (true, true));
+        assert_eq!(z[3].passes(), (true, false));
+    }
+
+    #[test]
+    fn cover_is_only_where_a_soldier_stands() {
+        let defs = parse(
+            r#"
+[barn]
+[[barn.zones]]
+kind = "wall"
+line = [[0, 0], [100, 0]]
+cover = 50
+[[barn.zones]]
+kind = "obstacle"
+box = [0, 0, 10, 10]
+resist = 10
+[[barn.zones]]
+box = [0, 0, 10, 10]
+cover = 40
+move = false
+
+[tent]
+[[tent.zones]]
+cover = 40
+box = [0, 0, 10, 10]
+sight = true
+
+[mausoleum]
+[[mausoleum.zones]]
+kind = "door"
+line = [[0, 0], [10, 0]]
+cover = 30
+[[mausoleum.zones]]
+kind = "obstacle"
+box = [20, 0, 30, 10]
+[[mausoleum.zones]]
+line = [[20, 15], [30, 15]]
+thickness = 10
+cover = 60
+facing = "left"
+"#,
+        );
+        let mut d = Vec::new();
+        let kept = check_structures("structures.toml", &defs, &mut d);
+        let e = errors(&d);
+        assert_eq!(
+            e.iter().filter(|m| m.contains("blocks movement")).count(),
+            3,
+            "{e:?}"
+        );
+        assert!(e
+            .iter()
+            .any(|m| m.starts_with("structures.toml.barn.zones[2]")
+                && m.contains("a cover zone is ground")));
+        assert!(e
+            .iter()
+            .any(|m| m.starts_with("structures.toml.tent.zones[0]")
+                && m.contains("a cover zone is ground")));
+        assert!(!kept.contains_key("barn") && !kept.contains_key("tent"));
+        assert!(kept.contains_key("mausoleum"), "{d:?}");
     }
 
     #[test]

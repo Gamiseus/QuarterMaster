@@ -282,7 +282,7 @@ pub fn build_faction_patches_with(
         expected.push_str(&format!(
             "[{}]={},",
             lua_quote(lf.faction.replaces.as_str()),
-            lua_quote(&lf.faction.id)
+            lua_quote(&lf.faction.side_id)
         ));
         for w in lf.faction.weapons.iter().filter(|w| w.mode == "new") {
             weapons.push_str(&format!("[{}]=true,", lua_quote(&w.tag)));
@@ -636,11 +636,92 @@ pub fn share_once(active: &mut [LoadedFaction]) {
         f.sprite_sizes.clear();
         f.sprite_variants.clear();
         f.sounds.clear();
+        f.sound_lines.clear();
         f.explosions.clear();
         f.ordnance.clear();
         f.grenade_reskins.clear();
+        f.civilians.clear();
         f.hooks = None;
     }
+}
+
+/// The game's weapon pools that arm each side: the Allied ones the player's soldiers (recruits,
+/// reinforcements, loot, trench abilities), the Axis ones the Germans.
+const ALLIED_POOLS: &[&str] = &[
+    "allied",
+    "allied_sniper",
+    "grunt",
+    "para",
+    "resistance",
+    "smg",
+];
+const AXIS_POOLS: &[&str] = &["axis", "axis_crew"];
+
+/// A file with both sides whose other side lost the pick to another mod: the half that runs
+/// leaves out the shared edits that are that side's, its pools and (for the Allies, whose
+/// classes have the skills) its ordnance's class skills, so they don't reach the other mod's
+/// faction. Returns a line per half trimmed.
+fn leave_out_other_side(
+    active: &mut [LoadedFaction],
+    two_sided: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    let running: std::collections::BTreeSet<(String, Side)> = active
+        .iter()
+        .map(|lf| (lf.mod_id.clone(), lf.faction.replaces))
+        .collect();
+    let mut told = Vec::new();
+    for lf in active.iter_mut() {
+        let other = lf.faction.replaces.other();
+        if !two_sided.contains(&lf.mod_id) || running.contains(&(lf.mod_id.clone(), other)) {
+            continue;
+        }
+        let f = &mut lf.faction;
+        let pools = if other == Side::Allied {
+            ALLIED_POOLS
+        } else {
+            AXIS_POOLS
+        };
+        let mut gone: Vec<String> = Vec::new();
+        f.pools.retain(|name, _| {
+            let keep = !pools.contains(&name.as_str());
+            if !keep {
+                gone.push(format!("[pools.{name}]"));
+            }
+            keep
+        });
+        // Voice lines the other side's soldiers speak.
+        f.sound_lines.retain(|id, line| {
+            let before = line.replaces.len();
+            line.replaces
+                .retain(|n| qm_schema::faction::vanilla::sound_side(n) != Some(other));
+            if line.replaces.len() < before {
+                gone.push(format!(
+                    "[sound_lines.{id}]'s voices of the {}",
+                    other.label()
+                ));
+            }
+            !line.replaces.is_empty()
+        });
+        if other == Side::Allied {
+            for g in &mut f.ordnance {
+                if g.skill_class.is_some() {
+                    gone.push(format!("{}'s class skill", g.id));
+                    g.skill_class = None;
+                    g.skill_slot = None;
+                }
+            }
+        }
+        if !gone.is_empty() {
+            told.push(format!(
+                "Faction mod '{}': its side for the {} is not picked, so its edits for the {} are left out: {}.",
+                lf.mod_id,
+                other.label(),
+                other.label(),
+                gone.join(", ")
+            ));
+        }
+    }
+    told
 }
 
 /// One faction per side, and why each other one is left out. Logs nothing (previews, D73).
@@ -657,6 +738,8 @@ pub struct FactionPick {
     pub skipped: Vec<String>,
     /// A pick that could not be honoured; the mod priority decided instead.
     pub notes: Vec<String>,
+    /// A side's shared edits left out because that side of the file lost the pick.
+    pub trimmed: Vec<String>,
 }
 
 /// One faction per side. A side the plan picks a faction for (`factions`, D82) gets that
@@ -667,12 +750,23 @@ pub fn pick_active_for(
     plan: Option<&LoadOrderPlan>,
 ) -> FactionPick {
     let mut out = FactionPick::default();
+    let two_sided: std::collections::BTreeSet<String> = candidates
+        .iter()
+        .filter(|a| a.faction.replaces == Side::Allied)
+        .filter(|a| {
+            candidates
+                .iter()
+                .any(|b| b.mod_id == a.mod_id && b.faction.replaces == Side::Axis)
+        })
+        .map(|a| a.mod_id.clone())
+        .collect();
     let mut pool = candidates;
     for side in [Side::Allied, Side::Axis] {
         let Some(want) = plan.and_then(|p| p.faction_pick(side.as_str())) else {
             continue;
         };
-        let is_pick = |lf: &LoadedFaction| lf.faction.replaces == side && lf.faction.id == want;
+        let is_pick =
+            |lf: &LoadedFaction| lf.faction.replaces == side && lf.faction.side_id == want;
         let Some(winner) = pool
             .iter()
             .find(|lf| is_pick(lf))
@@ -705,6 +799,7 @@ pub fn pick_active_for(
     let (active, skipped) = faction::pick_active(&keyed);
     out.active = active.into_iter().map(|(_, lf)| lf).collect();
     share_once(&mut out.active);
+    out.trimmed = leave_out_other_side(&mut out.active, &two_sided);
     out.skipped.extend(skipped);
     out
 }
@@ -719,9 +814,13 @@ pub fn choose_active(
         active,
         skipped,
         notes,
+        trimmed,
     } = pick_active_for(candidates, plan);
     for msg in skipped.iter().chain(&notes) {
         warn!("[Faction] {msg}");
+    }
+    for msg in &trimmed {
+        info!("[Faction] {msg}");
     }
     for lf in &active {
         info!(

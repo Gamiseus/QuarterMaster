@@ -1,8 +1,10 @@
 //! Buff numbers: QuarterMaster's own (`plates`, `morale_resist`, `bleed_resist`,
-//! `wall_pass_bonus`), which `buffs_runtime.lua` acts on. Three of them need no text patch
-//! (`QM.Buffs` wraps `moraleHit`, `ribNoBleed` and `applyLoot`); `plates` needs one hook in
-//! `soldierHit`, and `wall_pass_bonus` the ordnance wall hook. Added when a loaded mod lists
-//! `buff_numbers` in `qm_features`, or an active faction's buff uses the number.
+//! `wall_pass_bonus`, `block_front`, `morale_damage`, `ammo_bonus`, `max_ammo_bonus`), which
+//! `buffs_runtime.lua` acts on. Most need no text patch (`QM.Buffs` wraps `moraleHit`,
+//! `ribNoBleed`, `applyLoot`, `savedByCover` and the functions that fire); `plates` and
+//! `block_front` need one hook in `soldierHit`, and `wall_pass_bonus` the ordnance wall hook.
+//! Added when a loaded mod lists `buff_numbers` in `qm_features`, or an active faction's buff
+//! uses the number.
 
 use crate::patch::faction::{regex_patch_times, LoadedFaction};
 use crate::patch::plan::ModMeta;
@@ -31,9 +33,9 @@ pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction], stat: &str) -> bool {
         })
 }
 
-/// The plate hook, when plates are wanted.
+/// The plate hook, when plates or a block from the front are wanted.
 pub fn build_buff_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
-    if !wanted(mods, active, "plates") {
+    if !wanted(mods, active, "plates") && !wanted(mods, active, "block_front") {
         return Vec::new();
     }
     let (id, target, pattern, payload, times) = PLATE_SITE;

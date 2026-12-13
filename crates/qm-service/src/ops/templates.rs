@@ -233,6 +233,25 @@ fn renumber(t: &mut Table, next: &mut isize) {
     }
 }
 
+/// Moves every table of `t` placed after `after` on by `gap`, so up to `gap` tables can go in
+/// between: a `[[faction]]` block's new tables must come before the next block's header.
+fn make_room(t: &mut Table, after: isize, gap: isize) {
+    if let Some(p) = t.position().filter(|p| *p > after) {
+        t.set_position(Some(p + gap));
+    }
+    for (_, item) in t.iter_mut() {
+        match item {
+            Item::Table(sub) => make_room(sub, after, gap),
+            Item::ArrayOfTables(list) => {
+                for sub in list.iter_mut() {
+                    make_room(sub, after, gap);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn ids_in(doc: &DocumentMut, lists: &[&str]) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut ids = BTreeSet::new();
     let mut modules = BTreeSet::new();
@@ -421,7 +440,9 @@ fn set_first_prefix(t: &mut Table, prefix: String) {
 /// (`id`, `name`, `replaces`, ...) stay the mod's; tables and keys the mod lacks are added, and
 /// a key it has with the same value is left; `[[weapons]]` and `[[vehicles]]` entries are
 /// appended, or fill in the mod's entry that reskins or tags the same thing. A key the mod sets
-/// to something else is a clash. Returns what was added, and the clashes.
+/// to something else is a clash. A mod file of `[[faction]]` blocks takes one side's keys
+/// (`units`, `classes`, ...) in the block that replaces the example's side, else its first
+/// block. Returns what was added, and the clashes.
 fn merge_faction(
     mine: &mut DocumentMut,
     example: &DocumentMut,
@@ -434,7 +455,27 @@ fn merge_faction(
         added: Vec::new(),
         clashes: Vec::new(),
     };
+    let side = example
+        .get("replaces")
+        .and_then(Item::as_str)
+        .unwrap_or("allied")
+        .to_string();
+    const GAP: isize = 100_000;
     for (key, item) in example.iter() {
+        // A block's tables go right after its own, before the next block's header.
+        let after = block_of(mine, &side)
+            .filter(|_| qm_schema::faction::SIDE_KEYS.contains(&key))
+            .map(|b| max_position(b));
+        let end = m.next;
+        if let Some(after) = after {
+            make_room(mine.as_table_mut(), after, GAP);
+            m.next = after + 1;
+        }
+        let (dest, label): (&mut Table, String) =
+            match block_of(mine, &side).filter(|_| after.is_some()) {
+                Some(b) => (b, format!("faction.{key}")),
+                None => (mine.as_table_mut(), key.to_string()),
+            };
         match item {
             Item::ArrayOfTables(list) => {
                 for t in list.iter() {
@@ -442,7 +483,7 @@ fn merge_faction(
                     // An entry for the same thing: the keys it lacks are added to it, the same
                     // values are already there, a different value is a clash.
                     let same = id.as_ref().and_then(|id| {
-                        mine.get_mut(key)
+                        dest.get_mut(key)
                             .and_then(Item::as_array_of_tables_mut)?
                             .iter_mut()
                             .find(|e| faction_entry_key(e).as_ref() == Some(id))
@@ -457,12 +498,13 @@ fn merge_faction(
                                 }
                                 Some(e) if same_value(e, v) => {}
                                 Some(_) => m.clashes.push(format!(
-                                    "faction.toml's [[{key}]] entry with {id} already sets {k}."
+                                    "faction.toml's [[{label}]] entry with {id} already sets {k}."
                                 )),
                             }
                         }
                         if !keys.is_empty() {
-                            m.added.push(format!("[[{key}]] {id}: {}", keys.join(", ")));
+                            m.added
+                                .push(format!("[[{label}]] {id}: {}", keys.join(", ")));
                         }
                         continue;
                     }
@@ -470,24 +512,38 @@ fn merge_faction(
                     let prefix = m.prefix();
                     entry.decor_mut().set_prefix(prefix);
                     renumber(&mut entry, &mut m.next);
-                    if !mine.contains_key(key) {
-                        mine.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
+                    if !dest.contains_key(key) {
+                        dest.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
                     }
-                    if let Some(target) = mine.get_mut(key).and_then(Item::as_array_of_tables_mut) {
+                    if let Some(target) = dest.get_mut(key).and_then(Item::as_array_of_tables_mut) {
                         target.push(entry);
                         m.added.push(match id {
-                            Some(id) => format!("[[{key}]] {id}"),
-                            None => format!("a [[{key}]] entry"),
+                            Some(id) => format!("[[{label}]] {id}"),
+                            None => format!("a [[{label}]] entry"),
                         });
                     }
                 }
             }
-            Item::Table(t) => m.table(mine.as_table_mut(), key, t, key),
+            Item::Table(t) => m.table(dest, key, t, &label),
             // The faction's identity stays the mod's.
             _ => {}
         }
+        if after.is_some() {
+            m.next = end + GAP;
+        }
     }
     (m.added, m.clashes)
+}
+
+/// The `[[faction]]` block of a mod's file that replaces `side`, else its first block; `None`
+/// when the file has no blocks.
+fn block_of<'a>(mine: &'a mut DocumentMut, side: &str) -> Option<&'a mut Table> {
+    let blocks = mine.get_mut("faction")?.as_array_of_tables_mut()?;
+    let at = blocks
+        .iter()
+        .position(|b| b.get("replaces").and_then(Item::as_str) == Some(side))
+        .unwrap_or(0);
+    blocks.get_mut(at)
 }
 
 type Writes = Vec<(String, Vec<u8>)>;

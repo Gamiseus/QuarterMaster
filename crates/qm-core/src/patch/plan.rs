@@ -242,6 +242,8 @@ pub struct RawLoad {
     pub overrides: Vec<(u32, Lenient<Override>)>,
     /// Their `[[asset_choices]]` entries with the index of the mod, in loader order.
     pub asset_choices: Vec<(u32, Lenient<compat::AssetChoiceEntry>)>,
+    /// Their `[sprites]` rules: (mod id, image global, rule), in loader order.
+    pub sprite_rules: Vec<(String, String, super::SpriteRule)>,
     /// Faction candidates of the loaded mods.
     pub factions: Vec<LoadedFaction>,
     /// Configurations of the loaded mods for the built-in menu.
@@ -279,6 +281,8 @@ pub struct Applied {
     pub vars: HashMap<String, String>,
     /// `[vars]` names two mods set to different values (G12); `vars` keeps the last.
     pub var_collisions: Vec<loader::VarCollision>,
+    /// Image rules and weapon tags two mods set differently.
+    pub name_collisions: Vec<loader::NameCollision>,
     pub mods: Vec<ModMeta>,
     pub order_rules: Vec<OrderRule>,
     pub compat_rules: Vec<(OrderRule, String)>,
@@ -354,6 +358,7 @@ pub fn apply_plan_with(raw: &RawLoad, plan: &PlanLoad, mode: FpMode) -> Applied 
         targets,
         vars,
         var_collisions,
+        name_collisions: layered.name_collisions,
         mods: raw.mods.clone(),
         order_rules: layered.order_rules,
         compat_rules: layered.compat.rules,
@@ -1242,6 +1247,8 @@ struct Layered {
     /// The plan's order rules with their refs bound.
     order_rules: Vec<OrderRule>,
     compat: CompatLayer,
+    /// Image rules and weapon tags two mods set differently, with the active factions'.
+    name_collisions: Vec<loader::NameCollision>,
 }
 
 /// The raw patches the profile layer changes (D13: they win over compat overrides).
@@ -1453,6 +1460,7 @@ fn layer_patches_with(
 
     // Factions: at most one per side, compiled into patches QuarterMaster owns.
     let (active, faction_notes) = crate::patch::faction::choose_active(raw.factions.clone(), plan);
+    let name_collisions = loader::name_collisions(&raw.sprite_rules, &active);
     for p in crate::patch::faction::build_faction_patches_with(&active, plan, &compat_excluded) {
         out.push((
             p,
@@ -1695,6 +1703,7 @@ fn layer_patches_with(
         patches: out,
         order_rules,
         compat,
+        name_collisions,
     }
 }
 

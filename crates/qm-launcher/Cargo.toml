@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "qm-launcher"
 path = "src/main.rs"
 
+[features]
+# Test builds: the webview opens a debugging port for UI tests (never in a release).
+webview-debug = []
+
 [dev-dependencies]
 tempfile = "3"
 

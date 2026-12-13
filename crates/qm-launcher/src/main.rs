@@ -111,6 +111,16 @@ fn main() {
             if paths.is_portable {
                 window = window.data_directory(data_root.join("webview"));
             }
+            // Test builds only (`--features webview-debug`): the webview listens for a
+            // debugger on QM_WEBVIEW_DEBUG_PORT, so a UI test can drive the real launcher.
+            #[cfg(feature = "webview-debug")]
+            if let Ok(port) = std::env::var("QM_WEBVIEW_DEBUG_PORT") {
+                if port.parse::<u16>().is_ok() {
+                    window = window.additional_browser_args(&format!(
+                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                    ));
+                }
+            }
             let window = window.build()?;
             window_state::restore(&window, &data_root);
             window.show()?;

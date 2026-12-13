@@ -9,9 +9,13 @@
 --          los, los2 and los3 are blocked by a sight-blocking zone on the line, and a profiled
 --          building's floors are left out of the game's inside count while they run.
 --   cover  (a zone with cover, or floor_cover): the game's own cover areas (player.groundType),
---          at the front of the list in zone order, tagged qmStructure.
---   roll   (a zone with a facing or resist): savedByCover turns a facing area off for a shooter
---          on the wrong side, and lowers the shooter's penetration by resist, for the call.
+--          at the front of the list in zone order, tagged qmStructure. Cover is ground a
+--          soldier stands on, so a zone that blocks movement gives none, and a cover zone
+--          always lets sight and movement pass.
+--   roll   (a zone with cover, facing or resist): savedByCover leaves out an area for a soldier
+--          outside its zone's true shape (the game's areas are upright boxes), turns a facing
+--          area off for a shooter on the wrong side, and lowers the shooter's penetration by
+--          resist, for the call.
 -- Movement is never enforced here; crosses(..., "move") answers a mod that moves soldiers.
 --   QM.Structures.define(key, profile | nil, owner)   a profile as structures.toml takes it
 --   QM.Structures.profile(key)        the profile in force, or nil
@@ -50,7 +54,8 @@ do
 
     -- (sight passes, movement passes) for each kind.
     S.KINDS = { wall = { false, false }, window = { true, false }, door = { true, true },
-      closed_door = { false, true }, opening = { true, true }, cover = { true, true } }
+      closed_door = { false, true }, opening = { true, true }, obstacle = { true, false },
+      cover = { true, true } }
     S.FACINGS = { all = true, out = true, ["in"] = true, left = true, right = true }
     -- The kinds that make a gap in the object's walls where they lie over them, for what they
     -- let through: a window over a wall lets sight through it there.
@@ -67,10 +72,18 @@ do
       local k = S.KINDS[kind]
       if not k then warn(label .. ": kind " .. tostring(kind) .. " is not known; left out") return nil end
       local o = { name = z.name, kind = kind, sight = k[1], move = k[2], cover = 0, resist = 0, facing = "all" }
-      if z.sight ~= nil then o.sight = z.sight == true end
-      if z.move ~= nil then o.move = z.move == true end
+      if kind == "cover" then
+        if z.sight ~= nil or z.move ~= nil then warn(label .. ": a cover zone is ground a soldier stands on; sight and movement always pass it") end
+      else
+        if z.sight ~= nil then o.sight = z.sight == true end
+        if z.move ~= nil then o.move = z.move == true end
+      end
       o.cover = math.max(0, math.min(100, num(z.cover) or 0))
       o.resist = math.max(0, math.min(100, num(z.resist) or 0))
+      if not o.move and (o.cover > 0 or o.resist > 0) then
+        warn(label .. ": soldiers can't stand in a zone that blocks movement; its cover and resist are left out")
+        o.cover, o.resist = 0, 0
+      end
       if z.facing ~= nil then
         if not S.FACINGS[z.facing] then warn(label .. ": facing " .. tostring(z.facing) .. " is not known; all is used") else o.facing = z.facing end
       end
@@ -142,7 +155,7 @@ do
           if not z.sight then n.sight = true end
           if z.kind == "window" or z.kind == "door" or z.kind == "opening" or not z.sight then n.floors = true end
           if z.cover > 0 then n.cover = true end
-          if z.resist > 0 or (z.cover > 0 and z.facing ~= "all") then n.roll = true end
+          if z.resist > 0 or z.cover > 0 then n.roll = true end
         end
       end
       n.sight = n.sight or n.floors
@@ -391,6 +404,7 @@ do
       local p = rawget(_G, "player")
       S.dirty = false
       S.world, S.hidden = {}, {}
+      S.exact = setmetatable({}, { __mode = "k" })
       if type(p) ~= "table" then return end
       S.sig = signature(p)
       S.checked = clock()
@@ -439,7 +453,12 @@ do
         end
       end
       if gt then
-        for i, w in ipairs(lay) do table.insert(gt, i, cover_area(w)) end
+        for i, w in ipairs(lay) do
+          local g = cover_area(w)
+          -- The game's area is the zone's upright box; the roll checks the true shape.
+          if w.shape ~= "circle" then S.exact[g] = w end
+          table.insert(gt, i, g)
+        end
         -- A profiled building's floors: left out of the game's inside count while los runs.
         for _, g in ipairs(gt) do
           if type(g) == "table" and g.qmStructure == nil and floors[g.cheeseID] and (g.name == "wood" or g.name == "concrete") then
@@ -664,6 +683,11 @@ do
               inside = sqrt(ex * ex + ey * ey) < g.radius
             elseif (num(g.width) or 0) ~= 0 then
               inside = dx > g.x and dx < g.x + g.width and dy > g.y and dy < g.y + g.length
+            end
+            local exact = inside and S.exact and S.exact[g]
+            if exact and not holds(exact, dx, dy) then
+              inside = false
+              off[#off + 1] = { g, g.cover }
             end
             if inside then
               local passes = true

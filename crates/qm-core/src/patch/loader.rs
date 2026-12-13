@@ -442,13 +442,35 @@ _G.QM.Sprites = {
 
 -- [sprites] rules from a mod's qm.toml: image global -> { size = {w, h} } | { scale = n }
 -- | { like = "otherGlobal" }, and any of offset = {x, y}, rotate = degrees, flip = "x" | "y"
--- | "xy", draw_size = {w, h}. A later mod's rule for the same image wins.
-_G.__qm_sprite_rules = function(mod_id, rules)
+-- | "xy", draw_size = {w, h}. A later mod's rule for the same image wins; when another mod
+-- gave it a different rule, a warning names both. `owner`: the mod id of a "faction:<id>".
+local __qm_rule_keys = { "size", "scale", "like", "offset", "rotate", "flip", "draw_size" }
+local function __qm_same_rule(a, b)
+  for _, k in ipairs(__qm_rule_keys) do
+    local x, y = a[k], b[k]
+    if type(x) == "table" and type(y) == "table" then
+      if x[1] ~= y[1] or x[2] ~= y[2] then return false end
+    elseif x ~= y then
+      return false
+    end
+  end
+  return true
+end
+_G.__qm_sprite_rules = function(mod_id, rules, owner)
   if type(rules) ~= "table" then return end
   for name, rule in pairs(rules) do
     if type(rule) == "table" then
       rule.mod = mod_id
-      if not __qm_sprite_rule_set[name] then __qm_sprite_rule_order[#__qm_sprite_rule_order + 1] = name end
+      rule.owner = owner or mod_id
+      local before = __qm_sprite_rule_set[name]
+      if not before then
+        __qm_sprite_rule_order[#__qm_sprite_rule_order + 1] = name
+      elseif before.owner ~= rule.owner and not __qm_same_rule(before, rule) then
+        local L = rawget(_G, "QM") and rawget(_G, "QM").Log
+        local text = "image " .. tostring(name) .. ": " .. tostring(before.mod) .. " and " .. tostring(mod_id)
+          .. " give it different [sprites] rules; " .. tostring(mod_id) .. "'s is used"
+        if L and L.warn then L.warn("Sprites", text, rule.owner) else print("[QM][Sprites] " .. text) end
+      end
       __qm_sprite_rule_set[name] = rule
     end
   end
@@ -1024,6 +1046,161 @@ _G.__qm_auto_asset_manifest = function(mod_dir, manifest, source)
   return true
 end
 
+-- A sound line's files loaded as sources at `mode`, `volume` and `looping`, in a list each
+-- read of which gives one by `weight` (qm_cum, qm_total); no files, one silent sample. Nil and
+-- why when files were given and none loads.
+_G.__qm_sound_sources = function(files, mode, volume, looping)
+  local list, cum, total = {}, {}, 0
+  for _, f in ipairs(files or {}) do
+    local src
+    local h = io.open(tostring(f.path), "rb")
+    local bytes = h and h:read("*a")
+    if h then h:close() end
+    if bytes and orig_newSource then
+      local ok, s = pcall(function()
+        return orig_newSource(love.filesystem.newFileData(bytes, tostring(f.path):match("[^/]+$") or "sound.wav"), mode)
+      end)
+      if ok then src = s end
+    end
+    if src then
+      src:setVolume(volume or 1)
+      src:setLooping(looping and true or false)
+      __qm_obj_info[src] = { kind = "audio", path = tostring(f.path):lower(), mode = mode }
+      list[#list + 1] = src
+      total = total + (tonumber(f.weight) or 1)
+      cum[#cum + 1] = total
+    else
+      print("[QM][Sounds] can't load " .. tostring(f.path))
+    end
+  end
+  if #(files or {}) > 0 and #list == 0 then return nil, "none of its files could be loaded" end
+  if #list == 0 then
+    -- Nothing plays: a sound of one silent sample, which the game can clone and play.
+    local ok, s = pcall(function() return orig_newSource(love.sound.newSoundData(1, 22050, 16, 1)) end)
+    if not ok or not s then return nil, "a silent sound could not be made" end
+    list, cum, total = { s }, { 1 }, 1
+  end
+  list.qm_cum, list.qm_total = cum, total
+  return list
+end
+
+-- The game's sound `name` as loaded: a single global (`contact7`, `rainSound`) or a numbered
+-- set (`contact`: contact1, contact2 ...): { set, count, slot (its game file, as the asset
+-- list names it), mode }. Nil when the game has none.
+local function qm_sound_at(k)
+  local v = rawget(_G, k)
+  if v == nil and __qm_pool_key_map[k] then v = __qm_pool_key_map[k][1] end
+  if (type(v) ~= "userdata" and type(v) ~= "table") or not v.getVolume then return nil end
+  return v
+end
+local function qm_slot_of(v)
+  local info = v and __qm_obj_info[v]
+  if not info then return nil end
+  return info.cat_stem or (info.path and (info.path:match("^(.+)%.[^%.]+$") or info.path)) or nil
+end
+_G.__qm_sound_info = function(name)
+  if type(name) ~= "string" then return nil end
+  local one = qm_sound_at(name)
+  local n = 0
+  while qm_sound_at(name .. (n + 1)) do n = n + 1 end
+  if n > 0 and not one then
+    local first = qm_sound_at(name .. "1")
+    local info = __qm_obj_info[first]
+    return { set = true, count = n, slot = qm_slot_of(first), mode = info and info.mode or "static" }
+  end
+  if one then
+    local info = __qm_obj_info[one]
+    return { set = false, count = 1, slot = qm_slot_of(one), mode = info and info.mode or "static" }
+  end
+  return nil
+end
+
+-- Every sound the game has loaded, its numbered sets together, in name order: { name, set,
+-- count, slot }.
+_G.__qm_sound_list = function()
+  local names = {}
+  local function take(k, v)
+    if type(k) == "string" and (type(v) == "userdata" or type(v) == "table") then
+      local info = __qm_obj_info[v]
+      if info and info.kind == "audio" then names[k] = true end
+    end
+  end
+  for k, v in pairs(_G) do take(k, v) end
+  for k, list in pairs(__qm_pool_key_map) do take(k, type(list) == "table" and list[1]) end
+  local sets, out = {}, {}
+  for k in pairs(names) do
+    local prefix = k:match("^(.-[^%d])%d+$")
+    if prefix and names[prefix .. "1"] and not names[prefix] then sets[prefix] = true end
+  end
+  for k in pairs(names) do
+    local prefix = k:match("^(.-[^%d])%d+$")
+    if not (prefix and sets[prefix]) then
+      local i = _G.__qm_sound_info(k)
+      if i then out[#out + 1] = { name = k, set = false, count = 1, slot = i.slot } end
+    end
+  end
+  for prefix in pairs(sets) do
+    local i = _G.__qm_sound_info(prefix)
+    if i then out[#out + 1] = { name = prefix, set = true, count = i.count, slot = i.slot } end
+  end
+  table.sort(out, function(a, b) return a.name < b.name end)
+  return out
+end
+
+-- Points the game's sound `name` at a sound line's files (QM.Sounds): the single global of
+-- that name, or each of its numbered set (name1, name2 ...) but those `except` names (a set,
+-- name -> true), or the one number given. Each read gives one of the files, by `weight`; no
+-- files, a silent sound. The files are loaded at the volume, looping and streaming of the
+-- game's sound; a single sound the game loops takes the first file. `source` is noted as the
+-- winner of each game file it takes, for the launcher's asset list. Returns how many of the
+-- game's sounds it took, and why none when 0.
+_G.__qm_sound_replace = function(name, files, source, except)
+  if type(name) ~= "string" or type(files) ~= "table" then return 0, "a name and a list of files" end
+  local keys = {}
+  local i = 1
+  if rawget(_G, name) ~= nil or __qm_pool_key_map[name] then
+    -- A sound of this very name (contact7): only it, not contact70 and on.
+    keys[1] = name
+  else
+    while rawget(_G, name .. i) ~= nil or __qm_pool_key_map[name .. i] do
+      if not (except and except[name .. i]) then keys[#keys + 1] = name .. i end
+      i = i + 1
+    end
+  end
+  if #keys == 0 then
+    if i > 1 then return 0, "all of " .. name .. " is left to others" end
+    return 0, "the game has no sound " .. name .. "; left out"
+  end
+  local old = qm_sound_at(keys[1])
+  if not old then return 0, name .. " is not a sound; left out" end
+  local info = __qm_obj_info[old]
+  local mode = info and info.mode or "static"
+  local volume, looping = old:getVolume(), old:isLooping()
+  local list, why = _G.__qm_sound_sources(files, mode, volume, looping)
+  if not list then return 0, why .. "; " .. name .. " keeps the game's" end
+  if source then
+    for _, k in ipairs(keys) do
+      local slot = qm_slot_of(qm_sound_at(k))
+      if slot then __qm_asset_winners[slot] = source end
+    end
+  end
+  if #keys == 1 and keys[1] == name and looping then
+    __qm_pool_key_map[name] = nil
+    rawset(_G, name, list[1])
+    -- Already playing (the menu music, started while the game loads): the line's takes over.
+    if old.isPlaying and old:isPlaying() then
+      pcall(old.stop, old)
+      pcall(list[1].play, list[1])
+    end
+    return 1
+  end
+  for _, k in ipairs(keys) do
+    __qm_pool_key_map[k] = list
+    rawset(_G, k, nil)
+  end
+  return #keys
+end
+
 -- A global that returns a random member of `list` each time it is read (faction sound pools).
 _G.__qm_register_pool = function(name, list)
   if type(name) ~= "string" or type(list) ~= "table" or #list == 0 then return false end
@@ -1281,6 +1458,7 @@ _G.__qm_wrap = function(name, make, current)
   return wrapper
 end
 
+local __qm_reassert_told = {}
 _G.__qm_reassert_wrappers = function()
   local names = {}
   for name, e in pairs(__qm_wrappers) do
@@ -1293,7 +1471,11 @@ _G.__qm_reassert_wrappers = function()
     for _, s in ipairs(e.states) do s.retired = true end
     __qm_wrappers[name] = nil
     for _, make in ipairs(e.makes) do _G.__qm_wrap(name, make) end
-    print("[QM] " .. name .. " was replaced after QuarterMaster wrapped it; QuarterMaster's part was put back around the new one.")
+    -- Said once per name: a mod that sets the function again and again is put right each time.
+    if not __qm_reassert_told[name] then
+      __qm_reassert_told[name] = true
+      print("[QM] " .. name .. " was replaced after QuarterMaster wrapped it; QuarterMaster's part was put back around the new one.")
+    end
   end
   return names
 end
@@ -1322,6 +1504,14 @@ setmetatable(_G, {
   __index = function(t, k)
     local pool = __qm_pool_key_map[k]
     if pool and #pool > 0 then
+      -- A sound line's files come up by their weights.
+      if pool.qm_total then
+        local r = math.random() * pool.qm_total
+        for i = 1, #pool do
+          if r <= pool.qm_cum[i] then return pool[i] end
+        end
+        return pool[#pool]
+      end
       return pool[math.random(1, #pool)]
     end
     if type(k) == "string" and next(__qm_pools_by_prefix) ~= nil then
@@ -1530,6 +1720,8 @@ end
     "\n",
     include_str!("strings_runtime.lua"),
     "\n",
+    include_str!("sounds_runtime.lua"),
+    "\n",
     include_str!("buffs_runtime.lua"),
     "\n",
     include_str!("vehicles_runtime.lua"),
@@ -1577,6 +1769,29 @@ const fn newlines(s: &str) -> usize {
     }
     n
 }
+
+/// QM.Vehicles as the game runs it: the Mod Engine's Vehicles view steps its turrets with it.
+pub const VEHICLES_RUNTIME: &str = include_str!("vehicles_runtime.lua");
+
+/// The runtimes a battle map is built and drawn with, in `STEAM_SAFETY_PAYLOAD`'s order: the
+/// Mod Engine's map preview runs them over the game's own Lua.
+pub const MAP_RUNTIMES: &[(&str, &str)] = &[
+    ("events", include_str!("events_runtime.lua")),
+    ("combat_events", include_str!("combat_events_runtime.lua")),
+    ("save", include_str!("save_runtime.lua")),
+    ("where", include_str!("where_runtime.lua")),
+    ("images", include_str!("images_runtime.lua")),
+    ("art", include_str!("art_runtime.lua")),
+    ("data", include_str!("data_runtime.lua")),
+    ("pools", include_str!("pools_runtime.lua")),
+    ("strings", include_str!("strings_runtime.lua")),
+    ("buffs", include_str!("buffs_runtime.lua")),
+    ("vehicles", include_str!("vehicles_runtime.lua")),
+    ("map", include_str!("map_runtime.lua")),
+    ("structures", include_str!("structures_runtime.lua")),
+    ("campaign", include_str!("campaign_runtime.lua")),
+    ("maps", include_str!("maps_runtime.lua")),
+];
 
 /// The runtime files of `STEAM_SAFETY_PAYLOAD`, in its order, with their newline counts: a
 /// crash in the startup code names the file and line (`prelude_label`). Keep in step with the
@@ -1634,6 +1849,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     (
         "strings_runtime.lua",
         newlines(include_str!("strings_runtime.lua")),
+    ),
+    (
+        "sounds_runtime.lua",
+        newlines(include_str!("sounds_runtime.lua")),
     ),
     (
         "buffs_runtime.lua",
@@ -2372,6 +2591,103 @@ fn resolve_resources(
             why.join("; ")
         ));
     }
+}
+
+/// A mod's sound lines, checked, with each file made its full path (a zipped mod's taken out
+/// beside it), as `QM.Sounds` loads them: `{ <id> = { files = { { path, weight } }, replaces } }`.
+/// A line with an error is left out, with the finding among the mod's warnings. None when no
+/// line is kept.
+fn resolved_sound_lines(
+    ctx: &ModCtx,
+    label: &str,
+    lines: &std::collections::BTreeMap<String, qm_schema::sounds::SoundLine>,
+    warnings: &mut Vec<String>,
+) -> Option<toml::Value> {
+    let files: Vec<String> = lines
+        .values()
+        .flat_map(|l| l.files.iter().map(|f| f.path().replace('\\', "/")))
+        .collect();
+    let root = if files.is_empty() {
+        None
+    } else {
+        mod_files_root(ctx, &files)
+    };
+    let mut diags = Vec::new();
+    // Without a root (a zip whose files can't be taken out) every file is missing.
+    let root_or_none = root
+        .clone()
+        .unwrap_or_else(|| ctx.base_path.join("<files not readable>"));
+    let kept =
+        qm_schema::sounds::check_lines(label, lines, Some(root_or_none.as_path()), &mut diags);
+    for d in diags {
+        warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+    }
+    let mut out = toml::map::Map::new();
+    for (id, line) in kept {
+        let files: Vec<toml::Value> = line
+            .files
+            .iter()
+            .filter_map(|f| {
+                let p = root.as_ref()?.join(f.path().replace('\\', "/"));
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                let mut t = toml::map::Map::new();
+                t.insert("path".into(), toml::Value::String(full));
+                t.insert("weight".into(), toml::Value::Float(f.weight()));
+                Some(toml::Value::Table(t))
+            })
+            .collect();
+        let mut t = toml::map::Map::new();
+        t.insert("files".into(), toml::Value::Array(files));
+        t.insert(
+            "replaces".into(),
+            toml::Value::Array(line.replaces.into_iter().map(toml::Value::String).collect()),
+        );
+        out.insert(id, toml::Value::Table(t));
+    }
+    (!out.is_empty()).then_some(toml::Value::Table(out))
+}
+
+/// `qm.toml`'s `[sound_lines]`, checked and with full file paths (see `resolved_sound_lines`).
+fn resolve_sound_lines(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(raw) = data.remove("sound_lines") else {
+        return;
+    };
+    let (lines, diags) = qm_schema::sounds::parse_lines("qm.toml [sound_lines]", &raw);
+    for d in diags {
+        warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+    }
+    if let Some(v) = resolved_sound_lines(ctx, "qm.toml [sound_lines]", &lines, warnings) {
+        data.insert("sound_lines".into(), v);
+    }
+}
+
+/// A mod's `sounds.toml`, as the patch that hands its lines to `QM.Data` (`QM.Sounds` loads
+/// them). None when the mod has none or no line is kept.
+fn load_mod_sounds(ctx: &ModCtx, warnings: &mut Vec<String>) -> Option<Patch> {
+    use qm_schema::sounds::{read_sounds, SOUNDS_FILE};
+    let text = read_mod_root_file(ctx.base_path, SOUNDS_FILE)?;
+    let (lines, diags) = read_sounds(&text);
+    for d in diags {
+        warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+    }
+    let value = resolved_sound_lines(
+        ctx,
+        &format!("{SOUNDS_FILE} [sound_lines]"),
+        &lines,
+        warnings,
+    )?;
+    let data = std::collections::BTreeMap::from([("sound_lines".to_string(), value)]);
+    let mut patch = build_data_patch(ctx.mod_id, &data, 0)?;
+    if let Patch::Pattern(p) = &mut patch {
+        p.id = Some(format!("{}_sounds", ctx.mod_id.replace(['\r', '\n'], " ")));
+        p.name = Some("Sound lines (sounds.toml)".to_string());
+        p.description = Some("Hands sounds.toml to the game.".to_string());
+    }
+    Some(patch)
 }
 
 /// The tables whose entries take an `icon`: an image's name in the game, or a file.
@@ -3892,6 +4208,7 @@ struct LoadedMod {
     config: Option<crate::patch::menu::LoadedModConfig>,
     overrides: Vec<Lenient<Override>>,
     asset_choices: Vec<Lenient<crate::patch::compat::AssetChoiceEntry>>,
+    sprite_rules: Vec<(String, super::SpriteRule)>,
 }
 
 /// What requirer skipping reads of a loaded mod.
@@ -4232,9 +4549,10 @@ fn read_mods_with(
             false
         };
 
-        // A mod may be nothing but mod.json and structures.toml.
-        let has_structures =
-            read_mod_root_file(&base_path, qm_schema::structures::STRUCTURES_FILE).is_some();
+        // A mod may be nothing but mod.json and structures.toml, or sounds.toml.
+        let has_structures = read_mod_root_file(&base_path, qm_schema::structures::STRUCTURES_FILE)
+            .is_some()
+            || read_mod_root_file(&base_path, qm_schema::sounds::SOUNDS_FILE).is_some();
 
         if ips.is_empty()
             && discovered_assets.is_empty()
@@ -4289,6 +4607,7 @@ fn read_mods_with(
                 warnings: mod_warnings,
                 overrides,
                 asset_choices,
+                sprite_rules,
             }) => {
                 warnings.extend(mod_warnings);
                 let mut meta = ModMeta {
@@ -4306,6 +4625,7 @@ fn read_mods_with(
                     config,
                     overrides,
                     asset_choices,
+                    sprite_rules,
                 })
             }
             Err(e) => {
@@ -4349,8 +4669,67 @@ fn read_mods_with(
             .extend(m.overrides.into_iter().map(|o| (ix, o)));
         raw.asset_choices
             .extend(m.asset_choices.into_iter().map(|c| (ix, c)));
+        raw.sprite_rules.extend(
+            m.sprite_rules
+                .into_iter()
+                .map(|(global, rule)| (m.mod_id.clone(), global, rule)),
+        );
     }
     Ok(raw)
+}
+
+/// A mod folder read alone, as `read_mods` reads each mod (no plan, no faction): the Lua the
+/// game runs to hand the mod its data tables (`QM.Data.apply`: `[map_types]`, `[map]` and
+/// the rest, with their files resolved), none when it has none, and what the loader warned
+/// about. For tools that run the game's code outside the game (the Mod Engine's map preview).
+pub fn mod_data_lua(base: &Path) -> Result<(Option<String>, Vec<String>)> {
+    let base = resolve_mod_dir_root(base);
+    let manifest = base
+        .join("mod.json")
+        .is_file()
+        .then(|| ModManifest::from_path(&base.join("mod.json")).ok())
+        .flatten();
+    let folder_name = base
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mod")
+        .to_string();
+    let mod_id = manifest
+        .as_ref()
+        .map(|m| m.id.clone())
+        .unwrap_or_else(|| folder_name.to_lowercase());
+    let (_, ips) = get_dir_patches(&base)?;
+    let assets = discover_dir_assets(&base);
+    let parent = base.parent().unwrap_or(&base).to_path_buf();
+    let ctx = ModCtx {
+        mod_dir: &parent,
+        base_path: &base,
+        mod_id: &mod_id,
+        folder_name: &folder_name,
+        manifest_meta: manifest.as_ref(),
+        plan: None,
+        stem_id: None,
+    };
+    let load = load_mod(&ctx, ips, &base, &assets, None)?;
+    let data_id = format!("{mod_id}_data");
+    let payloads: Vec<String> =
+        load.patches
+            .iter()
+            .filter_map(|p| match &p.patch {
+                Patch::Pattern(pp)
+                    if pp.id.as_deref().is_some_and(|id| {
+                        id == data_id || id.starts_with(&format!("{data_id}_"))
+                    }) =>
+                {
+                    Some(pp.payload.clone())
+                }
+                _ => None,
+            })
+            .collect();
+    Ok((
+        (!payloads.is_empty()).then(|| payloads.join("\n")),
+        load.warnings,
+    ))
 }
 
 /// `raw` with one more mod read from text (`RawLoad::with_extra_mod`): parsed as `read_mods`
@@ -4440,6 +4819,11 @@ pub(crate) fn extra_mod(
         .count();
     let new_choices = load.asset_choices.into_iter().map(|c| (ix, c));
     out.asset_choices.splice(at..at, new_choices);
+    out.sprite_rules.extend(
+        load.sprite_rules
+            .into_iter()
+            .map(|(global, rule)| (mod_id.clone(), global, rule)),
+    );
     out.warnings.extend(load.warnings);
     Ok(out)
 }
@@ -4457,6 +4841,8 @@ struct ModLoad {
     overrides: Vec<Lenient<Override>>,
     /// Its `[[asset_choices]]` entries, in file order.
     asset_choices: Vec<Lenient<crate::patch::compat::AssetChoiceEntry>>,
+    /// Its `[sprites]` rules (image global, rule), in file order.
+    sprite_rules: Vec<(String, super::SpriteRule)>,
 }
 
 /// Loads one enabled mod: its auto-asset patch, its faction, every patch in its toml files,
@@ -4474,6 +4860,7 @@ fn load_mod(
     let mut warnings: Vec<String> = Vec::new();
     let mut overrides: Vec<Lenient<Override>> = Vec::new();
     let mut asset_choices = Vec::new();
+    let mut sprite_rules = Vec::new();
     let mut faction = Vec::new();
     // Determine mod-level base priority for synthesized auto-asset patches
     let first_toml_prio = ips
@@ -4504,6 +4891,25 @@ fn load_mod(
     }
 
     let config = load_mod_config(ctx.base_path, ctx.mod_id, mod_base_priority);
+
+    // sounds.toml, as structures.toml: any kind of mod can carry one.
+    if let Some(patch) = load_mod_sounds(ctx, &mut warnings) {
+        let path = ctx
+            .base_path
+            .strip_prefix(ctx.mod_dir)
+            .unwrap_or(ctx.base_path)
+            .join(qm_schema::sounds::SOUNDS_FILE);
+        patches.push(plan::RawPatch {
+            patch,
+            base_priority: mod_base_priority,
+            explicit_priority: None,
+            path,
+            vars: HashMap::new(),
+            mod_ix: 0,
+            source: qm_schema::sounds::SOUNDS_FILE.to_string(),
+            ordinal: 0,
+        });
+    }
 
     // structures.toml: any kind of mod can carry one, beside or without qm.toml.
     if let Some(patch) = load_mod_structures(ctx, &mut warnings) {
@@ -4565,6 +4971,12 @@ fn load_mod(
         let mut patch_file: PatchFile = ip.parsed?;
 
         // [sprites] becomes one more patch of this file.
+        sprite_rules.extend(
+            patch_file
+                .sprites
+                .iter()
+                .map(|(global, rule)| (global.clone(), rule.clone())),
+        );
         if !patch_file.sprites.is_empty() {
             let (patch, rule_warnings) =
                 build_sprite_rules_patch(ctx.mod_id, &patch_file.sprites, sprite_files);
@@ -4582,6 +4994,7 @@ fn load_mod(
         resolve_data_icons(ctx, &mut patch_file.data, &mut warnings);
         resolve_map_types(ctx, &mut patch_file.data, &mut warnings);
         resolve_resources(ctx, &mut patch_file.data, &mut warnings);
+        resolve_sound_lines(ctx, &mut patch_file.data, &mut warnings);
         resolve_condition_sprites(ctx, &mut patch_file.data, &mut warnings);
         resolve_vehicle_wrecks(ctx, &mut patch_file.data, &mut warnings);
         resolve_vehicle_overlays(ctx, &mut patch_file.data, &mut warnings);
@@ -4754,6 +5167,7 @@ fn load_mod(
         warnings,
         overrides,
         asset_choices,
+        sprite_rules,
     })
 }
 
@@ -5060,6 +5474,110 @@ pub fn module_collisions(raw_patches: &[LoadedPatch]) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// A name two mods each set their own way, where the game keeps only one: an image's
+/// `[sprites]` rule (a faction's sizes count as its mod's), or a weapon tag two active
+/// factions both define.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameCollision {
+    /// "sprite_rule" or "weapon_tag".
+    pub kind: String,
+    pub name: String,
+    /// The mods, in the order the game takes them.
+    pub mods: Vec<String>,
+    /// The mod whose setting the game keeps, when that is known before the game runs.
+    pub used: Option<String>,
+}
+
+/// The names two or more mods set differently (`NameCollision`). Only reads.
+pub fn name_collisions(
+    sprite_rules: &[(String, String, super::SpriteRule)],
+    active: &[crate::patch::faction::LoadedFaction],
+) -> Vec<NameCollision> {
+    use qm_schema::faction::Side;
+    let mut out = Vec::new();
+    // [sprites] rules: the mods' and the active factions' sizes. Which mod's applies depends
+    // on the order their code runs, so none is named here; the game's log names it.
+    // A rule as what it does (its size and place), the same for both kinds of table.
+    let key = |size: &Option<[f64; 2]>,
+               scale: &Option<f64>,
+               like: &Option<String>,
+               offset: &Option<[f64; 2]>,
+               rotate: &Option<f64>,
+               flip: &Option<String>,
+               draw: &Option<[f64; 2]>| {
+        format!("{size:?}{scale:?}{like:?}{offset:?}{rotate:?}{flip:?}{draw:?}")
+    };
+    let mut by_image: std::collections::BTreeMap<&str, Vec<(&str, String)>> =
+        std::collections::BTreeMap::new();
+    for (mod_id, global, r) in sprite_rules {
+        let k = key(
+            &r.size,
+            &r.scale,
+            &r.like,
+            &r.offset,
+            &r.rotate,
+            &r.flip,
+            &r.draw_size,
+        );
+        by_image.entry(global).or_default().push((mod_id, k));
+    }
+    for lf in active {
+        for (global, r) in &lf.faction.sprite_sizes {
+            let k = key(
+                &r.size,
+                &r.scale,
+                &r.like,
+                &r.offset,
+                &r.rotate,
+                &r.flip,
+                &r.draw_size,
+            );
+            by_image.entry(global).or_default().push((&lf.mod_id, k));
+        }
+    }
+    for (name, list) in by_image {
+        let mut mods: Vec<String> = Vec::new();
+        for (m, _) in &list {
+            if !mods.iter().any(|x| x.eq_ignore_ascii_case(m)) {
+                mods.push((*m).to_string());
+            }
+        }
+        let differ = list.windows(2).any(|w| matches!(w, [a, b] if a.1 != b.1));
+        if mods.len() > 1 && differ {
+            out.push(NameCollision {
+                kind: "sprite_rule".into(),
+                name: name.to_string(),
+                mods,
+                used: None,
+            });
+        }
+    }
+    // Weapon tags of the active factions: the Allied faction's weapons are set up first, then
+    // the Axis one's, so the Axis faction's weapon is the one the game keeps.
+    let mut order: Vec<&crate::patch::faction::LoadedFaction> = active.iter().collect();
+    order.sort_by_key(|lf| lf.faction.replaces == Side::Axis);
+    let mut by_tag: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+    for lf in order {
+        for w in &lf.faction.weapons {
+            let list = by_tag.entry(w.tag.as_str()).or_default();
+            if !list.iter().any(|m| m.eq_ignore_ascii_case(&lf.mod_id)) {
+                list.push(&lf.mod_id);
+            }
+        }
+    }
+    for (tag, mods) in by_tag {
+        if mods.len() > 1 {
+            out.push(NameCollision {
+                kind: "weapon_tag".into(),
+                name: tag.to_string(),
+                used: mods.last().map(|m| (*m).to_string()),
+                mods: mods.into_iter().map(str::to_string).collect(),
+            });
+        }
+    }
+    out
 }
 
 /// True for a top-level key of `qm.toml` that the game has no use for and that is no mistake:

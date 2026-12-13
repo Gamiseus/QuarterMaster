@@ -2,13 +2,17 @@
   import { Button, Dialog } from "../../components/ui";
   import { engine, isDirty } from "../../lib/stores/engine.svelte";
   import { sprites } from "../../lib/stores/sprites.svelte";
+  import { structures } from "../../lib/stores/structures.svelte";
   import { studio } from "../../lib/stores/studio.svelte";
+  import { vehicleEdits } from "../../lib/stores/vehicles.svelte";
 
   let busy = $state(false);
   const dirty = $derived([
     ...engine.files.filter(isDirty).map((f) => f.path),
     ...(studio.dirty && studio.draft ? [`The patch ${studio.draft.name || studio.draft.id || "being written"}`] : []),
     ...(sprites.dirty ? [`The place of ${sprites.mine?.item.name ?? "your sprite"}`] : []),
+    ...(structures.dirty ? [`The profile of ${structures.opened?.key ?? "a structure"}`] : []),
+    ...(vehicleEdits.dirty ? [`The turrets and overlays of ${vehicleEdits.tag}`] : []),
   ]);
 
   async function saveAll() {

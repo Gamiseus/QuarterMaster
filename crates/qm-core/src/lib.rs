@@ -204,10 +204,16 @@ do
         if type(qm_events) == "table" and type(qm_events.tick) == "function" and type(game_update) == "function" then
           -- Also new QM.Log warnings into patch-report.json every few seconds, so a game that
           -- freezes or is ended from outside still leaves them for the launcher.
+          -- And once a second, QuarterMaster's wrappers put back around a game function a mod
+          -- replaced while the game runs (a battle start, a menu), as at the end of love.load.
           local qm_frames = 0
           love.update = function(...)
             pcall(qm_events.tick)
             qm_frames = qm_frames + 1
+            if qm_frames % 60 == 0 then
+              local again = rawget(_G, "__qm_reassert_wrappers")
+              if type(again) == "function" then pcall(again) end
+            end
             if qm_frames % 300 == 0 then pcall(qm_record_warnings) end
             return game_update(...)
           end
@@ -249,18 +255,24 @@ do
             end
           end
         end
-        -- Whose file each replaced asset ended up being, for the launcher's asset list.
+        -- Every image is loaded and replaced by now: apply the [sprites] sizes of the mods.
+        local sprite_rules = rawget(_G, "__qm_apply_sprite_rules")
+        if type(sprite_rules) == "function" then
+          pcall(sprite_rules)
+        end
+        -- And every sound: the mods' sound lines take the game's sounds they replace.
+        local qm_sounds = rawget(_G, "QM") and rawget(_G, "QM").Sounds
+        if type(qm_sounds) == "table" and type(qm_sounds.apply) == "function" then
+          pcall(qm_sounds.apply)
+        end
+        -- Whose file each replaced asset ended up being (the sound lines' too), for the
+        -- launcher's asset list.
         local winner_text = rawget(_G, "__qm_asset_winner_text")
         if type(qm_mod.record_asset_winners) == "function" and type(winner_text) == "function" then
           local ok_w, text = pcall(winner_text)
           if ok_w and type(text) == "string" and #text > 0 then
             pcall(qm_mod.record_asset_winners, text)
           end
-        end
-        -- Every image is loaded and replaced by now: apply the [sprites] sizes of the mods.
-        local sprite_rules = rawget(_G, "__qm_apply_sprite_rules")
-        if type(sprite_rules) == "function" then
-          pcall(sprite_rules)
         end
         if love.quit ~= qm_quit_wrapper then
           inner_quit = orig_quit
@@ -742,6 +754,33 @@ pub unsafe extern "C" fn crash_line_exprs(state: *mut LuaState) -> c_int {
             .or(given);
         let exprs = text.map(|t| crash::line_exprs(&t)).unwrap_or_default();
         state.push(exprs.join("\n"));
+        1
+    })
+}
+
+/// `qm.mod_at(at)`: the id of the mod whose code is at `at` ("source:line", as
+/// `QM.Log.where` gives it), or "" when it is no mod's: the game's, QuarterMaster's.
+///
+/// # Safety
+/// Lua calls it with a valid state.
+#[cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )
+)]
+pub unsafe extern "C" fn mod_at(state: *mut LuaState) -> c_int {
+    guard::unguarded(|| {
+        let at = sys::opt_lua_string(state, 1).unwrap_or_default();
+        let id = RUNTIME
+            .get()
+            .and_then(|qm| crash::RawFrame::at(&at).map(|raw| qm.resolve_frame(&raw)))
+            .and_then(|f| f.mod_id)
+            .unwrap_or_default();
+        state.push(id);
         1
     })
 }

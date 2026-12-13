@@ -115,6 +115,9 @@ function spriteMods(): [string, Folder][] {
         ["assets/sprites/allied_walk1.png", "PNG 64x40"],
         ["assets/sprites/allied_walk2.png", "PNG 64x40"],
         ["sketches/idea.png", "PNG 20x20"],
+        ["vehicles/sherman/cupola.png", "PNG 40x40"],
+        ["vehicles/sherman/cupola_mg.png", "PNG 12x40"],
+        ["vehicles/sherman/commander.png", "PNG 30x30"],
       ]),
     ],
     [

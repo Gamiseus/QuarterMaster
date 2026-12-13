@@ -1166,6 +1166,12 @@ fn raw_without(raw: &RawLoad, drop: &[String]) -> RawLoad {
             .filter(|c| !gone(&c.mod_id))
             .cloned()
             .collect(),
+        sprite_rules: raw
+            .sprite_rules
+            .iter()
+            .filter(|(m, ..)| !gone(m))
+            .cloned()
+            .collect(),
         load_errors: raw.load_errors.clone(),
         warnings: raw.warnings.clone(),
     }
@@ -1669,7 +1675,7 @@ fn faction_diff(
             .map(|lf| {
                 let pick = FactionPick {
                     mod_id: lf.mod_id,
-                    faction_id: lf.faction.id,
+                    faction_id: lf.faction.side_id,
                     name: lf.faction.name,
                 };
                 (lf.faction.replaces, pick)

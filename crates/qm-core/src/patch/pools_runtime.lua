@@ -78,6 +78,17 @@ do
       return out
     end
 
+    -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
+    -- part back around a mod's function when a mod replaces it later; a plain wrap when the
+    -- startup code is not there.
+    local function wrap_game(name, make)
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then return w(name, make) end
+      local f = make(rawget(_G, name))
+      rawset(_G, name, f)
+      return f
+    end
+
     -- A weapon pool's function, wrapped once: with only or weights the pool is its list; with
     -- add and remove, an added weapon comes up as often as any other, and the function that
     -- was there (the game's, or another mod's) draws the rest, a removed weapon drawn again.
@@ -90,7 +101,7 @@ do
         return
       end
       P.wrapped[name] = true
-      _G[w.fn] = function(...)
+      wrap_game(w.fn, function(orig) return function(...)
         local e = P.edits[name]
         if not e then return orig(...) end
         if e.only or next(e.weights) ~= nil then
@@ -108,7 +119,7 @@ do
         end
         local list = P.apply(name, w.list)
         return list[rand(#list)]
-      end
+      end end)
     end
 
     local function refresh(name)

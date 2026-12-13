@@ -4621,6 +4621,26 @@ Map.place("smallHouse", 2300, 400)
 createMNB2CamNet(2150, 400)
 local n = nets()[1]
 check(n.x == 2150 and n.y == 280, "it stays over the street between them, slid to lie over them less: " .. n.x .. "," .. n.y)
+
+-- Fortified floors: the game draws one about its plain floor's middle, so the box car's bigger
+-- picture is moved to be centred on the wagon; one of the same size is left alone, and so is a
+-- picture a mod placed.
+local tf = {}
+QM.Sprites = {
+  setTransform = function(i, t) tf[i] = t and { offset = t.offset, rotate = 0 } or nil return true end,
+  transformOf = function(i) return tf[i] end,
+}
+boxCar_floor, fortified_boxCar_floor = img(109, 348), img(232, 425)
+church_floor, fortified_church_floor = img(945, 437), img(945, 437)
+QM.Events.emit("game_loaded")
+local bc = tf[fortified_boxCar_floor]
+check(bc and bc.offset[1] == -61.5 and bc.offset[2] == -38.5, "the box car's fortified floor centred")
+check(tf[fortified_church_floor] == nil, "the church's left alone")
+QM.Events.emit("battle_start")
+check(tf[fortified_boxCar_floor].offset[1] == -61.5, "centred again, not moved twice")
+tf[fortified_boxCar_floor] = { offset = { 5, 5 }, rotate = 0 }
+QM.Events.emit("game_loaded")
+check(tf[fortified_boxCar_floor].offset[1] == 5, "a mod's place is kept")
 done()
 "##,
     );
@@ -5733,7 +5753,9 @@ QM.Data.apply("example_mod", { structures = {
     floor_cover = { standing = 40, fortified = 70 },
     zones = {
       { kind = "wall", line = { { -300, -100 }, { -50, -100 } }, thickness = 10, name = "north west" },
-      { kind = "window", line = { { -50, -100 }, { 50, -100 } }, cover = 60, facing = "out" },
+      -- Cover under the window, where a soldier stands; the window itself gives none.
+      { line = { { -50, -85 }, { 50, -85 } }, thickness = 20, cover = 60, facing = "out" },
+      { kind = "window", line = { { -50, -100 }, { 50, -100 } } },
       { kind = "wall", line = { { 50, -100 }, { 300, -100 } }, thickness = 10 },
       { kind = "window", line = { { -50, 100 }, { 50, 100 } } },
       { kind = "door", line = { { 100, 100 }, { 150, 100 } } },
@@ -5743,7 +5765,12 @@ QM.Data.apply("example_mod", { structures = {
       { cover = 90, box = { -200, 0, -150, 50 }, when = "fortified" },
       { cover = 20, circle = { 0, 0, 100 }, when = "destroyed" },
     } },
-  sandBags = { zones = { { cover = 45, box = { -10, -10, 10, 10 } } } },
+  sandBags = { zones = { { cover = 45, box = { -10, -10, 10, 10 } },
+    -- An obstacle gives no cover; a cover zone told to block is ground to stand on all the same.
+    { kind = "obstacle", cover = 50, box = { -10, -40, 10, -20 } },
+    { kind = "cover", move = false, sight = false, cover = 50, box = { -10, 20, 10, 40 } } } },
+  -- A slanted strip: its upright box is far bigger than the strip.
+  bunker1 = { zones = { { line = { { -100, -100 }, { 100, 100 } }, thickness = 20, cover = 80 } } },
   ruins1 = { zones = { { kind = "cover", cover = 40, box = { -60, -60, 60, 60 } } } },
   ["example_mod:art/house.png"] = { zones = { { kind = "wall", box = { -5, -5, 5, 5 } } } },
 } })
@@ -5783,11 +5810,27 @@ local fl
 for _, g in ipairs(player.groundType) do if g.cheeseID == 7 and g.name == "wood" then fl = g end end
 check(fl and fl.cover == 40, "floor_cover standing: " .. tostring(fl and fl.cover))
 
--- The roll: a shooter outside is held off by the window's cover, one inside isn't.
-local dude = { x = 1000, y = 402 }
+-- The roll: a shooter outside is held off by the cover under the window, one inside isn't.
+local dude = { x = 1000, y = 415 }
 check(savedByCover(dude, { x = 1000, y = 100, penetration = 0 }) == true, "covered from outside")
 check(savedByCover(dude, { x = 1000, y = 550, penetration = 0 }) == false, "not from inside (the floor's 40 decides)")
 check(first.cover == 60, "the window's cover put back")
+
+-- Cover is only where a soldier stands: an obstacle gives none, and a cover zone keeps its
+-- cover and lets sight and movement pass whatever it says.
+local bags = S.zones({ key = "sandBags" })
+check(#bags == 3 and bags[2].cover == 0 and bags[2].move == false and bags[2].sight == true, "an obstacle gives no cover")
+check(bags[3].cover == 50 and bags[3].move == true and bags[3].sight == true, "a cover zone always passes")
+check(#S.zones({ key = "sandBags", cover = true }) == 2, "two cover areas for the sandbags")
+
+-- The slanted strip: inside it, covered; inside its upright box but off the strip, not.
+player.placeables[#player.placeables + 1] = { name = "bunker1", x = 6000, y = 2000, size = 10, rotation = 0, cheeseID = 12 }
+S.rebuild()
+check(savedByCover({ x = 6050, y = 2050 }, { x = 5000, y = 2000, penetration = 0 }) == true, "on the strip")
+check(savedByCover({ x = 6080, y = 1920 }, { x = 5000, y = 2000, penetration = 0 }) == false, "in its box, off the strip")
+for _, g in ipairs(player.groundType) do check(g.cover ~= 0, "every area's cover put back") end
+table.remove(player.placeables)
+S.rebuild()
 -- Resist: penetration 20 would leave 50; resist 20 makes it 70.
 local shooter = { x = 900, y = 530, penetration = 20 }
 local n = rolls
@@ -5846,6 +5889,190 @@ for k in pairs(S.profiles) do S.define(k, nil) end
 S.fresh()
 for _, g in ipairs(player.groundType) do check(g.qmStructure == nil, "no areas left") end
 check(los(1000, 1000, 300, 700) == game.los(1000, 1000, 300, 700), "the game's sight again")
+done()
+"#,
+    );
+}
+
+/// A weapon tag or kind a second mod sets: one warning naming both, the last one's kept. The
+/// mod comes from the caller (a faction passes its own) or from where the code is.
+#[test]
+fn weapons_set_by_two_mods_are_warned_about() {
+    run(
+        &["weapons_runtime.lua"],
+        r#"--RUNTIMES--
+local said = {}
+local here = "example_mod.lua:1"
+QM.Log = {
+  warn = function(area, text, mod) said[#said + 1] = { area = area, text = text, mod = mod } end,
+  where = function() return here end,
+  mod_at = function(at) return (at:match("^(.-)%.lua")) end,
+}
+QM.Weapons.set("m1", { casing = "none" }, "faction_mod")
+QM.Weapons.set("m1", { casing = "shell" })
+QM.Weapons.set("m1", { casing = "none" })
+assert(#said == 1, #said)
+assert(said[1].area == "Weapons" and said[1].mod == "example_mod", said[1].mod)
+assert(said[1].text == "weapon m1: faction_mod and example_mod both set it; only example_mod's behaviour is kept", said[1].text)
+assert(QM.Weapons.get("m1").casing == "none")
+-- The same mod again, or a tag after a clear: nothing to say.
+QM.Weapons.clear("m1")
+here = "other_mod.lua:3"
+QM.Weapons.set("m1", { casing = "shell" })
+QM.Weapons.kind("heavy", { casing = "big_shell" })
+here = "example_mod.lua:9"
+QM.Weapons.kind("heavy", { casing = "big_shell" })
+assert(#said == 2 and said[2].text:find("^kind heavy: other_mod and example_mod"), said[2] and said[2].text)
+-- Code that is no mod's (the game's, QuarterMaster's) claims nothing.
+here = "main.lua:5"
+QM.Log.mod_at = function() return nil end
+QM.Weapons.set("k98", { casing = "none" })
+assert(#said == 2)
+print("ok")
+"#,
+    );
+}
+
+/// The numbers added after plates: block_front stops a share of the bullets from in front
+/// only; morale_damage changes the morale the shooter's fire takes, wherever the game knows who
+/// fired; ammo_bonus counts against cover on the ground for that roll only; max_ammo_bonus
+/// resizes the magazine, read afresh when the game makes the gun again.
+#[test]
+fn more_buff_numbers() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "weapons_runtime.lua",
+            "buffs_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return n end
+local said = {}
+function floatyText(d, t) said[#said + 1] = t end
+function buffer() end
+function buffUpdate() end
+function convertedId(id) return id end
+function moraleHit(dude, hit) dude.morale = dude.morale - hit end
+function ribNoBleed() return false end
+function applyLoot() end
+-- The game's fire, as far as morale goes: each calls moraleHit on the target.
+function weaponFiring(idz) moraleHit(player.deployedTroops[2], 10) end
+function soldierHit(a, t) moraleHit(player.deployedTroops[t], 10) end
+function smallArmMiss(shooter, target) moraleHit(target, 10) end
+-- Cover on the ground saves him when the roll is under 30 less the shooter's penetration.
+function savedByCover(dude, shooter) return 25 < 30 - shooter.penetration end
+player = { deployedTroops = {} }
+--RUNTIMES--
+local B = QM.Buffs
+local function man(x, y, rot)
+  return { x = x, y = y, rotation = rot, faction = "allied", morale = 100, health = 100, dead = 0, buff = {}, penetration = 0,
+    weapon = { tag = "m1", ammo = 8, maxAmmo = 8 } }
+end
+-- He faces right (+x): the game's rotation for a target to the right is atan2(0, -1) + pi/2.
+local shield = man(0, 0, math.pi + math.pi / 2)
+local front, behind = man(100, 0, 0), man(-100, 0, 0)
+player.deployedTroops = { front, shield }
+B.define("ex:shield", { time = "lasting", block_front = 1 })
+B.give(shield, "ex:shield")
+check(B.in_front(shield, front) and not B.in_front(shield, behind), "front and back")
+check(__qm_plate_stop(shield, front) == true and said[1] == "blocked", "a bullet from the front is blocked")
+check(__qm_plate_stop(shield, behind) == false, "one from behind is not")
+
+B.define("ex:fear", { time = "lasting", morale_damage = 0.5 })
+B.give(front, "ex:fear")
+weaponFiring(1)
+check(shield.morale == 85, "his shot takes half as much again: " .. shield.morale)
+soldierHit(1, 2)
+check(shield.morale == 70, "and his hit: " .. shield.morale)
+smallArmMiss(behind, shield)
+check(shield.morale == 60, "someone else's fire, as the game's: " .. shield.morale)
+moraleHit(shield, 10)
+check(shield.morale == 50 and B.shooter == nil, "no shooter outside a shot")
+
+B.define("ex:ap", { time = "lasting", ammo_bonus = 10 })
+check(savedByCover(shield, front) == true, "cover saves him from a plain shot")
+B.give(front, "ex:ap")
+check(savedByCover(shield, front) == false and front.penetration == 0, "ammo_bonus beats the cover, for that roll only")
+
+B.define("ex:drum", { time = "lasting", max_ammo_bonus = 0.5 })
+B.give(front, "ex:drum")
+buffUpdate()
+check(front.weapon.maxAmmo == 12 and front.weapon.ammo == 8, "a larger magazine: " .. front.weapon.maxAmmo)
+front.weapon.maxAmmo, front.weapon.tag, front.weapon.ammo = 30, "tommy", 30
+buffUpdate()
+check(front.weapon.maxAmmo == 45, "a new gun read afresh: " .. front.weapon.maxAmmo)
+B.remove(front, "ex:drum")
+buffUpdate()
+check(front.weapon.maxAmmo == 30 and front.weapon.ammo == 30, "the buff gone: the game's size")
+check(shield.weapon.maxAmmo == 8 and shield.weapon.qmMagBase == nil, "a soldier without it is left alone")
+done()
+"#,
+    );
+}
+
+/// The launcher's Vehicles view places turrets with a copy of V.pose_turrets
+/// (launcher-ui/src/lib/engine/vehicle.ts). This is the scenario its unit test checks
+/// (tests/unit/vehicle.test.ts, "sit at their offset"), here through the runtime: the same
+/// numbers, so the two stay one.
+#[test]
+fn turret_poses_match_the_launcher() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "vehicles_runtime.lua",
+        ],
+        r#"
+love = { timer = { getTime = function() return 0 end } }
+player = { deployedVehicles = {}, deployedTroops = {} }
+function standarize() end
+--RUNTIMES--
+local V = QM.Vehicles
+local function near(a, b) return math.abs(a - b) < 1e-9 end
+local tank = { tag = "sherman", faction = "allied", x = 0, y = 0, rotation = 0, turret = 1,
+  turretCurrentAngle = math.rad(90), secondTurret = 0, gunner = 1, health = 100 }
+V.set("sherman", { turrets = {
+  { id = "cupola", parent = "turret", offset = { 15, -20 }, aims = "target", arc = { -120, 120 } },
+  { id = "mg", parent = "cupola", offset = { 0, 10 } },
+  { id = "bow", offset = { 20, 58 }, facing = 180 },
+} })
+V.turrets(tank)
+V.tstate[tank].by.cupola.rel = math.rad(30)
+local by = {}
+for _, t in ipairs(V.turrets(tank)) do by[t.id] = t end
+check(near(by.cupola.x, 20) and near(by.cupola.y, 15) and near(by.cupola.angle, math.rad(120)), "the cupola")
+check(near(by.mg.x, 20 - 10 * math.sin(math.rad(120))) and near(by.mg.y, 15 + 10 * math.cos(math.rad(120)))
+  and near(by.mg.angle, math.rad(120)), "its gun")
+check(near(by.bow.x, 20) and near(by.bow.y, 58) and near(by.bow.angle, math.pi), "the bow gun, facing back")
+done()
+"#,
+    );
+}
+
+/// A class skill set by two mods: the warning names both and the one that holds, under the
+/// later mod (a faction being set up, else the mod whose code called).
+#[test]
+fn a_skill_set_by_two_mods_names_both() {
+    run(
+        &["skills_runtime.lua"],
+        r#"--RUNTIMES--
+local said = {}
+local here = "example_mod.lua:1"
+QM.Log = {
+  warn = function(area, text, mod) said[#said + 1] = { text = text, mod = mod } end,
+  where = function() return here end,
+  mod_at = function(at) return (at:match("^(.-)%.lua")) end,
+}
+QM.Skills.set({ class = "rifle", slot = 2, game = "light:3" })
+__qm_factions_runtime = { current = { mod_id = "other_mod" } }
+QM.Skills.set({ class = "rifle", slot = 2, game = "officer:1" })
+__qm_factions_runtime = nil
+check(#said == 1, "one warning: " .. #said)
+check(said[1].text == "the rifle skill 2 is set by example_mod and by other_mod; other_mod's holds", said[1].text)
+check(said[1].mod == "other_mod", "under the later mod")
+QM.Skills.set({ class = "rifle", slot = 2, game = "light:3" })
+check(#said == 2 and said[2].text == "the rifle skill 2 is set by other_mod and by example_mod; example_mod's holds", said[2] and said[2].text)
 done()
 "#,
     );

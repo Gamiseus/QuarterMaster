@@ -7,7 +7,8 @@ $maxBytes = 35 * 1024 * 1024
 # `cargo test` (tools\check-part.ps1); their output is shown when they end.
 $script:parts = @()
 function Start-Part([string]$Part) {
-    $log = Join-Path $env:TEMP "qm-check-$Part.log"
+    # Named for this run: two gates at once (another checkout) must not read each other's logs.
+    $log = Join-Path $env:TEMP "qm-check-$Part-$PID.log"
     $p = Start-Process powershell -NoNewWindow -PassThru -RedirectStandardOutput $log `
         -RedirectStandardError "$log.err" `
         -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$root\tools\check-part.ps1`" -Part $Part"
@@ -23,6 +24,7 @@ function Stop-Parts {
 function Wait-Part([pscustomobject]$x) {
     $x.Process.WaitForExit()
     Get-Content $x.Log, "$($x.Log).err" -ErrorAction SilentlyContinue
+    Remove-Item $x.Log, "$($x.Log).err" -ErrorAction SilentlyContinue
     if ($x.Process.ExitCode -ne 0) {
         Stop-Parts
         Write-Host "[FAIL] $($x.Part) part (tools\check-part.ps1 -Part $($x.Part); output above)"

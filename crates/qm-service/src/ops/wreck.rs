@@ -98,24 +98,33 @@ impl Service {
         })
     }
 
-    /// Writes the wreck into the mod (replacing a file of that name).
-    pub fn engine_wreck_save(&self, folder: &str, req: WreckSaveRequest) -> QmResult<WreckSaved> {
+    /// Writes a PNG the launcher drew (a base64 `image`) into a workspace mod at `path`
+    /// (`.png` added when missing), replacing a file of that name. `what` names it in the
+    /// messages ("wreck"), `example` is a path to show. Returns the path as written.
+    pub(crate) fn engine_png_save(
+        &self,
+        folder: &str,
+        path: &str,
+        image: &str,
+        what: &str,
+        example: &str,
+    ) -> QmResult<String> {
         self.ensure_no_install()?;
         let dir = self.engine_project_dir(folder)?;
-        let path = req.path.trim().replace('\\', "/");
+        let path = path.trim().replace('\\', "/");
         if path.is_empty() || path.ends_with('/') {
-            return Err(invalid(
-                "Give the wreck a name: a folder and a file name, such as vehicles/t34/wreck.png.",
-            ));
+            return Err(invalid(format!(
+                "Give the {what} a name: a folder and a file name, such as {example}."
+            )));
         }
         let path = if path.to_ascii_lowercase().ends_with(".png") {
             path
         } else {
             format!("{path}.png")
         };
-        let bytes = unbase64(&req.image).ok_or_else(|| invalid("The wreck is not base64."))?;
+        let bytes = unbase64(image).ok_or_else(|| invalid(format!("The {what} is not base64.")))?;
         if bytes.len() > MAX_WRECK_BYTES || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Err(invalid("The wreck is not a PNG image."));
+            return Err(invalid(format!("The {what} is not a PNG image.")));
         }
         let (file, shown) = Self::engine_file_path(&dir, &path)?;
         if file.is_dir() {
@@ -125,6 +134,18 @@ impl Service {
             std::fs::create_dir_all(parent).or_kind(ErrorKind::Io)?;
         }
         write_atomic(&file, &bytes)?;
+        Ok(shown)
+    }
+
+    /// Writes the wreck into the mod (replacing a file of that name).
+    pub fn engine_wreck_save(&self, folder: &str, req: WreckSaveRequest) -> QmResult<WreckSaved> {
+        let shown = self.engine_png_save(
+            folder,
+            &req.path,
+            &req.image,
+            "wreck",
+            "vehicles/t34/wreck.png",
+        )?;
         let tag = req.tag.trim();
         let message = if tag.is_empty() {
             format!(

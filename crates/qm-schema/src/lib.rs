@@ -7,6 +7,7 @@ pub mod mod_index;
 pub mod publish;
 pub mod save_parser;
 pub mod security;
+pub mod sounds;
 pub mod structures;
 pub mod version;
 

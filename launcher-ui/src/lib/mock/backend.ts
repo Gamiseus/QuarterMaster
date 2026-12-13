@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emitMock } from "../events";
-import { mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
+import { conflict, mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
 import { handlers as app } from "./handlers/app";
 import { handlers as diagnostics } from "./handlers/diagnostics";
 import { handlers as engine, writeFromOutside } from "./handlers/engine";
@@ -58,6 +58,13 @@ function applyInit(): void {
   if (active && init.stackingUnseen) {
     active.stacking = null;
     active.notices_seen = [];
+  }
+  if (init.sameLine) {
+    Object.assign(conflict, {
+      kind: "same_line_edit",
+      description: "Patch 'Minimap' (from 'tactical-hud') and patch 'AI overlay' (from 'ai-tweaks') both change line 41 of 'scripts/ui/hud.lua'. Only one change can stay.",
+      same_line: { line: 41, vanilla: "drawHud(x, y)", a_text: "drawHud(x, y, minimap)", b_text: "" },
+    });
   }
   if (active && init.driftedFix) seedDriftedFixes(active);
   if (active && init.ambiguousFix) seedAmbiguousFix(active);

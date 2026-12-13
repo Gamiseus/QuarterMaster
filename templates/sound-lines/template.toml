@@ -1,0 +1,12 @@
+name = "Sound lines"
+page = "Replacing art and sound"
+order = 2
+section = "Sound lines: `[sound_lines]`"
+summary = "Two files for all 35 of the game's contact calls, one call for two of its sets, and the crate jokes silenced, with sound lines. No code."
+open = "qm.toml"
+aliases = ["sound-line", "voice-lines", "sound-pools", "weighted-sounds", "silence-sound"]
+try_next = ["Record your own calls over the placeholder tones in vo/.", "Make a call rarer: weight = 0.5 on one file.", "Move the lines to a sounds.toml beside qm.toml: the same tables."]
+[[examples]]
+section = "Sound lines: `[sound_lines]`"
+block = 1
+file = "qm.toml"

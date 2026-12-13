@@ -4,7 +4,8 @@
   "title": "QuarterMaster faction.toml (schema 1)",
   "description": "A faction mod: an army that takes over the Allied or German side. Guide: the modding wiki's Faction mods pages: https://gamiseus.github.io/wiki/faction-mods/",
   "type": "object",
-  "required": ["schema", "id", "name", "replaces"],
+  "required": ["schema"],
+  "anyOf": [{ "required": ["id", "name", "replaces"] }, { "required": ["faction"] }],
   "additionalProperties": false,
   "properties": {
     "schema": { "const": 1, "description": "Schema version." },
@@ -242,6 +243,12 @@
       "additionalProperties": { "$ref": "#/definitions/path" }
     },
 
+    "sound_lines": {
+      "type": "object",
+      "description": "Sounds of the faction's own while it is active: each one file or a set picked from by weight, played in place of one or more of the game's sounds (a single sound, a numbered set, or one number of a set). An empty files list plays nothing. Needs \"sound_lines\" in qm_features.",
+      "additionalProperties": {"type": "object", "additionalProperties": false, "required": ["files", "replaces"], "properties": {"files": {"type": "array", "description": "Its files in the mod (.wav, .ogg or .mp3); each play picks one, by weight. Empty: the sounds it replaces play nothing.", "items": {"oneOf": [{"type": "string"}, {"type": "object", "additionalProperties": false, "required": ["file"], "properties": {"file": {"type": "string"}, "weight": {"type": "number", "exclusiveMinimum": 0, "description": "How often it comes up against the other files (1 unless set)."}}}]}}, "replaces": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The game's sounds it plays in place of: a single sound (rainSound), a numbered set (contact: contact1 to contact35), or one number of a set (contact7)."}}}
+    },
+
     "vehicles": { "type": "array", "items": { "$ref": "#/definitions/vehicle" } },
     "vehicle_variants": { "type": "array", "description": "Other looks and numbers for your side's vehicles, drawn by weight as one spawns. Needs \"vehicle_variants\" in qm_features.", "items": { "$ref": "#/definitions/vehicle_variant" } },
 
@@ -290,6 +297,13 @@
 
     "allied": { "$ref": "#/definitions/side_half", "description": "The Allied side, when the file replaces the Germans: that side's own keys (units, spawn_swap, classes, names, voices, vehicles, skills, ranks, intro). Needs \"faction_sides\" in qm_features." },
     "axis": { "$ref": "#/definitions/side_half", "description": "The German side, when the file replaces the Allies: that side's own keys (units, spawn_swap, names, voices, vehicles, ranks). Needs \"faction_sides\" in qm_features." },
+    "faction": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "description": "One [[faction]] block for each side the file replaces, with that side's id, name and own keys (units, classes, vehicles, ...). What both sides share (weapons, kinds, buffs, ordnance, images, sounds, text, pools, hooks) stays at the top level, above the first block; the top level then has no id, name or replaces. Needs \"faction_blocks\" in qm_features.",
+      "items": { "$ref": "#/definitions/faction_block" }
+    },
 
     "weapon_kinds": {
       "type": "object",
@@ -575,6 +589,7 @@
       "additionalProperties": false,
       "description": "The other side of the game, in the same file: its own keys only. What both sides share (weapons, kinds, ordnance, explosions, images, sounds, text, pools, hooks) stays at the top level. Needs \"faction_sides\" in qm_features.",
       "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_]+$", "description": "This side's own id, stored in saves and picked in a profile. The faction's id unless set. Needs \"faction_blocks\" in qm_features." },
         "name": { "type": "string", "minLength": 1, "description": "This side's name. The faction's name unless set." },
         "side_name": { "$ref": "#/properties/side_name" },
         "description": { "$ref": "#/properties/description" },
@@ -588,6 +603,32 @@
         "skills": { "$ref": "#/properties/skills" },
         "ranks": { "$ref": "#/properties/ranks" },
         "intro": { "$ref": "#/properties/intro" }
+      }
+    },
+    "faction_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "replaces"],
+      "description": "One side of the file: who it is and its own keys. Its tables are written [faction.units.base], [[faction.vehicles]] and so on, under the block they belong to.",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_]+$", "description": "This side's id, stored in saves and picked in a profile. The first block's id also names what both sides share." },
+        "name": { "type": "string", "minLength": 1, "description": "This side's display name." },
+        "replaces": { "enum": ["allied", "axis"], "description": "The side of the game this block takes over." },
+        "side_name": { "$ref": "#/properties/side_name" },
+        "description": { "$ref": "#/properties/description" },
+        "units": { "$ref": "#/properties/units" },
+        "spawn_swap": { "$ref": "#/properties/spawn_swap" },
+        "classes": { "$ref": "#/properties/classes" },
+        "names": { "$ref": "#/properties/names" },
+        "voices": { "$ref": "#/properties/voices" },
+        "vehicles": { "$ref": "#/properties/vehicles" },
+        "vehicle_variants": { "$ref": "#/properties/vehicle_variants" },
+        "skills": { "$ref": "#/properties/skills" },
+        "ranks": { "$ref": "#/properties/ranks" },
+        "intro": { "$ref": "#/properties/intro" },
+        "campaign": { "$ref": "#/properties/campaign" },
+        "waves": { "$ref": "#/properties/waves" },
+        "civilians": { "$ref": "#/properties/civilians" }
       }
     },
     "casing": {

@@ -448,7 +448,9 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
             );
         }
         // Voices replace the files of a game voice folder: the exact names, and with
-        // `fill_missing` every other numbered line from the faction's own lines in turn.
+        // `fill_missing` every other numbered line of a set the faction has recordings for.
+        // Each slot shows one of the set's recordings; in the game (a sound line), each play
+        // of the set picks one of them.
         for dir in &lf.faction.voices {
             let folder = dir.vanilla_dir.trim_matches('/');
             let mut voice = |stem: &str, file: &str| {

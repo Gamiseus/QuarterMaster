@@ -308,7 +308,7 @@
             {mod}
             enabled={controller.enabled[row.id] ?? mod.enabled}
             status={status.get(row.id)}
-            position={positions.has(row.id) ? (positions.get(row.id)?.index ?? 0) + 1 : null}
+            position={positions.get(row.id)?.index ?? null}
             movedReasons={moved.has(row.id) ? (positions.get(row.id)?.reasons ?? []) : null}
             locked={controller.locked.has(row.id)}
             selected={selection.selected.has(item.id)}

@@ -13,6 +13,7 @@ use qm_service::dto::{
     IssueReportRequest, IssueReportResult, LegacyData, LegacyMoveResult, ManualImportResult,
     ManualInstall,
 };
+use qm_service::ops::crater::{CraterInfo, CraterSaveRequest, CraterSaved};
 use qm_service::ops::debris::{DebrisInfo, DebrisSaveRequest, DebrisSaved};
 use qm_service::ops::engine::{
     EngineCheck, EngineFile, EngineLibraryMod, EngineLint, EngineProjects, EngineSymbol,
@@ -20,6 +21,7 @@ use qm_service::ops::engine::{
 };
 use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
+use qm_service::ops::map_preview::{MapGenerators, MapPreview, MapPreviewRequest};
 use qm_service::ops::map_types::MapTypesView;
 use qm_service::ops::modpacks::ModpackPreview;
 use qm_service::ops::release::{ReleaseInfo, ReleaseZip};
@@ -35,6 +37,9 @@ use qm_service::ops::studio::{
     StudioPatches, StudioPreview, StudioSaved,
 };
 use qm_service::ops::templates::{TemplateAddPreview, TemplateFileView};
+use qm_service::ops::vehicle_edit::{VehicleEdits, VehicleSaved};
+use qm_service::ops::vehicle_run::{TurretRun, TurretRunRequest};
+use qm_service::ops::vehicle_view::{VehicleChoice, VehicleView};
 use qm_service::ops::wreck::{WreckInfo, WreckSaveRequest, WreckSaved};
 use qm_service::{
     AnchorCandidate, AppInfo, BisectPreview, BisectStatus, BisectView, CatalogQuery, CatalogResult,
@@ -1491,6 +1496,24 @@ pub async fn engine_map_types(
     run(&svc, move |s| s.engine_map_types(&folder, seed)).await
 }
 
+/// What the map preview can build: the game's builders and the mod's map types.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_generators(svc: Svc<'_>, folder: String) -> Result<MapGenerators, QmError> {
+    run(&svc, move |s| s.engine_map_generators(&folder)).await
+}
+
+/// A whole battle map, built and drawn by the game's own code with the mod on.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_preview(
+    svc: Svc<'_>,
+    folder: String,
+    req: MapPreviewRequest,
+) -> Result<MapPreview, QmError> {
+    run(&svc, move |s| s.engine_map_preview(&folder, req)).await
+}
+
 // ---- Sprite line-up (Mod Engine) ----
 
 #[tauri::command]
@@ -1614,6 +1637,81 @@ pub async fn engine_wreck_save(
     req: WreckSaveRequest,
 ) -> Result<WreckSaved, QmError> {
     run(&svc, move |s| s.engine_wreck_save(&folder, req)).await
+}
+
+/// The game's crater images and their sizes, for the crater maker.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_crater_info(svc: Svc<'_>) -> Result<CraterInfo, QmError> {
+    run(&svc, move |s| s.engine_crater_info()).await
+}
+
+/// Writes a crater drawn in the launcher into a workspace mod.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_crater_save(
+    svc: Svc<'_>,
+    folder: String,
+    req: CraterSaveRequest,
+) -> Result<CraterSaved, QmError> {
+    run(&svc, move |s| s.engine_crater_save(&folder, req)).await
+}
+
+/// The game's vehicles, and which of them a workspace mod changes, for the Vehicles view.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_vehicle_list(
+    svc: Svc<'_>,
+    folder: String,
+) -> Result<Vec<VehicleChoice>, QmError> {
+    run(&svc, move |s| s.engine_vehicle_list(&folder)).await
+}
+
+/// A vehicle put together as the game draws it with a workspace mod on.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_vehicle_view(
+    svc: Svc<'_>,
+    folder: String,
+    tag: String,
+    variant: Option<String>,
+    edits: Option<VehicleEdits>,
+) -> Result<VehicleView, QmError> {
+    run(&svc, move |s| {
+        s.engine_vehicle_view(&folder, &tag, variant, edits)
+    })
+    .await
+}
+
+/// Writes a vehicle's edited turrets and overlays back where each list came from.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_vehicle_save(
+    svc: Svc<'_>,
+    folder: String,
+    tag: String,
+    variant: Option<String>,
+    edits: VehicleEdits,
+) -> Result<VehicleSaved, QmError> {
+    run(&svc, move |s| {
+        s.engine_vehicle_save(&folder, &tag, variant, edits)
+    })
+    .await
+}
+
+/// Runs a vehicle's turrets against target markers with the code the game runs.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_vehicle_turrets_run(
+    svc: Svc<'_>,
+    folder: String,
+    tag: String,
+    req: TurretRunRequest,
+) -> Result<TurretRun, QmError> {
+    run(&svc, move |s| {
+        s.engine_vehicle_turrets_run(&folder, &tag, req)
+    })
+    .await
 }
 
 /// Opens a workspace mod's folder in Explorer; the folder is checked by the backend.

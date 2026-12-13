@@ -1249,6 +1249,39 @@ do
       end end)
     end
 
+    -- The game draws a fortified building's floor about the middle of its plain floor
+    -- (drawFiles.lua), so a fortified picture of another size lands off the building: the
+    -- box car's (232 x 425 over 109 x 348) by 61.5, 38.5. Each such picture is moved by half
+    -- the difference, which centres it, unless a mod has placed it ([sprites] offset).
+    M.centred = M.centred or {}
+    local function is_image(v)
+      local t = type(v)
+      return (t == "userdata" or t == "table") and type(v.getWidth) == "function" and type(v.getHeight) == "function"
+    end
+    function M.centre_fortified()
+      local S = _G.QM and _G.QM.Sprites
+      if not (S and S.setTransform and S.transformOf) then return end
+      for name, fort in pairs(_G) do
+        local base = type(name) == "string" and name:match("^fortified_(.+_floor)$")
+        local plain = base and rawget(_G, base)
+        if plain and is_image(fort) and is_image(plain) then
+          local now, mine = S.transformOf(fort), M.centred[fort]
+          local ours = now == nil or (mine and now.offset[1] == mine[1] and now.offset[2] == mine[2] and now.rotate == 0 and now.flip == nil and now.draw_size == nil)
+          if ours then
+            if now ~= nil then S.setTransform(fort, nil) end
+            local dx = (plain:getWidth() - fort:getWidth()) / 2
+            local dy = (plain:getHeight() - fort:getHeight()) / 2
+            if dx ~= 0 or dy ~= 0 then
+              S.setTransform(fort, { offset = { dx, dy } })
+              M.centred[fort] = { dx, dy }
+            else
+              M.centred[fort] = nil
+            end
+          end
+        end
+      end
+    end
+
     -- A save with auras placed: held again.
     function M.loaded()
       M.cache = nil
@@ -1261,9 +1294,10 @@ do
 
     local E = _G.QM.Events
     if E and type(E.on) == "function" then
-      -- wrap_nets: a fix to the game's own nets, put in whenever QuarterMaster loads mods (no mod asks).
-      E.on("battle_start", function() M.wrap_nets() M.battle_start() M.loaded() end, "qm:map")
-      E.on("game_loaded", function() M.wrap_nets() M.loaded() end, "qm:map")
+      -- wrap_nets and centre_fortified: fixes to the game's own nets and fortified floors, put in
+      -- whenever QuarterMaster loads mods (no mod asks).
+      E.on("battle_start", function() M.wrap_nets() M.centre_fortified() M.battle_start() M.loaded() end, "qm:map")
+      E.on("game_loaded", function() M.wrap_nets() M.centre_fortified() M.loaded() end, "qm:map")
     end
   end
 end

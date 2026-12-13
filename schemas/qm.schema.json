@@ -1093,6 +1093,80 @@
         "flakExplosion"
       ]
     },
+    "faction_block": {
+      "additionalProperties": false,
+      "description": "One side of the file: who it is and its own keys. Its tables are written [faction.units.base], [[faction.vehicles]] and so on, under the block they belong to.",
+      "properties": {
+        "campaign": {
+          "$ref": "#/properties/campaign"
+        },
+        "civilians": {
+          "$ref": "#/properties/civilians"
+        },
+        "classes": {
+          "$ref": "#/properties/classes"
+        },
+        "description": {
+          "$ref": "#/properties/description"
+        },
+        "id": {
+          "description": "This side's id, stored in saves and picked in a profile. The first block's id also names what both sides share.",
+          "pattern": "^[a-z0-9_]+$",
+          "type": "string"
+        },
+        "intro": {
+          "$ref": "#/properties/intro"
+        },
+        "name": {
+          "description": "This side's display name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "names": {
+          "$ref": "#/properties/names"
+        },
+        "ranks": {
+          "$ref": "#/properties/ranks"
+        },
+        "replaces": {
+          "description": "The side of the game this block takes over.",
+          "enum": [
+            "allied",
+            "axis"
+          ]
+        },
+        "side_name": {
+          "$ref": "#/properties/side_name"
+        },
+        "skills": {
+          "$ref": "#/properties/skills"
+        },
+        "spawn_swap": {
+          "$ref": "#/properties/spawn_swap"
+        },
+        "units": {
+          "$ref": "#/properties/units"
+        },
+        "vehicle_variants": {
+          "$ref": "#/properties/vehicle_variants"
+        },
+        "vehicles": {
+          "$ref": "#/properties/vehicles"
+        },
+        "voices": {
+          "$ref": "#/properties/voices"
+        },
+        "waves": {
+          "$ref": "#/properties/waves"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "replaces"
+      ],
+      "type": "object"
+    },
     "frame": {
       "pattern": "^(idle|aim|fire|parry|pinned|pinCover|call|observe|dead|deadBBQ|proneAim|proneFire|unjam[12]|attack[1-4]|fragThrow[1-3]|faustToss|faustFired|reload([1-9]|10)|buringMan[1-4]|analyze|brief|bazooka[1-3]?|bazookaFired|flare[1-7]|mortar[1-4]|smoking[12]|jagerMove|[A-Za-z0-9]+_bazooka(Fired)?|(bazooka[12]?|bazookaFired|faustFired|[A-Za-z0-9]+_bazooka(Fired)?)_over)$",
       "type": "string"
@@ -2069,6 +2143,11 @@
         },
         "description": {
           "$ref": "#/properties/description"
+        },
+        "id": {
+          "description": "This side's own id, stored in saves and picked in a profile. The faction's id unless set. Needs \"faction_blocks\" in qm_features.",
+          "pattern": "^[a-z0-9_]+$",
+          "type": "string"
         },
         "intro": {
           "$ref": "#/properties/intro"
@@ -4329,7 +4408,7 @@
         },
         "type": "object"
       },
-      "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist and bleed_resist 0 to 1; wall_pass_bonus -100 to 100, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
+      "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
       "type": "object"
     },
     "campaign": {
@@ -7438,6 +7517,59 @@
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       },
+      "type": "object"
+    },
+    "sound_lines": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "A sound of the mod's own, one file or a set picked from by weight, played in place of one or more of the game's sounds.",
+        "properties": {
+          "files": {
+            "description": "Its files in the mod (.wav, .ogg or .mp3); each play picks one, by weight. Empty: the sounds it replaces play nothing.",
+            "items": {
+              "oneOf": [
+                {
+                  "description": "A file in the mod, weight 1.",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "description": "A file in the mod.",
+                      "type": "string"
+                    },
+                    "weight": {
+                      "description": "How often it comes up against the other files (1 unless set).",
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "description": "The game's sounds it plays in place of: a single sound (rainSound), a numbered set (contact: contact1 to contact35), or one number of a set (contact7).",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "replaces"
+        ],
+        "type": "object"
+      },
+      "description": "Sound lines, for any mod: a sound of the mod's own, one file or a set picked from by weight, played in place of one or more of the game's sounds. Needs \"sound_lines\" in qm_features; a sounds.toml beside qm.toml takes the same tables. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
       "type": "object"
     },
     "sprites": {

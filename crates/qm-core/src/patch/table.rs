@@ -120,6 +120,8 @@ pub struct PatchTable {
     pub vars: HashMap<String, String>,
     /// `[vars]` names two mods set to different values (G12); `vars` keeps the last.
     pub var_collisions: Vec<crate::patch::loader::VarCollision>,
+    /// Image rules and weapon tags two mods set differently (the launcher's checks warn).
+    pub name_collisions: Vec<crate::patch::loader::NameCollision>,
     /// The profile's patch order rules (`load-order.json` `patch_order`).
     pub order_rules: Vec<OrderRule>,
     /// Mods skipped because they failed to load, or require one that did (D15).
@@ -299,6 +301,7 @@ impl Default for PatchTable {
             patches: Vec::new(),
             vars: HashMap::new(),
             var_collisions: Vec::new(),
+            name_collisions: Vec::new(),
             order_rules: Vec::new(),
             load_errors: Vec::new(),
             plan_report: PlanReport::default(),
@@ -382,6 +385,7 @@ impl PatchTable {
             patches: a.patches,
             vars: a.vars,
             var_collisions: a.var_collisions,
+            name_collisions: a.name_collisions,
             order_rules: a.order_rules,
             load_errors: a.load_errors,
             plan_report: a.report,
@@ -865,7 +869,7 @@ impl PatchTable {
 
         use crate::{
             apply_patches, crash_line_exprs, dump_patched, dump_vanilla, get_log_path, getvar,
-            is_dump_all, record_asset_winners, record_clean_exit, record_diagnostics,
+            is_dump_all, mod_at, record_asset_winners, record_clean_exit, record_diagnostics,
             record_lua_crash, record_runtime_warnings, reload_patches, removevar, set_dump_all,
             setvar,
         };
@@ -910,6 +914,7 @@ impl PatchTable {
                 .add_var("is_dump_all", is_dump_all as LuaFunc)
                 .add_var("record_lua_crash", record_lua_crash as LuaFunc)
                 .add_var("crash_line_exprs", crash_line_exprs as LuaFunc)
+                .add_var("mod_at", mod_at as LuaFunc)
                 .add_var(
                     "record_runtime_warnings",
                     record_runtime_warnings as LuaFunc,

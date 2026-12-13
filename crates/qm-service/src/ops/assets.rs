@@ -294,7 +294,7 @@ impl Service {
                 .iter()
                 .filter(|lf| lf.faction.replaces == side)
                 .map(|lf| FactionCandidate {
-                    faction_id: lf.faction.id.clone(),
+                    faction_id: lf.faction.side_id.clone(),
                     name: lf.faction.name.clone(),
                     mod_id: lf.mod_id.clone(),
                     priority: lf.priority,
@@ -311,7 +311,7 @@ impl Service {
                 active: active
                     .iter()
                     .find(|lf| lf.faction.replaces == side)
-                    .map(|lf| lf.faction.id.clone()),
+                    .map(|lf| lf.faction.side_id.clone()),
                 candidates,
             });
         }
@@ -342,7 +342,7 @@ impl Service {
                 let known = raw
                     .factions
                     .iter()
-                    .any(|lf| lf.faction.replaces == want && lf.faction.id == id);
+                    .any(|lf| lf.faction.replaces == want && lf.faction.side_id == id);
                 if !known {
                     return Err(QmError::new(
                         ErrorKind::NotFound,

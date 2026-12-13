@@ -6,7 +6,6 @@
     boundsOf,
     centreOf,
     colourOf,
-    coverArea,
     facingNormal,
     floorCover,
     handles,
@@ -62,11 +61,15 @@
   /** The size the object is drawn at: a building always at the game's own. */
   const size = $derived(building ? 10 : structures.size);
   const turn = $derived(structures.turn);
-  const imageUrl = $derived(
-    structures.state === "fortified" && structures.urls.fortified ? structures.urls.fortified : structures.state === "destroyed" && structures.urls.destroyed ? structures.urls.destroyed : structures.urls.image,
-  );
+  const showFortified = $derived(structures.state === "fortified" && !!structures.urls.fortified);
+  const showDestroyed = $derived(structures.state === "destroyed" && !!structures.urls.destroyed);
+  const imageUrl = $derived(showFortified ? structures.urls.fortified : showDestroyed ? structures.urls.destroyed : structures.urls.image);
   const imgW = $derived(opened?.width ?? 0);
   const imgH = $derived(opened?.height ?? 0);
+  /** The picture shown, at its own size and centred, as the game draws a wreck and
+   * QuarterMaster a fortified floor. */
+  const shownW = $derived((showFortified ? opened?.fortified_width : showDestroyed ? opened?.destroyed_width : 0) || imgW);
+  const shownH = $derived((showFortified ? opened?.fortified_height : showDestroyed ? opened?.destroyed_height : 0) || imgH);
   const floors = $derived(building && structures.showFloors && structures.state !== "destroyed" ? (opened?.floors ?? []) : []);
 
   const toScreen = (p: Pt) => ({ x: origin.x + p[0] * zoom, y: origin.y + p[1] * zoom });
@@ -396,14 +399,6 @@
 
   const selectedShown = $derived(structures.selected === null ? null : (shown[structures.selected] ?? null));
   const handleDots = $derived(structures.zone ? handles(structures.zone).map((h) => toScreen(toPlaced(h))) : []);
-  /** The game's cover area of the selected zone, when it has cover: the box round it. */
-  const areaBox = $derived.by(() => {
-    const z = structures.zone;
-    if (!z || !((z.cover ?? 0) > 0) || z.shape === "circle") return null;
-    const a = coverArea(placedZone(z, turn, size));
-    const p = toScreen([a.minx, a.miny]);
-    return { x: p.x, y: p.y, w: (a.maxx - a.minx) * zoom, h: (a.maxy - a.miny) * zoom };
-  });
 
   const floorShapes = $derived(
     floors.map((f, i) => {
@@ -464,7 +459,7 @@
   <svg class="overlay" {width} {height}>
     {#if imageUrl && structures.showImage && imgW && imgH}
       <g transform={imageTransform}>
-        <image href={imageUrl} x={-imgW / 2} y={-imgH / 2} width={imgW} height={imgH} class={{ sharp }} preserveAspectRatio="none" />
+        <image href={imageUrl} x={-shownW / 2} y={-shownH / 2} width={shownW} height={shownH} class={{ sharp }} preserveAspectRatio="none" />
       </g>
     {/if}
 
@@ -490,9 +485,6 @@
       </g>
     {/each}
 
-    {#if areaBox}
-      <rect class="area" x={areaBox.x} y={areaBox.y} width={areaBox.w} height={areaBox.h} />
-    {/if}
     {#if selectedShown}
       {#each handleDots as h, i (i)}
         <rect class="handle" x={h.x - 4.5} y={h.y - 4.5} width="9" height="9" />
@@ -633,13 +625,6 @@
   .arrow-tip {
     fill: var(--zone);
     stroke: none;
-  }
-
-  .area {
-    fill: none;
-    stroke: #ffffff;
-    stroke-dasharray: 4 3;
-    stroke-width: 1;
   }
 
   .handle {

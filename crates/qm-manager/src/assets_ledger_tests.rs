@@ -45,6 +45,7 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
         root: root.to_path_buf(),
         faction: ResolvedFaction {
             id: id.to_string(),
+            side_id: id.to_string(),
             name: id.to_string(),
             replaces: Side::Allied,
             side_name: None,
@@ -79,6 +80,7 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             sprite_sizes: BTreeMap::new(),
             sprite_variants: BTreeMap::new(),
             sounds: BTreeMap::new(),
+            sound_lines: BTreeMap::new(),
             vehicles: Vec::new(),
             explosions: Vec::new(),
             ordnance: Vec::new(),
@@ -397,6 +399,7 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
             "contact".to_string(),
             vec!["voices/a.wav".to_string(), "voices/b.wav".to_string()],
         )]),
+        lines: Vec::new(),
     });
     f.faction.vehicles.push(ResolvedVehicle {
         tag: "sherman".into(),
