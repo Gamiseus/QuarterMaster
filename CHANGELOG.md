@@ -2,6 +2,10 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 2.4.2
+
+- `[publish]` `summary` may be up to 200 characters (was 140); a mod without one is listed with its description's first line cut at a word, where it was cut mid-word at 140
+
 ## 2.4.1
 
 - `qm_features` fills itself in: the Mod Engine's check adds each feature name the mod uses and doesn't list to `mod.json` and says which, `qm lint --fix` does the same, and plain `qm lint` names the missing ones in one warning instead of one each

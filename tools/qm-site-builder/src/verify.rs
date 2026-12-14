@@ -117,6 +117,22 @@ struct QmToml {
     publish: Option<PublishInfo>,
 }
 
+/// A description's first line as the list's summary: whole when it fits, else cut after the
+/// last word that fits, with an ellipsis, so it never ends mid-word.
+fn short_summary(line: &str) -> String {
+    let max = qm_schema::publish::MAX_SUMMARY_CHARS;
+    let line = line.trim();
+    if line.chars().count() <= max {
+        return line.to_string();
+    }
+    let head: String = line.chars().take(max - 1).collect();
+    let cut = match head.rfind(' ') {
+        Some(i) if i > 0 => &head[..i],
+        _ => head.as_str(),
+    };
+    format!("{}\u{2026}", cut.trim_end_matches([',', ';', ':', ' ']))
+}
+
 fn depth(path: &str) -> usize {
     path.matches('/').count()
 }
@@ -377,12 +393,7 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
                 } else {
                     manifest.description.clone()
                 };
-                d.lines()
-                    .next()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(qm_schema::publish::MAX_SUMMARY_CHARS)
-                    .collect()
+                short_summary(d.lines().next().unwrap_or_default())
             }),
             topics: repo
                 .topics
@@ -450,5 +461,29 @@ mod id_tests {
         ] {
             assert!(!plain_mod_id(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::short_summary;
+    use qm_schema::publish::MAX_SUMMARY_CHARS;
+
+    #[test]
+    fn a_long_description_is_cut_at_a_word() {
+        assert_eq!(short_summary("  Short enough. "), "Short enough.");
+        let long = format!(
+            "{} tail, and more words",
+            "word ".repeat(MAX_SUMMARY_CHARS / 5)
+        );
+        let s = short_summary(&long);
+        assert!(
+            s.chars().count() <= MAX_SUMMARY_CHARS,
+            "{}",
+            s.chars().count()
+        );
+        assert!(s.ends_with("word\u{2026}"), "{s}");
+        let one = "x".repeat(MAX_SUMMARY_CHARS + 10);
+        assert_eq!(short_summary(&one).chars().count(), MAX_SUMMARY_CHARS);
     }
 }

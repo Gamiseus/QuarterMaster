@@ -7305,8 +7305,8 @@
           "type": "string"
         },
         "summary": {
-          "description": "One line for the mod list. Without it, the first line of the mod's description.",
-          "maxLength": 140,
+          "description": "One line for the mod list, at most 200 characters. Without it, the first line of the mod's description, shortened at a word when it is longer.",
+          "maxLength": 200,
           "type": "string"
         }
       },

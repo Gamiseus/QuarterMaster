@@ -1136,7 +1136,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                 "properties": {
                     "repository": { "type": "string", "description": "The GitHub repository that publishes the mod, as \"owner/name\"." },
                     "asset": { "type": "string", "description": "The release file to install, a .zip or .qmpack. Without it, the first one in the release." },
-                    "summary": { "type": "string", "maxLength": 140, "description": "One line for the mod list. Without it, the first line of the mod's description." },
+                    "summary": { "type": "string", "maxLength": 200, "description": "One line for the mod list, at most 200 characters. Without it, the first line of the mod's description, shortened at a word when it is longer." },
                     "image": { "type": "string", "description": "A picture for the mod's card: a .png, .jpg, .webp or .gif in the mod's folder, at most 1 MB." },
                     "channel": { "type": "string", "enum": ["stable"] }
                 }

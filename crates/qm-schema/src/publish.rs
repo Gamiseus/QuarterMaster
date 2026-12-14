@@ -3,7 +3,7 @@
 //! found the file in, so forks and mirrors never appear by accident.
 use serde::{Deserialize, Serialize};
 
-pub const MAX_SUMMARY_CHARS: usize = 140;
+pub const MAX_SUMMARY_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishInfo {
@@ -121,7 +121,7 @@ mod tests {
             repository: "not a repo".into(),
             asset: Some("dir/x.exe".into()),
             channel: Some("beta".into()),
-            summary: Some("x".repeat(141)),
+            summary: Some("x".repeat(MAX_SUMMARY_CHARS + 1)),
             image: Some("../other/preview.png".into()),
         };
         assert_eq!(bad.problems().len(), 5);
