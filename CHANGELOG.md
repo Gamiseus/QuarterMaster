@@ -2,6 +2,10 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 2.4.2
+
+- launcher: the compile check, Mod Engine's map preview and turret runs load the game's Lua on machines without the Visual C++ 2013 runtime installed, using the copy in the game folder; they said the maps can't be built and "LoadLibraryExW failed". A Lua that still won't load now says why
+
 ## 2.4.1
 
 - `qm_features` fills itself in: the Mod Engine's check adds each feature name the mod uses and doesn't list to `mod.json` and says which, `qm lint --fix` does the same, and plain `qm lint` names the missing ones in one warning instead of one each

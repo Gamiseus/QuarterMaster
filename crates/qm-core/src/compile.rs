@@ -47,6 +47,8 @@ pub struct LuaCompiler {
     get_top: GetTop,
     // Keeps the library loaded for as long as the function pointers above are used.
     _lib: libloading::Library,
+    // The C runtime the game ships beside lua51.dll, loaded first (see `load_runtime`).
+    _runtime: Vec<libloading::Library>,
 }
 
 // The function pointers are plain C functions and every call uses its own fresh state.
@@ -69,10 +71,12 @@ impl LuaCompiler {
     }
 
     /// Loads the game's `lua51.dll`. Its own dependencies are looked up in System32 only, so
-    /// nothing else from the game folder (such as QuarterMaster's `winmm.dll`) is loaded.
+    /// nothing else from the game folder (such as QuarterMaster's `winmm.dll`) is loaded,
+    /// except the C runtime the game ships beside it (`load_runtime`).
     pub fn load(dll: &Path) -> Result<Self, String> {
-        let lib =
-            load_library(dll).map_err(|e| format!("could not load {}: {e}", dll.display()))?;
+        let runtime = load_runtime(dll);
+        let lib = load_library(dll)
+            .map_err(|e| format!("could not load {}: {}", dll.display(), error_chain(&e)))?;
         unsafe {
             let sym = |name: &[u8]| -> Result<*const c_void, String> {
                 lib.get::<*const c_void>(name).map(|s| *s).map_err(|e| {
@@ -100,6 +104,7 @@ impl LuaCompiler {
                 open_libs,
                 get_top,
                 _lib: lib,
+                _runtime: runtime,
             })
         }
     }
@@ -204,6 +209,50 @@ fn load_library(dll: &Path) -> Result<libloading::Library, libloading::Error> {
 #[cfg(not(windows))]
 fn load_library(dll: &Path) -> Result<libloading::Library, libloading::Error> {
     unsafe { libloading::Library::new(dll) }
+}
+
+/// The game's `lua51.dll` needs the Visual C++ 2013 runtime (`msvcr120.dll`), which the game
+/// ships in its own folder; System32 has it only where that redistributable is installed.
+/// Loading the game's copy by its full path first lets `lua51.dll` bind to it by name, while
+/// everything else still comes from System32. A runtime that does not load is left out: the
+/// load of `lua51.dll` then reports what is missing.
+#[cfg(windows)]
+fn load_runtime(dll: &Path) -> Vec<libloading::Library> {
+    let Some(dir) = dll.parent() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            name.ends_with(".dll") && (name.starts_with("msvcr") || name.starts_with("vcruntime"))
+        })
+        .collect();
+    found.sort();
+    found.iter().filter_map(|p| load_library(p).ok()).collect()
+}
+
+#[cfg(not(windows))]
+fn load_runtime(_dll: &Path) -> Vec<libloading::Library> {
+    Vec::new()
+}
+
+/// An error with its causes, so a failed load names the system's reason.
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        text.push_str(": ");
+        text.push_str(&s.to_string());
+        source = s.source();
+    }
+    text
 }
 
 /// LuaJIT's `LUA_IDSIZE`: a `=name` chunk shows at most this many bytes, less one.
@@ -338,6 +387,39 @@ mod tests {
         .iter()
         .find_map(|d| LuaCompiler::find(d))
         .and_then(|p| LuaCompiler::load(&p).ok())
+    }
+
+    /// The C runtime beside lua51.dll is the one it binds to, so a machine without the
+    /// Visual C++ 2013 redistributable in System32 still loads it.
+    #[cfg(windows)]
+    #[test]
+    fn binds_the_runtime_beside_lua51() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+            fn GetModuleFileNameW(module: *mut c_void, buf: *mut u16, size: u32) -> u32;
+        }
+        let Some(lua) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let beside = lua.dll().with_file_name("msvcr120.dll");
+        if !beside.is_file() {
+            eprintln!("no msvcr120.dll beside lua51.dll; skipped");
+            return;
+        }
+        let name: Vec<u16> = "msvcr120.dll\0".encode_utf16().collect();
+        let mut buf = [0u16; 1024];
+        let path = unsafe {
+            let module = GetModuleHandleW(name.as_ptr());
+            assert!(!module.is_null(), "msvcr120.dll is not loaded");
+            let n = GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32);
+            PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]))
+        };
+        assert_eq!(
+            std::fs::canonicalize(&path).unwrap(),
+            std::fs::canonicalize(&beside).unwrap()
+        );
     }
 
     #[test]
