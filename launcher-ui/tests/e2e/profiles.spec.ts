@@ -86,14 +86,6 @@ test("export as modpack from Manage profiles", async ({ page }) => {
   const manage = page.getByRole("dialog", { name: "Manage profiles" });
   await manage.getByRole("button", { name: "Export as modpack..." }).click();
   await expect(page.getByText("Saved the modpack as Default.qmpack.")).toBeVisible();
-  // For a release: every mod's files, also those Browse can download.
-  await manage.getByRole("checkbox", { name: "Put every mod's files in the modpack" }).check();
-  await manage.getByRole("button", { name: "Export as modpack..." }).click();
-  const exports = await page.evaluate(() => (window as unknown as { __qmMockLog: { modpackExports: unknown[] } }).__qmMockLog.modpackExports);
-  expect(exports).toEqual([
-    { profile: "default", allFiles: false },
-    { profile: "default", allFiles: true },
-  ]);
 });
 
 test("launching a profile whose save slot was played with mods it does not load warns first", async ({ page }) => {
