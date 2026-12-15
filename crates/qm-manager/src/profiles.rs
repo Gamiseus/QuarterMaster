@@ -3373,6 +3373,14 @@ mod tests {
     }
 
     #[test]
+    fn paths_made_for_a_test_never_find_the_players_saves() {
+        let (_t, paths) = paths_with_default();
+        assert!(paths.isolated);
+        assert_eq!(paths.load_settings().save_dir_path, None);
+        assert_eq!(paths.auto_detect_all_paths().save_dir_path, None);
+    }
+
+    #[test]
     fn a_new_profile_writes_dependencies() {
         let (_t, paths) = paths_with_default();
         let fresh = paths.get_profile("default").unwrap();

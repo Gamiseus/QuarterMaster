@@ -1,0 +1,15 @@
+[manifest]
+version = "1.0.0"
+priority = 50
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:main_lua:6"
+target = "main.lua"
+pattern = 'player.deployedTroops[i].targety = player.deployedTroops[i].y'
+position = "after"
+payload = '''
+        player.deployedTroops[i]._inCombatReaction = nil
+        player.deployedTroops[i].combatHaltTimer = 0
+'''
+match_indent = true

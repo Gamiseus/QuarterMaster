@@ -1,0 +1,33 @@
+[manifest]
+version = "1.0.0"
+priority = 5
+
+[[patches]]
+[patches.pattern]
+id = "gcore:main_lua:15"
+target = "main.lua"
+pattern = 'mnb3Tomnb2_maxWave = player.maxWave'
+position = "after"
+payload = '''
+  mnb3Tomnb2_pathfindingEnabled = player.option_pathfindingEnabled
+'''
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "gcore:main_lua:16"
+target = "main.lua"
+pattern = '''
+        player.deployedTroops[i].targetx = player.deployedTroops[i].x
+        player.deployedTroops[i].targety = player.deployedTroops[i].y
+        if(spamTimer <= 0) then 
+'''
+position = "at"
+payload = '''
+        player.deployedTroops[i].targetx = player.deployedTroops[i].x
+        player.deployedTroops[i].targety = player.deployedTroops[i].y
+        player.deployedTroops[i]._pfGoalX = nil
+        player.deployedTroops[i]._savedOrderX = nil
+        if(spamTimer <= 0) then 
+'''
+match_indent = true

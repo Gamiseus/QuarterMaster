@@ -1,0 +1,17 @@
+# Golden: copy_after_rule. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 copy copy_mod:banner prio=10
+   2 pattern copy_mod:wrap prio=10
+   3 pattern late_mod:before_copy prio=50
+   4 copy copy_mod:hooks prio=10
+   5 pattern late_mod:sees_copy prio=50
+file main.lua
+  sha256 4c006414716927bf145c0aa1e07e30ee45ed928dae0f0cad9dbcc61bf5e5aa5c
+  lines 44
+  record copy_mod:banner applied 1
+  record late_mod:before_copy applied 1
+  record copy_mod:hooks applied 1
+  record copy_mod:wrap applied 1
+  record late_mod:sees_copy applied 1
+  prepared_sha256 c9fcc65d28daeef8518020c916e1a1aa785fed18a6821e90249064e7bc2c0a34
+  stack 18119 after late_mod:sees_copy copy_mod:wrap

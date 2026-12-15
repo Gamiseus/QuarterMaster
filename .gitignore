@@ -31,11 +31,6 @@ Thumbs.db
 desktop.ini
 __pycache__/
 
-# Tests kept on our machines only (see TESTING.md). Unit tests beside the code stay tracked.
-/crates/*/tests/
-/tools/*/tests/
-/launcher-ui/tests/
-
 # launcher-ui (Node, Vite, Playwright)
 launcher-ui/node_modules/
 launcher-ui/dist/

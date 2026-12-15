@@ -1,0 +1,15 @@
+# Golden: halt_follow_order_rule. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern gcore:main_lua:15 prio=5
+   2 pattern tactical_overhaul:main_lua:3 prio=50
+   3 pattern tactical_overhaul:main_lua:6 prio=50
+   4 pattern gcore:main_lua:16 prio=5
+file main.lua
+  sha256 ba2391ffa89597addc8a7b6cdc4ed8e4abdbb63f82827239bc02ffbd39ada3a9
+  lines 40
+  record gcore:main_lua:15 applied 1
+  record tactical_overhaul:main_lua:3 applied 1
+  record tactical_overhaul:main_lua:6 applied 1
+  record gcore:main_lua:16 zero_matches 0
+  prepared_sha256 717814508fabfb1394090abd4bb232b46c06c28ff7d2fb82bd3fd270b956598a
+  stack 18117 after tactical_overhaul:main_lua:3 gcore:main_lua:15

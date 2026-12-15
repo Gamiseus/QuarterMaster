@@ -1,0 +1,13 @@
+# Golden: rung_owner_touched_v2. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+line_rules_v2
+order
+   1 pattern base_mod:b prio=10
+   2 regex touch_mod:c prio=20
+   3 pattern follow_mod:a prio=30
+file includes/owner.lua
+  sha256 dcdeca3d2c281fcac4ebe9bfd0257600fcd21af6e28fd8db085d380af0ed0a04
+  lines 11
+  record base_mod:b applied 2
+  record touch_mod:c applied 1
+  record follow_mod:a applied 1
+  prepared_sha256 dcdeca3d2c281fcac4ebe9bfd0257600fcd21af6e28fd8db085d380af0ed0a04

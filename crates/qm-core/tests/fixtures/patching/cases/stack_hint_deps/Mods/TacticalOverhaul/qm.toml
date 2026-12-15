@@ -1,0 +1,27 @@
+[manifest]
+version = "1.0.0"
+priority = 30
+
+# Asks to run first, but it needs GCore: in Dependencies it stays below GCore's block.
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:hint:1"
+target = "includes/hint.lua"
+pattern = 'local hooks = {}'
+position = "after"
+payload = '''
+hooks.to = hooks.gcore
+'''
+stack = "first"
+
+# A regex whole-line insert that asks to run last: above LastMod's block, which asked first.
+[[patches]]
+[patches.regex]
+id = "tactical_overhaul:hint:2"
+target = "includes/hint.lua"
+pattern = '^function hooks\.run\(\)'
+position = "before"
+payload = '''
+hooks.to_before = hooks.gcore_before
+'''
+stack = "last"

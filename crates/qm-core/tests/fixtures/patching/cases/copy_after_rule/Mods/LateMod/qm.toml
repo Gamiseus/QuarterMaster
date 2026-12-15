@@ -1,0 +1,26 @@
+[manifest]
+version = "1.0.0"
+priority = 50
+
+# Ordered before copy_mod:hooks by the profile rule; it does not see the copied code.
+[[patches]]
+[patches.pattern]
+id = "late_mod:before_copy"
+target = "main.lua"
+pattern = 'require "includes/urb_engine"'
+position = "after"
+payload = '''
+lateModReady = true
+'''
+
+# Not ordered before the copy: it sees the copied code.
+[[patches]]
+[patches.pattern]
+id = "late_mod:sees_copy"
+target = "main.lua"
+pattern = 'function copyModHooks()'
+position = "after"
+payload = '''
+  lateModSawCopy = 1
+'''
+match_indent = true

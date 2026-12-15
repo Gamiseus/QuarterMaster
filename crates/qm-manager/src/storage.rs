@@ -279,6 +279,11 @@ pub struct QuarterMasterPaths {
     /// `profiles_dir` the workspace's own profiles. Set when the paths are resolved.
     #[serde(default)]
     pub workspace_mode: bool,
+    /// Resolved from a folder given in code (tests): the machine's game save folder is not
+    /// looked for, so nothing run against these paths reaches the player's saves. A test that
+    /// needs a save folder sets `save_dir_path` itself.
+    #[serde(skip)]
+    pub isolated: bool,
     /// Profile notices found by a read that could not report them (shared by clones).
     #[serde(skip)]
     pub(crate) profile_notices: std::sync::Arc<std::sync::Mutex<PendingNotices>>,
@@ -350,6 +355,7 @@ impl QuarterMasterPaths {
             journal_file: root_dir.join("state-journal.json"),
             root_dir,
             is_portable,
+            isolated: custom_root.is_some(),
             profile_notices: Default::default(),
         };
 
@@ -381,7 +387,7 @@ impl QuarterMasterPaths {
             match fs::read(&self.settings_file) {
                 Ok(raw) => break raw,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    let s = LauncherSettings::default();
+                    let s = self.default_settings();
                     let _ = self.save_settings(&s);
                     return s;
                 }
@@ -395,14 +401,14 @@ impl QuarterMasterPaths {
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
                 // Still unreadable: defaults for now, and the file is kept as it is.
-                Err(_) => return LauncherSettings::default(),
+                Err(_) => return self.default_settings(),
             }
         };
         if let Ok(mut s) = serde_json::from_slice::<LauncherSettings>(&raw) {
             if s.game_exe_path.is_none() {
                 s.game_exe_path = detect_game_installation();
             }
-            if s.save_dir_path.is_none() {
+            if s.save_dir_path.is_none() && !self.isolated {
                 s.save_dir_path = detect_save_directory();
             }
             if self.workspace_mode {
@@ -415,9 +421,18 @@ impl QuarterMasterPaths {
             kept.push(".unreadable");
             fs::write(std::path::PathBuf::from(kept), &raw).is_ok()
         };
-        let s = LauncherSettings::default();
+        let s = self.default_settings();
         if kept {
             let _ = self.save_settings(&s);
+        }
+        s
+    }
+
+    /// The default settings; with isolated paths, no save folder found on the machine.
+    fn default_settings(&self) -> LauncherSettings {
+        let mut s = LauncherSettings::default();
+        if self.isolated {
+            s.save_dir_path = None;
         }
         s
     }
@@ -461,7 +476,7 @@ impl QuarterMasterPaths {
     /// Auto-detects all system paths (Steam game installation, save directory, mod library storage).
     pub fn auto_detect_all_paths(&self) -> DetectedPaths {
         let game_exe = detect_game_installation();
-        let save_dir = detect_save_directory();
+        let save_dir = (!self.isolated).then(detect_save_directory).flatten();
         let is_steam = game_exe
             .as_ref()
             .map(|p| p.to_string_lossy().to_lowercase().contains("steamapps"))

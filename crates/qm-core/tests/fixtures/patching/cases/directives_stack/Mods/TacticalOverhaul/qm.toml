@@ -1,0 +1,19 @@
+[manifest]
+version = "1.0.0"
+priority = 50
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:main_lua:2"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = '''
+smart_move = require "includes/smart_move"
+modSettings = modSettings or {}
+local _toPrevLoad = loadModSettings
+function loadModSettings()
+  if _toPrevLoad then _toPrevLoad() end
+end
+'''
+match_indent = true

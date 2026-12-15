@@ -1,0 +1,26 @@
+[manifest]
+version = "1.0.0"
+priority = 60
+
+[[patches]]
+[patches.pattern]
+id = "strict_mod:missing_first"
+target = "includes/urb_engine.lua"
+pattern = 'function notThere()'
+position = "after"
+payload = '''
+  strict = 1
+'''
+match_indent = true
+on_failure = "skip_mod"
+
+[[patches]]
+[patches.pattern]
+id = "strict_mod:would_match"
+target = "includes/urb_engine.lua"
+pattern = 'function op_musicButton()'
+position = "before"
+payload = '''
+-- strict mod was here
+'''
+match_indent = true

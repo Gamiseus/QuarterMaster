@@ -1,0 +1,13 @@
+[manifest]
+version = "1.0.0"
+priority = 20
+
+# Changes inside BaseMod's line at its second site.
+[[patches]]
+[patches.regex]
+id = "touch_mod:c"
+target = "includes/owner.lua"
+pattern = 'cfg\.mode = "two"\ncfg\.bx = (1)'
+root_capture = "$1"
+position = "at"
+payload = '10'

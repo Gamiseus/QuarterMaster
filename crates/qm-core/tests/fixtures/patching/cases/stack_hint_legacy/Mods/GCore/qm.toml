@@ -1,0 +1,24 @@
+[manifest]
+version = "1.0.0"
+priority = 10
+
+# No hint: it never goes below LastMod's block.
+[[patches]]
+[patches.pattern]
+id = "gcore:hint:1"
+target = "includes/hint.lua"
+pattern = 'local hooks = {}'
+position = "after"
+payload = '''
+hooks.gcore = true
+'''
+
+[[patches]]
+[patches.pattern]
+id = "gcore:hint:2"
+target = "includes/hint.lua"
+pattern = 'function hooks.run()'
+position = "before"
+payload = '''
+hooks.gcore_before = true
+'''

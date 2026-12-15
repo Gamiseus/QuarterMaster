@@ -1,0 +1,13 @@
+# Golden: before_stack. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern gcore:includes_urb_engine_lua:33 prio=5
+   2 pattern tactical_overhaul:includes_urb_engine_lua:11 prio=50
+   3 pattern tactical_overhaul:includes_urb_engine_lua:9 prio=50
+file includes/urb_engine.lua
+  sha256 afaeb59795bb8d5c3de8c803bd28df3804eb12eba674aca1607f89b8b880cb8b
+  lines 64
+  record gcore:includes_urb_engine_lua:33 applied 1
+  record tactical_overhaul:includes_urb_engine_lua:11 applied 1
+  record tactical_overhaul:includes_urb_engine_lua:9 applied 1
+  prepared_sha256 afaeb59795bb8d5c3de8c803bd28df3804eb12eba674aca1607f89b8b880cb8b
+  stack 57 before gcore:includes_urb_engine_lua:33 tactical_overhaul:includes_urb_engine_lua:11

@@ -872,14 +872,10 @@ fn copy_table(patches: Vec<Patch>) -> PatchTable {
 /// The game's lua51.dll, when it is there (compile checks are skipped without it).
 fn compiler() -> Option<crate::compile::LuaCompiler> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    [
-        root.join("../../../game"),
-        root.join("../../game"),
-        PathBuf::from("D:/WindowsGames/SteamLibrary/steamapps/common/MudandBlood"),
-    ]
-    .iter()
-    .find_map(|d| crate::compile::LuaCompiler::find(d))
-    .and_then(|p| crate::compile::LuaCompiler::load(&p).ok())
+    [root.join("../../../game"), root.join("../../game")]
+        .iter()
+        .find_map(|d| crate::compile::LuaCompiler::find(d))
+        .and_then(|p| crate::compile::LuaCompiler::load(&p).ok())
 }
 
 /// D43: a main.lua prepend lands right after the Steam safety block and an append right

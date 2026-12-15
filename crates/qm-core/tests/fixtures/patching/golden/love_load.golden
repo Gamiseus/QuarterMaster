@@ -1,0 +1,19 @@
+# Golden: love_load. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern gcore:main_lua:17 prio=1
+   2 pattern gcore:main_lua:12 prio=5
+   3 pattern gcore:main_lua:13 prio=5
+   4 pattern gcore:main_lua:14 prio=5
+   5 pattern g_dumper:main_lua:3 prio=90
+   6 pattern gmenu:main_lua:4 prio=10
+file main.lua
+  sha256 90a0a1181457af2d64d70fdbd9ccc52a23a34f7c6ed06d51bda2c6eb1089e546
+  lines 46
+  record gcore:main_lua:17 applied 1
+  record gcore:main_lua:12 applied 1
+  record gcore:main_lua:13 applied 1
+  record gcore:main_lua:14 applied 1
+  record g_dumper:main_lua:3 applied 1
+  record gmenu:main_lua:4 applied 1
+  prepared_sha256 5372c0c46ee99aade3e3cde48032b7bd9ba4bffafa46a656b6019c0ecaa2c6aa
+  stack 18092 after gmenu:main_lua:4 g_dumper:main_lua:3 gcore:main_lua:13

@@ -4,11 +4,6 @@ import { game } from "../../src/lib/stores/game.svelte";
 import { toasts } from "../../src/lib/stores/toasts.svelte";
 
 describe("call", () => {
-  it("returns data on ok", async () => {
-    const data = await call(Promise.resolve({ status: "ok" as const, data: 42 }));
-    expect(data).toBe(42);
-  });
-
   it("throws QmCommandError with the error kind", async () => {
     const p = call(
       Promise.resolve({

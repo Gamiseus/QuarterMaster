@@ -1,0 +1,24 @@
+# Golden: patch_requires. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern addon:requires_ui:1 prio=10
+   2 pattern core:requires:1 prio=20
+   3 pattern addon:requires:1 prio=10
+   4 pattern core:requires:2 prio=20
+   5 pattern addon:requires:2 prio=10
+   6 pattern addon:requires:3 prio=10
+   7 pattern core:requires:3 prio=20
+file includes/requires.lua
+  sha256 19cf897179264009a55e68998a618c5253f94bbd235925bd3b2d77c3746ceb73
+  lines 10
+  record core:requires:1 applied 1
+  record addon:requires:1 applied 1
+  record core:requires:2 zero_matches 0
+  record addon:requires:2 skipped_by_policy 0
+  record addon:requires:3 skipped_by_policy 0
+  record core:requires:3 skipped_disabled 0
+  prepared_sha256 19cf897179264009a55e68998a618c5253f94bbd235925bd3b2d77c3746ceb73
+file includes/requires_ui.lua
+  sha256 dd3da03ed82f1caf6dbc3d3fc818aeab59496e36f3821cc7959fa81f8ede6c38
+  lines 8
+  record addon:requires_ui:1 applied 1
+  prepared_sha256 dd3da03ed82f1caf6dbc3d3fc818aeab59496e36f3821cc7959fa81f8ede6c38

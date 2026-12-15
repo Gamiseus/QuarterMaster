@@ -1,0 +1,38 @@
+[manifest]
+version = "1.0.0"
+priority = 20
+
+# Follows GCore's copy of its line: a within rung on a pattern patch. Its Required edge runs
+# it after GCore, although its priority is lower.
+[[patches]]
+[patches.regex]
+id = "regex_mod:speed"
+target = "includes/regex_rung.lua"
+pattern = 'cfg\.speed = (\d+)'
+root_capture = "$1"
+position = "at"
+payload = '3'
+anchors = [{ within = "gcore:regex_rung:1" }]
+
+# A payload with no capture group, at the end of GCore's hooks line: an edge rung.
+[[patches]]
+[patches.regex]
+id = "regex_mod:hooks"
+target = "includes/regex_rung.lua"
+pattern = 'function cfg\.reset\(\)'
+position = "before"
+payload = 'cfg.hooks.reset = true'
+anchors = [{ within = "gcore:regex_rung:2", edge = "end", b_site = 0 }]
+
+# A whole-line insert after a line GCore also adds code after. It runs after GCore's patch
+# (its `after` rule), so today it goes on top; Dependencies puts it below GCore's code.
+[[patches]]
+[patches.regex]
+id = "regex_mod:reset_log"
+target = "includes/regex_rung.lua"
+pattern = '^  cfg\.fast = false\n'
+position = "after"
+payload = '''
+  print("reset")
+'''
+after = ["gcore:regex_rung:3"]

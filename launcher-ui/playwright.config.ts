@@ -4,9 +4,6 @@ export default defineConfig({
   testDir: "tests/e2e",
   fullyParallel: false,
   reporter: "list",
-  // Visual baselines are valid for the Windows 11 reference environment (Segoe UI Variable body text;
-  // only the heading font is bundled). On a different setup, regenerate with --update-snapshots.
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002 } },
   use: {
     // 127.0.0.1, not localhost: on Windows localhost can resolve to ::1 or 127.0.0.1, and a request
     // sent to the address the server is not bound to is refused (a blank page in a random test).

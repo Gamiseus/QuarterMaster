@@ -1,0 +1,18 @@
+# Golden: copy_append. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern copy_mod:after_classic prio=1
+   2 copy copy_mod:main_append prio=40
+   3 copy copy_mod:urb_prepend prio=40
+   4 copy copy_mod:urb_prepend_disabled prio=40
+file includes/urb_engine.lua
+  sha256 25b633ca74a537e8bbee8d4be1ff48f44cf76b2cc8bc79e1510bae3e26093862
+  lines 53
+  record copy_mod:urb_prepend applied 1
+  record copy_mod:urb_prepend_disabled skipped_disabled 0
+  prepared_sha256 25b633ca74a537e8bbee8d4be1ff48f44cf76b2cc8bc79e1510bae3e26093862
+file main.lua
+  sha256 c30ac814fd82f50f5f5501f72f3f7f8abac54c49690dd7e886f3b8df5ecd2628
+  lines 44
+  record copy_mod:main_append applied 1
+  record copy_mod:after_classic applied 1
+  prepared_sha256 dc04361fc51057cef5d33bdf9f044b0c035efe9c26e4ece1f0dc440bbf158ec5

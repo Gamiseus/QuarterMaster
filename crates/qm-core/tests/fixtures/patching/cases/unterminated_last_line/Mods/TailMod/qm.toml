@@ -1,0 +1,33 @@
+[manifest]
+version = "1.0.0"
+priority = 60
+
+[[patches]]
+[patches.pattern]
+id = "tail_mod:after_end"
+target = "conf.lua"
+pattern = 'end'
+position = "after"
+payload = '''
+print("conf done")
+'''
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "tail_mod:before_end"
+target = "conf.lua"
+pattern = 'end'
+position = "before"
+payload = '''
+  t.window = t.window or {}
+'''
+match_indent = true
+
+[[patches]]
+[patches.copy]
+id = "tail_mod:tail_append"
+target = "includes/tail.lua"
+position = "append"
+payload = '''
+local appended = 2'''

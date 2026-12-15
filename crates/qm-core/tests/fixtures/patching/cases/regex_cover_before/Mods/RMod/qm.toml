@@ -1,0 +1,12 @@
+[manifest]
+version = "1.0.0"
+priority = 20
+[[patches]]
+[patches.regex]
+id = "r_mod:r"
+target = "includes/cov.lua"
+pattern = 's\.y = 2'
+position = "before"
+payload = '''
+s.r = 1
+'''

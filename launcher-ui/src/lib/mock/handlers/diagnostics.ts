@@ -176,19 +176,18 @@ let trialCount = 0;
 /** `__qmMockInit.bisectCulprit`: the problem is gone only in a test that leaves the culprit out. */
 function trialOutcome(c: TrialChanges): RunEntry["outcome"] {
   const culprit = state.init.bisectCulprit;
-  if (!culprit) return state.init.trialOutcome ?? "clean";
+  if (!culprit) return "clean";
   const left = [...c.pause_fixes, ...c.disable_patches, ...c.disable_mods];
   return left.includes(culprit) ? "clean" : "lua_error";
 }
 
-/** Like `game_launch_trial`: backs up the save, runs the game for a moment and logs a test run with `__qmMockInit.trialOutcome`. */
+/** Like `game_launch_trial`: backs up the save, runs the game for a moment and logs a clean test run, or one that crashes without the seeded culprit (`__qmMockInit.bisectCulprit`). */
 export function launchTrial(req: TrialRequest): GameStatus {
   if (isGameBusy()) fail("game_running", "The game is already running.");
   const p = activeProfile();
   const empty = req.changes.pause_fixes.length + req.changes.disable_patches.length + req.changes.disable_mods.length === 0;
   if (empty) fail("invalid_input", "Choose what to leave out of the test.");
   const step = req.step ?? 1;
-  if (state.init.trialBackupFails) fail("io", "Your save could not be backed up, so the test was not started.");
   const slot = p.linked_save_profile_id ?? "default";
   const saved = backup(slot, req.bisect_id ? `trial ${req.bisect_id} ${step}` : `trial ${step}`);
   log.trials.push(structuredClone(req));

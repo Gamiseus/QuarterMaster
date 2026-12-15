@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "amod",
+  "name": "AMod (fixture)",
+  "version": "1.0.0",
+  "authors": [
+    "QuarterMaster tests"
+  ],
+  "description": "Synthetic fixture mod for the Phase D golden tests.",
+  "load_priority": 10,
+  "entry_patch": "qm.toml",
+  "relationships": {
+    "provides": [
+      "amod"
+    ]
+  }
+}

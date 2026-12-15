@@ -1,0 +1,14 @@
+[manifest]
+version = "1.0.0"
+priority = 30
+
+[[patches]]
+[patches.pattern]
+id = "g_special_events:main_lua:6"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = '''
+require "includes/special_events_core"
+'''
+match_indent = true

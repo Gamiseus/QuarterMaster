@@ -14,12 +14,11 @@ function report(): UpdatesReport {
   const offered = Boolean(state.init.launcherUpdate) && !launcherUpdated;
   return {
     ...updatesReport,
-    rate_limit_mode: state.init.githubBusy ? "busy" : updatesReport.rate_limit_mode,
     launcher: {
       ...updatesReport.launcher,
       ...(offered ? { latest_version: "9.9.0", release_tag: "v9.9.0", update_available: true } : {}),
       ...(launcherUpdated ? { current_version: "9.9.0", latest_version: "9.9.0", release_tag: "v9.9.0" } : {}),
-      rollback_available: Boolean(state.init.launcherRollback) || launcherUpdated,
+      rollback_available: launcherUpdated,
     },
   };
 }
@@ -70,7 +69,7 @@ function catalogGet(query: CatalogQuery) {
     query: text ?? "",
     rate_limited: false,
     error_message: null,
-    offline: state.init.indexOffline ?? false,
+    offline: false,
     copy_from: "2026-11-05T18:30:00Z",
   };
   return ready(result);

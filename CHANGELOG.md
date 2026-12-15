@@ -4,6 +4,7 @@ Versions are `Major.Minor.Patch`.
 
 ## 2.4.2
 
+- launcher: the compile check, Mod Engine's map preview and turret runs load the game's Lua on machines without the Visual C++ 2013 runtime installed, using the copy in the game folder; they said the maps can't be built and "LoadLibraryExW failed". A Lua that still won't load now says why
 - `[publish]` `summary` may be up to 200 characters (was 140); a mod without one is listed with its description's first line cut at a word, where it was cut mid-word at 140
 
 ## 2.4.1

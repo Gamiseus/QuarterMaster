@@ -1,0 +1,14 @@
+[manifest]
+version = "1.0.0"
+priority = 80
+
+[[patches]]
+[patches.pattern]
+id = "gconsole:conf_lua:1"
+target = "conf.lua"
+pattern = 't.console = false*'
+position = "at"
+payload = '''
+t.console = true                   -- Attach a console (boolean, Windows only)
+'''
+match_indent = true

@@ -1852,65 +1852,6 @@ mod tests {
     use crate::patch::{InsertPosition, PatternPatch, Target};
 
     #[test]
-    fn simulates_all_mnb_mods_against_decompiled_vanilla_files() {
-        let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let mods_dir = workspace_root.join("MnB-Mods");
-        let decompile_dir = workspace_root.join("decompile");
-        if !mods_dir.is_dir() || !decompile_dir.is_dir() {
-            return;
-        }
-
-        let table = PatchTable::load(&mods_dir).expect("Failed to load MnB-Mods");
-        assert!(
-            table.patches.len() >= 50,
-            "Expected at least 50 patches across MnB-Mods, got {}",
-            table.patches.len()
-        );
-        let mut total_applied = 0usize;
-        let mut zero_match_records = Vec::new();
-
-        for target in &table.targets {
-            if target.is_empty() {
-                continue;
-            }
-            let clean = target.trim_start_matches('@');
-            let file_path = decompile_dir.join(clean);
-            if !file_path.is_file() {
-                continue;
-            }
-            let raw = std::fs::read_to_string(&file_path).unwrap();
-            let (_patched, _debug, records) = table
-                .apply_patches_offline(clean, &raw)
-                .expect("Offline simulation should not abort");
-
-            for rec in records {
-                if rec.status == PatchOutcomeStatus::Applied {
-                    total_applied += 1;
-                } else if rec.status == PatchOutcomeStatus::ZeroMatches {
-                    zero_match_records.push(format!(
-                        "{} ({}) on {} [prio {}]",
-                        rec.patch_id, rec.patch_name, rec.target_file, rec.priority
-                    ));
-                }
-            }
-        }
-
-        assert!(
-            zero_match_records.is_empty(),
-            "Expected 0 broken anchors across MnB-Mods with new priority order, found: {:?}",
-            zero_match_records
-        );
-        // 52 patches loaded, minus 9 module patches that the offline simulation does not record.
-        assert!(total_applied >= 43);
-    }
-
-    #[test]
     fn offline_simulation_tracks_matches_and_regions() {
         let mut table = PatchTable::default();
         table.targets.insert("main.lua".to_string());

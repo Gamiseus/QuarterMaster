@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "profile_id": "fixture",
+  "generated_at": "2026-11-09T00:00:00Z",
+  "enabled_mods": [
+    "core",
+    "other"
+  ],
+  "disabled_patches": [
+    "core_fix"
+  ],
+  "glue_patches": [
+    {
+      "id": "glue:core_fix",
+      "name": "Adjusted copy of core_fix",
+      "replaces_patch_id": "core_fix",
+      "priority": 10,
+      "patch": {
+        "pattern": {
+          "target": "includes/glue.lua",
+          "pattern": "local a = x * y",
+          "position": "after",
+          "payload": "-- core copy",
+          "match_indent": true
+        }
+      },
+      "base_mod_id": "core",
+      "run_as": "base",
+      "exact": true
+    }
+  ],
+  "fix_of": {
+    "glue:glue:core_fix": "fx_core_copy"
+  }
+}
