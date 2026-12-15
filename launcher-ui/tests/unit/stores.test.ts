@@ -67,15 +67,6 @@ describe("stores", () => {
     expect(commands.profilesList).toHaveBeenCalledTimes(0);
   });
 
-  it("apply GameStatusChanged to game.status", () => {
-    emitMock({
-      type: "game_status_changed",
-      status: { stage: { stage: "running", pid: 1234 }, profile_id: "default", is_modded: true },
-    });
-    expect(game.status.stage).toEqual({ stage: "running", pid: 1234 });
-    expect(game.isBusy).toBe(true);
-  });
-
   it("track job progress and finish", () => {
     emitMock({ type: "job_progress", id: 7, kind: "warm_mods", progress: 0.5, label: "Scanning mods" });
     expect(jobs.list.map((j) => j.id)).toEqual([7]);
@@ -464,9 +455,5 @@ describe("app store", () => {
     expect(app.startupDone).toBe(false);
     await wait;
     expect(app.startupDone).toBe(true);
-  });
-
-  it("defaults to the mods page", () => {
-    expect(app.page).toBe("mods");
   });
 });

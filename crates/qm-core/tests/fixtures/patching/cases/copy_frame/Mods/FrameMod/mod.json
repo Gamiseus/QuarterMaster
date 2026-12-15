@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "frame_mod",
+  "name": "FrameMod (fixture)",
+  "version": "1.0.0",
+  "authors": [
+    "QuarterMaster tests"
+  ],
+  "description": "Synthetic fixture mod for the Phase D golden tests: copies on main.lua stay inside QuarterMaster's frame.",
+  "load_priority": 40,
+  "entry_patch": "qm.toml",
+  "relationships": {}
+}

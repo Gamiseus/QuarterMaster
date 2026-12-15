@@ -1,0 +1,17 @@
+[manifest]
+version = "1.0.0"
+priority = 5
+
+[[patches]]
+[patches.pattern]
+id = "gcore:includes_urb_engine_lua:33"
+target = "includes/urb_engine.lua"
+pattern = 'function op_musicButton()'
+position = "before"
+payload = '''
+function op_pathfindingButton()
+  modSettings.pathfindingEnabled = 1 - modSettings.pathfindingEnabled
+end
+
+'''
+match_indent = true

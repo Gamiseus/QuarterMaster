@@ -1,8 +1,8 @@
 //! Parity between the engine's entry points: for the same table, file and text, every entry
 //! point must give the same patched text and the same records.
 //!
-//! Used by the golden corpus (`qm-core/tests/golden.rs`) and the real-mods run
-//! (`qm-manager/tests/real_mods.rs`). `run_entry_points` patches the file as it is.
+//! Used by the golden corpus (`qm-core/tests/suite/golden.rs`). `run_entry_points` patches the
+//! file as it is.
 //! `check_dll_parity` compares the DLL's `dll_transform` (plan 2e §4.1), once per name from
 //! `dll_chunk_names`, with the simulation: both patch the prepared text (D1).
 //! `check_linemap` compares the apply's `LineMap` with the journal replay (`origin::trace`).

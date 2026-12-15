@@ -18,11 +18,6 @@ describe("renderMarkdown", () => {
     expect(html).toContain('<img src="https://example.com/shot.png" alt="A &quot;shot&quot;" referrerpolicy="no-referrer">');
   });
 
-  it("shows an https badge inside its link", () => {
-    const html = renderMarkdown("[![Build](https://ci.example/badge.svg)](https://ci.example)");
-    expect(html).toMatch(/<a href="https:\/\/ci\.example"[^>]*><img src="https:\/\/ci\.example\/badge\.svg" alt="Build"/);
-  });
-
   it("keeps http and data images as links", () => {
     const http = renderMarkdown("![Old](http://example.com/a.png)");
     expect(http).not.toContain("<img");

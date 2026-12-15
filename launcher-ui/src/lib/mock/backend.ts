@@ -19,7 +19,7 @@ import { handlers as settingsHandlers } from "./handlers/settings";
 import { handlers as setupHandlers } from "./handlers/setup";
 import { handlers as updates } from "./handlers/updates";
 import { addCompatScenario, COMPAT_MOD, seedExportClash } from "./compat";
-import { releaseSuggestions, seedAmbiguousFix, seedDriftedFixes, seedFactionOrder, seedGameUpdate, seedLegacyCopy } from "./ledger";
+import { releaseSuggestions, seedDriftedFixes, seedFactionOrder, seedGameUpdate, seedLegacyCopy } from "./ledger";
 import { addHaltScenario, addHaltSplitScenario } from "./patchworld";
 import { fail, log, restoreProfiles, state, type Handlers, type MockInit } from "./state";
 
@@ -59,24 +59,12 @@ function applyInit(): void {
     active.stacking = null;
     active.notices_seen = [];
   }
-  if (init.sameLine) {
-    Object.assign(conflict, {
-      kind: "same_line_edit",
-      description: "Patch 'Minimap' (from 'tactical-hud') and patch 'AI overlay' (from 'ai-tweaks') both change line 41 of 'scripts/ui/hud.lua'. Only one change can stay.",
-      same_line: { line: 41, vanilla: "drawHud(x, y)", a_text: "drawHud(x, y, minimap)", b_text: "" },
-    });
-  }
   if (active && init.driftedFix) seedDriftedFixes(active);
-  if (active && init.ambiguousFix) seedAmbiguousFix(active);
   if (active && init.gameUpdated) seedGameUpdate(active);
   if (active && init.factionOrder) seedFactionOrder(active);
   if (active && init.legacyCopy) seedLegacyCopy(active);
   if (active && init.exportClash) seedExportClash(active);
   if (active && init.failureChain) active.disabled_patches = [...new Set([...(active.disabled_patches ?? []), "hud-minimap"])];
-  if (active && init.migrationError) {
-    active.disabled_patches = [...new Set([...(active.disabled_patches ?? []), "vehicle-init"])];
-    active.migration_error = init.migrationError;
-  }
   if (init.regionConflict) addHaltScenario();
   if (init.haltSplit) addHaltSplitScenario();
   if (init.compatMod && addCompatScenario() && !restored) {

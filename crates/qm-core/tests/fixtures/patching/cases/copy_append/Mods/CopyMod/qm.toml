@@ -1,0 +1,41 @@
+[manifest]
+version = "1.0.0"
+priority = 40
+
+[[patches]]
+[patches.copy]
+id = "copy_mod:main_append"
+name = "Append footer"
+target = "main.lua"
+position = "append"
+sources = ["extra/footer.lua"]
+payload = '''
+print("[CopyMod] payload tail")'''
+
+[[patches]]
+[patches.copy]
+id = "copy_mod:urb_prepend"
+target = "includes/urb_engine.lua"
+position = "prepend"
+payload = '''
+local copyModLoaded = true'''
+
+[[patches]]
+[patches.copy]
+id = "copy_mod:urb_prepend_disabled"
+target = "includes/urb_engine.lua"
+position = "prepend"
+payload = '''
+local neverHere = true'''
+
+[[patches]]
+[patches.pattern]
+id = "copy_mod:after_classic"
+target = "main.lua"
+pattern = 'function classicSync()'
+position = "after"
+payload = '''
+  copyModSync = 1
+'''
+match_indent = true
+priority = 1

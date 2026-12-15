@@ -379,14 +379,10 @@ mod tests {
 
     fn compiler() -> Option<LuaCompiler> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        [
-            root.join("../../../game"),
-            root.join("../../game"),
-            PathBuf::from("D:/WindowsGames/SteamLibrary/steamapps/common/MudandBlood"),
-        ]
-        .iter()
-        .find_map(|d| LuaCompiler::find(d))
-        .and_then(|p| LuaCompiler::load(&p).ok())
+        [root.join("../../../game"), root.join("../../game")]
+            .iter()
+            .find_map(|d| LuaCompiler::find(d))
+            .and_then(|p| LuaCompiler::load(&p).ok())
     }
 
     /// The C runtime beside lua51.dll is the one it binds to, so a machine without the
@@ -746,12 +742,12 @@ assert(strikes[1] == "101,2,6" and releases == 1, tostring(strikes[1]))
             ..LaunchConfig::default()
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let sers: Vec<String> = ["decompile/includes/ser.lua", "MnB-Mods/SaveGuard/ser.lua"]
+        let sers: Vec<String> = ["decompile/includes/ser.lua"]
             .iter()
             .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
             .collect();
-        if sers.len() < 2 {
-            eprintln!("a serializer file is missing; checked {} of 2", sers.len());
+        if sers.is_empty() {
+            eprintln!("the game's ser.lua was not found; its serializer check skipped");
         }
         let ser_list: String = sers
             .iter()

@@ -222,13 +222,11 @@ export function sync(p: ModProfile): void {
 export const IMPORT_UNDONE = "You undid the import. Use Retry import to import them again.";
 
 /**
- * Imports the legacy fields as fixes, once (§7.4). With `MockInit.migrationError` it fails like an
- * aborted migration and returns the reason.
+ * Imports the legacy fields as fixes, once (§7.4).
  */
 export function migrate(p: ModProfile): string | null {
   if (isMigrated(p)) return null;
   if (p.migration_error === IMPORT_UNDONE) return IMPORT_UNDONE;
-  if (state.init.migrationError) return state.init.migrationError;
   const at = now();
   const prov = provenance("migrated", { created_at: at });
   const fixes: ProfileFix[] = [];
@@ -743,9 +741,6 @@ function drift(f: ProfileFix): FixView["drift"] {
   return out.length > 0 ? out : null;
 }
 
-/** Names a mod update split into several patches (`MockInit.ambiguousFix`): the patches each could mean. */
-const AMBIGUOUS: Record<string, string[]> = {};
-
 /** Like the service's `status`: Needs review when the game changed since the fix was stamped (D74). */
 function statusOf(p: ModProfile, f: ProfileFix): FixStatus {
   const s = baseStatusOf(p, f);
@@ -760,10 +755,6 @@ function baseStatusOf(p: ModProfile, f: ProfileFix): FixStatus {
     return modOrderIntact(p, f) ? { state: "active" } : { state: "needs_review", reasons: ["Changed in Load order"] };
   }
   const subject = subjectOf(f);
-  const could = subject ? AMBIGUOUS[subject] : undefined;
-  if (subject && could) {
-    return { state: "needs_review", reasons: [`${could.length} patches could be ${subject}; nothing is applied until you pick one`] };
-  }
   const patch = subject ? findPatch(subject) : undefined;
   if (subject && !patch && f.change.kind !== "adjusted_copy") {
     return { state: "needs_review", reasons: [`${subject} is no longer in its mod`] };
@@ -830,7 +821,6 @@ function viewOf(p: ModProfile, f: ProfileFix, legacy: boolean): FixView {
     patch: subject ? label(subject, c.kind === "adjusted_copy" ? (c.glue.base_mod_id ?? "") : "") : null,
     related, source: f.provenance.source, provenance: f.provenance, paused: f.paused ?? false, fallback_text: null,
     drift: legacy ? null : drift(f), can_export: blocked === null, export_blocked_reason: blocked, legacy,
-    ...(subject && AMBIGUOUS[subject] && !legacy ? { candidates: AMBIGUOUS[subject].map((id) => label(id)) } : {}),
     ...(c.kind === "adjusted_copy" ? { glue_id: c.glue.id } : {}),
     ...(runLike ? { run_like_mod: runLike } : {}),
     ...(canRunLast(p, f, legacy) ? { can_run_last: true } : {}),
@@ -886,8 +876,8 @@ export function fixesView(p: ModProfile): FixesView {
     suggestions_note: null,
     stacking: p.stacking ?? "legacy",
     stacking_acknowledged: (p.notices_seen ?? []).includes("stacking_v1"),
-    plan_error: state.init.planError ?? null,
-    load_errors: state.init.loadErrors ?? [],
+    plan_error: null,
+    load_errors: [],
     plan_note: null,
     unreadable_fixes: 0,
     journal: (p.fix_journal ?? []).map((e, index) => ({ index, at: e.at, op: e.op, label: e.label, removed: e.removed?.length ?? 0, added: e.added?.length ?? 0 })),
@@ -896,7 +886,7 @@ export function fixesView(p: ModProfile): FixesView {
   };
 }
 
-/** The suggestions are ready (after `suggestionsDelayMs`), or a timer will make them so. */
+/** The suggestions are ready, or a timer will make them so. */
 let suggestionsReady = false;
 let suggestionsTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -909,7 +899,7 @@ export function suggestionsView(): Pick<FixesView, "suggestions" | "suggestions_
   const list = state.init.suggestions;
   if (!list || suggestionsReady) return { suggestions: list ?? [], suggestions_pending: false, suggestions_note: null };
   if (!state.init.suggestionsHeld) {
-    suggestionsTimer ??= setTimeout(releaseSuggestions, state.init.suggestionsDelayMs ?? 0);
+    suggestionsTimer ??= setTimeout(releaseSuggestions, 0);
   }
   return { suggestions: [], suggestions_pending: true, suggestions_note: null };
 }
@@ -1116,8 +1106,6 @@ export function seedLegacyCopy(p: ModProfile): void {
   sync(p);
 }
 
-/** The fix of `MockInit.ambiguousFix`: a GMenu update split "Menu keys" into its menu entry and its
- *  hotkeys, so the Disable could mean either (Ambiguous, §7.2). */
 /**
  * `MockInit.gameUpdated`: a Disable of GMenu's Hotkeys made before a game update that changed its
  * file, so the fix needs review (D74).
@@ -1146,18 +1134,3 @@ export function seedFactionOrder(p: ModProfile): void {
   opModOrder(p, "vehicle-pack", "ai-tweaks", 70, provenance("resolver"));
 }
 
-export function seedAmbiguousFix(p: ModProfile): void {
-  const made = "2026-10-20T09:00:00Z";
-  AMBIGUOUS["gmenu:menu-keys"] = ["menu-entry", "menu-hotkeys"];
-  const off: ProfileFix = {
-    id: "fx_a3b1c0ffee03", label: "Turn off Menu keys",
-    change: { kind: "disable", patch: { id: "gmenu:menu-keys", mod_id: "gmenu", fp: null } },
-    provenance: provenance("patch_toggle", { created_at: made, history: [{ at: made, what: "created", detail: "" }] }),
-    paused: false, undo: "remove", snapshots: {},
-  };
-  p.fixes = [...(p.fixes ?? []), off];
-  p.fixes_version = 1;
-  p.fix_journal = p.fix_journal ?? [];
-  p.notices_seen = [...new Set([...(p.notices_seen ?? []), "fixes_import_v1"])];
-  sync(p);
-}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "g_dumper",
+  "name": "GDumper (fixture)",
+  "version": "1.0.0",
+  "authors": [
+    "QuarterMaster tests"
+  ],
+  "description": "Synthetic fixture mod for the Phase C golden tests.",
+  "load_priority": 90,
+  "entry_patch": "qm.toml",
+  "relationships": {
+    "requires": {
+      "gmenu": ">=1.0.0"
+    },
+    "load_after": [
+      "gcore",
+      "gmenu"
+    ]
+  }
+}

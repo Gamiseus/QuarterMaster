@@ -1,0 +1,15 @@
+[manifest]
+version = "1.0.0"
+priority = 30
+
+# Its own line is BaseMod's first `cfg.bx`; the rung asks for the one at BaseMod's place 2.
+[[patches]]
+[patches.pattern]
+id = "follow_mod:a"
+target = "includes/owner.lua"
+pattern = 'cfg.bx = 1'
+position = "after"
+payload = '''
+cfg.follow = true
+'''
+anchors = [{ within = "base_mod:b", pattern = "cfg.bx*", b_site = 1 }]

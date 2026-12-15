@@ -1,0 +1,25 @@
+{
+  "profile_id": "default",
+  "generated_at": "2026-11-07T08:16:54.3446666-05:00[America/New_York]",
+  "enabled_mods": [
+    "gcore",
+    "gmenu",
+    "g_special_events",
+    "tactical_overhaul",
+    "gconsole",
+    "g_dumper"
+  ],
+  "mod_priorities": {
+    "gconsole": 50,
+    "g_special_events": 30,
+    "tactical_overhaul": 40,
+    "g_dumper": 60,
+    "gmenu": 20,
+    "gcore": 10
+  },
+  "patch_priorities": {},
+  "disabled_patches": [
+    "gcore:main_lua:16"
+  ],
+  "glue_patches": []
+}

@@ -1,0 +1,12 @@
+[manifest]
+version = "1.0.0"
+priority = 10
+[[patches]]
+[patches.pattern]
+id = "q_mod:q"
+target = "includes/cov.lua"
+pattern = 's.x = 1'
+position = "after"
+payload = '''
+s.q = 1
+'''

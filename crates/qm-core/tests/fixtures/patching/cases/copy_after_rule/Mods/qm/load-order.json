@@ -1,0 +1,16 @@
+{
+  "profile_id": "fixture",
+  "generated_at": "2026-11-07T00:00:00Z",
+  "enabled_mods": [
+    "copy_mod",
+    "late_mod"
+  ],
+  "patch_order": [
+    {
+      "patch": "late_mod:before_copy",
+      "before": [
+        "copy_mod:hooks"
+      ]
+    }
+  ]
+}

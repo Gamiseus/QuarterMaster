@@ -1,0 +1,56 @@
+[manifest]
+version = "1.0.0"
+priority = 40
+
+# Two prepends: each goes to the top of the frame, below the Steam safety block, so the
+# newest is on top.
+[[patches]]
+[patches.copy]
+id = "frame_mod:prepend_first"
+target = "main.lua"
+position = "prepend"
+payload = '''
+local frameModFirst = true'''
+priority = 1
+
+[[patches]]
+[patches.copy]
+id = "frame_mod:prepend_second"
+target = "main.lua"
+position = "prepend"
+payload = '''
+local frameModSecond = true'''
+priority = 2
+
+# Two appends: each goes just above the footer, so the newest is at the bottom.
+[[patches]]
+[patches.copy]
+id = "frame_mod:append_first"
+target = "main.lua"
+position = "append"
+sources = ["extra/tail.lua"]
+payload = '''
+print("[FrameMod] first append")'''
+priority = 3
+
+[[patches]]
+[patches.copy]
+id = "frame_mod:append_second"
+target = "main.lua"
+position = "append"
+payload = '''
+print("[FrameMod] second append")'''
+priority = 4
+
+# A pattern after the copies sees their text.
+[[patches]]
+[patches.pattern]
+id = "frame_mod:after_tail"
+target = "main.lua"
+pattern = 'function frameModTail()'
+position = "after"
+payload = '''
+  frameModSeen = 1
+'''
+match_indent = true
+priority = 5

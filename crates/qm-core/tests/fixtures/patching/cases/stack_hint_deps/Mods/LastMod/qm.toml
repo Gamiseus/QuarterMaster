@@ -1,0 +1,26 @@
+[manifest]
+version = "1.0.0"
+priority = 5
+
+# Runs first, and asks to stay at the bottom of the code at each line.
+[[patches]]
+[patches.pattern]
+id = "last_mod:hint:1"
+target = "includes/hint.lua"
+pattern = 'local hooks = {}'
+position = "after"
+payload = '''
+hooks.last = true
+'''
+stack = "last"
+
+[[patches]]
+[patches.pattern]
+id = "last_mod:hint:2"
+target = "includes/hint.lua"
+pattern = 'function hooks.run()'
+position = "before"
+payload = '''
+hooks.last_before = true
+'''
+stack = "last"

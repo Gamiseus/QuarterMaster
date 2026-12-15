@@ -1,0 +1,25 @@
+[manifest]
+version = "1.0.0"
+priority = 50
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:includes_urb_engine_lua:12"
+target = "includes/urb_engine.lua"
+pattern = 'player.borderLess = 0'
+position = "after"
+payload = '''
+  player.option_squadLimitEnabled = 1
+'''
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:includes_urb_engine_lua:13"
+target = "includes/urb_engine.lua"
+pattern = 'print("patching for 0.5.1")'
+position = "after"
+payload = '''
+  if(player.option_squadLimitEnabled == nil) then player.option_squadLimitEnabled = 1 end
+'''
+match_indent = true

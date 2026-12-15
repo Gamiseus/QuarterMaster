@@ -41,20 +41,6 @@ function setPatchesEnabled(ids: string[], enabled: boolean): null {
   return null;
 }
 
-/** `MockInit.orderReports`: one of each order report the simulation gives (G15). */
-const ORDER_REPORTS: Pick<SimulationOverview, "overridden_rules" | "unknown_ids" | "suspended_rungs" | "invalid_rungs"> = {
-  overridden_rules: ["profile rule Hotkeys before Menu entry ignored: Hotkeys requires Menu entry"],
-  unknown_ids: ["gmenu:old-entry"],
-  suspended_rungs: [{
-    patch_id: "Minimap", rung: 0, source: "author",
-    reason: "Minimap and Compass would each have to run first, so Minimap uses its own line",
-  }],
-  invalid_rungs: [{
-    patch_id: "ai-overlay", rung: 0, reason: "not_required", source: "author",
-    detail: "AI Tweaks places code inside Tactical HUD's change but does not require Tactical HUD; QuarterMaster uses its own line",
-  }],
-};
-
 /** `MockInit.lineRulesUnseen`: what the newer line rules change (D51). */
 const LINE_RULES_CHANGE = {
   files: ["scripts/ui/hud.lua"],
@@ -156,9 +142,8 @@ export const handlers: Handlers = {
       ? { status: "loading" }
       : ready({
           ...withUnlisted(simulationFor(activeProfile())),
-          plan_error: state.init.planError ?? null,
-          load_errors: state.init.loadErrors ?? [],
-          ...(state.init.orderReports ? ORDER_REPORTS : {}),
+          plan_error: null,
+          load_errors: [],
           ...(state.init.lineRulesUnseen && activeProfile().line_rules_v2 == null ? { line_rules_change: LINE_RULES_CHANGE } : {}),
         }),
   mod_patches_get: (args) => ready(patchesFor(String(args.modId), activeProfile())),

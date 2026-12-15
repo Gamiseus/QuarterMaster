@@ -5,7 +5,6 @@ import type {
   IssueReportRequest,
   JobInfo,
   LaunchRequest,
-  LoadError,
   LoadOrderUpdate,
   ModProfile,
   OrderRule,
@@ -68,10 +67,6 @@ export interface MockInit {
   /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
   restore?: "ok" | "integrity";
-  /** github.com answers 429: the update report says `busy`. */
-  githubBusy?: boolean;
-  /** The mod index site is unreachable: Browse shows the offline copy. */
-  indexOffline?: boolean;
   /** Adds SoundSwap, an asset-only mod, to the library and the active profile. */
   assetMod?: boolean;
   /** The asset ledger lists overlaps: two sound mods and a faction on the same files. */
@@ -88,42 +83,26 @@ export interface MockInit {
   health?: "healthy" | "modded" | "mismatch" | "attention";
   /** The active profile's run log holds one finished run with this outcome (D67). None by default. */
   lastRun?: RunOutcome;
-  /** How a test run from "Find the cause" ends (D68); clean by default. */
-  trialOutcome?: RunOutcome;
   /** A fix, patch or mod id: a test run crashes unless it leaves this out (the search's seeded cause, D68). */
   bisectCulprit?: string;
   /** How long a test run plays before the game closes, in ms (default 600). */
   trialMs?: number;
-  /** The save backup before a test run fails, so the test is refused. */
-  trialBackupFails?: boolean;
   /** Starting appearance settings (colour vision, contrast, text size). */
   appearance?: { color_vision?: string; high_contrast?: boolean; text_scale?: number };
-  /** The simulation reports that load-order.json cannot be used (the game would load no mods). */
-  planError?: string;
-  /** The simulation reports mods that fail to load (each skipped with its requirers). */
-  loadErrors?: LoadError[];
   /** The active profile is from before stacking: no mode set and the stacking notice unseen (D3). */
   stackingUnseen?: boolean;
   /** The newer line rules change the active profile's game text and it has no answer yet: the notice shows (D51). */
   lineRulesUnseen?: boolean;
-  /** Tactical HUD's and AI Tweaks' conflict is two changes to one line, with each version of the line (D49). */
-  sameLine?: boolean;
   /** The active profile has a Disable fix whose patch its mod changed since (Needs review), and a working order fix. */
   driftedFix?: boolean;
-  /** The active profile has a Disable fix that a GMenu update made Ambiguous: Review asks which patch it is for (§9.3). */
-  ambiguousFix?: boolean;
   /** The active profile has an adjusted copy of Vehicle init from before copies ran as their base mod (D58). */
   legacyCopy?: boolean;
   /** The working order fix was saved as a compatibility patch and a newer rule for its patch made since (D71). */
   exportClash?: boolean;
-  /** Importing the earlier fixes into the ledger fails with this reason (D38). */
-  migrationError?: string;
   /** Adds GCore's Clear pathfinding on Halt, which takes the line AI Tweaks' Halt reset needs (region options, §9.2). */
   regionConflict?: boolean;
   /** Adds the Halt split of §10.1: GCore's line splits AI Tweaks' Clear path on Halt, which then runs as separate edits. */
   haltSplit?: boolean;
-  /** The simulation reports order rules and places it does not use (G15). */
-  orderReports?: boolean;
   /** Minimap is turned off, so Compass, which anchors on Minimap's code, fails under it (G10). */
   failureChain?: boolean;
   /** Adds AI Compat, a compatibility mod with one applied and one ignored override (§11.7). */
@@ -134,8 +113,6 @@ export interface MockInit {
   breaksOn?: string;
   /** Suggested fixes the Fixes view lists (§9.1); none by default. */
   suggestions?: FixSuggestion[];
-  /** How long the suggestions stay pending after the first read, like the backend's job. */
-  suggestionsDelayMs?: number;
   /** The suggestions stay pending until `window.__qmMockReleaseSuggestions()` (tests that must not race a timer). */
   suggestionsHeld?: boolean;
   /** The active profile has a Disable fix made before a game update changed its file, so it needs review (D74). */
@@ -153,8 +130,6 @@ export interface MockInit {
   twoVersions?: boolean;
   /** A newer QuarterMaster (9.9.0) is out. */
   launcherUpdate?: boolean;
-  /** The launcher this one replaced can be put back. */
-  launcherRollback?: boolean;
   /** The game folder holds a manual install: three mods, one unreadable folder and an old winmm.dll. */
   manualInstall?: boolean;
   /** An earlier QuarterMaster left its data in AppData. */

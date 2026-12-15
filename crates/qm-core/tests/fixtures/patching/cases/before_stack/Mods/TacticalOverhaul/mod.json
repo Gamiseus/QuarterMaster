@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "tactical_overhaul",
+  "name": "TacticalOverhaul (fixture)",
+  "version": "1.0.0",
+  "authors": [
+    "QuarterMaster tests"
+  ],
+  "description": "Synthetic fixture mod for the Phase C golden tests.",
+  "load_priority": 50,
+  "entry_patch": "qm.toml",
+  "relationships": {
+    "requires": {
+      "gcore": ">=1.0.0"
+    },
+    "recommends": {
+      "gmenu": ">=1.0.0"
+    },
+    "load_after": [
+      "gcore",
+      "gmenu"
+    ]
+  }
+}

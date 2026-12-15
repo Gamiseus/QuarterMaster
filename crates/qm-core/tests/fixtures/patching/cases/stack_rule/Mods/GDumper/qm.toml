@@ -1,0 +1,14 @@
+[manifest]
+version = "1.0.0"
+priority = 90
+
+[[patches]]
+[patches.pattern]
+id = "g_dumper:main_lua:2"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = '''
+gdumper = require "includes/gdumper"
+'''
+match_indent = true

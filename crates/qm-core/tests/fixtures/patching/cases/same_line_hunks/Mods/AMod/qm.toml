@@ -1,0 +1,22 @@
+[manifest]
+version = "1.0.0"
+priority = 10
+
+# Changes `u.armor` and adds `u.morale` below `u.range`.
+[[patches]]
+[patches.pattern]
+id = "amod:same_line:1"
+target = "includes/same_line.lua"
+pattern = '''
+u.speed = 10
+u.armor = 2
+u.range = 5
+'''
+position = "at"
+payload = '''
+u.speed = 10
+u.armor = 4
+u.range = 5
+u.morale = 1
+'''
+match_indent = true

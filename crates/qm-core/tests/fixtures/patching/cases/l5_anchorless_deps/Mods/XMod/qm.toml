@@ -1,0 +1,15 @@
+[manifest]
+version = "1.0.0"
+priority = 20
+
+# An insert-only `at`: it writes its line back and adds one below (no anchor of its own).
+[[patches]]
+[patches.pattern]
+id = "x_mod:l5:1"
+target = "includes/l5.lua"
+pattern = 'local state = {}'
+position = "at"
+payload = '''
+local state = {}
+state.x = 1
+'''

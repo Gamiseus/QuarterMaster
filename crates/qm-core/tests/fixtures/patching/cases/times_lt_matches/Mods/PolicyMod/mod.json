@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "policy_mod",
+  "name": "PolicyMod (fixture)",
+  "version": "1.0.0",
+  "authors": [
+    "QuarterMaster tests"
+  ],
+  "description": "Synthetic fixture mod for the Phase C golden tests.",
+  "load_priority": 50,
+  "entry_patch": "qm.toml",
+  "relationships": {}
+}

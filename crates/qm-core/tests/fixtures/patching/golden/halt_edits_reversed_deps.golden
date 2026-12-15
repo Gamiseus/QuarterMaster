@@ -1,0 +1,12 @@
+# Golden: halt_edits_reversed_deps. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+stacking dependencies
+order
+   1 pattern tactical_overhaul:main_lua:6 prio=50
+   2 pattern gcore:main_lua:16 prio=5
+file main.lua
+  sha256 ffeb44705bb90bb64ac9b5aa4a0d08e5c8b1fae7782bc970d3b1e74e23df83fa
+  lines 41
+  record tactical_overhaul:main_lua:6 applied 1
+  record gcore:main_lua:16 applied 1
+  prepared_sha256 60427fbd2b6e236e1069d3a5a6667cfa39070e232dd12054c8c29541ada1d2f6
+  stack 18105 after gcore:main_lua:16 tactical_overhaul:main_lua:6

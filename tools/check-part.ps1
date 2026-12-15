@@ -23,8 +23,6 @@ if ($Part -eq "ui") {
     Step "npm test" $ui { npm test }
     # Playwright builds the mock bundle into launcher-ui\dist-e2e and serves it on port 5173
     # (vite preview); that port must be free.
-    # Visual baselines are valid for the Windows 11 reference environment (Segoe UI Variable);
-    # on a different setup, regenerate them with: npx playwright test --update-snapshots
     Step "npm run e2e" $ui { npm run e2e }
 } else {
     # The loader DLL builds in its own folder, so cargo does not queue it behind the launcher

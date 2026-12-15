@@ -1,0 +1,31 @@
+[manifest]
+version = "1.0.0"
+priority = 50
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:includes_urb_engine_lua:11"
+target = "includes/urb_engine.lua"
+pattern = 'function op_musicButton()'
+position = "before"
+payload = '''
+function op_squadLimitButton()
+  modSettings.squadLimitEnabled = 1 - modSettings.squadLimitEnabled
+end
+
+'''
+match_indent = true
+
+[[patches]]
+[patches.pattern]
+id = "tactical_overhaul:includes_urb_engine_lua:9"
+target = "includes/urb_engine.lua"
+pattern = 'function op_soundButton()'
+position = "before"
+payload = '''
+function squadSizer()
+  return 6
+end
+
+'''
+match_indent = true

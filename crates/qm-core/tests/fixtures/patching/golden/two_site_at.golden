@@ -1,0 +1,10 @@
+# Golden: two_site_at. Regenerate with QM_UPDATE_GOLDENS=1 (see golden.rs).
+order
+   1 pattern gcore:includes_urb_engine_lua:30 prio=5
+   2 pattern tactical_overhaul:includes_urb_engine_lua:10 prio=50
+file includes/urb_engine.lua
+  sha256 b248ebcd6b3a56a794374f480e30e1a44a49e46c9ed45ee6e33d379d59227cd9
+  lines 60
+  record gcore:includes_urb_engine_lua:30 applied 2
+  record tactical_overhaul:includes_urb_engine_lua:10 applied 2
+  prepared_sha256 b248ebcd6b3a56a794374f480e30e1a44a49e46c9ed45ee6e33d379d59227cd9

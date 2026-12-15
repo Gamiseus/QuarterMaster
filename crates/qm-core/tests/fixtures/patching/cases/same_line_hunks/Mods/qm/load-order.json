@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "profile_id": "fixture",
+  "generated_at": "2026-11-09T00:00:00Z",
+  "enabled_mods": [
+    "amod",
+    "bmod"
+  ],
+  "skip_hunks": [
+    {
+      "fix_id": "fx_keep_amod",
+      "patch": {
+        "id": "bmod:same_line:1",
+        "mod_id": "bmod"
+      },
+      "hunk": {
+        "fp": {
+          "anchor": "b882269129c743e80bac56d1a6b1da39",
+          "payload": "9d9e6b806b025dbc78fa176e7ff7271f",
+          "source": "qm.toml",
+          "ordinal": 1
+        },
+        "vanilla": "u.armor = 2",
+        "ordinal": 0,
+        "keep": "amod:same_line:1"
+      }
+    }
+  ]
+}

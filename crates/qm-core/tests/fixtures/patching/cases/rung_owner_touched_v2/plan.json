@@ -1,0 +1,10 @@
+{
+  "profile_id": "fixture",
+  "generated_at": "2026-11-08T00:00:00Z",
+  "enabled_mods": [
+    "base_mod",
+    "touch_mod",
+    "follow_mod"
+  ],
+  "line_rules_v2": true
+}
