@@ -133,27 +133,44 @@ fn export_then_import_code_roundtrip() {
     def.mod_priorities.insert("probe".into(), 70);
     c.fx.paths.save_profile(&def).unwrap();
 
-    let code = c.svc.profile_export_code("default").unwrap();
-    assert!(code.starts_with("QM1-"));
-    let imported = c.svc.profile_import_code(&code, "imported").unwrap();
+    let shared = c.svc.profile_export_code("default").unwrap();
+    assert!(shared.code.starts_with("QM2-"));
+    // Not in the mod index, but installed here: nothing to download.
+    assert_eq!(shared.left_out, ["probe"]);
+    let wait = || assert!(c.svc.jobs().wait_idle(std::time::Duration::from_secs(60)));
+    c.svc
+        .profile_import_code(&shared.code, "Imported".into(), None)
+        .unwrap();
+    wait();
+    let imported = c.svc.profile_get("imported").unwrap();
+    assert_eq!(imported.name, "Imported");
     assert_eq!(imported.enabled_mods, vec!["probe".to_string()]);
     assert_eq!(imported.mod_priorities.get("probe"), Some(&70));
-
     assert_eq!(
-        c.svc
-            .profile_import_code(&code, "imported")
-            .unwrap_err()
-            .kind,
-        ErrorKind::Conflict
+        imported.pinned_versions.get("probe").map(String::as_str),
+        Some("1.0.0")
     );
-    for bad in ["nope", "", "QM1-!!"] {
+
+    // The same name again is another profile, never the first one replaced.
+    c.svc
+        .profile_import_code(&shared.code, "Imported".into(), None)
+        .unwrap();
+    wait();
+    assert!(c.svc.profile_get("imported-2").is_ok());
+    for bad in ["nope", "", "QM2-!!"] {
         assert_eq!(
-            c.svc.profile_import_code(bad, "x").unwrap_err().kind,
+            c.svc
+                .profile_import_code(bad, "x".into(), None)
+                .unwrap_err()
+                .kind,
             ErrorKind::InvalidInput
         );
     }
     assert_eq!(
-        c.svc.profile_import_code(&code, " ").unwrap_err().kind,
+        c.svc
+            .profile_import_code(&shared.code, " ".into(), None)
+            .unwrap_err()
+            .kind,
         ErrorKind::InvalidInput
     );
 }

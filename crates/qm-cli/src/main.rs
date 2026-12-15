@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use qm_core::patch::table::PatchTable;
 use qm_manager::{
-    decode_profile_code, lint_mod_directory, package_mod_release, register_windows_protocols,
-    resolve_load_order, scaffold_new_mod, simulate_and_analyze_patches_with,
-    ConflictResolutionSuggestion, DetectedConflict, LaunchMethod, QuarterMasterPaths,
-    SimulationOptions,
+    lint_mod_directory, package_mod_release, register_windows_protocols, resolve_load_order,
+    scaffold_new_mod, simulate_and_analyze_patches_with, ConflictResolutionSuggestion,
+    DetectedConflict, LaunchMethod, QuarterMasterPaths, SimulationOptions,
 };
 use qm_schema::{compare_saves, generate_mod_json_schema, generate_qm_toml_schema};
-use qm_service::testing::NullSink;
-use qm_service::{GameStage, LaunchRequest, QmError, Service, Win32Probe};
+use qm_service::ops::modpacks::{ModpackPreview, ModpackSource};
+use qm_service::testing::{NullSink, RecordingSink};
+use qm_service::{GameStage, JobId, LaunchRequest, QmError, QmEvent, Service, Win32Probe};
 
 fn print_help() {
     let templates: Vec<String> = qm_manager::templates::templates()
@@ -67,8 +67,9 @@ LIBRARY, PROFILES AND SAVES
   sync-workspace [<folder>]            Copy every mod of the workspace mods folder into the library.
   verify-library                       Check that no installed mod's files were changed.
   profile list | activate <id> | clone <src> <new_id> [<name>] | diff <a> <b>
-  profile export-code <id>             Print a share code (QM1-...) for a profile.
-  profile import-code <code> [<new_id>]  Make a profile from a share code.
+  profile export-code <id>             Print a share code (QM2-...) for a profile.
+  profile import-code <code> [<name>]  Make a profile from a share code, downloading its mods from
+                                       the mod list.
   save list | inspect [<id>] | backup <id> [<label>] | restore <id> <backup_id> | compare <a> <b>
 
 OTHER
@@ -94,8 +95,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // Handle `qm://` or `nxm://` URL protocol invocation or `--url` / `--import-pack` flags
-    if args[0].starts_with("qm://") || args[0].starts_with("nxm://") {
+    // `qm://` links and `.qmpack` files registered to `qm` itself (no launcher beside it).
+    if args[0].starts_with("qm://") {
         return handle_url_scheme(&args[0]);
     }
     if args[0] == "--url" {
@@ -105,22 +106,29 @@ fn main() -> ExitCode {
     }
     if args[0] == "--import-pack" {
         if let Some(pack_path) = args.get(1) {
-            let paths = QuarterMasterPaths::resolve(None);
-            match paths.import_qmpack_file(Path::new(pack_path)) {
-                Ok(preview) => {
-                    let id = paths.free_profile_id(&preview.manifest.name);
-                    if let Err(e) = paths.apply_modpack_as_profile(&preview.manifest, &id) {
-                        eprintln!("Failed to import .qmpack: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                    println!("Imported .qmpack '{}' as profile '{}'", pack_path, id);
-                    return ExitCode::SUCCESS;
+            let (svc, sink) = recording_service(&QuarterMasterPaths::resolve(None));
+            let path = PathBuf::from(pack_path);
+            let result = svc
+                .modpack_inspect(&path)
+                .map_err(|e| e.message)
+                .and_then(|preview| {
+                    println!("{}", import_summary(&preview, "The modpack"));
+                    run_import(
+                        &svc,
+                        &sink,
+                        svc.modpack_import(path, preview.name.clone(), None),
+                    )
+                });
+            return match result {
+                Ok(id) => {
+                    println!("Imported '{pack_path}' as profile '{id}'.");
+                    ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("Failed to import .qmpack: {e}");
-                    return ExitCode::FAILURE;
+                    eprintln!("Failed to import the modpack: {e}");
+                    ExitCode::FAILURE
                 }
-            }
+            };
         }
     }
 
@@ -169,38 +177,37 @@ fn main() -> ExitCode {
 
 fn handle_url_scheme(url: &str) -> ExitCode {
     println!("[QM URL Handler] Received URL: {url}");
-    let paths = QuarterMasterPaths::resolve(None);
     if let Some(code_rest) = url.strip_prefix("qm://import-profile?code=") {
-        match decode_profile_code(code_rest) {
-            Ok(pack) => {
-                // A link on a web page can open this handler: nothing is made until the
-                // person at the keyboard says so.
-                println!("{}", profile_link_summary(&pack));
-                print!("Add this profile? [y/N] ");
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-                let mut answer = String::new();
-                let read = std::io::stdin().read_line(&mut answer);
-                if read.is_err() || !is_yes(&answer) {
-                    println!("Nothing was added.");
-                    return ExitCode::SUCCESS;
-                }
-                let id = paths.free_profile_id(&pack.name);
-                match paths.apply_modpack_as_profile(&pack, &id) {
-                    Ok(p) => {
-                        println!("Imported profile '{}' (id: {})", p.name, p.id);
-                        return ExitCode::SUCCESS;
-                    }
-                    Err(e) => {
-                        eprintln!("Failed to apply profile code: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
+        let (svc, sink) = recording_service(&QuarterMasterPaths::resolve(None));
+        let preview = match svc.profile_code_inspect(code_rest) {
+            Ok(p) => p,
             Err(e) => {
-                eprintln!("Invalid profile code in URL: {e}");
+                eprintln!("Invalid profile code in URL: {}", e.message);
                 return ExitCode::FAILURE;
             }
+        };
+        // A link on a web page can open this handler: nothing is made or downloaded until
+        // the person at the keyboard says so.
+        println!("{}", import_summary(&preview, "A link"));
+        print!("Add this profile? [y/N] ");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut answer = String::new();
+        let read = std::io::stdin().read_line(&mut answer);
+        if read.is_err() || !is_yes(&answer) {
+            println!("Nothing was added.");
+            return ExitCode::SUCCESS;
         }
+        let job = svc.profile_import_code(code_rest, preview.name.clone(), None);
+        return match run_import(&svc, &sink, job) {
+            Ok(id) => {
+                println!("Imported profile '{}' (id: {id})", shown(&preview.name, 64));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("Failed to import the profile: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Some(install_url) = url.strip_prefix("qm://install?url=") {
         // A link on a web page can open this handler, so the address is never used as a
@@ -241,24 +248,67 @@ fn shown(s: &str, max: usize) -> String {
 }
 
 /// What a profile link would add, for the question before it is added.
-fn profile_link_summary(pack: &qm_manager::devtools::ModpackManifest) -> String {
+/// What an import would add, and where each mod comes from.
+fn import_summary(preview: &ModpackPreview, who: &str) -> String {
     let mut out = format!(
-        "A link wants to add the profile \"{}\" with {} mod(s):",
-        shown(&pack.name, 64),
-        pack.mods.len()
+        "{who} wants to add the profile \"{}\" with {} mod(s):",
+        shown(&preview.name, 64),
+        preview.mods.len()
     );
-    for m in pack.mods.iter().take(20) {
+    for m in preview.mods.iter().take(20) {
+        let from = match m.source {
+            ModpackSource::Installed => "installed",
+            ModpackSource::Bundled => "in the pack",
+            ModpackSource::Download => "downloaded from the mod list",
+            ModpackSource::Missing => "missing: not installed, not in the mod list",
+        };
+        let version = m.other_version.as_deref().unwrap_or(&m.version);
         out.push_str(&format!(
-            "\n  - {} {}",
+            "\n  - {} {} ({from})",
             shown(&m.name, 48),
-            shown(&m.version, 16)
+            shown(version, 16)
         ));
+        if let Some(why) = &m.skipped {
+            out.push_str(&format!("; {why}, so the game skips it"));
+        }
     }
-    if pack.mods.len() > 20 {
-        out.push_str(&format!("\n  ... and {} more", pack.mods.len() - 20));
+    if preview.mods.len() > 20 {
+        out.push_str(&format!("\n  ... and {} more", preview.mods.len() - 20));
     }
-    out.push_str("\nIt only makes the profile. No mod is downloaded or installed.");
     out
+}
+
+/// A service whose job results can be read back.
+fn recording_service(paths: &QuarterMasterPaths) -> (Service, Arc<RecordingSink>) {
+    let sink = Arc::new(RecordingSink::new());
+    let svc = Service::new(paths.clone(), sink.clone(), Arc::new(Win32Probe));
+    (svc, sink)
+}
+
+/// Waits for an import job; returns the new profile's id.
+fn run_import(
+    svc: &Service,
+    sink: &RecordingSink,
+    job: Result<JobId, QmError>,
+) -> Result<String, String> {
+    let id = job.map_err(|e| e.message)?;
+    svc.jobs()
+        .wait_for(id, std::time::Duration::from_secs(3600));
+    sink.events()
+        .into_iter()
+        .find_map(|e| match e {
+            QmEvent::JobFinished {
+                id: got,
+                error,
+                output,
+                ..
+            } if got == id => Some(match error {
+                Some(e) => Err(e.message),
+                None => output.ok_or_else(|| "The import made no profile.".to_string()),
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| Err("The import did not finish.".to_string()))
 }
 
 fn cmd_ui(args: &[String]) -> Result<(), String> {
@@ -842,23 +892,28 @@ fn cmd_profile(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String
             let id = args
                 .get(1)
                 .ok_or("Usage: qm profile export-code <profile_id>")?;
-            let code = paths.export_profile_code(id)?;
-            println!("{code}");
+            let shared = new_service(paths)
+                .profile_export_code(id)
+                .map_err(|e| e.message)?;
+            println!("{}", shared.code);
+            if !shared.left_out.is_empty() {
+                eprintln!(
+                    "Not in the mod list, so the code can't bring: {}. Share a modpack for those.",
+                    shared.left_out.join(", ")
+                );
+            }
             Ok(())
         }
         "import-code" => {
             let code = args
                 .get(1)
-                .ok_or("Usage: qm profile import-code <QM1-...> <new_id>")?;
-            let new_id = args.get(2).map(|s| s.as_str()).unwrap_or("imported");
-            let manifest = decode_profile_code(code)?;
-            let p = paths.apply_modpack_as_profile(&manifest, new_id)?;
-            println!(
-                "Imported profile '{}' (id: {}) with {} mods.",
-                p.name,
-                p.id,
-                p.enabled_mods.len()
-            );
+                .ok_or("Usage: qm profile import-code <QM2-...> [<name>]")?;
+            let (svc, sink) = recording_service(paths);
+            let preview = svc.profile_code_inspect(code).map_err(|e| e.message)?;
+            let name = args.get(2).cloned().unwrap_or_else(|| preview.name.clone());
+            println!("{}", import_summary(&preview, "The code"));
+            let id = run_import(&svc, &sink, svc.profile_import_code(code, name, None))?;
+            println!("Imported profile '{id}'.");
             Ok(())
         }
         other => Err(format!("Unknown profile subcommand '{other}'")),
@@ -1397,6 +1452,30 @@ fn cmd_watch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> 
     }
 }
 
+/// A faction's unit variants and class looks, for `qm faction check`.
+fn print_looks(f: &qm_schema::faction::ResolvedFaction) {
+    for ua in &f.unit_art {
+        let ids: Vec<&str> = ua.variants.iter().map(|v| v.id.as_str()).collect();
+        println!(
+            "  variants of {}: {} (drawn on {})",
+            ua.unit,
+            ids.join(", "),
+            ua.tags.join(", ")
+        );
+    }
+    if !f.class_looks.is_empty() {
+        let names: Vec<String> = f
+            .class_looks
+            .keys()
+            .map(|c| match f.class_look_units.get(c) {
+                Some(tags) => format!("{c} (on {})", tags.join(", ")),
+                None => c.clone(),
+            })
+            .collect();
+        println!("  class looks: {}", names.join(", "));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1478,29 +1557,5 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("not available yet"), "{text}");
-    }
-}
-
-/// A faction's unit variants and class looks, for `qm faction check`.
-fn print_looks(f: &qm_schema::faction::ResolvedFaction) {
-    for ua in &f.unit_art {
-        let ids: Vec<&str> = ua.variants.iter().map(|v| v.id.as_str()).collect();
-        println!(
-            "  variants of {}: {} (drawn on {})",
-            ua.unit,
-            ids.join(", "),
-            ua.tags.join(", ")
-        );
-    }
-    if !f.class_looks.is_empty() {
-        let names: Vec<String> = f
-            .class_looks
-            .keys()
-            .map(|c| match f.class_look_units.get(c) {
-                Some(tags) => format!("{c} (on {})", tags.join(", ")),
-                None => c.clone(),
-            })
-            .collect();
-        println!("  class looks: {}", names.join(", "));
     }
 }

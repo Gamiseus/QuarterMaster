@@ -59,6 +59,18 @@ pub fn install_downloaded(
     expected_mod_id: Option<&str>,
     policy: &str,
 ) -> Result<Value, String> {
+    let ids = expected_mod_id.map(|id| vec![id.to_string()]);
+    install_downloaded_ids(paths, zip, source_url, ids, policy)
+}
+
+/// `install_downloaded` for the mods `ids` of a release (all of them when `None`).
+pub fn install_downloaded_ids(
+    paths: &QuarterMasterPaths,
+    zip: &Path,
+    source_url: &str,
+    ids: Option<Vec<String>>,
+    policy: &str,
+) -> Result<Value, String> {
     let result = (|| {
         // Perform pre-flight safety audit on the zip archive
         let security_report = audit_remote_archive_safety(zip)?;
@@ -66,7 +78,7 @@ pub fn install_downloaded(
             zip,
             Some(source_url.to_string()),
             false,
-            expected_mod_id.map(|id| vec![id.to_string()]),
+            ids,
             Some(policy.to_ascii_lowercase()),
         )?;
         Ok(json!({

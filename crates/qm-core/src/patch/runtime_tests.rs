@@ -4252,6 +4252,13 @@ buildings = [
 ]
 rooftops = { chance = 50, on = ["smallHouse", "bigHouse"] }
 "#,
+        r#"
+length = 5000
+buildings = [
+  { object = "workshop", count = 9, layout = "blocks", rows = [90, 270, 450], from = 300, to = 1080, section = 3, gap = 0, street = "none" },
+  { object = ["workshop", "tinyHouse"], count = 6, layout = "blocks", rows = [200, 520], from = 1400, gap = 4, vacant = 20 },
+]
+"#,
     ];
     let mut body = String::from("--RUNTIMES--\nlocal M = QM.Maps\nlocal n = 0\n");
     for (ti, src) in types.iter().enumerate() {

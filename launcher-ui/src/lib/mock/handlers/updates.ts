@@ -47,6 +47,16 @@ function installUpdate(modId: string) {
 
 const filter = (v: string | null | undefined) => (v && v.trim() && v.trim().toLowerCase() !== "all" ? v.trim().toLowerCase() : null);
 
+/** `a` is a later dotted version than `b` (numbers only, as the fixtures are). */
+function newer(a: string, b: string): boolean {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  }
+  return false;
+}
+
 function catalogGet(query: CatalogQuery) {
   const text = filter(query.text);
   const topic = filter(query.topic);
@@ -54,7 +64,9 @@ function catalogGet(query: CatalogQuery) {
   const entries = catalogFixture
     .map(({ entry }) => {
       const installed = mods.find((m) => m.name.toLowerCase() === entry.name.toLowerCase());
-      return { ...entry, installed: installed !== undefined, installed_version: installed?.version ?? null };
+      const installed_version = installed?.version ?? null;
+      const installed_newer = installed_version !== null && entry.latest_version !== null && newer(installed_version, entry.latest_version);
+      return { ...entry, installed: installed !== undefined, installed_version, installed_newer };
     })
     .filter(
       (e) =>

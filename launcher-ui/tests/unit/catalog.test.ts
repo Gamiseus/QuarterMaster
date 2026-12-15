@@ -30,10 +30,12 @@ function entry(id: string, topics: string[] = []): CatalogEntry {
     license: null,
     source_type: "GitHub",
     latest_release_tag: null,
+    latest_version: null,
     download_url: null,
     download_asset_name: null,
     installed: false,
     installed_version: null,
+    installed_newer: false,
     update_key: null,
     listing: "registered",
   };

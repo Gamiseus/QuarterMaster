@@ -7,6 +7,7 @@ import { renderWithTooltips } from "./harness/render";
 import Toasts from "../../src/components/Toasts.svelte";
 import { toasts } from "../../src/lib/stores/toasts.svelte";
 import OverlayHarness from "./harness/OverlayHarness.svelte";
+import NestedDialogHarness from "./harness/NestedDialogHarness.svelte";
 
 describe("Dialog", () => {
   it("opens, traps focus, and closes on Escape returning focus to the trigger", async () => {
@@ -35,6 +36,41 @@ describe("Dialog", () => {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("hands Escape and focus to the dialog below as soon as the top one closes", async () => {
+    // A browser fires a dialog's close event a task after close(); hold it back until the end.
+    const proto = HTMLDialogElement.prototype;
+    const { showModal, close } = proto;
+    const held: (() => void)[] = [];
+    const returnTo = new WeakMap<HTMLDialogElement, Element | null>();
+    proto.showModal = function (this: HTMLDialogElement) {
+      returnTo.set(this, document.activeElement);
+      this.setAttribute("open", "");
+    };
+    proto.close = function (this: HTMLDialogElement) {
+      if (!this.hasAttribute("open")) return;
+      this.removeAttribute("open");
+      (returnTo.get(this) as HTMLElement | null)?.focus?.();
+      held.push(() => this.dispatchEvent(new Event("close")));
+    };
+    try {
+      render(NestedDialogHarness);
+      await userEvent.click(screen.getByRole("button", { name: "Open outer" }));
+      const outer = await screen.findByRole("dialog", { name: "Outer" });
+      await userEvent.click(screen.getByRole("button", { name: "Open inner" }));
+      await screen.findByRole("dialog", { name: "Inner" });
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Inner" })).toBeNull());
+      // The opener is disabled, so focus can't go back to it: it goes to the dialog below, not the page.
+      expect(outer.contains(document.activeElement)).toBe(true);
+      await userEvent.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Outer" })).toBeNull());
+    } finally {
+      proto.showModal = showModal;
+      proto.close = close;
+      held.forEach((fire) => fire());
+    }
   });
 });
 

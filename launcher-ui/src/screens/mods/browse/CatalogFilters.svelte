@@ -1,6 +1,14 @@
 <script lang="ts">
   import { Button, Select, TextField } from "../../../components/ui";
   import { catalog } from "../../../lib/stores/catalog.svelte";
+  import { updates } from "../../../lib/stores/updates.svelte";
+
+  // The update check also asks GitHub for releases the list does not name yet, and refreshes
+  // Browse when it finds one.
+  const refresh = () => {
+    catalog.refresh().catch(() => {});
+    updates.refresh().catch(() => {});
+  };
 
   const SOURCES: { value: string | null; label: string }[] = [
     { value: null, label: "All sources" },
@@ -34,7 +42,7 @@
     items={SOURCES}
     bind:value={() => catalog.query.source, (v) => catalog.setSource(v ?? null)}
   />
-  <Button onclick={() => catalog.refresh().catch(() => {})}>Refresh</Button>
+  <Button onclick={refresh}>Refresh</Button>
 </div>
 
 <style>

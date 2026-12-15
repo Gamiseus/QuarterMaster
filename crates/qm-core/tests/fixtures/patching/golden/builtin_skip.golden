@@ -22,4 +22,4 @@ file main.lua
   record skip_mod:on_steam_block zero_matches 0
   record skip_mod:on_footer zero_matches 0
   record skip_mod:after_every_end applied 9
-  prepared_sha256 37106eea053f788aa377fee6d11b9628c5c996e6b7933c53ef905605771247cd
+  prepared_sha256 4ba5cea6e9a9974dd1476d8f7bf6831ebca730ebd5cb9126e2969aa6d7521f63

@@ -176,9 +176,10 @@ fn repository_without_releases_has_no_update() {
     assert!(c.info("gone").download_url.is_none());
 }
 
-/// An indexed mod's version comes from the index alone, without asking its repository.
+/// An indexed mod's version comes from the index. Its repository is asked once for its latest
+/// release, to find one the index does not name yet; none found (404 here), the index stands.
 #[test]
-fn indexed_mods_need_the_index_alone() {
+fn indexed_mods_need_the_index_and_one_release_check() {
     let server = Server::start(|base, r| match r.path.as_str() {
         "/api/v1/index.json" => Some(http(
             "200 OK",
@@ -198,9 +199,10 @@ fn indexed_mods_need_the_index_alone() {
         paths,
         vec![
             "/api/v1/index.json".to_string(),
+            "/o/hud/releases/latest".to_string(),
             "/Gamiseus/QuarterMaster/releases/latest".to_string()
         ],
-        "the index and one check for QuarterMaster itself"
+        "the index, one release check for the mod's repository, and one for QuarterMaster itself"
     );
 }
 

@@ -1,6 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emitMock } from "../events";
-import { conflict, mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
+import { mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
 import { handlers as app } from "./handlers/app";
 import { handlers as diagnostics } from "./handlers/diagnostics";
 import { handlers as engine, writeFromOutside } from "./handlers/engine";
@@ -21,7 +21,8 @@ import { handlers as updates } from "./handlers/updates";
 import { addCompatScenario, COMPAT_MOD, seedExportClash } from "./compat";
 import { releaseSuggestions, seedDriftedFixes, seedFactionOrder, seedGameUpdate, seedLegacyCopy } from "./ledger";
 import { addHaltScenario, addHaltSplitScenario } from "./patchworld";
-import { fail, log, restoreProfiles, state, type Handlers, type MockInit } from "./state";
+import { MOCK_OPEN_EVENT } from "../links";
+import { fail, log, openRequests, restoreProfiles, state, type Handlers, type MockInit } from "./state";
 
 export type { MockInit, MockLog } from "./state";
 
@@ -48,6 +49,10 @@ function applyInit(): void {
     settings.first_run_completed = false;
     settings.workspace_mods_dir = null;
   }
+  if (init.newerInstalled) {
+    const hud = fixtureMods.find((m) => m.id === "tactical-hud");
+    if (hud) hud.version = "2.1.0";
+  }
   if (init.twoVersions) {
     const gcore = fixtureMods.find((m) => m.id === "gcore");
     if (gcore) gcore.installed_versions = [gcore.version, "1.0.0"];
@@ -72,6 +77,7 @@ function applyInit(): void {
     profileDocs.default.mod_priorities = { ...profileDocs.default.mod_priorities, [COMPAT_MOD]: 70 };
   }
   if (init.appearance) Object.assign(settings, init.appearance);
+  if (init.open) openRequests.push(...init.open);
   if (init.assetMod && !fixtureMods.some((m) => m.id === soundSwap.id)) {
     fixtureMods.push(soundSwap);
     if (!restored) profileDocs.default.enabled_mods.push(soundSwap.id);
@@ -91,4 +97,8 @@ export function installMockBackend(): void {
   window.__qmMockLog = log;
   window.__qmMockReleaseSuggestions = releaseSuggestions;
   window.__qmMockEngineWrite = writeFromOutside;
+  window.__qmMockOpen = (requests) => {
+    openRequests.push(...requests);
+    window.dispatchEvent(new Event(MOCK_OPEN_EVENT));
+  };
 }

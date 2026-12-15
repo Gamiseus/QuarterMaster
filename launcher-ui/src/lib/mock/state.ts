@@ -7,6 +7,7 @@ import type {
   LaunchRequest,
   LoadOrderUpdate,
   ModProfile,
+  OpenRequest,
   OrderRule,
   QmError,
   RevealKind,
@@ -27,6 +28,8 @@ export interface MockLog {
   /** `install`, `apply` and `rollback` of QuarterMaster's own update, in order. */
   launcherUpdates: string[];
   catalogInstalls: string[];
+  /** Modpack exports: the profile and whether every mod's files were asked for. */
+  modpackExports: { profile: string; allFiles: boolean }[];
   reveals: RevealKind[];
   /** Dossier exports: the slot name and the text, as the save dialog would have written it. */
   dossierExports: { slotName: string; text: string }[];
@@ -63,6 +66,8 @@ export interface MockLog {
 
 /** Set by e2e specs (via an init script) before the app loads to steer the mock backend. */
 export interface MockInit {
+  /** Links or modpack files the launcher was started with. */
+  open?: OpenRequest[];
   firstRun?: boolean;
   /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
@@ -128,6 +133,8 @@ export interface MockInit {
   unlistedConflicts?: boolean;
   /** GCore has an older version installed beside the newest. */
   twoVersions?: boolean;
+  /** Tactical HUD installed at 2.1.0, newer than the catalog's 2.0.1. */
+  newerInstalled?: boolean;
   /** A newer QuarterMaster (9.9.0) is out. */
   launcherUpdate?: boolean;
   /** The game folder holds a manual install: three mods, one unreadable folder and an old winmm.dll. */
@@ -156,7 +163,10 @@ declare global {
   }
 }
 
-export const log: MockLog = { lastLoadOrderSet: null, launches: [], imports: [], uninstalls: [], updateInstalls: [], launcherUpdates: [], catalogInstalls: [], reveals: [], dossierExports: [], updateChecks: 0, settingsPatches: [], glueCreates: [], orderRules: [], stackingSets: [], noticeDismissals: [], fixes: [], compatExports: [], trials: [], manualImports: 0, legacyMoves: 0, restarts: 0, issueReports: [], engineReveals: [], templateCreates: [], templateAdds: [], openedUrls: [] };
+export const log: MockLog = { lastLoadOrderSet: null, launches: [], imports: [], uninstalls: [], updateInstalls: [], launcherUpdates: [], catalogInstalls: [], modpackExports: [], reveals: [], dossierExports: [], updateChecks: 0, settingsPatches: [], glueCreates: [], orderRules: [], stackingSets: [], noticeDismissals: [], fixes: [], compatExports: [], trials: [], manualImports: 0, legacyMoves: 0, restarts: 0, issueReports: [], engineReveals: [], templateCreates: [], templateAdds: [], openedUrls: [] };
+
+/** Links and modpack files not yet taken by the window (`open_requests_take`). */
+export const openRequests: OpenRequest[] = [];
 
 /** Running mock jobs, as `jobs_list` reports them. */
 export const jobs: JobInfo[] = [];

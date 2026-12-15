@@ -226,6 +226,8 @@ do
             -- to the top).
             local ytop, ybot = ys[1], ys[1]
             for _, y in ipairs(ys) do ytop, ybot = math.min(ytop, y), math.max(ybot, y) end
+            -- 10 kept clear of other buildings, or less with a smaller gap: 0 puts them wall to wall.
+            local clear = math.max(0, math.min(gap, 10))
             local k, col, cur, last = 0, 0, a, nil
             while k < count do
               local x0 = cur
@@ -238,7 +240,7 @@ do
                 local y0 = ys[r] - half(kl)
                 if #ys > 1 and ys[r] == ytop then y0 = top + l - kl elseif #ys > 1 and ys[r] == ybot then y0 = top end
                 local bx = x0 + half(w - kw)
-                if hits(bx, y0, bx + kw, y0 + kl, 10, 0) then
+                if hits(bx, y0, bx + kw, y0 + kl, clear, 0) then
                   out.dropped = out.dropped + 1
                 elseif empty() then
                   lot(bx, y0, kw, kl)

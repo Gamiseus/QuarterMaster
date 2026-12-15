@@ -2,6 +2,7 @@
   import { call } from "../../lib/api";
   import { commands } from "../../lib/bindings";
   import { IconChevronDown } from "../../components/icons";
+  import { onOpenRequest } from "../../lib/links";
   import { Menu, mergeProps } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
   import { prelaunch } from "../../lib/stores/prelaunch.svelte";
@@ -21,6 +22,22 @@
   let newOpen = $state(false);
   let modpackPath = $state<string | null>(null);
   let modpackOpen = $state(false);
+  let importCode = $state("");
+
+  // Links and modpack files opened from Windows land here, whatever screen is showing.
+  $effect(() =>
+    onOpenRequest((r) => {
+      if (r.kind === "modpack") {
+        modpackPath = r.path;
+        modpackOpen = true;
+      } else if (r.kind === "share_code") {
+        importCode = r.code;
+        importOpen = true;
+      } else {
+        toasts.error("QuarterMaster can't open this link.", r.link);
+      }
+    }),
+  );
 
   async function pickModpack() {
     let picked: string | undefined;
@@ -104,6 +121,7 @@
       disabled: !app.startupDone,
       disabledReason: app.startupDone ? undefined : notReady,
       onselect: () => {
+        importCode = "";
         importOpen = true;
       },
     },
@@ -129,7 +147,7 @@
   disabled={!app.startupDone}
   onsubmit={createProfile}
 />
-<ShareCodeDialog bind:open={importOpen} mode="import" />
+<ShareCodeDialog bind:open={importOpen} mode="import" code={importCode} />
 <ModpackDialog bind:open={modpackOpen} path={modpackPath} />
 
 <style>

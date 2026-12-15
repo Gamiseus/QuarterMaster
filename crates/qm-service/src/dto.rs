@@ -740,10 +740,14 @@ pub struct CatalogEntry {
     pub license: Option<String>,
     pub source_type: String,
     pub latest_release_tag: Option<String>,
+    /// The version an install from here gives.
+    pub latest_version: Option<String>,
     pub download_url: Option<String>,
     pub download_asset_name: Option<String>,
     pub installed: bool,
     pub installed_version: Option<String>,
+    /// The installed version is newer than `latest_version`: installing would go back.
+    pub installed_newer: bool,
     pub update_key: Option<String>,
     /// `registered` (submitted to the site) or `discovered` (found by topic); empty for Nexus.
     pub listing: String,

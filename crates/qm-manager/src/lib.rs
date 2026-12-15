@@ -34,13 +34,13 @@ pub use conflict::{
     SimulatedFileResult, SimulationOptions, SimulationReport, StackBlock,
 };
 pub use devtools::{
-    decode_profile_code, encode_profile_code, fold_requested_features, lint_mod_directory,
-    package_mod_release, register_windows_protocols, requested_feature, scaffold_new_mod,
-    ModLintReport, ModpackImportPreview, ModpackManifest, ModpackModEntry,
+    check_pack_version, decode_profile_code, encode_profile_code, fold_requested_features,
+    lint_mod_directory, package_mod_release, register_windows_protocols, requested_feature,
+    scaffold_new_mod, ModLintReport, ModpackManifest, ModpackModEntry, PACK_FORMAT,
 };
 pub use library::{
-    copy_directory_clean, extract_zip_safely, inspect_mod_directory, validate_safe_relative_path,
-    ArchiveModCandidate, ImportSummary, InstalledMod, ModKind,
+    copy_directory_clean, extract_zip_safely, inspect_mod_directory, sha256_file,
+    validate_safe_relative_path, ArchiveModCandidate, ImportSummary, InstalledMod, ModKind,
 };
 pub use profiles::{
     build_plan, build_plan_for, builtin_vanilla_profile, builtin_vanilla_slot,

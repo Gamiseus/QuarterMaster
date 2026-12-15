@@ -43,8 +43,19 @@ vi.mock("../../src/lib/bindings", () => ({
     profileRename: vi.fn((id: string, name: string) => ok(doc(id, { name }))),
     profileClone: vi.fn((_id: string, name: string) => ok(doc("clone", { name }))),
     profileDelete: vi.fn(() => ok(null)),
-    profileExportCode: vi.fn(() => ok("QM1-abc")),
-    profileImportCode: vi.fn((_code: string, newId: string) => ok(doc(newId, { name: newId }))),
+    profileExportCode: vi.fn(() => ok({ code: "QM2-abc", left_out: [] as string[] })),
+    profileCodeInspect: vi.fn(() =>
+      ok({
+        name: "From pack",
+        description: "",
+        mods: [
+          { id: "gcore", name: "GCore", version: "1.4.0", source: "installed", other_version: null, skipped: null },
+          { id: "hud", name: "Better HUD", version: "2.0.0", source: "download", other_version: "2.1.0" },
+          { id: "fog", name: "Fog of War", version: "1.0.0", source: "missing", other_version: null, skipped: null },
+        ],
+      }),
+    ),
+    profileImportCode: vi.fn(() => ok(92)),
     profileDiff: vi.fn((a: string, b: string) =>
       ok({ profile_a_id: a, profile_b_id: b, only_in_a: ["alpha"], only_in_b: [], priority_diffs: [["beta", 10, 20]], setting_diffs: [] }),
     ),
@@ -320,9 +331,20 @@ describe("ManageProfilesDialog", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderWithTooltips(ManageProfilesDialog, { open: true });
     await userEvent.click(await screen.findByRole("button", { name: "Copy share code" }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("QM1-abc"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith("QM2-abc"));
     expect(commands.profileExportCode).toHaveBeenCalledWith("p1");
     expect(screen.queryByRole("dialog", { name: "Share code" })).toBeNull();
+  });
+
+  it("names the mods a share code can't bring", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    vi.mocked(commands.profileExportCode).mockImplementationOnce(() => ok({ code: "QM2-abc", left_out: ["Local Mod"] }) as never);
+    renderWithTooltips(ManageProfilesDialog, { open: true });
+    await userEvent.click(await screen.findByRole("button", { name: "Copy share code" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share code" });
+    expect(within(dialog).getByRole("note").textContent).toContain("Local Mod");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("QM2-abc");
   });
 
   it("saves the Steam launch method as steam_url", async () => {
@@ -357,7 +379,7 @@ describe("ManageProfilesDialog", () => {
     renderWithTooltips(ManageProfilesDialog, { open: true });
     await userEvent.click(await screen.findByRole("button", { name: "Copy share code" }));
     const dialog = await screen.findByRole("dialog", { name: "Share code" });
-    expect((within(dialog).getByLabelText("Share code") as HTMLInputElement).value).toBe("QM1-abc");
+    expect((within(dialog).getByLabelText("Share code") as HTMLInputElement).value).toBe("QM2-abc");
   });
 
   it("disables edits until startup is done", async () => {
@@ -370,23 +392,47 @@ describe("ManageProfilesDialog", () => {
 });
 
 describe("ShareCodeDialog import", () => {
-  it("imports a code under a slugged id and renames the profile", async () => {
+  it("previews where each mod comes from, then imports as one tracked job", async () => {
     toasts.items = [];
     renderWithTooltips(ShareCodeDialog, { open: true, mode: "import" });
     const button = (await screen.findByRole("button", { name: "Import" })) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    await userEvent.type(screen.getByLabelText("Share code"), "QM1-abc");
-    await userEvent.type(screen.getByLabelText("New profile name"), "My Run 2");
+    await userEvent.type(screen.getByLabelText("Share code"), "QM2-abc");
+    const list = await screen.findByRole("list", { name: "Mods in this profile" });
+    expect(commands.profileCodeInspect).toHaveBeenLastCalledWith("QM2-abc");
+    const row = (name: string) => within(list).getByText(name).closest("li") as HTMLElement;
+    expect(within(row("GCore")).getByText("Installed")).toBeTruthy();
+    expect(within(row("Better HUD")).getByText("Download")).toBeTruthy();
+    expect(within(row("Better HUD")).getByText("2.1.0")).toBeTruthy();
+    expect(within(row("Fog of War")).getByText("Missing")).toBeTruthy();
+    expect(screen.getByText(/Better HUD gets 2\.1\.0 in place of 2\.0\.0/)).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Profile name" }) as HTMLInputElement).value).toBe("From pack");
+    await userEvent.clear(screen.getByRole("textbox", { name: "Profile name" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Profile name" }), "My Run 2");
     await userEvent.click(button);
-    await waitFor(() => expect(commands.profileImportCode).toHaveBeenCalledExactlyOnceWith("QM1-abc", "my-run-2"));
-    await waitFor(() => expect(commands.profileRename).toHaveBeenCalledExactlyOnceWith("my-run-2", "My Run 2"));
+    await waitFor(() => expect(commands.profileImportCode).toHaveBeenCalledExactlyOnceWith("QM2-abc", "My Run 2", null));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    jobs.handle({ type: "job_finished", id: 92, kind: "modpack_import", output: "my-run-2", error: null });
     await waitFor(() => expect(toasts.items.at(-1)?.message).toBe("Imported My Run 2. Switch to it from the profile menu."));
+  });
+
+  it("shows a code that can't be read in the dialog and keeps Import off", async () => {
+    vi.mocked(commands.profileCodeInspect).mockImplementationOnce(
+      () => Promise.resolve({ status: "error", error: { kind: "invalid_input", message: "This share code could not be read.", details: null } }) as never,
+    );
+    toasts.items = [];
+    renderWithTooltips(ShareCodeDialog, { open: true, mode: "import" });
+    await userEvent.type(await screen.findByLabelText("Share code"), "QM2-x");
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "This share code could not be read.");
+    expect(toasts.items).toEqual([]);
+    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps Import off without a profile name", async () => {
     renderWithTooltips(ShareCodeDialog, { open: true, mode: "import" });
-    await userEvent.type(await screen.findByLabelText("Share code"), "QM1-abc");
+    await userEvent.type(await screen.findByLabelText("Share code"), "QM2-abc");
+    await screen.findByRole("list", { name: "Mods in this profile" });
+    await userEvent.clear(screen.getByRole("textbox", { name: "Profile name" }));
     expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
   });
 

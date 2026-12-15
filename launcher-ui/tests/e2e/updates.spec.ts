@@ -33,6 +33,32 @@ test("installing from Browse adds the mod to the Installed tab", async ({ page }
   await expect(page.getByRole("row", { name: "HUD Compass" })).toBeVisible();
 });
 
+test("Browse asks before putting an older version in place of a newer one", async ({ page }) => {
+  await page.addInitScript(() => (window.__qmMockInit = { newerInstalled: true }));
+  await page.goto("/");
+  await expect(page.getByRole("row", { name: "GCore" })).toBeVisible();
+  await page.getByRole("tab", { name: "Browse" }).click();
+  const card = page.getByRole("article", { name: "Tactical HUD" });
+  await expect(card.getByText("Installed 2.1.0")).toBeVisible();
+  await expect(card.getByText("2.0.1", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Reinstall" })).toHaveCount(0);
+
+  // Asked first; Cancel installs nothing.
+  await card.getByRole("button", { name: "Install older version" }).click();
+  const dialog = page.getByRole("dialog", { name: "Install the older Tactical HUD?" });
+  await expect(dialog).toContainText("older than the 2.1.0 you have");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(card.getByText("Installed 2.1.0")).toBeVisible();
+
+  // Confirmed, it installs.
+  await card.getByRole("button", { name: "Install older version" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Install 2.0.1" }).click();
+  await expect(page.getByText("Installed Tactical HUD.")).toBeVisible();
+  await expect(card.getByText("Installed 2.0.1")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Reinstall" })).toBeVisible();
+});
+
 test("the Nexus entry opens its page and a filter with no match offers to clear it", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("tab", { name: "Browse" }).click();

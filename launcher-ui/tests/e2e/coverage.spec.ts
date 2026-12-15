@@ -16,7 +16,14 @@ test("a profile's share code is copied and imported as a new profile", async ({ 
   await manage.getByRole("button", { name: "Copy share code" }).click();
   await expect(page.getByText("Share code copied.")).toBeVisible();
   const code = await page.evaluate(() => navigator.clipboard.readText());
-  expect(code).toMatch(/^QM1-/);
+  expect(code).toMatch(/^QM2-/);
+  // Mods not in Browse can't come with a code: the dialog names them.
+  const share = page.getByRole("dialog", { name: "Share code" });
+  await expect(share.getByRole("note")).toContainText("Export a modpack");
+  await page.keyboard.press("Escape");
+  await expect(share).toHaveCount(0);
+  // Focus is back in Manage profiles, and the next Escape, at once, closes it.
+  expect(await manage.evaluate((d) => d.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Escape");
   await expect(manage).toHaveCount(0);
 
@@ -24,12 +31,37 @@ test("a profile's share code is copied and imported as a new profile", async ({ 
   await page.getByRole("menuitem", { name: "Import share code" }).click();
   const dialog = page.getByRole("dialog", { name: "Import share code" });
   await dialog.getByRole("textbox", { name: "Share code" }).fill(code);
-  await dialog.getByRole("textbox", { name: "New profile name" }).fill("From a friend");
+  await expect(dialog.getByRole("list", { name: "Mods in this profile" }).getByText("GCore")).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Profile name" }).fill("From a friend");
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText("Imported From a friend. Switch to it from the profile menu.")).toBeVisible();
   await page.getByTestId("profile-picker").click();
   await expect(page.getByRole("menuitemcheckbox", { name: /From a friend/ })).toBeVisible();
+});
+
+test("links and modpack files opened from Windows open their import dialogs on any screen", async ({ page }) => {
+  // The launcher was started by a share code link: the import opens with the code read.
+  const code = `QM2-${Buffer.from(JSON.stringify({ name: "Link Pack", enabled_mods: ["gcore"] })).toString("base64")}`;
+  await page.addInitScript((c) => (window.__qmMockInit = { open: [{ kind: "share_code", code: c }] }), code);
+  await boot(page);
+  const shared = page.getByRole("dialog", { name: "Import share code" });
+  await expect(shared.getByRole("textbox", { name: "Share code" })).toHaveValue(code);
+  await expect(shared.getByRole("list", { name: "Mods in this profile" }).getByText("GCore")).toBeVisible();
+  await expect(shared.getByRole("textbox", { name: "Profile name" })).toHaveValue("Link Pack");
+  await page.keyboard.press("Escape");
+  await expect(shared).toHaveCount(0);
+
+  // A modpack file opened while the launcher runs, on another screen.
+  await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Saves", exact: true }).click();
+  await page.evaluate(() => window.__qmMockOpen!([{ kind: "modpack", path: "C:\\Packs\\night.qmpack" }]));
+  const pack = page.getByRole("dialog", { name: "Import modpack" });
+  await expect(pack.getByRole("textbox", { name: "Profile name" })).toHaveValue("Night Ops");
+  await page.keyboard.press("Escape");
+  await expect(pack).toHaveCount(0);
+
+  await page.evaluate(() => window.__qmMockOpen!([{ kind: "unknown", link: "qm://somewhere" }]));
+  await expect(page.getByText("QuarterMaster can't open this link.")).toBeVisible();
 });
 
 test("the Maps view builds a mod's map type and the Campaign's sectors, and another seed", async ({ page }) => {

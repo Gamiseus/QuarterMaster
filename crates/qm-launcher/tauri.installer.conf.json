@@ -11,6 +11,9 @@
       "../../target/release/qm.exe": "qm.exe",
       "installer/portable.txt": "portable.txt"
     },
+    "fileAssociations": [
+      { "ext": ["qmpack"], "name": "QuarterMaster.Modpack", "description": "QuarterMaster modpack" }
+    ],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": {
@@ -25,5 +28,8 @@
         "displayLanguageSelector": false
       }
     }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["qm"] } }
   }
 }

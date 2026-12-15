@@ -3541,11 +3541,7 @@ mod tests {
         let pack = crate::devtools::ModpackManifest {
             schema_version: 1,
             name: "Pack".into(),
-            description: String::new(),
-            exported_at: String::new(),
-            mods: Vec::new(),
-            mod_priorities: HashMap::new(),
-            mod_settings: Default::default(),
+            ..Default::default()
         };
         let d = paths.apply_modpack_as_profile(&pack, "d").unwrap();
         assert_eq!(d.stacking, Some(StackMode::Dependencies));

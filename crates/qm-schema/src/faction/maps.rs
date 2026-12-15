@@ -184,7 +184,8 @@ pub struct MapBuildings {
     pub layout: Option<String>,
     pub from: Option<i64>,
     pub to: Option<i64>,
-    /// Space kept between buildings (rows: along the row; scatter: all round).
+    /// Space kept between buildings (rows: along the row; scatter: all round; blocks: between the
+    /// columns of a section, and at most 10 from other buildings, so 0 puts them wall to wall).
     pub gap: Option<i64>,
     /// rows: the y of each row; blocks: the y of each row of blocks.
     #[serde(default)]
@@ -529,6 +530,9 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                 // bottom row's to the top).
                 let ytop = ys.iter().copied().min().unwrap_or(0);
                 let ybot = ys.iter().copied().max().unwrap_or(0);
+                // 10 kept clear of other buildings, or less with a smaller gap: 0 puts them
+                // wall to wall.
+                let clear = gap.clamp(0, 10);
                 let (mut k, mut col, mut cur, mut last) = (0i64, 0i64, a, None);
                 while k < count {
                     let x0 = cur;
@@ -550,7 +554,13 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                             y - half(kl)
                         };
                         let bx = x0 + half(w - kw);
-                        if hits(&rects, &out.roads, [bx, y0, bx + kw, y0 + kl], 10, Some(0)) {
+                        if hits(
+                            &rects,
+                            &out.roads,
+                            [bx, y0, bx + kw, y0 + kl],
+                            clear,
+                            Some(0),
+                        ) {
                             out.dropped += 1;
                         } else {
                             put(&mut rects, &mut out, &mut r, o, bx, y0);
@@ -1228,6 +1238,27 @@ roads = [{ along = true, rows = [360] }]
 buildings = [{ object = "tinyHouse", count = 4, gap = 400 }]
 "#);
         assert_eq!(plan(&wide, 1, None).dropped, 0);
+    }
+
+    #[test]
+    fn blocks_with_no_gap_stand_wall_to_wall() {
+        let grid = |gap: i64| {
+            ty(&format!(
+                r#"buildings = [{{ object = "workshop", count = 9, layout = "blocks", rows = [90, 270, 450], from = 300, to = 1080, section = 3, gap = {gap}, street = "none" }}]"#
+            ))
+        };
+        let a = plan(&grid(0), 1, None);
+        assert_eq!(a.dropped, 0, "{a:?}");
+        let mut at: Vec<_> = a.buildings.iter().map(|b| (b.x, b.y)).collect();
+        at.sort();
+        let want: Vec<_> = [430, 690, 950]
+            .into_iter()
+            .flat_map(|x| [90, 270, 450].map(|y| (x, y)))
+            .collect();
+        assert_eq!(at, want, "260 by 180 each, touching across and along");
+        // gap = 10: 10 kept clear, so the middle row (touching both others) is left out, and the
+        // third column no longer fits before `to`: 3 + 2 dropped.
+        assert_eq!(plan(&grid(10), 1, None).dropped, 5);
     }
 
     #[test]

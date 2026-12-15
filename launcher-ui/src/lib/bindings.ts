@@ -146,6 +146,17 @@ async startupStatus() : Promise<Result<StartupStatus, QmError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * What Windows asked the launcher to open (`qm://` links, `.qmpack` files) since the last call.
+ */
+async openRequestsTake() : Promise<Result<OpenRequest[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_requests_take") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async profilesList() : Promise<Result<ProfileSummary[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("profiles_list") };
@@ -172,11 +183,12 @@ async profileDiff(a: string, b: string) : Promise<Result<ProfileDiff, QmError>> 
 },
 /**
  * Asks where to save the modpack with the native save dialog (the path never comes from the
- * UI), then writes it in a job. `None` when the dialog was cancelled.
+ * UI), then writes it in a job. `None` when the dialog was cancelled. `all_files`: every
+ * mod's files in the pack, also those Browse can download.
  */
-async modpackExport(profileId: string) : Promise<Result<JobId | null, QmError>> {
+async modpackExport(profileId: string, allFiles: boolean) : Promise<Result<JobId | null, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("modpack_export", { profileId }) };
+    return { status: "ok", data: await TAURI_INVOKE("modpack_export", { profileId, allFiles }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -262,7 +274,7 @@ async profileActivate(id: string) : Promise<Result<ModProfile, QmError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async profileExportCode(id: string) : Promise<Result<string, QmError>> {
+async profileExportCode(id: string) : Promise<Result<ProfileCode, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("profile_export_code", { id }) };
 } catch (e) {
@@ -270,9 +282,23 @@ async profileExportCode(id: string) : Promise<Result<string, QmError>> {
     else return { status: "error", error: e  as any };
 }
 },
-async profileImportCode(code: string, newId: string) : Promise<Result<ModProfile, QmError>> {
+/**
+ * Downloads what a share code needs and makes its profile, in a job.
+ */
+async profileImportCode(code: string, name: string, slot: string | null) : Promise<Result<JobId, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("profile_import_code", { code, newId }) };
+    return { status: "ok", data: await TAURI_INVOKE("profile_import_code", { code, name, slot }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What a share code holds and where each mod would come from.
+ */
+async profileCodeInspect(code: string) : Promise<Result<ModpackPreview, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("profile_code_inspect", { code }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1954,7 +1980,15 @@ export type CandidateSource =
  * An enabled mod, once nothing above is left to test.
  */
 "mod"
-export type CatalogEntry = { id: string; name: string; repo_full_name: string; owner: string; description: string; stargazers_count: number; forks_count: number; updated_at: string; html_url: string; topics: string[]; license: string | null; source_type: string; latest_release_tag: string | null; download_url: string | null; download_asset_name: string | null; installed: boolean; installed_version: string | null; update_key: string | null; 
+export type CatalogEntry = { id: string; name: string; repo_full_name: string; owner: string; description: string; stargazers_count: number; forks_count: number; updated_at: string; html_url: string; topics: string[]; license: string | null; source_type: string; latest_release_tag: string | null; 
+/**
+ * The version an install from here gives.
+ */
+latest_version: string | null; download_url: string | null; download_asset_name: string | null; installed: boolean; installed_version: string | null; 
+/**
+ * The installed version is newer than `latest_version`: installing would go back.
+ */
+installed_newer: boolean; update_key: string | null; 
 /**
  * `registered` (submitted to the site) or `discovered` (found by topic); empty for Nexus.
  */
@@ -3783,15 +3817,42 @@ export type ModUpdateInfo = { mod_id: string; name: string; installed_version: s
  */
 download_url: string | null }
 export type ModpackPreview = { name: string; description: string; mods: ModpackPreviewMod[] }
-export type ModpackPreviewMod = { id: string; name: string; version: string; 
+export type ModpackPreviewMod = { id: string; name: string; 
 /**
- * This exact version is already installed.
+ * The version the pack names.
  */
-installed: boolean; 
+version: string; source: ModpackSource; 
 /**
- * The pack carries the mod's files.
+ * The version the profile gets when it is not the pack's: another installed one, or
+ * the one the mod index lists now.
  */
-bundled: boolean }
+other_version: string | null; 
+/**
+ * Why the game would skip it with this QuarterMaster (its `min_qm` or `qm_features`), as
+ * "needs QuarterMaster 3.0.0 (this is 2.5.0)". Known for installed and carried mods; a
+ * download is checked at launch.
+ */
+skipped: string | null }
+/**
+ * Where a mod of a pack or share code comes from on import.
+ */
+export type ModpackSource = 
+/**
+ * Installed already.
+ */
+"installed" | 
+/**
+ * The pack carries its files.
+ */
+"bundled" | 
+/**
+ * Downloaded from its release, as Browse does.
+ */
+"download" | 
+/**
+ * Not installed, not in the pack, not in the mod index: the profile lists it.
+ */
+"missing"
 /**
  * Where the mods come from: the launcher's library, or links to the workspace mods folder
  * with their own profiles.
@@ -3812,6 +3873,22 @@ export type NextTrial = { step: number; left_out: number[];
  */
 label: string; changes: TrialChanges }
 export type OnFailurePolicy = "warn" | "skip_patch" | "skip_mod" | "abort"
+/**
+ * Something Windows asked the launcher to open.
+ */
+export type OpenRequest = 
+/**
+ * A `.qmpack` file.
+ */
+{ kind: "modpack"; path: string } | 
+/**
+ * `qm://import-profile?code=...`
+ */
+{ kind: "share_code"; code: string } | 
+/**
+ * A `qm://` link the launcher does not know (cut to 200 characters).
+ */
+{ kind: "unknown"; link: string }
 /**
  * A profile rule: `patch` runs before every patch in `before` and after every patch in `after`.
  */
@@ -4250,6 +4327,10 @@ new_conflicts: string[];
  * Everything else the changes would do.
  */
 impact: PreviewImpact }
+/**
+ * A share code, and the mods it cannot bring (not in the mod index).
+ */
+export type ProfileCode = { code: string; left_out: string[] }
 export type ProfileDiff = { profile_a_id: string; profile_b_id: string; only_in_a: string[]; only_in_b: string[]; priority_diffs: ([string, number, number])[]; setting_diffs: ([string, string, string, string])[] }
 /**
  * One fix in the profile's ledger.

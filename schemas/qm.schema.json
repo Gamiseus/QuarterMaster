@@ -6102,7 +6102,7 @@
                   "type": "integer"
                 },
                 "gap": {
-                  "description": "Space kept between buildings (60). Roads keep at most 60 clear.",
+                  "description": "Space kept between buildings (60). Roads keep at most 60 clear. In blocks, 10 at most is kept from other buildings, so 0 puts them wall to wall.",
                   "minimum": 0,
                   "type": "integer"
                 },

@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 
 /// Real GitHub check results per raw update key; `updates_pass` is its only writer.
 const UPDATE_CACHE_FILE: &str = "update-etags.json";
-const MSG_HASH_MISMATCH: &str =
+pub(crate) const MSG_HASH_MISMATCH: &str =
     "The download does not match the published mod. It was not installed.";
 /// QuarterMaster's own releases: `QuarterMaster_<version>.zip` holds the launcher and loader.
 const LAUNCHER_OWNER: &str = "Gamiseus";
@@ -330,9 +330,27 @@ impl Service {
             .check_for_updates_with(false)
             .or_kind(ErrorKind::Network)?;
         let mut report: UpdatesReport = parse(raw, "update report")?;
-        let index = self.index_load(network);
+        let mut index = self.index_load(network);
+        // A release out before the site's index names it: GitHub is asked about the
+        // repositories installed mods come from.
+        let mut newer = false;
+        if network {
+            let mut repos: Vec<String> = Vec::new();
+            for m in &report.mods {
+                let listed = index
+                    .file
+                    .find(&m.mod_id)
+                    .filter(|e| same_source(&m.update_key, &e.repository));
+                if let Some(e) = listed {
+                    if !repos.iter().any(|r| r.eq_ignore_ascii_case(&e.repository)) {
+                        repos.push(e.repository.clone());
+                    }
+                }
+            }
+            newer = self.index_check_releases(&mut index, &repos);
+        }
         // Browse lists the same index: its install links follow the new copy.
-        if index.replaced && self.inner.caches.catalog.get().is_some() {
+        if (index.replaced || newer) && self.inner.caches.catalog.get().is_some() {
             self.refresh(JobKind::CatalogRefresh);
         }
 
@@ -446,13 +464,14 @@ impl Service {
     }
 
     /// `InvalidInput` (before any job starts) unless the policy allows downloading `url`.
-    fn check_download(&self, url: &str) -> QmResult<()> {
+    pub(crate) fn check_download(&self, url: &str) -> QmResult<()> {
         (self.net().allow_download)(url.trim())
             .map_err(|e| QmError::new(ErrorKind::InvalidInput, MSG_NOT_ALLOWED).with_details(e))
     }
 
     /// A download the index lists must match its SHA-256; a mismatch deletes the file and is
-    /// refused. Downloads the index does not list (github.com fallback) are not checked here.
+    /// refused. Downloads the index does not list (github.com fallback), and a newer release's
+    /// that came without a checksum, are not checked here.
     fn verify_against_index(&self, url: &str, file: &Path) -> QmResult<()> {
         let index = self.index_load(false);
         let Some(entry) = index
@@ -463,6 +482,10 @@ impl Service {
         else {
             return Ok(());
         };
+        // A release newer than the site's index, of a mod without a release index: no checksum.
+        if entry.sha256.is_empty() {
+            return Ok(());
+        }
         let matches = std::fs::read(file)
             .map(|b| qm_schema::sha256_hex(&b).eq_ignore_ascii_case(&entry.sha256))
             .unwrap_or(false);
@@ -527,6 +550,10 @@ impl Service {
             });
             e.installed = found.is_some();
             e.installed_version = found.map(|m| m.manifest.version.clone());
+            e.installed_newer = match (&e.installed_version, &e.latest_version) {
+                (Some(have), Some(offered)) => is_newer(have, offered),
+                _ => false,
+            };
         }
     }
 }
@@ -590,10 +617,12 @@ fn catalog_entry(e: &IndexEntry) -> CatalogEntry {
         license: e.license.clone(),
         source_type: "GitHub".to_string(),
         latest_release_tag: Some(e.release_tag.clone()).filter(|t| !t.is_empty()),
+        latest_version: Some(e.latest_version.clone()).filter(|v| !v.is_empty()),
         download_url: Some(e.download_url.clone()),
         download_asset_name: Some(e.asset_name.clone()).filter(|a| !a.is_empty()),
         installed: false,
         installed_version: None,
+        installed_newer: false,
         update_key: Some(if e.asset_name.is_empty() {
             format!("GitHub:{}", e.repository)
         } else {
@@ -750,7 +779,7 @@ fn check_cancel(ctx: &JobCtx) -> QmResult<()> {
 }
 
 /// Transport failures are `Network`; size, checksum and archive checks are `InvalidInput`.
-fn download_error(msg: String) -> QmError {
+pub(crate) fn download_error(msg: String) -> QmError {
     let kind = if msg.starts_with("Download request failed") || msg.starts_with("Read error") {
         ErrorKind::Network
     } else if msg.starts_with("Failed to") {

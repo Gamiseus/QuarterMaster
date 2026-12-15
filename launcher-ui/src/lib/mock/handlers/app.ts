@@ -1,6 +1,6 @@
 import type { GameStatus, LaunchRequest, PickRequest, StartupStatus } from "../../bindings";
 import { appInfo } from "../fixtures";
-import { fail, isGameBusy, jobs, log, setGame, state, type Handlers } from "../state";
+import { fail, isGameBusy, jobs, log, openRequests, setGame, state, type Handlers } from "../state";
 
 const startup: StartupStatus = { done: true, recovered: null, attached_pid: null };
 
@@ -42,6 +42,7 @@ function urlOpen(url: string): null {
 export const handlers: Handlers = {
   app_info: () => appInfo,
   startup_status: () => startup,
+  open_requests_take: () => openRequests.splice(0),
   game_status: () => state.game,
   game_launch: (args) => launch(args.req as LaunchRequest),
   jobs_list: () => jobs,

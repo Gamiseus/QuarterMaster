@@ -14,7 +14,6 @@ use qm_schema::{
 
 use crate::storage::QuarterMasterPaths;
 
-pub const MAX_ARCHIVE_FILES: usize = 1000;
 pub const MAX_ARCHIVE_TOTAL_BYTES: u64 = 1024 * 1024 * 512; // 512 MB
 pub const MAX_COMPRESSION_RATIO: u64 = 250;
 
@@ -90,6 +89,8 @@ const RESERVED_DEVICE_NAMES: [&str; 22] = [
 
 /// Library staging area for copy-then-swap installs (top-level dot folder, skipped by indexing).
 const STAGING_DIR: &str = ".qm-staging";
+/// Folders an import extracts into, in the staging folder; never a mod's own folder name.
+const IMPORT_PREFIX: &str = "qm-import-";
 
 fn is_reserved_device_stem(seg: &str) -> bool {
     let stem = seg.split('.').next().unwrap_or(seg).to_ascii_uppercase();
@@ -507,13 +508,13 @@ impl QuarterMasterPaths {
         let existing_mods = self.list_installed_mods();
 
         if source_path.is_file() {
-            let archive_bytes = fs::read(source_path)
-                .map_err(|e| format!("Failed to read archive {}: {e}", source_path.display()))?;
-            let archive_sha256 = sha256_hex(&archive_bytes);
+            let archive_sha256 = sha256_file(source_path)?;
 
+            // Beside the library (one drive), so each mod is moved into place, not copied.
             let staging_dir = self
-                .cache_dir
-                .join(format!("import-staging-{}", &archive_sha256[..12]));
+                .library_dir
+                .join(STAGING_DIR)
+                .join(format!("{IMPORT_PREFIX}{}", &archive_sha256[..12]));
             if staging_dir.exists() {
                 let _ = fs::remove_dir_all(&staging_dir);
             }
@@ -538,6 +539,7 @@ impl QuarterMasterPaths {
                 &existing_mods,
                 selected_mod_ids.as_deref(),
                 conflict_policy.as_deref(),
+                true,
             );
             let _ = fs::remove_dir_all(&staging_dir);
             res
@@ -555,8 +557,60 @@ impl QuarterMasterPaths {
                 &existing_mods,
                 selected_mod_ids.as_deref(),
                 conflict_policy.as_deref(),
+                false,
             )
         }
+    }
+
+    /// Installs mods a modpack carries under `mods/<id>/`, one at a time, extracting only that
+    /// mod's files each time. `on_mod` hears each one before it starts. Stops at the first
+    /// that fails; those before it stay installed.
+    pub fn import_pack_mods(
+        &self,
+        pack: &Path,
+        ids: &[String],
+        policy: &str,
+        on_mod: &mut dyn FnMut(usize, &str),
+    ) -> Result<Vec<InstalledMod>, String> {
+        let mut out = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            if !is_safe_segment(id) {
+                return Err(format!("Mod id '{id}' is not a valid folder name."));
+            }
+            on_mod(i, id);
+            let existing = self.list_installed_mods();
+            let root = self
+                .library_dir
+                .join(STAGING_DIR)
+                .join(format!("{IMPORT_PREFIX}pack-{id}"));
+            remove_any(&root);
+            let prefix = format!("mods/{id}/");
+            let res = extract_zip_within(pack, &root, MAX_ARCHIVE_TOTAL_BYTES, &|name| {
+                name.starts_with(&prefix)
+            })
+            .and_then(|()| {
+                self.import_extracted_root(
+                    &root.join("mods").join(id),
+                    id,
+                    None,
+                    None,
+                    false,
+                    &existing,
+                    Some(std::slice::from_ref(id)),
+                    Some(policy),
+                    true,
+                )
+            });
+            remove_any(&root);
+            let summary = res?;
+            if summary.imported_mods.is_empty() {
+                return Err(format!(
+                    "The pack's files for '{id}' hold no mod with that id."
+                ));
+            }
+            out.extend(summary.imported_mods);
+        }
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -570,6 +624,7 @@ impl QuarterMasterPaths {
         existing_mods: &[InstalledMod],
         selected_mod_ids: Option<&[String]>,
         conflict_policy: Option<&str>,
+        owned: bool,
     ) -> Result<ImportSummary, String> {
         let mut mod_roots = find_mod_roots_in_tree(root);
 
@@ -590,12 +645,23 @@ impl QuarterMasterPaths {
         let cas_root = self.library_dir.join(".cas");
         let _ = fs::create_dir_all(&cas_root);
         separate_cas_blobs(&cas_root);
+        // A folder this import extracted can be moved into place, unless another mod lies
+        // inside it or it inside another (both need the files).
+        let movable: Vec<bool> = mod_roots
+            .iter()
+            .map(|r| {
+                owned
+                    && !mod_roots
+                        .iter()
+                        .any(|o| o != r && (o.starts_with(r) || r.starts_with(o)))
+            })
+            .collect();
 
-        for mod_root in mod_roots {
+        for (mod_root, movable) in mod_roots.into_iter().zip(movable) {
             let default_folder = mod_root
                 .file_name()
                 .and_then(|n| n.to_str())
-                .filter(|s| !s.starts_with("import-staging-"))
+                .filter(|s| !s.starts_with(IMPORT_PREFIX))
                 .unwrap_or(fallback_name);
 
             let manifest = load_or_synthesize_manifest(&mod_root, default_folder)?;
@@ -643,6 +709,7 @@ impl QuarterMasterPaths {
                     &manifest,
                     archive_sha256.clone(),
                     source_url.clone(),
+                    movable,
                 )
                 .and_then(|integrity| {
                     self.swap_into_place(&staging, &target_dir, &manifest.id, policy == "replace")?;
@@ -851,7 +918,8 @@ impl QuarterMasterPaths {
         deleted
     }
 
-    /// Copy `src` into `staging` and write the normalized `mod.json` and `.qm-integrity.json`.
+    /// Copy `src` into `staging` (or move it, when `move_src`: a folder the import extracted)
+    /// and write the normalized `mod.json` and `.qm-integrity.json`.
     fn stage_mod_copy(
         &self,
         src: &Path,
@@ -859,8 +927,15 @@ impl QuarterMasterPaths {
         manifest: &ModManifest,
         archive_sha256: Option<String>,
         source_url: Option<String>,
+        move_src: bool,
     ) -> Result<IntegrityManifest, String> {
-        copy_directory_clean(src, staging)?;
+        if let Some(parent) = staging.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir: {e}"))?;
+        }
+        // A rename can fail on a transient handle (antivirus): then copy.
+        if !(move_src && fs::rename(src, staging).is_ok()) {
+            copy_directory_clean(src, staging)?;
+        }
         let json = serde_json::to_string_pretty(manifest)
             .map_err(|e| format!("Failed to serialize mod.json: {e}"))?;
         fs::write(staging.join("mod.json"), json)
@@ -1067,31 +1142,47 @@ fn remove_any(p: &Path) {
     }
 }
 
-/// Safely extracts a `.zip` archive with zip-slip, symlink, file-count, and zip-bomb protections.
+/// Safely extracts a `.zip` archive with zip-slip, symlink, size and zip-bomb protections.
 pub fn extract_zip_safely(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
-    extract_zip_within(zip_path, dest_dir, MAX_ARCHIVE_TOTAL_BYTES)
+    extract_zip_within(zip_path, dest_dir, MAX_ARCHIVE_TOTAL_BYTES, &|_| true)
 }
 
-/// `extract_zip_safely` with `budget` bytes in total; each entry is streamed to its file.
-fn extract_zip_within(zip_path: &Path, dest_dir: &Path, budget: u64) -> Result<(), String> {
+/// The SHA-256 of a file, read in pieces.
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    use sha2::Digest;
+    let mut f = fs::File::open(path)
+        .map_err(|e| format!("Failed to read archive {}: {e}", path.display()))?;
+    let mut h = sha2::Sha256::new();
+    std::io::copy(&mut f, &mut h)
+        .map_err(|e| format!("Failed to read archive {}: {e}", path.display()))?;
+    Ok(format!("{:x}", h.finalize()))
+}
+
+/// `extract_zip_safely` with `budget` bytes in total, of the entries `keep` takes (by their
+/// name in the archive); each entry is streamed to its file.
+fn extract_zip_within(
+    zip_path: &Path,
+    dest_dir: &Path,
+    budget: u64,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
     let file = fs::File::open(zip_path)
         .map_err(|e| format!("Failed to open zip {}: {e}", zip_path.display()))?;
     let mut archive = ZipArchive::new(file)
         .map_err(|e| format!("Invalid zip archive {}: {e}", zip_path.display()))?;
 
-    if archive.len() > MAX_ARCHIVE_FILES {
-        return Err(format!(
-            "Archive contains {} entries, exceeding safety limit of {}",
-            archive.len(),
-            MAX_ARCHIVE_FILES
-        ));
-    }
+    // No limit on the number of files (owner, 2026-12-13): the size budget and the
+    // compression ratio bound the work.
 
     let mut total_uncompressed: u64 = 0;
     // What was really written: an entry's header can understate its size.
     let mut total_written: u64 = 0;
 
     for i in 0..archive.len() {
+        // Entries left out are not opened: a modpack's import reads one mod's at a time.
+        if !archive.name_for_index(i).is_some_and(keep) {
+            continue;
+        }
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read zip entry #{i}: {e}"))?;
@@ -1665,7 +1756,7 @@ mod tests {
 
         let budget = 1024 * 1024;
         let dest = temp.path().join("out");
-        let err = extract_zip_within(&zip_path, &dest, budget).unwrap_err();
+        let err = extract_zip_within(&zip_path, &dest, budget, &|_| true).unwrap_err();
         assert!(err.contains("maximum uncompressed size"), "{err}");
         // Streaming stopped one byte past the budget instead of reading the whole entry.
         let partial = fs::metadata(dest.join("Bomb/big.bin")).unwrap().len();

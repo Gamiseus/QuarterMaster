@@ -115,9 +115,15 @@
     if (content && !content.contains(document.activeElement)) content.focus();
   }
 
+  /** Takes a closed dialog off the stack at once (the browser's close event comes a task later, and an Escape
+   * pressed meanwhile must reach the dialog below). The browser puts focus back where it was before the dialog
+   * opened; when that control is gone or disabled, focus goes to the dialog below instead of the page. */
   function unstack(dialog: HTMLDialogElement) {
     const i = openStack.indexOf(dialog);
-    if (i >= 0) openStack.splice(i, 1);
+    if (i < 0) return;
+    openStack.splice(i, 1);
+    const below = openStack.at(-1);
+    if (below && !below.contains(document.activeElement)) below.focus();
   }
 
   $effect(() => {
@@ -130,6 +136,7 @@
       void tick().then(focusInitial);
     } else if (!open && dialog.open) {
       dialog.close();
+      unstack(dialog);
     }
   });
 

@@ -5,22 +5,29 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
-use zip::{ZipArchive, ZipWriter};
+use zip::ZipWriter;
 
 use qm_core::handshake::{CrashReport, PatchOutcomeStatus};
 use qm_core::patch::table::PatchTable;
 use qm_schema::{
-    sha256_hex, DiagnosticSeverity, ManifestDiagnostic, ModSettingsStore, ReleaseModEntry,
-    SecurityScanReport,
+    sha256_hex, DiagnosticSeverity, ManifestDiagnostic, ModSettingsStore, ParsedVersion,
+    ReleaseModEntry, SecurityScanReport,
 };
 
 use crate::library::{inspect_mod_directory, validate_safe_relative_path, InstalledMod};
 use crate::profiles::ModProfile;
 use crate::storage::QuarterMasterPaths;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The modpack format this QuarterMaster writes. 2 added `qm_version` and download sources.
+pub const PACK_FORMAT: u32 = 2;
+
+/// `qmpack.json`, and what a share code decodes to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModpackManifest {
     pub schema_version: u32,
+    /// The QuarterMaster that made it (format 2); a newer one than this is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qm_version: Option<String>,
     pub name: String,
     pub description: String,
     pub exported_at: String,
@@ -29,37 +36,140 @@ pub struct ModpackManifest {
     pub mod_settings: ModSettingsStore,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModpackModEntry {
     pub id: String,
     pub name: String,
     pub version: String,
     pub priority: i32,
+    /// With `download_url`: the release asset's checksum. Otherwise the archive the mod was
+    /// installed from, for information.
     pub sha256: Option<String>,
     pub update_keys: Vec<String>,
+    /// Format 2: the release asset this version comes from, when the pack carries no files
+    /// for the mod. Used only when it is a release of the repository the mod index lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModpackImportPreview {
-    pub manifest: ModpackManifest,
-    pub installed_ready: Vec<String>,
-    pub missing_mods: Vec<ModpackModEntry>,
+/// Refuses a pack or code made by a newer QuarterMaster than this one, before anything else
+/// is read from it.
+pub fn check_pack_version(pack: &ModpackManifest) -> Result<(), String> {
+    let me = env!("CARGO_PKG_VERSION");
+    if let Some(v) = pack.qm_version.as_deref() {
+        let newer = match (ParsedVersion::parse(v), ParsedVersion::parse(me)) {
+            (Ok(theirs), Ok(mine)) => theirs > mine,
+            _ => false,
+        };
+        if newer {
+            return Err(format!(
+                "This was made with QuarterMaster {v}, newer than this one ({me}). Update QuarterMaster, then try again."
+            ));
+        }
+    }
+    if pack.schema_version > PACK_FORMAT {
+        return Err(format!(
+            "This was made with a newer QuarterMaster than this one ({me}). Update QuarterMaster, then try again."
+        ));
+    }
+    Ok(())
 }
 
-/// Encodes a `ModpackManifest` into an offline shareable `QM1-...` Base64URL profile code.
+/// The longest share code read, and the most its contents may unpack to.
+const MAX_CODE_CHARS: usize = 64 * 1024;
+const MAX_CODE_BYTES: u64 = 1024 * 1024;
+
+/// A `QM2-` code's contents: the profile without files or download addresses (those come
+/// from the mod index on import), compressed so it can be pasted into a chat.
+#[derive(Serialize, Deserialize)]
+struct CodeBody {
+    qm: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    desc: String,
+    /// Each mod: id, name, version, and the profile's own priority for it when it has one.
+    mods: Vec<(String, String, String, Option<i32>)>,
+    #[serde(default)]
+    settings: ModSettingsStore,
+}
+
+/// A share code for `pack`: `QM2-` and the compressed contents, in Base64URL.
 pub fn encode_profile_code(pack: &ModpackManifest) -> Result<String, String> {
-    let json = serde_json::to_vec(pack).map_err(|e| format!("Serialize error: {e}"))?;
-    Ok(format!("QM1-{}", base64url_encode(&json)))
+    let body = CodeBody {
+        qm: env!("CARGO_PKG_VERSION").to_string(),
+        name: pack.name.clone(),
+        desc: pack.description.clone(),
+        mods: pack
+            .mods
+            .iter()
+            .map(|m| {
+                (
+                    m.id.clone(),
+                    m.name.clone(),
+                    m.version.clone(),
+                    pack.mod_priorities.get(&m.id).copied(),
+                )
+            })
+            .collect(),
+        settings: pack.mod_settings.clone(),
+    };
+    let json = serde_json::to_vec(&body).map_err(|e| format!("Serialize error: {e}"))?;
+    let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(&json).map_err(|e| e.to_string())?;
+    let packed = z.finish().map_err(|e| e.to_string())?;
+    Ok(format!("QM2-{}", base64url_encode(&packed)))
 }
 
-/// Decodes a `QM1-...` shareable profile code back into a `ModpackManifest`.
+/// Reads a share code (`QM2-`, or the older `QM1-`) into a pack without files.
 pub fn decode_profile_code(code: &str) -> Result<ModpackManifest, String> {
     let trimmed = code.trim();
+    if trimmed.len() > MAX_CODE_CHARS {
+        return Err("This share code is too long.".to_string());
+    }
+    if let Some(payload) = trimmed.strip_prefix("QM1-") {
+        let bytes = base64url_decode(payload)?;
+        return serde_json::from_slice(&bytes)
+            .map_err(|e| format!("This share code could not be read: {e}"));
+    }
     let payload = trimmed
-        .strip_prefix("QM1-")
-        .ok_or_else(|| "Invalid profile code prefix (expected 'QM1-')".to_string())?;
-    let bytes = base64url_decode(payload)?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("Invalid profile code JSON: {e}"))
+        .strip_prefix("QM2-")
+        .ok_or_else(|| "This is not a share code: they start with QM2- (or QM1-).".to_string())?;
+    let packed = base64url_decode(payload)?;
+    let mut json = Vec::new();
+    flate2::read::DeflateDecoder::new(packed.as_slice())
+        .take(MAX_CODE_BYTES + 1)
+        .read_to_end(&mut json)
+        .map_err(|e| format!("This share code could not be read: {e}"))?;
+    if json.len() as u64 > MAX_CODE_BYTES {
+        return Err("This share code is too large.".to_string());
+    }
+    let body: CodeBody = serde_json::from_slice(&json)
+        .map_err(|e| format!("This share code could not be read: {e}"))?;
+    let mod_priorities = body
+        .mods
+        .iter()
+        .filter_map(|(id, _, _, p)| p.map(|p| (id.clone(), p)))
+        .collect();
+    Ok(ModpackManifest {
+        schema_version: PACK_FORMAT,
+        qm_version: Some(body.qm),
+        name: body.name,
+        description: body.desc,
+        exported_at: String::new(),
+        mods: body
+            .mods
+            .into_iter()
+            .map(|(id, name, version, p)| ModpackModEntry {
+                id,
+                name,
+                version,
+                priority: p.unwrap_or(0),
+                ..Default::default()
+            })
+            .collect(),
+        mod_priorities,
+        mod_settings: body.settings,
+    })
 }
 
 fn base64url_encode(input: &[u8]) -> String {
@@ -139,6 +249,7 @@ impl QuarterMasterPaths {
                     priority: prio,
                     sha256: inst.integrity.archive_sha256.clone(),
                     update_keys: inst.manifest.update_keys.clone(),
+                    download_url: None,
                 });
             }
         }
@@ -150,7 +261,8 @@ impl QuarterMasterPaths {
         let mod_settings = ModSettingsStore::from_path(&settings_path).unwrap_or_default();
 
         Ok(ModpackManifest {
-            schema_version: 1,
+            schema_version: PACK_FORMAT,
+            qm_version: Some(env!("CARGO_PKG_VERSION").to_string()),
             name: profile.name,
             description: profile.description,
             exported_at: qm_core::time::LocalTime::now().to_string(),
@@ -158,33 +270,6 @@ impl QuarterMasterPaths {
             mod_priorities: profile.mod_priorities,
             mod_settings,
         })
-    }
-
-    pub fn export_profile_code(&self, profile_id: &str) -> Result<String, String> {
-        let manifest = self.export_modpack_manifest(profile_id)?;
-        encode_profile_code(&manifest)
-    }
-
-    pub fn preview_modpack_import(&self, manifest: ModpackManifest) -> ModpackImportPreview {
-        let installed = self.list_installed_mods();
-        let installed_ids: Vec<String> = installed.into_iter().map(|m| m.manifest.id).collect();
-
-        let mut installed_ready = Vec::new();
-        let mut missing_mods = Vec::new();
-
-        for entry in &manifest.mods {
-            if installed_ids.contains(&entry.id) {
-                installed_ready.push(entry.id.clone());
-            } else {
-                missing_mods.push(entry.clone());
-            }
-        }
-
-        ModpackImportPreview {
-            manifest,
-            installed_ready,
-            missing_mods,
-        }
     }
 
     /// A profile id for `name` that is safe as a folder name and not taken: lowercase letters
@@ -295,22 +380,6 @@ impl QuarterMasterPaths {
         manifest.mod_settings.save_to_path(&settings_path)?;
 
         Ok(prof)
-    }
-
-    pub fn import_qmpack_file(&self, path: &Path) -> Result<ModpackImportPreview, String> {
-        let file =
-            fs::File::open(path).map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
-        let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid .qmpack: {e}"))?;
-        let mut entry = archive
-            .by_name("qmpack.json")
-            .map_err(|_| "Missing qmpack.json inside .qmpack archive".to_string())?;
-        let mut raw = String::new();
-        entry
-            .read_to_string(&mut raw)
-            .map_err(|e| format!("Failed to read qmpack.json: {e}"))?;
-        let manifest: ModpackManifest =
-            serde_json::from_str(&raw).map_err(|e| format!("Invalid qmpack.json: {e}"))?;
-        Ok(self.preview_modpack_import(manifest))
     }
 
     /// Lists all recorded crash reports across the active game `Mods/qm/log/crashes/` and launcher logs.
@@ -960,46 +1029,36 @@ rem On timeout the rollback is skipped and the current launcher is started again
     )
 }
 
-/// Registers `qm://`, `nxm://`, and `.qmpack` file associations in `HKCU\Software\Classes` (no UAC elevation needed).
 /// A path as text inside a batch file's quotes: a `%` is doubled, so a folder named like
 /// `100%` or `%TEMP%` is taken as it is written.
 fn bat_path(p: &Path) -> String {
     p.display().to_string().replace('%', "%%")
 }
 
+/// Registers `qm://` links and `.qmpack` files in `HKCU\Software\Classes` (no UAC elevation
+/// needed). They open in the launcher beside this program when there is one, as the installer
+/// registers them, so a link reaches the running launcher; otherwise in `qm` itself.
 pub fn register_windows_protocols() -> Result<Vec<String>, String> {
     let exe_path = std::env::current_exe()
         .map_err(|e| format!("Failed to resolve current executable path: {e}"))?;
-    let exe_str = exe_path.to_string_lossy().to_string();
+    let launcher = exe_path.with_file_name("qm-launcher.exe");
+    let opener = if launcher.is_file() {
+        launcher
+    } else {
+        exe_path
+    };
+    let (url_cmd, pack_cmd) = protocol_commands(&opener);
 
     #[cfg(windows)]
     {
         let commands = [
-            // qm:// URL scheme
             (
                 r"HKCU\Software\Classes\qm",
                 "",
                 "URL:QuarterMaster Protocol",
             ),
             (r"HKCU\Software\Classes\qm", "URL Protocol", ""),
-            (
-                r"HKCU\Software\Classes\qm\shell\open\command",
-                "",
-                &format!("\"{exe_str}\" \"--url\" \"%1\""),
-            ),
-            // nxm:// URL scheme (NexusMods 1-click install)
-            (
-                r"HKCU\Software\Classes\nxm",
-                "",
-                "URL:Nexus Mods Protocol (QuarterMaster)",
-            ),
-            (r"HKCU\Software\Classes\nxm", "URL Protocol", ""),
-            (
-                r"HKCU\Software\Classes\nxm\shell\open\command",
-                "",
-                &format!("\"{exe_str}\" \"--url\" \"%1\""),
-            ),
-            // .qmpack file association
+            (r"HKCU\Software\Classes\qm\shell\open\command", "", &url_cmd),
             (
                 r"HKCU\Software\Classes\.qmpack",
                 "",
@@ -1013,7 +1072,7 @@ pub fn register_windows_protocols() -> Result<Vec<String>, String> {
             (
                 r"HKCU\Software\Classes\QuarterMaster.Modpack\shell\open\command",
                 "",
-                &format!("\"{exe_str}\" \"--import-pack\" \"%1\""),
+                &pack_cmd,
             ),
         ];
 
@@ -1031,10 +1090,27 @@ pub fn register_windows_protocols() -> Result<Vec<String>, String> {
     }
 
     Ok(vec![
-        "qm:// (One-click QuarterMaster Mod & Profile Install)".to_string(),
-        "nxm:// (NexusMods Mod Manager Download)".to_string(),
-        ".qmpack (QuarterMaster Modpack File Association)".to_string(),
+        format!("qm:// links: {url_cmd}"),
+        format!(".qmpack files: {pack_cmd}"),
     ])
+}
+
+/// The open commands for links and modpack files: the launcher takes the bare argument, `qm`
+/// its `--url` and `--import-pack` flags.
+fn protocol_commands(opener: &Path) -> (String, String) {
+    let exe = opener.to_string_lossy();
+    let is_launcher = opener
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("qm-launcher.exe"));
+    if is_launcher {
+        let cmd = format!("\"{exe}\" \"%1\"");
+        (cmd.clone(), cmd)
+    } else {
+        (
+            format!("\"{exe}\" \"--url\" \"%1\""),
+            format!("\"{exe}\" \"--import-pack\" \"%1\""),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -5746,30 +5822,114 @@ id = \"t34\"
     }
 
     #[test]
-    fn roundtrips_qm1_profile_share_code() {
-        let pack = ModpackManifest {
-            schema_version: 1,
-            name: "Tactical Vet Pack".to_string(),
-            description: "Hardcore MnB setup".to_string(),
-            exported_at: "2026-10-24T12:00:00Z".to_string(),
-            mods: vec![ModpackModEntry {
-                id: "gcore".to_string(),
-                name: "GCore".to_string(),
-                version: "1.0.0".to_string(),
-                priority: 5,
-                sha256: None,
-                update_keys: vec!["GitHub:Gamiseus/MnB-Mods#GCore.zip".to_string()],
-            }],
-            mod_priorities: HashMap::new(),
-            mod_settings: ModSettingsStore::default(),
-        };
+    fn links_and_modpacks_open_in_the_launcher_when_it_is_there() {
+        let launcher = Path::new(r"C:\QM\qm-launcher.exe");
+        let (url, pack) = protocol_commands(launcher);
+        assert_eq!(url, r#""C:\QM\qm-launcher.exe" "%1""#);
+        assert_eq!(pack, url);
+        let (url, pack) = protocol_commands(Path::new(r"C:\QM\qm.exe"));
+        assert_eq!(url, r#""C:\QM\qm.exe" "--url" "%1""#);
+        assert_eq!(pack, r#""C:\QM\qm.exe" "--import-pack" "%1""#);
+    }
 
+    #[test]
+    fn share_codes_round_trip_and_old_codes_still_read() {
+        let mut settings = ModSettingsStore::default();
+        settings.mods.insert(
+            "example_mod".into(),
+            HashMap::from([("speed".to_string(), qm_schema::ConfigValue::Number(2.0))]),
+        );
+        let pack = ModpackManifest {
+            schema_version: PACK_FORMAT,
+            qm_version: Some("2.0.0".into()),
+            name: "Example Pack".to_string(),
+            description: "Two mods".to_string(),
+            mods: vec![
+                ModpackModEntry {
+                    id: "example_mod".to_string(),
+                    name: "Example Mod".to_string(),
+                    version: "1.0.0".to_string(),
+                    priority: 5,
+                    sha256: Some("ab".repeat(32)),
+                    download_url: Some("https://github.com/o/r/releases/download/v1/a.zip".into()),
+                    ..Default::default()
+                },
+                ModpackModEntry {
+                    id: "other_mod".to_string(),
+                    name: "Other Mod".to_string(),
+                    version: "0.3.0".to_string(),
+                    ..Default::default()
+                },
+            ],
+            mod_priorities: HashMap::from([("example_mod".to_string(), 5)]),
+            mod_settings: settings.clone(),
+            ..Default::default()
+        };
         let code = encode_profile_code(&pack).unwrap();
-        assert!(code.starts_with("QM1-"));
-        let decoded = decode_profile_code(&code).unwrap();
-        assert_eq!(decoded.name, "Tactical Vet Pack");
-        assert_eq!(decoded.mods.len(), 1);
-        assert_eq!(decoded.mods[0].id, "gcore");
+        assert!(code.starts_with("QM2-"), "{code}");
+        let back = decode_profile_code(&format!("  {code}\n")).unwrap();
+        assert_eq!(back.name, "Example Pack");
+        assert_eq!(back.description, "Two mods");
+        assert_eq!(back.qm_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        let ids: Vec<_> = back
+            .mods
+            .iter()
+            .map(|m| (m.id.as_str(), m.version.as_str()))
+            .collect();
+        assert_eq!(ids, [("example_mod", "1.0.0"), ("other_mod", "0.3.0")]);
+        // Only the profile's own priorities travel; no checksums or addresses do.
+        assert_eq!(
+            back.mod_priorities,
+            HashMap::from([("example_mod".to_string(), 5)])
+        );
+        assert!(back
+            .mods
+            .iter()
+            .all(|m| m.sha256.is_none() && m.download_url.is_none()));
+        assert_eq!(back.mod_settings, settings);
+
+        // A code from before 2.5.0 is the pack as JSON.
+        let old = format!(
+            "QM1-{}",
+            base64url_encode(&serde_json::to_vec(&pack).unwrap())
+        );
+        assert_eq!(decode_profile_code(&old).unwrap().mods.len(), 2);
+
+        for bad in [
+            "",
+            "QM3-abc",
+            "QM2-!!",
+            "QM2-AAAA",
+            &format!("QM2-{}", "A".repeat(70_000)),
+        ] {
+            assert!(decode_profile_code(bad).is_err(), "{bad:.20}");
+        }
+        // A small code that unpacks to more than a code can hold is refused.
+        let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(&vec![b' '; 2 * 1024 * 1024]).unwrap();
+        let bomb = format!("QM2-{}", base64url_encode(&z.finish().unwrap()));
+        assert!(bomb.len() < MAX_CODE_CHARS);
+        assert!(decode_profile_code(&bomb)
+            .unwrap_err()
+            .contains("too large"));
+    }
+
+    #[test]
+    fn a_pack_from_a_newer_quartermaster_is_refused() {
+        let mut pack = ModpackManifest {
+            schema_version: PACK_FORMAT,
+            ..Default::default()
+        };
+        assert!(check_pack_version(&pack).is_ok(), "no version: format 1");
+        pack.qm_version = Some("1.0.0".into());
+        assert!(check_pack_version(&pack).is_ok());
+        pack.qm_version = Some(env!("CARGO_PKG_VERSION").into());
+        assert!(check_pack_version(&pack).is_ok());
+        pack.qm_version = Some("999.0.0".into());
+        assert!(check_pack_version(&pack).unwrap_err().contains("999.0.0"));
+        pack.qm_version = None;
+        pack.schema_version = PACK_FORMAT + 1;
+        assert!(check_pack_version(&pack).is_err());
     }
 
     /// `qm pack` puts every entry under one folder named after the mod, leaves out
@@ -5783,11 +5943,7 @@ id = \"t34\"
         let pack = ModpackManifest {
             schema_version: 1,
             name: "..\\..\\Evil Pack".into(),
-            description: String::new(),
-            exported_at: String::new(),
-            mods: Vec::new(),
-            mod_priorities: HashMap::new(),
-            mod_settings: Default::default(),
+            ..Default::default()
         };
         for bad in ["", "..", "..\\..\\evil", "a/b", "a b", "C:x"] {
             assert!(
@@ -5839,7 +5995,7 @@ id = \"t34\"
             ("example_mod", "ExampleMod.zip")
         );
 
-        let mut archive = ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
         let mut names: Vec<String> = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().to_string())
             .collect();

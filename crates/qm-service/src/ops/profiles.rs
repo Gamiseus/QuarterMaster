@@ -7,8 +7,7 @@ use crate::events::Scope;
 use crate::service::Service;
 use qm_core::patch::plan::RawLoad;
 use qm_manager::{
-    decode_profile_code, ActivateError, ActivateExtras, Activation, LaunchMethod, ModProfile,
-    KNOWN_NOTICES, VANILLA_ID,
+    ActivateError, ActivateExtras, Activation, LaunchMethod, ModProfile, KNOWN_NOTICES, VANILLA_ID,
 };
 use std::sync::Arc;
 
@@ -296,40 +295,6 @@ impl Service {
         self.stage_profile(&p.id)?;
         self.invalidate(Scope::Saves);
         self.after_active_profile_change();
-        Ok(p)
-    }
-
-    pub fn profile_export_code(&self, id: &str) -> QmResult<String> {
-        let p = self.profile_get(id)?;
-        self.paths()
-            .export_profile_code(&p.id)
-            .or_kind(ErrorKind::Internal)
-    }
-
-    /// Create a new, inactive profile from a `QM1-` code.
-    pub fn profile_import_code(&self, code: &str, new_id: &str) -> QmResult<ModProfile> {
-        let pack = decode_profile_code(code).or_kind(ErrorKind::InvalidInput)?;
-        let valid = !new_id.is_empty()
-            && new_id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        if !valid {
-            return Err(QmError::new(
-                ErrorKind::InvalidInput,
-                "Profile ID may only contain letters, digits, '_' and '-'.",
-            ));
-        }
-        if self.paths().get_profile(new_id).is_ok() {
-            return Err(QmError::new(
-                ErrorKind::Conflict,
-                format!("A profile with ID '{new_id}' already exists."),
-            ));
-        }
-        let p = self
-            .paths()
-            .apply_modpack_as_profile(&pack, new_id)
-            .or_kind(ErrorKind::Io)?;
-        self.notify(Scope::Profiles);
         Ok(p)
     }
 

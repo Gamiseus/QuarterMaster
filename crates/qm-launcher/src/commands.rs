@@ -23,7 +23,7 @@ use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
 use qm_service::ops::map_preview::{MapGenerators, MapPreview, MapPreviewRequest};
 use qm_service::ops::map_types::MapTypesView;
-use qm_service::ops::modpacks::ModpackPreview;
+use qm_service::ops::modpacks::{ModpackPreview, ProfileCode};
 use qm_service::ops::release::{ReleaseInfo, ReleaseZip};
 use qm_service::ops::sprite_lineup::{
     SpriteCatalog, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteSource, SpriteUses,
@@ -232,6 +232,8 @@ pub async fn legacy_data_move(svc: Svc<'_>) -> Result<LegacyMoveResult, QmError>
 #[tauri::command]
 #[specta::specta]
 pub async fn app_restart(app: tauri::AppHandle) -> Result<(), QmError> {
+    // The new launcher must not hand its arguments to this one.
+    crate::links::closing();
     app.request_restart();
     Ok(())
 }
@@ -277,6 +279,17 @@ pub struct StartupStatus {
     pub attached_pid: Option<u32>,
 }
 
+/// What Windows asked the launcher to open (`qm://` links, `.qmpack` files) since the last call.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_requests_take(
+    pending: State<'_, crate::links::Pending>,
+) -> Result<Vec<crate::links::OpenRequest>, QmError> {
+    Ok(std::mem::take(
+        &mut *pending.0.lock().unwrap_or_else(|e| e.into_inner()),
+    ))
+}
+
 /// Startup outcome, so the UI sees a recovery that ran before it listened for events.
 #[tauri::command]
 #[specta::specta]
@@ -317,13 +330,15 @@ pub async fn profile_diff(svc: Svc<'_>, a: String, b: String) -> Result<ProfileD
 }
 
 /// Asks where to save the modpack with the native save dialog (the path never comes from the
-/// UI), then writes it in a job. `None` when the dialog was cancelled.
+/// UI), then writes it in a job. `None` when the dialog was cancelled. `all_files`: every
+/// mod's files in the pack, also those Browse can download.
 #[tauri::command]
 #[specta::specta]
 pub async fn modpack_export(
     window: tauri::WebviewWindow,
     svc: Svc<'_>,
     profile_id: String,
+    all_files: bool,
 ) -> Result<Option<JobId>, QmError> {
     let name = svc.profile_get(&profile_id)?.name;
     let safe: String = name
@@ -346,7 +361,10 @@ pub async fn modpack_export(
     let Some(dest) = picked else {
         return Ok(None);
     };
-    run(&svc, move |s| s.modpack_export(&profile_id, dest).map(Some)).await
+    run(&svc, move |s| {
+        s.modpack_export(&profile_id, dest, all_files).map(Some)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -427,18 +445,27 @@ pub async fn profile_activate(svc: Svc<'_>, id: String) -> Result<ModProfile, Qm
 
 #[tauri::command]
 #[specta::specta]
-pub async fn profile_export_code(svc: Svc<'_>, id: String) -> Result<String, QmError> {
+pub async fn profile_export_code(svc: Svc<'_>, id: String) -> Result<ProfileCode, QmError> {
     run(&svc, move |s| s.profile_export_code(&id)).await
 }
 
+/// What a share code holds and where each mod would come from.
+#[tauri::command]
+#[specta::specta]
+pub async fn profile_code_inspect(svc: Svc<'_>, code: String) -> Result<ModpackPreview, QmError> {
+    run(&svc, move |s| s.profile_code_inspect(&code)).await
+}
+
+/// Downloads what a share code needs and makes its profile, in a job.
 #[tauri::command]
 #[specta::specta]
 pub async fn profile_import_code(
     svc: Svc<'_>,
     code: String,
-    new_id: String,
-) -> Result<ModProfile, QmError> {
-    run(&svc, move |s| s.profile_import_code(&code, &new_id)).await
+    name: String,
+    slot: Option<String>,
+) -> Result<JobId, QmError> {
+    run(&svc, move |s| s.profile_import_code(&code, name, slot)).await
 }
 
 // Mods

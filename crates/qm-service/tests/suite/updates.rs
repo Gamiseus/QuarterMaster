@@ -880,3 +880,149 @@ fn launcher_update_waits_for_an_install() {
     );
     drop(gate);
 }
+
+// ---- releases newer than the mod index ----
+
+/// A mod index entry of repository `repo` at release `tag`.
+fn index_entry(
+    id: &str,
+    repo: &str,
+    version: &str,
+    tag: &str,
+    asset: &str,
+    base: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "id": id, "name": id, "repository": repo, "latest_version": version, "release_tag": tag,
+        "asset_name": asset, "sha256": "0".repeat(64),
+        "download_url": format!("{base}/{repo}/releases/download/{tag}/{asset}"),
+    })
+}
+
+impl Upd {
+    /// Install `id`@`version` from `key`, enabled in the active profile.
+    fn add_mod_from(&self, id: &str, version: &str, key: &str) {
+        let dir = self
+            .fx
+            .tmp
+            .path()
+            .join("fresh_mods")
+            .join(format!("{id}-{version}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest =
+            serde_json::json!({ "id": id, "name": id, "version": version, "update_keys": [key] });
+        std::fs::write(dir.join("mod.json"), manifest.to_string()).unwrap();
+        std::fs::write(
+            dir.join("qm.toml"),
+            format!("[manifest]\nversion = \"{version}\"\n"),
+        )
+        .unwrap();
+        self.fx
+            .paths
+            .import_mod_from_path(&dir, None, false)
+            .unwrap();
+        let mut p = self.active();
+        p.enabled_mods.push(id.to_string());
+        self.fx.paths.save_profile(&p).unwrap();
+    }
+}
+
+#[test]
+fn a_release_out_before_the_index_names_it_is_offered() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let alpha_zip = mod_zip("alpha", "1.1.0");
+    let alpha_sha = qm_schema::sha256_hex(&alpha_zip);
+    let caught_up = Arc::new(AtomicBool::new(false));
+    let site = caught_up.clone();
+    let server = Server::start(move |base, req| {
+        let redirect = |to: String| {
+            Some(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes())
+        };
+        match req.path.as_str() {
+            "/api/v1/index.json" => {
+                // The site's index names t1 (later t2, caught up) for o/several, v1.0.0 for o/solo.
+                let (tag, v) = if site.load(Ordering::SeqCst) {
+                    ("t2", "1.1.0")
+                } else {
+                    ("t1", "1.0.0")
+                };
+                let mods = vec![
+                    index_entry("alpha", "o/several", v, tag, "Alpha.zip", base),
+                    index_entry("beta", "o/several", "1.0.0", tag, "Beta.zip", base),
+                    index_entry("solo", "o/solo", "1.0.0", "v1.0.0", "Solo.zip", base),
+                    index_entry("gamma", "o/several", "1.0.0", tag, "Gamma.zip", base),
+                ];
+                let body = serde_json::json!({ "schema_version": 1, "generated_at": "then", "mods": mods });
+                Some(json("200 OK", &body.to_string()))
+            }
+            "/o/several/releases/latest" => redirect(format!("{base}/o/several/releases/tag/t2")),
+            "/o/solo/releases/latest" => redirect(format!("{base}/o/solo/releases/tag/v2.0.0")),
+            // t2 holds a new alpha; beta is not in it.
+            "/o/several/releases/download/t2/qm-release-index.json" => {
+                let rel = serde_json::json!({
+                    "schema_version": 1, "generated_at": "now", "repository": "o/several", "release_tag": "t2",
+                    "mods": { "alpha": { "id": "alpha", "name": "Alpha", "version": "1.1.0",
+                        "asset_name": "Alpha.zip", "sha256": alpha_sha, "size_bytes": alpha_zip.len() } },
+                });
+                Some(json("200 OK", &rel.to_string()))
+            }
+            "/o/several/releases/download/t2/Alpha.zip" => {
+                Some(support::http::http("200 OK", "application/zip", &alpha_zip))
+            }
+            _ => Some(json("404 Not Found", "{}")),
+        }
+    });
+    let u = upd(local_policy(&server.base));
+    u.add_mod_from("alpha", "1.0.0", "GitHub:o/several#Alpha.zip");
+    u.add_mod_from("beta", "1.0.0", "GitHub:o/several#Beta.zip");
+    u.add_mod_from("solo", "1.0.0", "GitHub:o/solo#Solo.zip");
+    // Installed newer than any release names (a build of the author's own, say).
+    u.add_mod_from("gamma", "3.0.0", "GitHub:o/several#Gamma.zip");
+
+    let report = u.checked();
+    let of = |id: &str| report.mods.iter().find(|m| m.mod_id == id).unwrap().clone();
+    let alpha = of("alpha");
+    assert!(alpha.update_available, "{alpha:?}");
+    assert_eq!(alpha.latest_version, "1.1.0");
+    assert_eq!(
+        alpha.download_url.as_deref(),
+        Some(format!("{}/o/several/releases/download/t2/Alpha.zip", server.base).as_str())
+    );
+    // Not in the newer release: the index's own entry stands.
+    assert!(!of("beta").update_available);
+    // One mod, no release index: its tag is its version.
+    let solo = of("solo");
+    assert!(
+        solo.update_available && solo.latest_version == "2.0.0",
+        "{solo:?}"
+    );
+
+    // Browse lists the newer release too, without asking GitHub.
+    let warm = u.svc.warm_mods();
+    assert!(u.svc.jobs().wait_for(warm, Duration::from_secs(30)));
+    let catalog = eventually(|| match u.svc.catalog_get(CatalogQuery::default()) {
+        Loadable::Ready(r) => Some(r),
+        _ => None,
+    });
+    let card = catalog.catalog.iter().find(|e| e.id == "alpha").unwrap();
+    assert_eq!(card.latest_version.as_deref(), Some("1.1.0"));
+    assert!(!card.installed_newer);
+    let gamma = catalog.catalog.iter().find(|e| e.id == "gamma").unwrap();
+    assert!(
+        gamma.installed_newer,
+        "Browse marks an install that would go back: {gamma:?}"
+    );
+
+    // The update installs, its download checked against the release index's checksum.
+    let id = u.svc.mod_update_install("alpha").unwrap();
+    let (error, output) = u.finish(id);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(output.as_deref(), Some("1.1.0"));
+
+    // The site's index catches up: the release found earlier is no longer laid over it.
+    caught_up.store(true, Ordering::SeqCst);
+    let report = u.checked();
+    let alpha = report.mods.iter().find(|m| m.mod_id == "alpha").unwrap();
+    assert_eq!(alpha.latest_version, "1.1.0");
+    assert!(!alpha.update_available);
+}

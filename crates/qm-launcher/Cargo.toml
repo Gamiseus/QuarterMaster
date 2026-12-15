@@ -1,6 +1,6 @@
 [package]
 name = "qm-launcher"
-version = "2.4.2"
+version = "2.5.0"
 edition = "2021"
 description = "QuarterMaster Tauri 2 launcher shell"
 authors = ["QuarterMaster Team"]
@@ -34,7 +34,7 @@ serde = { version = "1.0.197", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4.21"
 # File pickers and opening links; the version Tauri uses.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Pipes", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 qm-service = { path = "../qm-service" }
 qm-manager = { path = "../qm-manager", features = ["specta"] }
 qm-schema = { path = "../qm-schema", features = ["specta"] }

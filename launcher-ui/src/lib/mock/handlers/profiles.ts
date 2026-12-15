@@ -1,8 +1,9 @@
 import type { ModProfile, NewProfile, ProfileSettingsPatch, ProfileSummary, SwitchPreview } from "../../bindings";
 import { emitMock } from "../../events";
-import { profileDocs, saves, settings } from "../fixtures";
+import { catalogFixture } from "../catalog";
+import { mods, profileDocs, saves, settings } from "../fixtures";
 import { runMockJob } from "../jobs";
-import { activeProfile, ensureNotRunning, fail, type Handlers } from "../state";
+import { activeProfile, ensureNotRunning, fail, log, type Handlers } from "../state";
 
 function summaries(): ProfileSummary[] {
   return Object.values(profileDocs).map((p) => ({
@@ -96,17 +97,35 @@ function updateProfile(id: string, patch: ProfileSettingsPatch): ModProfile {
   return p;
 }
 
-function importCode(code: string, newId: string): ModProfile {
-  if (!code.startsWith("QM1-")) fail("invalid_input", "That is not a QuarterMaster share code.");
-  if (!/^[A-Za-z0-9_-]+$/.test(newId)) fail("invalid_input", "Profile ID may only contain letters, digits, '_' and '-'.");
-  if (profileDocs[newId]) fail("conflict", `A profile with ID '${newId}' already exists.`);
-  let pack: { name: string; enabled_mods: string[] };
+/** The mock's share code: `QM2-` and the profile's name and mods, in Base64. */
+function readCode(code: string): { name: string; enabled_mods: string[] } {
+  const text = code.trim();
+  if (!text.startsWith("QM2-") && !text.startsWith("QM1-")) fail("invalid_input", "This is not a share code: they start with QM2- (or QM1-).");
   try {
-    pack = JSON.parse(atob(code.slice(4)));
+    return JSON.parse(atob(text.slice(4)));
   } catch {
-    fail("invalid_input", "That share code is damaged.");
+    fail("invalid_input", "This share code could not be read.");
   }
-  return addProfile(newDoc(newId, pack.name, { enabled_mods: pack.enabled_mods }));
+}
+
+/** Where each mod would come from: installed, or downloaded from Browse when the catalog lists it. */
+function codePreview(pack: { name: string; enabled_mods: string[] }) {
+  return {
+    name: pack.name,
+    description: "",
+    mods: pack.enabled_mods.map((id) => {
+      const listed = catalogFixture.find((c) => c.manifest.id === id);
+      const installed = mods.find((m) => m.id === id);
+      return {
+        id,
+        name: installed?.name ?? listed?.entry.name ?? id,
+        version: installed?.version ?? listed?.manifest.version ?? "1.0.0",
+        source: installed ? "installed" : listed ? "download" : "missing",
+        other_version: null,
+        skipped: null,
+      };
+    }),
+  };
 }
 
 function createProfile(req: NewProfile): ModProfile {
@@ -137,6 +156,7 @@ export const handlers: Handlers = {
   },
   modpack_export: (args) => {
     const p = profileDoc(args.profileId);
+    log.modpackExports.push({ profile: p.id, allFiles: Boolean(args.allFiles) });
     return runMockJob("modpack_export", `Exporting ${p.name}`, () => ({ output: `${p.name}.qmpack` }));
   },
   modpack_inspect: (args) => {
@@ -145,9 +165,10 @@ export const handlers: Handlers = {
       name: "Night Ops",
       description: "Night missions with a lighter HUD.",
       mods: [
-        { id: "gcore", name: "GCore", version: "1.4.0", installed: true, bundled: true },
-        { id: "night-ops", name: "Night Ops", version: "0.4.0", installed: false, bundled: true },
-        { id: "fog-of-war", name: "Fog of War", version: "1.0.0", installed: false, bundled: false },
+        { id: "gcore", name: "GCore", version: "1.4.0", source: "installed", other_version: null, skipped: null },
+        { id: "night-ops", name: "Night Ops", version: "0.4.0", source: "bundled", other_version: null, skipped: null },
+        { id: "better-hud", name: "Better HUD", version: "2.0.0", source: "download", other_version: "2.1.0", skipped: null },
+        { id: "fog-of-war", name: "Fog of War", version: "1.0.0", source: "missing", other_version: null, skipped: null },
       ],
     };
   },
@@ -210,9 +231,25 @@ export const handlers: Handlers = {
   },
   profile_export_code: (args) => {
     const p = profileDoc(args.id);
-    return `QM1-${btoa(JSON.stringify({ name: p.name, enabled_mods: p.enabled_mods }))}`;
+    return {
+      code: `QM2-${btoa(JSON.stringify({ name: p.name, enabled_mods: p.enabled_mods }))}`,
+      left_out: p.enabled_mods.filter((id) => !catalogFixture.some((c) => c.manifest.id === id)).map((id) => mods.find((m) => m.id === id)?.name ?? id),
+    };
   },
-  profile_import_code: (args) => importCode(String(args.code), String(args.newId)),
+  profile_code_inspect: (args) => codePreview(readCode(String(args.code))),
+  profile_import_code: (args) => {
+    ensureNotRunning();
+    const pack = readCode(String(args.code));
+    const name = String(args.name).trim();
+    if (!name) fail("invalid_input", "The profile needs a name.");
+    return runMockJob("modpack_import", `Importing ${name}`, () => {
+      const p = createProfile({ name, id: null, clone_from: null, linked_save_profile_id: null, description: null });
+      p.enabled_mods = [...pack.enabled_mods];
+      p.linked_save_profile_id = args.slot === null || args.slot === undefined ? "" : String(args.slot);
+      emitProfiles();
+      return { output: p.id };
+    });
+  },
   profile_get: (args) => {
     const id = String(args.id);
     return profileDocs[id] ?? fail("not_found", `No profile ${id}.`);

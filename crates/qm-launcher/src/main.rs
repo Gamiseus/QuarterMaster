@@ -11,7 +11,7 @@
 compile_error!("Build release with `cargo tauri build` (custom-protocol), not plain cargo build.");
 
 use qm_launcher_lib::commands::{run_startup, Startup};
-use qm_launcher_lib::{bindings, logging, navigation, sink::TauriSink, window_state};
+use qm_launcher_lib::{bindings, links, logging, navigation, sink::TauriSink, window_state};
 use qm_manager::QuarterMasterPaths;
 use qm_service::{EventSink, ProcessProbe, QmEvent, Service, Win32Probe};
 use std::sync::Arc;
@@ -83,8 +83,22 @@ fn main() {
     if has("--remove-data") {
         std::process::exit(remove_data(paths));
     }
+    // One launcher per data folder: a second one (a link, a modpack file, the shortcut again)
+    // hands what it was asked to open to the first and exits, before it touches the log.
+    let asked = links::requests(std::env::args().skip(1));
+    let mut listener = None;
+    if !has("--restore-game") {
+        let pipe = links::pipe_name(&paths.root_dir);
+        listener = links::claim(&pipe);
+        if listener.is_none() && links::forward(&pipe, &asked) {
+            return;
+        }
+    }
     logging::init(&paths.logs_dir);
     logging::install_panic_hook(paths.logs_dir.clone());
+    if listener.is_none() {
+        log::warn!("links: another launcher holds this data folder but did not answer; this one runs without taking links");
+    }
     log::info!("QuarterMaster {} starting", env!("CARGO_PKG_VERSION"));
     if has("--restore-game") {
         std::process::exit(restore_game(paths));
@@ -134,6 +148,11 @@ fn main() {
             let svc = Service::new(paths, sink, Arc::new(Win32Probe));
             app.manage(svc.clone());
             app.manage(Startup::default());
+            app.manage(links::Pending(std::sync::Mutex::new(asked)));
+            if let Some(listener) = listener {
+                let handle = app.handle().clone();
+                links::serve(listener, move |requests| links::queue(&handle, requests))?;
+            }
             let handle = app.handle().clone();
             std::thread::Builder::new()
                 .name("qm-startup".into())
@@ -158,6 +177,7 @@ fn main() {
     };
     app.run(move |_handle, event| {
         if let RunEvent::Exit = event {
+            links::closing();
             log::info!("QuarterMaster exiting");
         }
     });

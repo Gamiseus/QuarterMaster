@@ -2,10 +2,23 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 2.5.0
+
+- launcher: a mod release that is out before the site's mod list names it is offered at once: the update check asks the repository of each listed mod you have for its latest release, and takes each mod's version, download and checksum from the release's `qm-release-index.json`, or a one-mod repository's version from its tag. Browse lists it too, and its Refresh runs the check
+- launcher: Browse shows the version each install gives and asks first when it is older than the version you have; installing it put the older version in place of yours without a word
+- map types: `blocks` with `gap = 0` stands buildings wall to wall, across and along the map (10 was always kept clear, so touching buildings were left out)
+- launcher: share codes bring the mods: importing one shows each mod as installed, to download or missing, downloads the missing ones from Browse (checked against the published files) and sets the profile to their versions. It used to make a profile that listed mods you might not have. New codes start `QM2-` and are much shorter; `QM1-` codes still import. Copying a code names the mods it can't bring (not in Browse)
+- launcher: modpacks name the mods Browse has by their release, downloaded on import, and carry only the files of the others; **Put every mod's files in the modpack** in Manage profiles carries them all, for a modpack you attach to a release. A modpack or share code from a newer QuarterMaster is refused until you update, and a mod version that can no longer be downloaded is replaced by the one Browse lists, which the import shows
+- launcher: importing a mod or a modpack is faster: each mod's files are moved into place instead of copied, a modpack installs only the mods you don't have, and an archive may hold any number of files (it was 1,000, too few for a large mod or a modpack; its 512 MB and the other checks stay)
+- `qm profile import-code`, `qm --import-pack` and `qm://import-profile` links import as the launcher does, downloads included, after showing where each mod comes from
+- launcher: `qm://import-profile` links and `.qmpack` files open their import in the launcher, the one already running (it comes to the front) or a new one. Starting the launcher again brings the open one forward instead of a second window on the same data. The installer registers both; `qm register-protocols` points them at the launcher beside it (they opened `qm` in a console) and no longer claims `nxm://` links, which it never handled
+- launcher: a modpack's import names each mod the game would skip with this QuarterMaster (its `min_qm` or `qm_features`) before anything is imported, for mods you have and mods the pack carries; a downloaded one is still checked at launch
+- launcher: closing a dialog opened from another one (a share code over Manage profiles) hands Escape and the focus to the one below at once; a quick Escape was lost, and focus fell to the page when the button that opened it was busy
+- `[publish]` `summary` may be up to 200 characters (was 140); a mod without one is listed with its description's first line cut at a word, where it was cut mid-word at 140
+
 ## 2.4.2
 
 - launcher: the compile check, Mod Engine's map preview and turret runs load the game's Lua on machines without the Visual C++ 2013 runtime installed, using the copy in the game folder; they said the maps can't be built and "LoadLibraryExW failed". A Lua that still won't load now says why
-- `[publish]` `summary` may be up to 200 characters (was 140); a mod without one is listed with its description's first line cut at a word, where it was cut mid-word at 140
 
 ## 2.4.1
 

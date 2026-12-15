@@ -7,6 +7,7 @@
 
 pub mod bindings;
 pub mod commands;
+pub mod links;
 pub mod logging;
 pub mod navigation;
 pub mod shell;

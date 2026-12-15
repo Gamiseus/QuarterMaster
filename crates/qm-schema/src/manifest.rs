@@ -940,7 +940,7 @@ fn map_types_schema() -> serde_json::Value {
                             "layout": { "enum": maps::MAP_LAYOUTS, "description": "scatter (anywhere clear, the default), rows (lines across the map at rows' y) or blocks (a grid with a street between columns)." },
                             "from": x("The leftmost x (700)."),
                             "to": x("The rightmost x (the length less 300)."),
-                            "gap": { "type": "integer", "minimum": 0, "description": "Space kept between buildings (60). Roads keep at most 60 clear." },
+                            "gap": { "type": "integer", "minimum": 0, "description": "Space kept between buildings (60). Roads keep at most 60 clear. In blocks, 10 at most is kept from other buildings, so 0 puts them wall to wall." },
                             "rows": { "type": "array", "items": { "type": "integer" }, "description": "rows: the y of each row (180 and 540); blocks: the y of each row of blocks (as many as fit)." },
                             "street": { "enum": ["dirt", "cobble", "none"], "description": "blocks: the road between columns (cobble)." },
                             "street_width": { "type": "integer", "minimum": 0, "description": "blocks: the space between columns (160, or 80 with no street); at least 120 with a street." },

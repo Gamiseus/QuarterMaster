@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { call } from "../../lib/api";
   import { commands, type LaunchMethodChoice, type ModProfile } from "../../lib/bindings";
-  import { Badge, Button, Dialog, Select, StencilHeading, TextField } from "../../components/ui";
+  import { Badge, Button, Checkbox, Dialog, Select, StencilHeading, TextField } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
   import { profiles } from "../../lib/stores/profiles.svelte";
   import { saves } from "../../lib/stores/saves.svelte";
@@ -40,7 +40,10 @@
   let confirmingDelete = $state(false);
   let busy = $state(false);
   let shareCode = $state("");
+  let shareLeftOut = $state<string[]>([]);
   let shareOpen = $state(false);
+  /** Export every mod's files, also those Browse can download. */
+  let packFiles = $state(false);
   let compareOpen = $state(false);
   let loadSeq = 0;
 
@@ -168,7 +171,7 @@
     run(async () => {
       if (!selectedId || !doc) return;
       const name = doc.name;
-      const id = await call(commands.modpackExport(selectedId));
+      const id = await call(commands.modpackExport(selectedId, packFiles));
       if (id === null) return;
       await jobs.track(id, { label: `Exporting ${name}`, success: (file) => (file ? `Saved the modpack as ${file}.` : "Modpack saved.") });
     });
@@ -176,13 +179,16 @@
   const copyCode = () =>
     run(async () => {
       if (!selectedId) return;
-      const code = await call(commands.profileExportCode(selectedId));
+      const { code, left_out } = await call(commands.profileExportCode(selectedId));
+      shareCode = code;
+      shareLeftOut = left_out;
       try {
         await navigator.clipboard.writeText(code);
         toasts.info("Share code copied.");
+        // Mods a code can't bring: say so where it can be read.
+        if (left_out.length > 0) shareOpen = true;
       } catch {
         // No clipboard access: show the code so it can be copied by hand.
-        shareCode = code;
         shareOpen = true;
       }
     });
@@ -252,7 +258,7 @@
         {:else}
           <div class="row">
             <Button disabled={!canEdit} {...{ "aria-description": builtin ? BUILTIN_REASON : undefined }} onclick={startClone}>Clone</Button>
-            <Button disabled={!app.startupDone || busy} onclick={copyCode}>Copy share code</Button>
+            <Button disabled={!app.startupDone || busy || builtin} onclick={copyCode}>Copy share code</Button>
             <Button disabled={profiles.list.length < 2} onclick={() => (compareOpen = true)}>Compare...</Button>
             <Button disabled={!app.startupDone || busy || builtin} onclick={exportPack}>Export as modpack...</Button>
             <Button
@@ -265,6 +271,13 @@
               Delete
             </Button>
           </div>
+          {#if !builtin}
+            <Checkbox label="Put every mod's files in the modpack" bind:checked={packFiles} disabled={busy} />
+            <p class="hint">
+              Without it, mods in Browse are downloaded when the modpack is imported. Turn it on for a modpack you attach to a release, or
+              for players without the internet.
+            </p>
+          {/if}
           {#if isActive && !builtin}
             <p class="reason">{DELETE_ACTIVE_REASON}</p>
           {/if}
@@ -277,7 +290,7 @@
   </div>
 </Dialog>
 
-<ShareCodeDialog bind:open={shareOpen} mode="export" code={shareCode} />
+<ShareCodeDialog bind:open={shareOpen} mode="export" code={shareCode} leftOut={shareLeftOut} />
 <CompareProfilesDialog bind:open={compareOpen} start={selectedId} />
 
 <style>

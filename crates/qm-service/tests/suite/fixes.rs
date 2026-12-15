@@ -598,8 +598,11 @@ fn relation_warning_for_order_against_requires() {
 #[test]
 fn profile_code_has_no_fixes() {
     let c = warmed(users_profile);
-    let code = c.svc.profile_export_code("default").unwrap();
-    c.svc.profile_import_code(&code, "imported").unwrap();
+    let code = c.svc.profile_export_code("default").unwrap().code;
+    c.svc
+        .profile_import_code(&code, "Imported".into(), None)
+        .unwrap();
+    assert!(c.svc.jobs().wait_idle(std::time::Duration::from_secs(60)));
     let p = c.fx.paths.get_profile("imported").unwrap();
     assert!(p.fixes.is_empty());
     assert_eq!(p.fixes_version, 1);

@@ -1,6 +1,7 @@
-//! The latest release of a GitHub repository that is not in the mod index (spec 8.6), read from
-//! the github.com website's `releases/latest` redirect: its `Location` names the tag. This is
-//! not the REST API and needs no token.
+//! The latest release of a GitHub repository (spec 8.6): the update for a mod the mod index
+//! does not list, and for a listed one, a release newer than the index names. Read from the
+//! github.com website's `releases/latest` redirect: its `Location` names the tag. This is not
+//! the REST API and needs no token.
 use crate::net::NetPolicy;
 use qm_manager::community::fetch_head_location;
 
