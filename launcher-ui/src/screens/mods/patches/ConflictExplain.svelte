@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Inset } from "../../../components/ui";
   import type { DetectedConflict, FileDiff, PatchDetail, PatchExecutionRecord, PreviewResult } from "../../../lib/bindings";
   import { actionOf, anchorOf } from "../../../lib/patches/explain";
@@ -47,7 +48,7 @@
   ]);
 </script>
 
-<section class="explain" aria-label="What happened">
+<section class="explain" aria-label={t("mods.conflict_explain.what_happened")}>
   <p class="sentence">{sentence}</p>
   {#if conflict.same_line && conflict.mod_b_id}
     <SameLineCompare detail={conflict.same_line} modA={mod(conflict.mod_a_id)} modB={mod(conflict.mod_b_id)} />
@@ -59,18 +60,18 @@
         <span class="qm-muted">{mod(s.modId)}</span>
         <strong>{s.d?.name ?? s.id}</strong>
         <span>{actionOf(s.d, records.find((r) => r.patch_id === s.id))}</span>
-        {#if anchor}<Inset><LuaCode code={anchor.pattern} label={`Anchor of ${s.d?.name ?? s.id}`} /></Inset>{/if}
+        {#if anchor}<Inset><LuaCode code={anchor.pattern} label={t("mods.conflict_explain.anchor_of", { name: s.d?.name ?? s.id })} /></Inset>{/if}
         {#if s.deps.length > 0}
-          <span class="qm-muted">{s.deps.length} {s.deps.length === 1 ? "patch needs" : "patches need"} this one</span>
+          <span class="qm-muted">{t("mods.conflict_explain.needed_by", { count: s.deps.length })}</span>
         {/if}
       </div>
     {/each}
   </div>
   {#if diff && conflict.patch_b_id}
-    <div class="region-tabs" role="group" aria-label="Shared region">
-      <Button size="sm" variant={region === "a" ? "secondary" : "ghost"} aria-pressed={region === "a"} onclick={() => show("a")}>{mod(conflict.mod_a_id)} only</Button>
-      <Button size="sm" variant={region === "b" ? "secondary" : "ghost"} aria-pressed={region === "b"} onclick={() => show("b")}>{mod(conflict.mod_b_id)} only</Button>
-      <Button size="sm" variant={region === "both" ? "secondary" : "ghost"} aria-pressed={region === "both"} onclick={() => show("both")}>Both (current order)</Button>
+    <div class="region-tabs" role="group" aria-label={t("mods.conflict_explain.shared_region")}>
+      <Button size="sm" variant={region === "a" ? "secondary" : "ghost"} aria-pressed={region === "a"} onclick={() => show("a")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_a_id) })}</Button>
+      <Button size="sm" variant={region === "b" ? "secondary" : "ghost"} aria-pressed={region === "b"} onclick={() => show("b")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_b_id) })}</Button>
+      <Button size="sm" variant={region === "both" ? "secondary" : "ghost"} aria-pressed={region === "both"} onclick={() => show("both")}>{t("mods.conflict_explain.both_current_order")}</Button>
     </div>
   {/if}
   {#if shown}<div class="region"><DiffView diff={shown} {modNames} /></div>{/if}

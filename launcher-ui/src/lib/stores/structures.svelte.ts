@@ -1,4 +1,4 @@
-import { call } from "../api";
+import { call, errorText } from "../api";
 import { commands, type QmEvent, type SpriteRef, type StructureOpened, type StructureProfile, type StructureSaved, type StructuresList } from "../bindings";
 import { clone, emptyProfile, sameProfile, type Pt, type State } from "../engine/structures";
 import { sprites, type Ground } from "./sprites.svelte";
@@ -136,7 +136,7 @@ class StructureStore {
         if (seq === this.#seq && d) this.drawn = d;
       }
     } catch (e) {
-      if (seq === this.#seq) this.error = e instanceof Error ? e.message : String(e);
+      if (seq === this.#seq) this.error = errorText(e);
     } finally {
       if (seq === this.#seq) this.loading = false;
     }

@@ -1,38 +1,39 @@
 // Words for shared lines: lines where code from several patches sits on one side (plan 2e §5.5).
 import type { FixDraft, SharedStack, StackBlock, StackMode, StackReason, StackSide } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 
 /** The Patches tab's "Code at shared lines" choices, recommended first. */
-export const STACK_MODES: { value: StackMode; label: string }[] = [
-  { value: "dependencies", label: "Dependencies first (recommended)" },
-  { value: "load_order", label: "Load order" },
-  { value: "legacy", label: "Older order" },
-];
+export function stackModes(): { value: StackMode; label: string }[] {
+  return [
+    { value: "dependencies", label: t("stacks.mode_dependencies") },
+    { value: "load_order", label: t("stacks.mode_load_order") },
+    { value: "legacy", label: t("stacks.mode_legacy") },
+  ];
+}
 
 /** What each mode does, in one sentence. */
-export const MODE_TEXT: Record<StackMode, string> = {
-  dependencies: "Code from a mod goes below the code of the mods it depends on. Other code keeps the older order.",
-  load_order: "Code at each shared line runs in load order.",
-  legacy: "Code at each shared line keeps the order QuarterMaster used before: after a line, the mod loaded last comes first.",
-};
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export function modeText(mode: StackMode): string {
+  if (mode === "dependencies") return t("stacks.text_dependencies");
+  if (mode === "load_order") return t("stacks.text_load_order");
+  return t("stacks.text_legacy");
+}
 
 /** "5 mods add code after it", or "2 patches add code after it" when one mod has several. */
 export function stackCount(blocks: StackBlock[], side: StackSide): string {
   const mods = new Set(blocks.map((b) => b.mod_id)).size;
-  const who = mods === blocks.length ? plural(mods, "mod adds", "mods add") : plural(blocks.length, "patch adds", "patches add");
-  return `${who} code ${side} it`;
+  if (mods === blocks.length) return side === "before" ? t("stacks.mods_before", { count: mods }) : t("stacks.mods_after", { count: mods });
+  return side === "before" ? t("stacks.patches_before", { count: blocks.length }) : t("stacks.patches_after", { count: blocks.length });
 }
 
 /** `Line 16: require "includes/directives" (5 mods add code after it)`. */
 export function stackHeading(line: number, text: string, side: StackSide, blocks: StackBlock[]): string {
-  return `Line ${line}: ${text} (${stackCount(blocks, side)})`;
+  return t("stacks.heading", { line, text, count: stackCount(blocks, side) });
 }
 
 /** A block's name in a stack: the mod, plus the patch when the mod has more than one block there. */
 export function blockLabel(b: StackBlock, blocks: StackBlock[], modName: (id: string) => string): string {
   const shared = blocks.filter((x) => x.mod_id === b.mod_id).length > 1;
-  return shared ? `${modName(b.mod_id)} (${b.patch_name || b.patch_id})` : modName(b.mod_id);
+  return shared ? t("fixes.patch_of", { name: modName(b.mod_id), mod: qm(b.patch_name) || b.patch_id }) : modName(b.mod_id);
 }
 
 /** "Was: GDumper, Tactical Overhaul, GCore" for a stack whose order moved. */
@@ -41,32 +42,30 @@ export function wasText(legacy: string[], blocks: StackBlock[], modName: (id: st
     const b = blocks.find((x) => x.patch_id === id);
     return b ? blockLabel(b, blocks, modName) : id;
   });
-  return `Was: ${names.join(", ")}`;
+  return t("stacks.was", { names: names.join(", ") });
 }
 
 /** The badge for why a block sits where it does; `mod` is the block's own mod. */
 export function reasonLabel(reason: StackReason | null | undefined, mod: string, modName: (id: string) => string): string {
-  if (!reason) return "Older order";
+  if (!reason) return t("stacks.mode_legacy");
   switch (reason.kind) {
     case "below_dependency":
-      return `Below ${modName(reason.of)}: ${modName(mod)} loads after ${modName(reason.of)}`;
+      return t("stacks.r_below_dependency", { of: modName(reason.of), mod: modName(mod) });
     case "above_dependent":
-      return `Above ${modName(reason.of)}: ${modName(reason.of)} loads after ${modName(mod)}`;
+      return t("stacks.r_above_dependent", { of: modName(reason.of), mod: modName(mod) });
     case "load_order":
-      return "Load order";
+      return t("stacks.mode_load_order");
     case "unsatisfiable":
-      return `Below ${modName(reason.below)}: no place is also above ${modName(reason.above)}`;
+      return t("stacks.r_unsatisfiable", { below: modName(reason.below), above: modName(reason.above) });
     case "guard_clamped":
-      return "Kept in place: next site";
+      return t("stacks.r_guard");
     case "user_rule":
-      return "Moved by you";
+      return t("stacks.r_user");
     case "compat_rule":
-      return `Moved by ${modName(reason.mod_id)}`;
+      return t("stacks.r_compat", { mod: modName(reason.mod_id) });
     case "author_hint":
-      if (reason.of === mod) return `${modName(mod)} asks to run ${reason.hint}`;
-      return reason.hint === "first"
-        ? `Below ${modName(reason.of)}: it asks to run first`
-        : `Above ${modName(reason.of)}: it asks to run last`;
+      if (reason.of === mod) return reason.hint === "first" ? t("stacks.r_asks_first", { mod: modName(mod) }) : t("stacks.r_asks_last", { mod: modName(mod) });
+      return reason.hint === "first" ? t("stacks.r_below_first", { of: modName(reason.of) }) : t("stacks.r_above_last", { of: modName(reason.of) });
   }
 }
 
@@ -131,11 +130,11 @@ export function moveChoices(
   const out = s.blocks.flatMap((b, i) => {
     if (i === index) return [];
     const place = i < index ? { above: s.blocks[i + 1].patch_id } : { below: b.patch_id };
-    return [{ label: `Move below ${blockLabel(b, s.blocks, modName)}'s block`, draft: stackRuleDraft(s, me.patch_id, place), disabled: i === index - 1 }];
+    return [{ label: t("stacks.move_below", { name: blockLabel(b, s.blocks, modName) }), draft: stackRuleDraft(s, me.patch_id, place), disabled: i === index - 1 }];
   });
   const top = s.blocks[0];
   if (index > 0 && top) {
-    out.unshift({ label: `Move above ${blockLabel(top, s.blocks, modName)}'s block`, draft: stackRuleDraft(s, me.patch_id, { above: top.patch_id }), disabled: false });
+    out.unshift({ label: t("stacks.move_above", { name: blockLabel(top, s.blocks, modName) }), draft: stackRuleDraft(s, me.patch_id, { above: top.patch_id }), disabled: false });
   }
   return out;
 }

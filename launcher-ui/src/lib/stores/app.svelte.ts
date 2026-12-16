@@ -8,6 +8,7 @@ import {
   type SettingsPatch,
   type SettingsView,
 } from "../bindings";
+import { i18n, t } from "../i18n.svelte";
 import { applyAppearance } from "../settings/appearance";
 import { jobs } from "./jobs.svelte";
 import { toasts } from "./toasts.svelte";
@@ -37,6 +38,7 @@ export function emptyPatch(): SettingsPatch {
     color_vision: null,
     high_contrast: null,
     text_scale: null,
+    language: null,
   };
 }
 
@@ -71,7 +73,10 @@ class AppStore {
 
   setSettings(settings: SettingsView): void {
     this.settings = settings;
-    if (settings) applyAppearance(settings);
+    if (settings) {
+      applyAppearance(settings);
+      void i18n.apply(settings.language);
+    }
   }
 
   async updateSettings(patch: Partial<SettingsPatch>): Promise<void> {
@@ -84,10 +89,10 @@ class AppStore {
   async syncWorkspace(): Promise<void> {
     const id = await call(commands.workspaceSync());
     await jobs.track(id, {
-      label: "Syncing workspace mods",
+      label: t("app.syncing"),
       success: (out) => {
         const n = out ? out.split(", ").length : 0;
-        return n === 0 ? "The workspace has no mods to sync." : `Synced ${n} workspace ${n === 1 ? "mod" : "mods"}.`;
+        return n === 0 ? t("app.nothing_to_sync") : t("app.synced", { count: n });
       },
     });
   }
@@ -96,8 +101,8 @@ class AppStore {
   async dumpGame(): Promise<void> {
     const id = await call(commands.gameDumpFull());
     await jobs.track(id, {
-      label: "Writing the game's files",
-      success: (out) => `Wrote ${out ?? "the"} game files to _game_dump in the workspace mods folder.`,
+      label: t("app.dumping"),
+      success: (out) => (out ? t("app.dumped_n", { count: out }) : t("app.dumped")),
     });
   }
 

@@ -5,6 +5,7 @@
  * Points are in the picture's frame: game pixels at size 10, (0, 0) the image's middle.
  */
 import type { StructureFloor, StructureProfile, StructureZone } from "../bindings";
+import { t } from "../i18n.svelte";
 
 export type Pt = [number, number];
 export type Shape = "line" | "box" | "circle" | "poly";
@@ -25,13 +26,13 @@ export interface KindInfo {
 
 /** The kind presets, as qm-schema's ZONE_KINDS. */
 export const KINDS: KindInfo[] = [
-  { value: "wall", label: "Wall", sight: false, move: false, colour: "#e5534b", text: "Blocks sight and movement." },
-  { value: "window", label: "Window", sight: true, move: false, colour: "#4aa3ff", text: "Sight passes; soldiers can't climb through." },
-  { value: "door", label: "Door", sight: true, move: true, colour: "#57c26b", text: "Sight and movement pass. Set sight off to close it." },
-  { value: "closed_door", label: "Closed door", sight: false, move: true, colour: "#e8913a", text: "Soldiers walk through; sight doesn't pass." },
-  { value: "opening", label: "Opening", sight: true, move: true, colour: "#a7d86b", text: "A gap: sight and movement pass." },
-  { value: "obstacle", label: "Obstacle", sight: true, move: false, colour: "#b48ade", text: "A low object (a pew, sandbags, a crate): sight passes, soldiers go round. Its cover goes beside it." },
-  { value: "cover", label: "Cover", sight: true, move: true, colour: "#e8c25a", text: "Ground a soldier stands on for cover, beside the object that gives it. Sight and movement always pass." },
+  { value: "wall", sight: false, move: false, colour: "#e5534b" , get label() { return t("structures.kind_wall"); }, get text() { return t("structures.kind_wall_text"); } },
+  { value: "window", sight: true, move: false, colour: "#4aa3ff" , get label() { return t("structures.kind_window"); }, get text() { return t("structures.kind_window_text"); } },
+  { value: "door", sight: true, move: true, colour: "#57c26b" , get label() { return t("structures.kind_door"); }, get text() { return t("structures.kind_door_text"); } },
+  { value: "closed_door", sight: false, move: true, colour: "#e8913a" , get label() { return t("structures.kind_closed_door"); }, get text() { return t("structures.kind_closed_door_text"); } },
+  { value: "opening", sight: true, move: true, colour: "#a7d86b" , get label() { return t("structures.kind_opening"); }, get text() { return t("structures.kind_opening_text"); } },
+  { value: "obstacle", sight: true, move: false, colour: "#b48ade" , get label() { return t("structures.kind_obstacle"); }, get text() { return t("structures.kind_obstacle_text"); } },
+  { value: "cover", sight: true, move: true, colour: "#e8c25a" , get label() { return t("structures.kind_cover"); }, get text() { return t("structures.kind_cover_text"); } },
 ];
 
 const kindColour = (value: string) => (KINDS.find((k) => k.value === value) as KindInfo).colour;
@@ -75,12 +76,12 @@ export function colourOf(z: StructureZone): string {
 
 /** The legend: one row per colour. */
 export const LEGEND = [
-  { colour: kindColour("wall"), label: "Blocks sight and movement" },
-  { colour: kindColour("window"), label: "See through only" },
-  { colour: kindColour("obstacle"), label: "Obstacle: see over, go round" },
-  { colour: kindColour("closed_door"), label: "Walk through only" },
-  { colour: kindColour("door"), label: "Door or opening" },
-  { colour: kindColour("cover"), label: "Cover: where a soldier stands" },
+  { colour: kindColour("wall"), get label() { return t("structures.legend_wall"); } },
+  { colour: kindColour("window"), get label() { return t("structures.legend_window"); } },
+  { colour: kindColour("obstacle"), get label() { return t("structures.legend_obstacle"); } },
+  { colour: kindColour("closed_door"), get label() { return t("structures.legend_closed_door"); } },
+  { colour: kindColour("door"), get label() { return t("structures.legend_door"); } },
+  { colour: kindColour("cover"), get label() { return t("structures.legend_cover"); } },
 ];
 
 export function statesOf(z: StructureZone): State[] {
@@ -94,8 +95,8 @@ export function holdsIn(z: StructureZone, state: State): boolean {
 /** A short name for the list. */
 export function zoneLabel(z: StructureZone, i: number): string {
   const name = z.name?.trim();
-  const what = `${kindOf(z).label}, ${z.shape === "poly" ? "polygon" : z.shape}`;
-  return name ? `${name} (${what})` : `${i + 1}. ${what}`;
+  const what = t("structures.zone_what", { kind: kindOf(z).label, shape: z.shape === "poly" ? t("structures.polygon") : z.shape });
+  return name ? t("fixes.patch_of", { name, mod: what }) : `${i + 1}. ${what}`;
 }
 
 export function newZone(shape: Shape, points: Pt[], radius: number | null = null): StructureZone {
@@ -539,10 +540,10 @@ export function coverBeside(z: StructureZone, depth = COVER_DEPTH): StructureZon
   const cover = standing && (z.cover ?? 0) > 0 ? z.cover : 50;
   const resist = standing ? z.resist : null;
   const base = z.name?.trim() || kindOf(z).label.toLowerCase();
-  const strip = (t: number, facing: string, side: string): StructureZone => ({
-    ...newZone("line", [at(u1, t), at(u2, t)]),
+  const strip = (d: number, facing: string, side: string): StructureZone => ({
+    ...newZone("line", [at(u1, d), at(u2, d)]),
     kind: null,
-    name: `${base}, cover ${side}`,
+    name: t("structures.cover_side", { base, side }),
     thickness: round(depth),
     cover,
     resist,

@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { qm, t } from "../lib/i18n.svelte";
   import { game } from "../lib/stores/game.svelte";
   import { IconClose } from "./icons";
   import { IconButton } from "./ui";
 
   const message = $derived(
-    game.banner ?? (game.isRunning ? "The game is running. Changes to mods and saves wait until it closes." : null),
+    qm(game.banner) ?? (game.isRunning ? t("components.game_running_banner.running") : null),
   );
 </script>
 
@@ -12,7 +13,7 @@
   <div class="banner" role="status">
     <span>{message}</span>
     {#if game.banner}
-      <IconButton icon={IconClose} label="Dismiss" onclick={() => game.dismissBanner()} />
+      <IconButton icon={IconClose} label={t("common.dismiss")} onclick={() => game.dismissBanner()} />
     {/if}
   </div>
 {/if}

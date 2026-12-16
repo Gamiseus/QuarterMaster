@@ -1263,15 +1263,15 @@ fn describe(
                     n.get(1).copied().unwrap_or(0.0),
                 );
                 let mut m = Vec::new();
-                if x != 0.0 {
-                    m.push(format!(
-                        "{} {}",
-                        px(x),
-                        if x > 0.0 { "right" } else { "left" }
-                    ));
+                if x > 0.0 {
+                    m.push(format!("{} right", px(x)));
+                } else if x < 0.0 {
+                    m.push(format!("{} left", px(x)));
                 }
-                if y != 0.0 {
-                    m.push(format!("{} {}", px(y), if y > 0.0 { "down" } else { "up" }));
+                if y > 0.0 {
+                    m.push(format!("{} down", px(y)));
+                } else if y < 0.0 {
+                    m.push(format!("{} up", px(y)));
                 }
                 parts.push(format!("moved {}", m.join(" and ")));
             }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RichText from "../../components/ui/RichText.svelte";
+  import { qm, t } from "../../lib/i18n.svelte";
   import { Badge, Button, Callout, Dialog } from "../../components/ui";
   import type { ManualImportResult } from "../../lib/bindings";
   import { app } from "../../lib/stores/app.svelte";
@@ -33,10 +35,8 @@
 
 <Dialog
   bind:open={() => open, (v) => !v && close()}
-  title={result ? "Manual install imported" : "Import your manual install?"}
-  description={result
-    ? undefined
-    : "The game folder holds mods that were installed by hand. QuarterMaster can take them over, so you manage them here from now on."}
+  title={result ? t("setup.manual_install_dialog.title_done") : t("setup.manual_install_dialog.title")}
+  description={result ? undefined : t("setup.manual_install_dialog.intro")}
   size="lg"
   dismissible={!busy}
   explicitClose
@@ -45,89 +45,85 @@
     <div class="body" data-testid="manual-result">
       <p class="line">
         {#if result.imported.length > 0}
-          {result.imported.length === 1 ? "1 mod is" : `${result.imported.length} mods are`} now in the library{result.enabled
-            ? " and switched on in the active profile"
-            : ". The Vanilla profile runs no mods, so pick another profile to switch them on"}: {result.imported.join(", ")}.
+          {t(result.enabled ? "setup.manual_install_dialog.imported_on" : "setup.manual_install_dialog.imported_vanilla", { count: result.imported.length, mods: result.imported.join(", ") })}
         {:else}
-          No mod was imported.
+          {t("setup.manual_install_dialog.none_imported")}
         {/if}
       </p>
       {#if result.unversioned.length > 0}
-        <Callout tone="info" title="No version stated">
-          {result.unversioned.join(", ")} {result.unversioned.length === 1 ? "states" : "state"} no version, so
-          {result.unversioned.length === 1 ? "it was" : "they were"} imported as 0.0.0. Any version its author gives later
-          counts as newer.
+        <Callout tone="info" title={t("setup.manual_install_dialog.no_version_stated")}>
+          {t("setup.manual_install_dialog.unversioned", { count: result.unversioned.length, mods: result.unversioned.join(", ") })}
         </Callout>
       {/if}
       {#if result.skipped.length > 0}
-        <Callout tone="warn" title="Left out">
+        <Callout tone="warn" title={t("setup.manual_install_dialog.left_out")}>
           <ul class="plain">
             {#each result.skipped as s (s.folder)}
-              <li><code>{s.folder}</code>: {s.reason}</li>
+              <li><code>{s.folder}</code>: {qm(s.reason)}</li>
             {/each}
           </ul>
         </Callout>
       {/if}
       <p class="qm-muted line">
-        {#if result.backup_dir}The old Mods folder was moved to the backups folder, with everything in it.{/if}
-        {#if result.loader_removed}The old winmm.dll was deleted; QuarterMaster puts its own in place when you launch.{/if}
+        {#if result.backup_dir}{t("setup.manual_install_dialog.moved")}{/if}
+        {#if result.loader_removed}{t("setup.manual_install_dialog.loader_removed")}{/if}
       </p>
     </div>
   {:else if found}
     <div class="body">
       {#if found.mods.length > 0}
-        <ul class="mods" aria-label="Mods found in the game folder">
+        <ul class="mods" aria-label={t("setup.manual_install_dialog.mods_found_in_the_game")}>
           {#each found.mods as m (m.folder)}
             <li>
               <span class="name">{m.name}</span>
-              <span class="qm-muted version">{m.version_missing ? "no version" : m.version}</span>
+              <span class="qm-muted version">{m.version_missing ? t("setup.manual_install_dialog.no_version") : m.version}</span>
               {#if m.installed_version !== null}
-                <Badge tone="neutral">Already installed ({m.installed_version})</Badge>
+                <Badge tone="neutral">{t("setup.manual_install_dialog.already_installed", { version: m.installed_version })}</Badge>
               {:else if m.version_missing}
-                <Badge tone="info">Imported as 0.0.0</Badge>
+                <Badge tone="info">{t("setup.manual_install_dialog.imported_as_0_0_0")}</Badge>
               {/if}
             </li>
           {/each}
         </ul>
       {:else if found.has_mods_folder}
-        <p class="qm-muted line">The Mods folder holds no mods QuarterMaster can read.</p>
+        <p class="qm-muted line">{t("setup.manual_install_dialog.the_mods_folder_holds_no")}</p>
       {/if}
       {#if found.unreadable.length > 0}
-        <Callout tone="warn" title="Cannot be read">
+        <Callout tone="warn" title={t("setup.manual_install_dialog.cannot_be_read")}>
           <ul class="plain">
             {#each found.unreadable as u (u.folder)}
-              <li><code>{u.folder}</code>: {u.reason}</li>
+              <li><code>{u.folder}</code>: {qm(u.reason)}</li>
             {/each}
           </ul>
         </Callout>
       {/if}
-      <Callout tone="info" title="What Import does">
+      <Callout tone="info" title={t("setup.manual_install_dialog.what_import_does")}>
         <ul class="plain">
           {#if fresh.length > 0}
-            <li>Copies {fresh.length === 1 ? "the mod" : `the ${fresh.length} mods`} into the library and switches {fresh.length === 1 ? "it" : "them"} on in the active profile.</li>
+            <li>{t("setup.manual_install_dialog.does_copy", { count: fresh.length })}</li>
           {/if}
           {#if found.has_mods_folder}
-            <li>Moves the <code>Mods</code> folder out of the game folder into QuarterMaster's backups folder. Nothing in it is deleted.</li>
+            <li><RichText key="setup.manual_install_dialog.does_move" /></li>
           {/if}
           {#if found.has_loader}
-            <li><strong>Deletes the old <code>winmm.dll</code></strong> from the game folder. QuarterMaster puts its own in place each time you launch.</li>
+            <li><RichText key="setup.manual_install_dialog.does_delete" /></li>
           {/if}
         </ul>
       </Callout>
       {#if gameBusy}
-        <p class="qm-muted line">Close the game to import.</p>
+        <p class="qm-muted line">{t("setup.manual_install_dialog.close_the_game_to_import")}</p>
       {/if}
     </div>
   {/if}
   {#snippet footer()}
     {#if result}
       {#if result.backup_dir}
-        <Button onclick={() => app.reveal("backups").catch(() => {})}>Open the backups folder</Button>
+        <Button onclick={() => app.reveal("backups").catch(() => {})}>{t("common.open_backups")}</Button>
       {/if}
-      <Button variant="primary" onclick={close}>Done</Button>
+      <Button variant="primary" onclick={close}>{t("common.done")}</Button>
     {:else}
-      <Button disabled={busy} onclick={close}>Not now</Button>
-      <Button variant="primary" disabled={busy || gameBusy} onclick={run}>{busy ? "Importing..." : "Import"}</Button>
+      <Button disabled={busy} onclick={close}>{t("setup.manual_install_dialog.not_now")}</Button>
+      <Button variant="primary" disabled={busy || gameBusy} onclick={run}>{busy ? t("setup.manual_install_dialog.importing") : t("setup.manual_install_dialog.import")}</Button>
     {/if}
   {/snippet}
 </Dialog>

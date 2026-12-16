@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import type { Component } from "svelte";
   import { app, type Page } from "../lib/stores/app.svelte";
   import { IconDiagnostics, IconEngine, IconMods, IconSaves, IconSettings, IconSidebar } from "./icons";
@@ -6,12 +7,12 @@
 
   const STORAGE_KEY = "qm.sidebar.expanded";
 
-  const items: { page: Page; label: string; icon: Component }[] = [
-    { page: "mods", label: "Mods", icon: IconMods },
-    { page: "saves", label: "Saves", icon: IconSaves },
-    { page: "diagnostics", label: "Diagnostics", icon: IconDiagnostics },
-    { page: "settings", label: "Settings", icon: IconSettings },
-  ];
+  const items: { page: Page; label: string; icon: Component }[] = $derived([
+    { page: "mods", label: t("mods.mods_screen.mods"), icon: IconMods },
+    { page: "saves", label: t("saves.saves_screen.saves"), icon: IconSaves },
+    { page: "diagnostics", label: t("diagnostics.diagnostics_screen.diagnostics"), icon: IconDiagnostics },
+    { page: "settings", label: t("common.settings"), icon: IconSettings },
+  ]);
 
   function readExpanded(): boolean {
     try {
@@ -43,13 +44,13 @@
   const engine = $derived(app.mode === "engine");
 </script>
 
-<nav class={["sidebar", { expanded }]} aria-label="Main">
+<nav class={["sidebar", { expanded }]} aria-label={t("components.sidebar.main")}>
   <div class="group">
     <div class="row">
       <IconButton
         class="nav-btn"
         icon={IconSidebar}
-        label={expanded ? "Collapse sidebar" : "Expand sidebar"}
+        label={expanded ? t("components.sidebar.collapse") : t("components.sidebar.expand")}
         aria-expanded={expanded}
         onclick={toggleExpanded}
       />
@@ -72,12 +73,12 @@
     <IconButton
       class="nav-btn"
       icon={IconEngine}
-      label="Mod Engine"
+      label={t("components.sidebar.mod_engine")}
       role="switch"
       aria-checked={engine}
       onclick={toggleMode}
     />
-    {#if expanded}<span class="label" aria-hidden="true">Mod Engine</span>{/if}
+    {#if expanded}<span class="label" aria-hidden="true">{t("components.sidebar.mod_engine")}</span>{/if}
   </div>
 </nav>
 

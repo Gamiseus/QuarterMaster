@@ -1,6 +1,7 @@
 // Compatibility mods in the UI (§11.6): who changed a patch, what a compat mod changes, and the
 // export dialog's text.
 import type { CompatChangesView, CompatEquivalence, CompatRequirement, OverrideReport, PatchExecutionRecord } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -45,29 +46,33 @@ const IGNORED = new Set(["rejected_not_required", "invalid", "target_missing", "
 
 /** The sentences of the warn Callout: ignored overrides, then rungs that are never used. */
 export function ignoredLines(view: CompatChangesView): string[] {
-  const end = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+  const end = (english: string) => {
+    const s = qm(english);
+    return /[.!?]$/.test(s) ? s : `${s}.`;
+  };
   return [...view.rejected.filter((o) => IGNORED.has(o.status)).map((o) => end(o.detail)), ...view.rejected_rungs.map((r) => end(r.detail))];
 }
 
 /** Overrides not used now for a reason outside the mod (a mod is off, a later change wins). */
 export function idleLines(view: CompatChangesView): string[] {
-  return view.rejected.filter((o) => !IGNORED.has(o.status)).map((o) => (/[.!?]$/.test(o.detail) ? o.detail : `${o.detail}.`));
+  return view.rejected.filter((o) => !IGNORED.has(o.status)).map((o) => qm(o.detail))
+    .map((d) => (/[.!?]$/.test(d) ? d : `${d}.`));
 }
 
 /** "GCore 1.4.0 or newer (it places code next to GCore's change)". */
 export function requirementText(r: CompatRequirement): string {
-  const version = r.version && r.range !== "*" ? ` ${r.version} or newer` : "";
-  return `${r.name}${version}${r.reasons.length > 0 ? ` (${r.reasons.join("; ")})` : ""}`;
+  const name = r.version && r.range !== "*" ? `${r.name} ${t("mods.load_order_tab.or_newer", { version: r.version })}` : r.name;
+  return r.reasons.length > 0 ? t("fixes.patch_of", { name, mod: r.reasons.join("; ") }) : name;
 }
 
 /** The equivalence badge (§11.6). */
 export function equivalenceBadge(e: CompatEquivalence): { tone: "ok" | "danger" | "neutral"; text: string } {
   switch (e.kind) {
     case "equivalent":
-      return { tone: "ok", text: "Same game code as now" };
+      return { tone: "ok", text: t("compat.same") };
     case "differs":
-      return { tone: "danger", text: "Changes the game code" };
+      return { tone: "danger", text: t("compat.differs") };
     case "not_checked":
-      return { tone: "neutral", text: "Not checked" };
+      return { tone: "neutral", text: t("compat.not_checked") };
   }
 }

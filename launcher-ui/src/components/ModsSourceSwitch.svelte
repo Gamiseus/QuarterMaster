@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { call } from "../lib/api";
   import { commands, type ModsSource } from "../lib/bindings";
   import { app } from "../lib/stores/app.svelte";
@@ -11,7 +12,7 @@
   const shown = $derived(Boolean(app.settings?.workspace_mods_dir));
   const current = $derived<ModsSource>(app.settings?.workspace_mode ? "workspace" : "library");
   const blocked = $derived(
-    !app.startupDone ? "Available once startup has finished." : game.isBusy ? "Close the game to switch." : installs.blockReason(),
+    !app.startupDone ? t("components.mods_source_switch.after_startup") : game.isBusy ? t("components.mods_source_switch.close_game") : installs.blockReason(),
   );
   let target = $state<ModsSource>("workspace");
   let open = $state(false);
@@ -30,8 +31,8 @@
 </script>
 
 {#if shown}
-  <div class="source" role="group" aria-label="Mods in use" data-testid="mods-source">
-    {#each [{ value: "library", label: "Library" }, { value: "workspace", label: "Workspace" }] as const as s (s.value)}
+  <div class="source" role="group" aria-label={t("components.mods_source_switch.mods_in_use")} data-testid="mods-source">
+    {#each [{ value: "library", label: t("components.mods_source_switch.library") }, { value: "workspace", label: t("components.mods_source_switch.workspace") }] as const as s (s.value)}
       <button
         type="button"
         class={{ on: current === s.value }}
@@ -39,9 +40,9 @@
         disabled={blocked !== null && current !== s.value}
         title={current === s.value
           ? s.value === "library"
-            ? "Using the mods installed in the library."
-            : "Using the mods in your workspace folder."
-          : (blocked ?? (s.value === "library" ? "Switch to the mods installed in the library." : "Switch to the mods in your workspace folder."))}
+            ? t("components.mods_source_switch.using_library")
+            : t("components.mods_source_switch.using_workspace")
+          : (blocked ?? (s.value === "library" ? t("components.mods_source_switch.to_library") : t("components.mods_source_switch.to_workspace")))}
         onclick={() => ask(s.value)}
       >
         {s.label}
@@ -52,11 +53,9 @@
 
 <ConfirmDialog
   bind:open
-  title={target === "workspace" ? "Switch to your workspace mods?" : "Switch to the library mods?"}
-  body={target === "workspace"
-    ? "The launcher starts again and shows only the mods in your workspace folder, with their own profiles. The game runs those folders as they are, so an edit is in the next launch. Your library mods and profiles are kept and come back when you switch back."
-    : "The launcher starts again and shows your installed mods and their profiles. Your workspace profiles are kept and come back when you switch back."}
-  confirmLabel="Switch and restart"
+  title={target === "workspace" ? t("components.mods_source_switch.ask_workspace") : t("components.mods_source_switch.ask_library")}
+  body={target === "workspace" ? t("components.mods_source_switch.ask_workspace_text") : t("components.mods_source_switch.ask_library_text")}
+  confirmLabel={t("components.mods_source_switch.switch_and_restart")}
   danger={false}
   onconfirm={go}
 />

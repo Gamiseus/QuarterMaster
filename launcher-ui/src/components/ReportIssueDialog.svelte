@@ -1,17 +1,19 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { call } from "../lib/api";
   import { commands, type IssueArea, type IssueReportResult } from "../lib/bindings";
   import { openExternal } from "../lib/external";
   import { app } from "../lib/stores/app.svelte";
   import { setup } from "../lib/stores/setup.svelte";
-  import { Button, Checkbox, Dialog, Select, TextField } from "./ui";
+  import { Button, Checkbox, Dialog, RichText, Select, TextField } from "./ui";
 
-  const AREAS: { value: IssueArea; label: string; description: string }[] = [
-    { value: "launcher", label: "The launcher", description: "A button, a screen, installing, updating or anything else in this window." },
-    { value: "loader", label: "The game with mods", description: "The game crashes, will not start, or mods do not load." },
-    { value: "mod", label: "A mod", description: "One mod misbehaves. Name it in the title. Mods are made by their authors, who may be the ones to fix it." },
-    { value: "other", label: "Something else", description: "The website, the documentation or a suggestion." },
-  ];
+  // The report itself is made in English by the service from the area's value, not these labels.
+  const AREAS: { value: IssueArea; label: string; description: string }[] = $derived([
+    { value: "launcher", label: t("components.report_issue_dialog.area_launcher"), description: t("components.report_issue_dialog.area_launcher_text") },
+    { value: "loader", label: t("components.report_issue_dialog.area_loader"), description: t("components.report_issue_dialog.area_loader_text") },
+    { value: "mod", label: t("components.report_issue_dialog.area_mod"), description: t("components.report_issue_dialog.area_mod_text") },
+    { value: "other", label: t("components.report_issue_dialog.area_other"), description: t("components.report_issue_dialog.area_other_text") },
+  ]);
   const MAX_TITLE = 150;
   const MAX_TEXT = 10000;
 
@@ -53,59 +55,52 @@
 
 <Dialog
   bind:open={() => setup.reportOpen, (v) => !busy && (setup.reportOpen = v)}
-  title={done ? "Finish the report on GitHub" : "Report a problem"}
-  description={done
-    ? undefined
-    : "Reports go to QuarterMaster's issue list on GitHub, where anyone can read them. You need a free GitHub account. Nothing is sent from here: your browser opens with the text filled in."}
+  title={done ? t("components.report_issue_dialog.title_done") : t("components.report_issue_dialog.title_form")}
+  description={done ? undefined : t("components.report_issue_dialog.intro")}
   size="lg"
   dismissible={!busy}
   explicitClose
 >
   {#if done}
     <ol class="steps" data-testid="report-steps">
-      <li>Your browser opened a new issue with your text filled in. Sign in to GitHub if it asks.</li>
+      <li>{t("components.report_issue_dialog.your_browser_opened_a_new")}</li>
       {#if fileName}
-        <li>
-          Drag <code>{fileName}</code> from the folder that just opened onto the issue text. It holds your mod list, load
-          order, QuarterMaster settings, the last lines of the logs and recent crash reports.
-        </li>
+        <li><RichText key="components.report_issue_dialog.step_drag" args={{ file: fileName }} /></li>
       {/if}
-      <li>Read it through, then press <strong>Create</strong> on the page.</li>
+      <li><RichText key="components.report_issue_dialog.step_create" /></li>
     </ol>
   {:else}
     <div class="form">
       <div class="about">
-        <Select label="What is it about?" items={AREAS} bind:value={area} />
+        <Select label={t("components.report_issue_dialog.what_is_it_about")} items={AREAS} bind:value={area} />
         <p class="qm-muted help">{AREAS.find((a) => a.value === area)?.description}</p>
       </div>
-      <TextField label="Title" placeholder="A short summary, such as: Crash when opening the map" maxlength={MAX_TITLE} bind:value={title} />
+      <TextField label={t("components.report_issue_dialog.title")} placeholder={t("components.report_issue_dialog.a_short_summary_such_as")} maxlength={MAX_TITLE} bind:value={title} />
       <label class="area">
-        <span class="label">What happened?</span>
+        <span class="label">{t("components.report_issue_dialog.what_happened")}</span>
         <textarea
           rows="6"
           maxlength={MAX_TEXT}
-          placeholder="What you did, what you expected and what happened instead. If it happens every time, say how to make it happen."
+          placeholder={t("components.report_issue_dialog.what_you_did_what_you")}
           bind:value={text}
         ></textarea>
       </label>
-      <Checkbox label="Make a report file to attach" bind:checked={attach} />
+      <Checkbox label={t("components.report_issue_dialog.make_a_report_file_to")} bind:checked={attach} />
       <p class="qm-muted help">
-        The file helps most with crashes and mods that do not load. It holds your mod list, load order, QuarterMaster
-        settings, the last lines of the launcher and game logs and recent crash reports. Your Windows user name and
-        Steam id are taken out. It stays on your computer until you add it to the issue yourself.
+        {t("components.report_issue_dialog.the_file_helps_most_with")}
       </p>
     </div>
   {/if}
   {#snippet footer()}
     {#if done}
-      <Button onclick={() => void openExternal(done?.url)}>Open the page again</Button>
+      <Button onclick={() => void openExternal(done?.url)}>{t("components.report_issue_dialog.open_page_again")}</Button>
       {#if fileName}
-        <Button onclick={() => app.reveal("diagnostics").catch(() => {})}>Open the folder</Button>
+        <Button onclick={() => app.reveal("diagnostics").catch(() => {})}>{t("components.report_issue_dialog.open_folder")}</Button>
       {/if}
-      <Button variant="primary" onclick={() => (setup.reportOpen = false)}>Done</Button>
+      <Button variant="primary" onclick={() => (setup.reportOpen = false)}>{t("common.done")}</Button>
     {:else}
-      <Button disabled={busy} onclick={() => (setup.reportOpen = false)}>Cancel</Button>
-      <Button variant="primary" disabled={!ready || busy} onclick={submit}>{busy ? "Preparing..." : "Open the issue page"}</Button>
+      <Button disabled={busy} onclick={() => (setup.reportOpen = false)}>{t("common.cancel")}</Button>
+      <Button variant="primary" disabled={!ready || busy} onclick={submit}>{busy ? t("common.preparing") : t("components.report_issue_dialog.open_issue_page")}</Button>
     {/if}
   {/snippet}
 </Dialog>
@@ -160,9 +155,4 @@
     font-size: var(--qm-text-13);
   }
 
-  code {
-    font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-12);
-    overflow-wrap: anywhere;
-  }
 </style>

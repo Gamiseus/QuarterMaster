@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button } from "../../../components/ui";
   import { groupText, type ConflictRow } from "../../../lib/patches/groups";
 
@@ -18,21 +19,21 @@
   <p class="title">{groupText(row.group, modName)}</p>
   {#each row.root as c (c.id)}
     <div class="line">
-      <p>{c.description}</p>
-      <Button size="sm" onclick={() => onresolve(c.id)}>Resolve...</Button>
+      <p>{qm(c.description)}</p>
+      <Button size="sm" onclick={() => onresolve(c.id)}>{t("common.resolve")}</Button>
     </div>
   {/each}
   <details>
-    <summary>{n === 1 ? "Show the patch" : `Show the ${n} patches`}</summary>
-    <ul aria-label="Patches that fail with it">
+    <summary>{t("mods.failure_group_row.show", { count: n })}</summary>
+    <ul aria-label={t("mods.failure_group_row.patches_that_fail_with_it")}>
       {#each row.members as m (m.member.patch_id)}
         <li>
           <span class="name">{m.member.name}</span>
           <span class="qm-muted">{modName(m.member.mod_id)}</span>
           {#each m.conflicts as c (c.id)}
             <div class="line">
-              <p>{c.description}</p>
-              <Button size="sm" variant="ghost" onclick={() => onresolve(c.id)}>Resolve...</Button>
+              <p>{qm(c.description)}</p>
+              <Button size="sm" variant="ghost" onclick={() => onresolve(c.id)}>{t("common.resolve")}</Button>
             </div>
           {/each}
         </li>

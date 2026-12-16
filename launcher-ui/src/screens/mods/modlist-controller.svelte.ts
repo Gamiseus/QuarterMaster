@@ -14,6 +14,7 @@ import { loadOrder } from "../../lib/stores/loadorder.svelte";
 import { mods as modsStore } from "../../lib/stores/mods.svelte";
 import { profiles } from "../../lib/stores/profiles.svelte";
 import { toasts } from "../../lib/stores/toasts.svelte";
+import { t } from "../../lib/i18n.svelte";
 
 /** Everything undo/redo covers: order (with separators), locks, enabled flags. */
 export interface ListState {
@@ -172,7 +173,7 @@ export class ModListController {
   async setVersion(id: string, version: string): Promise<void> {
     try {
       const m = await call(commands.modVersionSet(id, version));
-      toasts.info(`${m.name} now uses version ${m.version} in this profile.`);
+      toasts.info(t("mods.mod_list.version_set", { name: m.name, version: m.version }));
       await modsStore.load();
     } catch {
       // call() showed the error.
@@ -248,7 +249,7 @@ export class ModListController {
         // call() already showed command errors (toast or game-running banner).
         if (!(e instanceof QmCommandError)) {
           console.error(e);
-          toasts.error("Couldn't save the mod list. Your change was undone.", String(e));
+          toasts.error(t("mods.mod_list.save_failed"), String(e));
         }
         // Part of a multi-step write may have been saved; keep that part undoable.
         if (record && !sameState(this.#saved, before)) this.#history.push(before);

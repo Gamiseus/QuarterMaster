@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
   import type { LaunchMethod, SettingsPatch } from "../../lib/bindings";
   import { app } from "../../lib/stores/app.svelte";
 
-  const METHODS: { value: LaunchMethod; label: string }[] = [
-    { value: "steam_url", label: "Steam" },
-    { value: "direct_exe", label: "Direct" },
-  ];
+  const METHODS: { value: LaunchMethod; label: string }[] = $derived([
+    { value: "steam_url", label: t("common.launch_steam") },
+    { value: "direct_exe", label: t("common.launch_direct") },
+  ]);
 
   const s = $derived(app.settings);
   const disabled = $derived(!app.startupDone || !s);
@@ -17,12 +18,12 @@
 </script>
 
 <Panel class="settings-card">
-  <StencilHeading level={2}>Launch</StencilHeading>
+  <StencilHeading level={2}>{t("settings.launch_card.launch")}</StencilHeading>
   <div>
-    <FieldRow label="Start the game with" help="Steam starts it through the Steam client. Direct runs mnb.exe.">
+    <FieldRow label={t("settings.launch_card.start_the_game_with")} help={t("settings.launch_card.method_help")}>
       <Select
         class="control-select"
-        label="Start the game with"
+        label={t("settings.launch_card.start_the_game_with")}
         hideLabel
         items={METHODS}
         {disabled}
@@ -31,22 +32,22 @@
     </FieldRow>
     <!-- Both apply to every profile. The console window opens only in debug mode. -->
     <FieldRow
-      label="Debug mode"
-      help="For mod makers. Opens the console window next to the game, dumps every file the game loads and turns on the dump keys. The log file is written either way."
+      label={t("settings.launch_card.debug_mode")}
+      help={t("settings.launch_card.debug_help")}
     >
       <Switch
-        label="Debug mode"
+        label={t("settings.launch_card.debug_mode")}
         hideLabel
         {disabled}
         bind:checked={() => s?.debug_mode ?? false, (v) => save({ debug_mode: v })}
       />
     </FieldRow>
     <FieldRow
-      label="Developer commands"
-      help="Unlocks the game's own developer keys: F1 shows the AI overlay, F5 turns on the dev blast (right-click calls an air strike)."
+      label={t("settings.launch_card.developer_commands")}
+      help={t("settings.launch_card.dev_help")}
     >
       <Switch
-        label="Developer commands"
+        label={t("settings.launch_card.developer_commands")}
         hideLabel
         {disabled}
         bind:checked={() => s?.dev_commands ?? false, (v) => save({ dev_commands: v })}

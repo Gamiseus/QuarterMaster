@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import type { Attachment } from "svelte/attachments";
   import { IconGrip, IconLock, IconTrash, IconUnlock } from "../../components/icons";
   import { Badge, Checkbox, IconButton, Select, Tooltip } from "../../components/ui";
@@ -53,7 +54,7 @@
 
   const tab = $derived(active ? 0 : -1);
   const movedText = $derived(
-    movedReasons && movedReasons.length > 0 ? movedReasons.join("; ") : "Moved from where you put it, to follow this mod's dependencies and load rules.",
+    movedReasons && movedReasons.length > 0 ? movedReasons.map((r) => qm(r)).join("; ") : t("mods.mod_row.moved_text"),
   );
   const badges = $derived(status ? rowBadges(status, enabled, mod.kind, mod.faction) : []);
   const max = $derived(maxRowBadges(app.settings?.text_scale ?? 1));
@@ -79,7 +80,7 @@
   <div role="gridcell" class="cell">
     <Checkbox
       checked={enabled}
-      label={`Enable ${mod.name}`}
+      label={t("mods.mod_row.enable", { name: mod.name })}
       hideLabel
       disabled={!canMutate}
       tabindex={tab}
@@ -96,8 +97,8 @@
     {#if movedReasons}
       <Tooltip text={movedText}>
         {#snippet children({ props })}
-          <button {...props} type="button" class="moved" tabindex={tab} aria-label={`Moved: ${movedText}`}>
-            <Badge tone="warn">Moved</Badge>
+          <button {...props} type="button" class="moved" tabindex={tab} aria-label={t("mods.mod_row.moved_label", { text: movedText })}>
+            <Badge tone="warn">{t("mods.mod_row.moved")}</Badge>
           </button>
         {/snippet}
       </Tooltip>
@@ -109,7 +110,7 @@
       <!-- No real version. -->
     {:else if mod.installed_versions.length > 1 && onversionchange}
       <Select
-        label={`Version of ${mod.name} in this profile`}
+        label={t("mods.mod_row.version_of", { name: mod.name })}
         hideLabel
         class="version-pick"
         items={mod.installed_versions.map((v) => ({ value: v, label: v }))}
@@ -129,7 +130,7 @@
       {@const more = folded.map((b) => b.text).join(", ")}
       <Tooltip text={more}>
         {#snippet children({ props })}
-          <button {...props} type="button" class="more" tabindex={tab} aria-label={`Also: ${more}`}>
+          <button {...props} type="button" class="more" tabindex={tab} aria-label={t("mods.mod_row.also", { items: more })}>
             <Badge>+{folded.length}</Badge>
           </button>
         {/snippet}
@@ -139,7 +140,7 @@
   <div role="gridcell" class="cell lock">
     <IconButton
       icon={locked ? IconLock : IconUnlock}
-      label={locked ? "Unlock position" : "Lock position"}
+      label={locked ? t("mods.mod_row.unlock") : t("mods.mod_row.lock")}
       class={locked ? "is-locked" : ""}
       disabled={!canMutate}
       tabindex={tab}
@@ -149,7 +150,7 @@
   <div role="gridcell" class="cell remove">
     <IconButton
       icon={IconTrash}
-      label={uninstallBlocked ?? `Uninstall ${mod.name}`}
+      label={uninstallBlocked ?? t("mods.mod_row.uninstall", { name: mod.name })}
       disabled={!canMutate || uninstallBlocked !== null}
       tabindex={tab}
       onclick={onuninstall}

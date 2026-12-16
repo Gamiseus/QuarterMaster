@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Checkbox, Dialog, EmptyState, Skeleton } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type FixDraft, type PreviewResult, type SharedStack } from "../../../lib/bindings";
   import { blockLabel } from "../../../lib/patches/stacks";
   import { fixes } from "../../../lib/stores/fixes.svelte";
@@ -37,7 +38,7 @@
       const data = await call(commands.stacksGet(null), { expect: ["conflict"] });
       if (mine === seq) stacks = { status: "ready", data };
     } catch (e) {
-      if (mine === seq) stacks = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      if (mine === seq) stacks = { status: "error", message: errorText(e) };
     }
   }
 
@@ -59,7 +60,7 @@
       const data = await call(commands.simulationPreview({ add_fixes: [draft], focus_file: file }), { expect: ["cancelled", "conflict", "invalid_input"] });
       if (mine === previewSeq && pending) pending.preview = { status: "ready", data };
     } catch (e) {
-      if (mine === previewSeq && pending) pending.preview = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      if (mine === previewSeq && pending) pending.preview = { status: "error", message: errorText(e) };
     }
   }
 
@@ -93,25 +94,31 @@
   function moveText(p: NonNullable<typeof pending>): string {
     const c = p.draft.change;
     if (c.kind !== "stack_rule") return "";
-    const where = c.below_patch_id ? `below ${blockName(p.stack, c.below_patch_id)}'s` : `above ${blockName(p.stack, c.above_patch_id)}'s`;
-    return `${blockName(p.stack, p.patchId)}'s code goes ${where} ${p.stack.side} line ${p.stack.file_line} of ${p.stack.target_file}, in every stacking mode.`;
+    const args = { name: blockName(p.stack, p.patchId), line: p.stack.file_line, file: p.stack.target_file };
+    const before = p.stack.side === "before";
+    if (c.below_patch_id) {
+      const other = blockName(p.stack, c.below_patch_id);
+      return before ? t("mods.stack_view.move_below_before", { ...args, other }) : t("mods.stack_view.move_below_after", { ...args, other });
+    }
+    const other = blockName(p.stack, c.above_patch_id);
+    return before ? t("mods.stack_view.move_above_before", { ...args, other }) : t("mods.stack_view.move_above_after", { ...args, other });
   }
 </script>
 
 <div class="stack-view">
   {#if stacks.status === "loading"}
-    <div aria-busy="true" aria-label="Loading shared lines"><Skeleton lines={4} /></div>
+    <div aria-busy="true" aria-label={t("mods.stack_view.loading_shared_lines")}><Skeleton lines={4} /></div>
   {:else if stacks.status === "error"}
-    <Callout tone="danger" title="Could not load the shared lines.">
-      {stacks.message}
-      {#snippet action()}<Button size="sm" onclick={() => load()}>Retry</Button>{/snippet}
+    <Callout tone="danger" title={t("mods.stack_view.could_not_load_the_shared")}>
+      {qm(stacks.message)}
+      {#snippet action()}<Button size="sm" onclick={() => load()}>{t("common.retry")}</Button>{/snippet}
     </Callout>
   {:else if byFile.length === 0}
-    <EmptyState title="No shared lines" body="No line has code from more than one patch on the same side." />
+    <EmptyState title={t("mods.stack_view.no_shared_lines")} body={t("mods.stack_view.empty_text")} />
   {:else}
-    <p class="qm-muted intro">Lines where several patches add code, in the order the game runs it. Drag a block or use Move... to change it.</p>
+    <p class="qm-muted intro">{t("mods.stack_view.lines_where_several_patches_add")}</p>
     {#each byFile as [file, list] (file)}
-      <section aria-label={`Shared lines in ${file}`}>
+      <section aria-label={t("mods.stack_view.shared_in", { file })}>
         <h4 class="file">{file}</h4>
         {#each list as s (s.stack_key)}
           <StackCard stack={s} {modName} {canMutate} {onmove} />
@@ -127,39 +134,39 @@
   {@const warnings = p.preview.status === "ready" ? (p.preview.data.impact.relation_warnings ?? []) : []}
   <Dialog
     bind:open={confirmOpen}
-    title={`Move ${blockName(p.stack, p.patchId)}'s block?`}
+    title={t("mods.stack_view.move_title", { name: blockName(p.stack, p.patchId) })}
     description={moveText(p)}
     initialFocus="content"
     size="lg"
     dismissible={!busy}
   >
     {#if p.preview.status === "loading"}
-      <div aria-busy="true" aria-label="Checking what changes"><Skeleton lines={3} /></div>
+      <div aria-busy="true" aria-label={t("mods.stack_view.checking_what_changes")}><Skeleton lines={3} /></div>
     {:else if p.preview.status === "error"}
-      <Callout tone="danger" title="Could not check what this changes.">
-        {p.preview.message}
-        {#snippet action()}<Button size="sm" onclick={() => preview(p.draft, p.stack.target_file)}>Retry</Button>{/snippet}
+      <Callout tone="danger" title={t("mods.stack_view.could_not_check_what_this")}>
+        {qm(p.preview.message)}
+        {#snippet action()}<Button size="sm" onclick={() => preview(p.draft, p.stack.target_file)}>{t("common.retry")}</Button>{/snippet}
       </Callout>
     {:else}
       <ImpactNotes impact={p.preview.data.impact} {modNames} name={(id) => blockName(p.stack, id)} />
       {#if warnings.length > 0}
-        <Callout tone="warn" title="This order may break a mod.">
+        <Callout tone="warn" title={t("mods.stack_view.this_order_may_break_a")}>
           <ul class="warnings">
-            {#each warnings as w (w.rule + w.text)}<li>{w.text}.</li>{/each}
+            {#each warnings as w (w.rule + w.text)}<li>{qm(w.text)}.</li>{/each}
           </ul>
-          {#snippet action()}<Checkbox label="I understand" bind:checked={understood} disabled={busy} />{/snippet}
+          {#snippet action()}<Checkbox label={t("mods.stack_view.i_understand")} bind:checked={understood} disabled={busy} />{/snippet}
         </Callout>
       {/if}
     {/if}
     {#snippet footer()}
-      <Button disabled={busy} onclick={() => (confirmOpen = false)}>Cancel</Button>
+      <Button disabled={busy} onclick={() => (confirmOpen = false)}>{t("common.cancel")}</Button>
       <Button
         variant="primary"
         disabled={busy || p.preview.status !== "ready" || breaks || (warnings.length > 0 && !understood)}
         aria-busy={busy}
         onclick={apply}
       >
-        Move it
+        {t("mods.stack_view.move_it")}
       </Button>
     {/snippet}
   </Dialog>

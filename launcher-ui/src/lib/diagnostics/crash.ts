@@ -1,4 +1,5 @@
 import type { CrashFinding, CrashFrame, CrashReport, CrashValue } from "../bindings";
+import { i18n, t } from "../i18n.svelte";
 
 /** A value as the crash handler read it: strings quoted, a table's naming fields, else its type. */
 export function valueText(v: CrashValue): string {
@@ -21,12 +22,24 @@ export function frameOwner(f: CrashFrame, modName: (id: string) => string): stri
     case "quartermaster":
       return "QuarterMaster";
     case "c":
-      return "built-in";
+      return t("crashlist.owner_builtin");
     case "game":
-      return "game";
+      return t("crashlist.owner_game");
     default:
-      return f.mod_id ? modName(f.mod_id) : "a mod not loaded now";
+      return f.mod_id ? modName(f.mod_id) : t("crashlist.mod_not_loaded");
   }
+}
+
+/** A finding's confidence, as shown. */
+export function confidenceText(f: CrashFinding): string {
+  return f.confidence === "high" ? t("crashlist.high") : f.confidence === "medium" ? t("crashlist.medium") : f.confidence === "low" ? t("crashlist.low") : f.confidence;
+}
+
+/** A report's kind, as shown: the known kinds by name, any other as written. */
+export function crashKindText(kind: string): string {
+  if (kind === "lua_runtime") return t("crashlist.kind_lua");
+  if (kind === "rust_panic") return t("crashlist.kind_panic");
+  return kind.replaceAll("_", " ");
 }
 
 export const confidenceTone = (f: CrashFinding): "accent" | "info" | "neutral" =>
@@ -52,9 +65,16 @@ export function unownedNote(c: CrashReport): string | null {
   if ((c.findings ?? []).length > 0 || !c.evidence || c.evidence === "none") return null;
   const where = c.crashing_file ? `${c.crashing_file}${c.crashing_line !== null ? `:${c.crashing_line}` : ""}` : null;
   return where
-    ? `Nothing ties this crash to a mod. It failed in ${where}, which may be where bad content showed up rather than where it came from.`
-    : "Nothing ties this crash to a mod.";
+    ? t("crashlist.unowned_where", { where })
+    : t("crashlist.unowned");
 }
 
-export const RUNTIME_CONTENT_NOTE =
-  "These mods also gave the game content while it ran. None of it shows as a patch on the line that failed:";
+export function runtimeContentNote(): string {
+  return t("crashlist.runtime_content");
+}
+
+/** A crash hint in the player's language: the report carries a stable id beside its English text. */
+export function crashHint(id: string | null | undefined, english: string): string {
+  const key = `crash.hint.${id}`;
+  return id && i18n.has(key) ? t(key) : english;
+}

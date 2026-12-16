@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Select } from "../../../components/ui";
   import { app } from "../../../lib/stores/app.svelte";
   import { updates, type AutoUpdateChoice } from "../../../lib/stores/updates.svelte";
@@ -9,11 +10,11 @@
 
   let { modId }: Props = $props();
 
-  const CHOICES: { value: AutoUpdateChoice; label: string }[] = [
-    { value: "default", label: "Use default" },
-    { value: "always", label: "Always" },
-    { value: "never", label: "Never" },
-  ];
+  const CHOICES: { value: AutoUpdateChoice; label: string }[] = $derived([
+    { value: "default", label: t("profiles.manage_profiles_dialog.use_default") },
+    { value: "always", label: t("mods.auto_update_field.always") },
+    { value: "never", label: t("mods.auto_update_field.never") },
+  ]);
 
   const choice = $derived(updates.choiceFor(modId));
   const globalAuto = $derived(app.settings?.auto_install_updates ?? false);
@@ -28,13 +29,13 @@
 <div class="auto">
   <Select
     class="auto-select"
-    label="Update this mod automatically"
+    label={t("mods.auto_update_field.update_this_mod_automatically")}
     items={CHOICES}
     disabled={!app.startupDone || !app.settings}
     bind:value={() => choice, pick}
   />
   {#if choice === "default"}
-    <span class="qm-muted hint">Default in Settings: {globalAuto ? "install automatically" : "ask first"}.</span>
+    <span class="qm-muted hint">{globalAuto ? t("mods.auto_update_field.default_auto") : t("mods.auto_update_field.default_ask")}</span>
   {/if}
 </div>
 

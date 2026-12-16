@@ -19,6 +19,7 @@ import { structures } from "./structures.svelte";
 import { vehicleEdits } from "./vehicles.svelte";
 import { studio } from "./studio.svelte";
 import { toasts } from "./toasts.svelte";
+import { t, t as tr } from "../i18n.svelte";
 
 /** How long typing pauses before the fast checks run. */
 export const CHECK_DELAY_MS = 300;
@@ -207,7 +208,7 @@ class EngineStore {
     } else {
       const v = await call(commands.fileView(t.id, path));
       if (v.kind !== "text" || v.text === null) {
-        toasts.info(`${path} is not a text file.`);
+        toasts.info(tr("engine.not_text", { path }));
         return;
       }
       file = { path, text: v.text, savedText: v.text, hash: "", crlf: false, bom: false, readOnly: true, problems: [], luaChecked: true, docVersion: 0, changedOnDisk: false };
@@ -281,7 +282,7 @@ class EngineStore {
       if (e instanceof QmCommandError && e.kind === "conflict") {
         const now = this.files.find((x) => x.path === path);
         if (now) now.changedOnDisk = true;
-        toasts.error(`${path} changed on disk since you opened it. Reload it, or keep yours and save over it.`);
+        toasts.error(t("engine.changed_on_disk", { path }));
       }
       return false;
     }
@@ -386,7 +387,7 @@ class EngineStore {
   /** Copies a library mod into the workspace and opens the copy. */
   async copyToWorkspace(mod: EngineLibraryMod): Promise<void> {
     const folder = await call(commands.engineCopyToWorkspace(mod.id, mod.version));
-    toasts.info(`Copied ${mod.name} into the workspace as ${folder}. Edits go to the copy.`);
+    toasts.info(t("engine.copied", { name: mod.name, folder }));
     await this.load();
     await this.select({ kind: "workspace", folder });
   }
@@ -415,7 +416,7 @@ class EngineStore {
     await this.load();
     this.view = "files";
     await this.select({ kind: "workspace", folder }, t.open);
-    toasts.info(`Made ${name} from the template "${t.name}", in the workspace folder ${folder}.`);
+    toasts.info(tr("engine.made", { name, template: t.name, folder }));
     return true;
   }
 
@@ -435,7 +436,7 @@ class EngineStore {
     const first = changed.includes(t.open) ? t.open : changed.find((p) => p !== "mod.json");
     if (first && this.tree.some((e) => e.path === first)) await this.open(first);
     this.view = "files";
-    toasts.info(`Added the example "${t.name}": ${changed.length === 1 ? "1 file" : `${changed.length} files`} changed.`);
+    toasts.info(tr("engine.added_example", { name: t.name, count: changed.length }));
     void this.runLint();
     return true;
   }
@@ -469,7 +470,7 @@ class EngineStore {
     const bare = (id: string) => (id.startsWith(`${mod.id}:`) ? id.slice(mod.id.length + 1) : id);
     const p = studio.patches?.patches.find((x) => x.draft.id === patchId || bare(x.draft.id) === bare(patchId));
     if (p?.editable) await studio.edit(p);
-    else if (p) toasts.info(`${p.draft.name || p.draft.id} is in ${p.at.file}; the Patch Studio writes qm.toml, so edit that file in the Files view.`);
+    else if (p) toasts.info(t("engine.not_in_qm", { name: p.draft.name || p.draft.id, file: p.at.file }));
   }
 
   /** Shows an image of the open workspace mod in the sprite line-up. */

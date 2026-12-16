@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge, Button, Inset, KeyValueList, Section } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type DetectedConflict, type PatchDetail, type PatchExecutionRecord } from "../../../lib/bindings";
@@ -28,10 +29,15 @@
 
   let { detail, modNames, canMutate, onselect, stackNotes = [], record = null }: Props = $props();
 
-  const POSITION = { at: "Replaces the matched line", before: "Before the matched line", after: "After the matched line" };
-  const ON_FAILURE = { warn: "Warn and go on", skip_patch: "Skip this patch", skip_mod: "Skip the whole mod", abort: "Stop loading" };
+  const POSITION = $derived({ at: t("mods.patch_inspector.pos_at"), before: t("mods.patch_inspector.pos_before"), after: t("mods.patch_inspector.pos_after") });
+  const ON_FAILURE = $derived({
+    warn: t("mods.patch_inspector.fail_warn"),
+    skip_patch: t("mods.patch_inspector.fail_skip_patch"),
+    skip_mod: t("mods.patch_inspector.fail_skip_mod"),
+    abort: t("mods.patch_inspector.fail_abort"),
+  });
 
-  const title = $derived(detail.name ?? detail.patch_id);
+  const title = $derived(qm(detail.name) ?? detail.patch_id);
   const named = $derived(
     loadOrder.simulation.status === "ready"
       ? loadOrder.simulation.data.conflicts.filter((c) => c.patch_a_id === detail.patch_id || c.patch_b_id === detail.patch_id)
@@ -70,24 +76,24 @@
   const kind = $derived("pattern" in def ? "Pattern" : "regex" in def ? "Regex" : "copy" in def ? "Copy" : "Module");
   const body = $derived("pattern" in def ? def.pattern : "regex" in def ? def.regex : null);
   const target = $derived.by(() => {
-    const t = "pattern" in def ? def.pattern.target : "regex" in def ? def.regex.target : "copy" in def ? def.copy.target : def.module.before;
-    return Array.isArray(t) ? t.join(", ") : (t ?? "");
+    const tgt = "pattern" in def ? def.pattern.target : "regex" in def ? def.regex.target : "copy" in def ? def.copy.target : def.module.before;
+    return Array.isArray(tgt) ? tgt.join(", ") : (tgt ?? "");
   });
   /** How an `at` patch runs: one replacement or separate edits (§6.6). */
   const runsAs = $derived(runsAsValue(detail));
   /** Why it ran as it did in the shown file: a patch it needs, edits it skipped (D49, D64). */
   const runNotes = $derived(recordNotes(record));
   const facts = $derived([
-    { label: "Mod", value: modNames[detail.mod_id] ?? detail.mod_id },
-    { label: "Type", value: kind },
-    { label: "Target", value: target, mono: true },
-    ...(body ? [{ label: "Position", value: POSITION[body.position] }] : []),
-    ...(runsAs ? [{ label: "Runs as", value: runsAs }] : []),
-    ...(body ? [{ label: "Times", value: body.times == null ? "Every match" : String(body.times) }] : []),
-    { label: "On failure", value: ON_FAILURE[(body?.on_failure ?? "warn") as keyof typeof ON_FAILURE] ?? "Warn and go on" },
-    { label: "Priority", value: String(detail.priority) },
-    { label: "Source", value: detail.source_file, mono: true },
-    { label: "Id", value: detail.patch_id, mono: true, copy: true },
+    { label: t("mods.patch_inspector.mod"), value: modNames[detail.mod_id] ?? detail.mod_id },
+    { label: t("mods.overview_tab.type"), value: kind },
+    { label: t("mods.patch_inspector.target"), value: target, mono: true },
+    ...(body ? [{ label: t("mods.patch_inspector.position"), value: POSITION[body.position] }] : []),
+    ...(runsAs ? [{ label: t("mods.patch_inspector.runs_as"), value: runsAs }] : []),
+    ...(body ? [{ label: t("mods.patch_inspector.times"), value: body.times == null ? t("mods.patch_inspector.every_match") : String(body.times) }] : []),
+    { label: t("mods.patch_inspector.on_failure"), value: ON_FAILURE[(body?.on_failure ?? "warn") as keyof typeof ON_FAILURE] ?? t("mods.patch_inspector.fail_warn") },
+    { label: t("mods.patch_inspector.priority"), value: String(detail.priority) },
+    { label: t("mods.catalog_filters.source"), value: detail.source_file, mono: true },
+    { label: t("mods.patch_inspector.id"), value: detail.patch_id, mono: true, copy: true },
   ]);
 
   let dialog = $state<null | { kind: "disable" | "enable"; others: PatchDetail[] }>(null);
@@ -95,8 +101,7 @@
   let busy = $state(false);
 
   const fetch = (id: string) => call(commands.patchDetail(id), { expect: ["not_found"] }).catch(() => undefined);
-  const nameOf = (d: PatchDetail) => d.name ?? d.patch_id;
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const nameOf = (d: PatchDetail) => qm(d.name) ?? d.patch_id;
 
   async function write(ids: string[], enabled: boolean) {
     await call(commands.patchSetEnabledMany(ids, enabled));
@@ -126,22 +131,22 @@
 <div class="inspector">
   <header class="head">
     <h3 class="title">{title}</h3>
-    {#if detail.disabled}<Badge>Disabled for this profile</Badge>{/if}
-    {#if detail.replaces_patch_id}<Badge tone="info">Adjusted copy</Badge>{/if}
-    {#if myFixes.length > 0}<Badge tone="accent">Fixed by you</Badge>{/if}
-    {#each compatMods as m (m)}<Badge tone="info">Changed by {modNames[m] ?? m}</Badge>{/each}
-    {#each [...new Set(tied.map(tiedName))] as b (b)}<Badge>Tied to {b}</Badge>{/each}
+    {#if detail.disabled}<Badge>{t("mods.patch_inspector.disabled_for_this_profile")}</Badge>{/if}
+    {#if detail.replaces_patch_id}<Badge tone="info">{t("mods.patch_inspector.adjusted_copy")}</Badge>{/if}
+    {#if myFixes.length > 0}<Badge tone="accent">{t("mods.patch_inspector.fixed_by_you")}</Badge>{/if}
+    {#each compatMods as m (m)}<Badge tone="info">{t("mods.patches_tab.changed_by", { name: modNames[m] ?? m })}</Badge>{/each}
+    {#each [...new Set(tied.map(tiedName))] as b (b)}<Badge>{t("mods.patch_inspector.tied_to", { name: b })}</Badge>{/each}
   </header>
 
-  <KeyValueList label="Patch facts" items={facts} />
+  <KeyValueList label={t("mods.patch_inspector.patch_facts")} items={facts} />
 
   {#if conflicts.length > 0}
-    <Section title="Conflicts">
+    <Section title={t("mods.patch_inspector.conflicts")}>
       <ul class="conflicts">
         {#each conflicts as c (c.id)}
           <li>
             <span>{explain(c)}</span>
-            <Button size="sm" onclick={() => resolver.show(c.id)}>Resolve...</Button>
+            <Button size="sm" onclick={() => resolver.show(c.id)}>{t("common.resolve")}</Button>
           </li>
         {/each}
       </ul>
@@ -149,64 +154,64 @@
   {/if}
 
   {#if notes.length > 0}
-    <Section title="Notes">
-      <ul class="conflicts" aria-label="Notes on this patch">
+    <Section title={t("mods.patch_inspector.notes")}>
+      <ul class="conflicts" aria-label={t("mods.patch_inspector.notes_on_this_patch")}>
         {#each notes as c (c.id)}
-          <li><span>{c.description}</span></li>
+          <li><span>{qm(c.description)}</span></li>
         {/each}
       </ul>
     </Section>
   {/if}
 
   {#if runNotes.length > 0}
-    <Section title="In this file">
-      <ul class="order" aria-label="How it ran in this file">
+    <Section title={t("mods.patch_inspector.in_this_file")}>
+      <ul class="order" aria-label={t("mods.patch_inspector.how_it_ran_in_this")}>
         {#each runNotes as note, i (`${note}:${i}`)}<li>{note}</li>{/each}
       </ul>
     </Section>
   {/if}
 
   {#if myFixes.length > 0}
-    <Section title="Fixes">
-      <ul class="conflicts" aria-label="Fixes on this patch">
+    <Section title={t("mods.patch_inspector.fixes")}>
+      <ul class="conflicts" aria-label={t("mods.patch_inspector.fixes_on_this_patch")}>
         {#each myFixes as f (f.id)}
           {@const badge = badgeOf(f)}
           <li>
-            <span><Badge tone={badge.tone}>{badge.text}</Badge> {f.label}</span>
+            <span><Badge tone={badge.tone}>{badge.text}</Badge> {qm(f.label)}</span>
           </li>
         {/each}
       </ul>
       <div class="actions">
-        <Button size="sm" onclick={() => (patchView.view = "fixes")}>See in Fixes</Button>
+        <Button size="sm" onclick={() => (patchView.view = "fixes")}>{t("mods.patch_inspector.see_in_fixes")}</Button>
       </div>
     </Section>
   {/if}
 
   {#if compatChanges.length > 0}
-    <Section title="Changed by other mods">
-      <ul class="order" aria-label="Changes by compatibility patches">
-        {#each compatChanges as o, i (`${o.from_mod}:${i}`)}<li>{o.detail}</li>{/each}
+    <Section title={t("mods.patch_inspector.changed_by_other_mods")}>
+      <ul class="order" aria-label={t("mods.patch_inspector.changes_by_compatibility_patches")}>
+        {#each compatChanges as o, i (`${o.from_mod}:${i}`)}<li>{qm(o.detail)}</li>{/each}
       </ul>
     </Section>
   {/if}
 
   {#if body}
-    <Section title="Anchor" description="The lines the patch looks for in the game's code.">
-      <Inset><LuaCode code={body.pattern} label="Anchor" /></Inset>
+    <Section title={t("mods.patch_inspector.anchor")} description={t("mods.patch_inspector.the_lines_the_patch_looks")}>
+      <Inset><LuaCode code={body.pattern} label={t("mods.patch_inspector.anchor")} /></Inset>
     </Section>
   {/if}
   {#if body?.payload}
-    <Section title="Payload" description="The code it adds there.">
-      <Inset><LuaCode code={body.payload} label="Payload" /></Inset>
+    <Section title={t("mods.patch_inspector.payload")} description={t("mods.patch_inspector.the_code_it_adds_there")}>
+      <Inset><LuaCode code={body.payload} label={t("mods.patch_inspector.payload")} /></Inset>
     </Section>
   {/if}
 
-  <Section title="Dependencies">
-    {#each [["Requires", detail.requires], ["Required by", detail.required_by]] as const as [label, ids] (label)}
+  <Section title={t("mods.patch_inspector.dependencies")}>
+    {#each [[t("mods.load_order_tab.requires"), detail.requires], [t("mods.patch_inspector.required_by"), detail.required_by]] as const as [label, ids] (label)}
       <div class="deps">
         <span class="qm-muted">{label}</span>
         {#if ids.length === 0}
-          <span>None</span>
+          <span>{t("common.none")}</span>
         {:else}
           <ul aria-label={label}>
             {#each ids as id (id)}
@@ -218,22 +223,22 @@
     {/each}
   </Section>
 
-  <Section title="Order">
+  <Section title={t("mods.patch_inspector.order")}>
     <ul class="order">
       {#each detail.positions as p (p.target_file)}
-        <li>{p.index + 1} of {p.count} in {p.target_file}</li>
+        <li>{t("mods.patch_inspector.nth_in", { n: p.index + 1, count: p.count, file: p.target_file })}</li>
       {/each}
-      {#if detail.declared_before.length > 0}<li>Runs before {detail.declared_before.join(", ")} (set by the mod)</li>{/if}
-      {#if detail.declared_after.length > 0}<li>Runs after {detail.declared_after.join(", ")} (set by the mod)</li>{/if}
+      {#if detail.declared_before.length > 0}<li>{t("mods.patch_inspector.runs_before", { patches: detail.declared_before.join(", ") })}</li>{/if}
+      {#if detail.declared_after.length > 0}<li>{t("mods.patch_inspector.runs_after", { patches: detail.declared_after.join(", ") })}</li>{/if}
       {#each detail.profile_rules as r, i (i)}
-        <li>Moved by you: {[...(r.before ?? []).map((b) => `before ${b}`), ...(r.after ?? []).map((a) => `after ${a}`)].join(", ")}</li>
+        <li>{t("mods.patch_inspector.moved_by_you", { rules: [...(r.before ?? []).map((b) => t("mods.patch_inspector.before", { name: b })), ...(r.after ?? []).map((a) => t("mods.patch_inspector.after", { name: a }))].join(", ") })}</li>
       {/each}
     </ul>
   </Section>
 
   {#if stackNotes.length > 0}
-    <Section title="Shared lines">
-      <ul class="order" aria-label="Shared lines">
+    <Section title={t("mods.patch_inspector.shared_lines")}>
+      <ul class="order" aria-label={t("mods.patch_inspector.shared_lines")}>
         {#each stackNotes as note, i (`${note}:${i}`)}<li>{note}</li>{/each}
       </ul>
     </Section>
@@ -241,7 +246,7 @@
 
   <div class="actions">
     <Button variant={detail.disabled ? "primary" : "secondary"} disabled={!canMutate || busy} onclick={toggle}>
-      {detail.disabled ? "Enable" : "Disable for this profile"}
+      {detail.disabled ? t("common.enable") : t("mods.patch_inspector.disable_profile")}
     </Button>
   </div>
 </div>
@@ -249,21 +254,21 @@
 {#if dialog?.kind === "disable"}
   <CascadeDialog
     bind:open={dialogOpen}
-    title={`Disable "${title}"?`}
-    message={`Disabling "${title}" also stops ${plural(dialog.others.length, "patch that needs", "patches that need")} it:`}
+    title={t("mods.patch_inspector.disable_title", { name: title })}
+    message={t("mods.patch_inspector.disable_message", { name: title, count: dialog.others.length })}
     items={dialog.others.map(nameOf)}
-    confirmLabel={`Disable all ${dialog.others.length + 1}`}
+    confirmLabel={t("mods.patch_inspector.disable_all", { count: dialog.others.length + 1 })}
     danger
     onconfirm={() => write(all(), false)}
   />
 {:else if dialog?.kind === "enable"}
   <CascadeDialog
     bind:open={dialogOpen}
-    title={`Enable "${title}"?`}
-    message={`"${title}" needs ${plural(dialog.others.length, "patch that is", "patches that are")} disabled:`}
+    title={t("mods.patch_inspector.enable_title", { name: title })}
+    message={t("mods.patch_inspector.enable_message", { name: title, count: dialog.others.length })}
     items={dialog.others.map(nameOf)}
-    confirmLabel={`Enable ${plural(dialog.others.length, "required patch", "required patches")} too`}
-    alternateLabel="Enable only this patch"
+    confirmLabel={t("mods.patch_inspector.enable_required", { count: dialog.others.length })}
+    alternateLabel={t("mods.patch_inspector.enable_only")}
     onconfirm={() => write(all(), true)}
     onalternate={() => write([detail.patch_id], true)}
   />

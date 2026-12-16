@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Callout, Dialog, Skeleton } from "../../../components/ui";
   import { call, QmCommandError } from "../../../lib/api";
@@ -55,7 +56,7 @@
     } catch (e) {
       const known = e instanceof QmCommandError && e.kind === "invalid_input";
       // Anything else call() already reported; the entry says so too, so the list never looks complete.
-      const message = known ? e.message : "This could not be read.";
+      const message = known ? e.message : t("mods.add_mod_dialog.unreadable");
       next = { inspect: { status: "error", message, unmanaged: known && !allowUnmanaged && message.startsWith(NO_MANIFEST) }, checked: {}, choices: {} };
     }
     if (mine !== seq || sources[index]?.path !== target) return;
@@ -89,7 +90,7 @@
         commands.pathsPick({
           folders: directory,
           multiple: true,
-          filter: directory ? null : { name: "Mod archive", extensions: ["zip"] },
+          filter: directory ? null : { name: t("mods.add_mod_dialog.archive_filter"), extensions: ["zip"] },
         }),
       );
     } catch {
@@ -125,33 +126,33 @@
 
 <Dialog
   bind:open
-  title="Add mod"
-  description="Install a mod from a .zip file or a folder on your computer. It goes into QuarterMaster's library. You switch mods on and off in the mod list."
+  title={t("mods.add_mod_dialog.add_mod")}
+  description={t("mods.add_mod_dialog.install_a_mod_from_a")}
   size="lg"
 >
   <div class="content">
     <div class={["zone", { dragging }]}>
-      <p class="zone-text">Drop .zip files or folders here</p>
+      <p class="zone-text">{t("mods.add_mod_dialog.drop_zip_files_or_folders")}</p>
       <div class="browse">
-        <Button size="sm" onclick={() => browse(false)}>Browse zip</Button>
-        <Button size="sm" onclick={() => browse(true)}>Browse folder</Button>
+        <Button size="sm" onclick={() => browse(false)}>{t("mods.add_mod_dialog.browse_zip")}</Button>
+        <Button size="sm" onclick={() => browse(true)}>{t("mods.add_mod_dialog.browse_folder")}</Button>
       </div>
     </div>
     {#each sources as src, i (src.path)}
       <div class="source">
         <p class="qm-muted path">{src.path}</p>
         {#if src.inspect.status === "loading"}
-          <div aria-busy="true" aria-label="Reading the archive"><Skeleton lines={3} /></div>
+          <div aria-busy="true" aria-label={t("mods.add_mod_dialog.reading_the_archive")}><Skeleton lines={3} /></div>
         {:else if src.inspect.status === "error" && src.inspect.unmanaged}
-          <Callout tone="warn" title="No QuarterMaster manifest">
-            <p>{src.inspect.message}</p>
+          <Callout tone="warn" title={t("mods.add_mod_dialog.no_quartermaster_manifest")}>
+            <p>{qm(src.inspect.message)}</p>
             {#snippet action()}
-              <Button size="sm" onclick={() => inspectOne(i, true, seq)}>Import as unmanaged</Button>
+              <Button size="sm" onclick={() => inspectOne(i, true, seq)}>{t("mods.add_mod_dialog.import_as_unmanaged")}</Button>
             {/snippet}
           </Callout>
         {:else if src.inspect.status === "error"}
-          <Callout tone="danger" title="This archive cannot be installed">
-            <p>{src.inspect.message}</p>
+          <Callout tone="danger" title={t("mods.add_mod_dialog.this_archive_cannot_be_installed")}>
+            <p>{qm(src.inspect.message)}</p>
           </Callout>
         {:else}
           <CandidateList candidates={src.inspect.candidates} bind:checked={src.checked} bind:choices={src.choices} />
@@ -163,8 +164,8 @@
     {#if reason && ready}
       <p class="qm-muted reason">{reason}</p>
     {/if}
-    <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-    <Button variant="primary" disabled={!canInstall} onclick={install}>Install</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{t("common.cancel")}</Button>
+    <Button variant="primary" disabled={!canInstall} onclick={install}>{t("common.install")}</Button>
   {/snippet}
 </Dialog>
 

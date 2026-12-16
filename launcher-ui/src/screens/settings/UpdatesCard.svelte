@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, ConfirmDialog, FieldRow, Panel, StencilHeading, Switch } from "../../components/ui";
   import type { SettingsPatch } from "../../lib/bindings";
   import { formatTimestamp } from "../../lib/saves/format";
@@ -15,7 +16,7 @@
   const own = $derived(updates.launcher);
   /** Swapping the launcher closes it; not while the game or an install is using it. */
   const ownBlocked = $derived(
-    !app.startupDone ? "Available once startup has finished." : game.isBusy ? "Close the game first." : updates.installing ? "Wait for the mod updates to finish." : null,
+    !app.startupDone ? t("common.after_startup") : game.isBusy ? t("settings.updates_card.close_game") : updates.installing ? t("settings.updates_card.wait_mods") : null,
   );
   let rollbackOpen = $state(false);
 
@@ -25,19 +26,19 @@
 </script>
 
 <Panel class="settings-card">
-  <StencilHeading level={2}>Updates</StencilHeading>
+  <StencilHeading level={2}>{t("settings.updates_card.updates")}</StencilHeading>
   <div class="own" data-testid="launcher-update">
     <div class="own-text">
-      <span class="own-name">QuarterMaster {own?.current_version ?? ""}</span>
+      <span class="own-name">{t("settings.updates_card.own_name", { version: own?.current_version ?? "" })}</span>
       <span class="qm-muted own-state">
         {#if !own}
-          Checking...
+          {t("common.checking")}
         {:else if own.update_available}
-          Version {own.latest_version} is available. It replaces the launcher and the loader, then starts again.
+          {t("settings.updates_card.available", { version: own.latest_version })}
         {:else if own.release_tag === ""}
-          Not checked yet.
+          {t("settings.updates_card.not_checked")}
         {:else}
-          Up to date.
+          {t("settings.updates_card.up_to_date")}
         {/if}
       </span>
     </div>
@@ -50,42 +51,42 @@
           title={ownBlocked ?? undefined}
           onclick={() => updates.installLauncher().catch(() => {})}
         >
-          {updates.updatingLauncher ? "Updating..." : "Update and restart"}
+          {updates.updatingLauncher ? t("common.updating") : t("settings.updates_card.update_restart")}
         </Button>
       {/if}
       {#if own?.rollback_available}
         <Button size="sm" variant="ghost" disabled={ownBlocked !== null || updates.updatingLauncher} title={ownBlocked ?? undefined} onclick={() => (rollbackOpen = true)}>
-          Go back to the previous version
+          {t("settings.updates_card.go_back_to_the_previous")}
         </Button>
       {/if}
     </div>
   </div>
   <div>
-    <FieldRow label="Check for updates automatically" help="QuarterMaster and your mods, at startup and every 6 hours while QuarterMaster is open.">
+    <FieldRow label={t("settings.updates_card.check_for_updates_automatically")} help={t("settings.updates_card.check_help")}>
       <Switch
-        label="Check for updates automatically"
+        label={t("settings.updates_card.check_for_updates_automatically")}
         hideLabel
         {disabled}
         bind:checked={() => s?.auto_check_updates ?? true, (v) => save({ auto_check_updates: v })}
       />
     </FieldRow>
     <FieldRow
-      label="Install mod updates automatically"
-      help="One at a time, while the game is closed. A mod can override this in its details."
+      label={t("settings.updates_card.install_mod_updates_automatically")}
+      help={t("settings.updates_card.install_help")}
     >
       <Switch
-        label="Install mod updates automatically"
+        label={t("settings.updates_card.install_mod_updates_automatically")}
         hideLabel
         {disabled}
         bind:checked={() => s?.auto_install_updates ?? false, (v) => save({ auto_install_updates: v })}
       />
     </FieldRow>
     <FieldRow
-      label="Keep the old version when a mod updates"
-      help="Off: the new version takes the old one's place. On: both stay installed, and other profiles stay on the old one."
+      label={t("settings.updates_card.keep_the_old_version_when")}
+      help={t("settings.updates_card.keep_help")}
     >
       <Switch
-        label="Keep the old version when a mod updates"
+        label={t("settings.updates_card.keep_the_old_version_when")}
         hideLabel
         {disabled}
         bind:checked={() => s?.keep_old_mod_versions ?? false, (v) => save({ keep_old_mod_versions: v })}
@@ -93,16 +94,16 @@
     </FieldRow>
   </div>
   <div class="check">
-    <Button size="sm" disabled={!app.startupDone || checking} onclick={() => updates.refresh().catch(() => {})}>Check now</Button>
-    <span class="qm-muted when">Last checked: {checkedAt ? formatTimestamp(checkedAt) : "never"}</span>
+    <Button size="sm" disabled={!app.startupDone || checking} onclick={() => updates.refresh().catch(() => {})}>{t("settings.updates_card.check_now")}</Button>
+    <span class="qm-muted when">{t("settings.updates_card.last_checked", { when: checkedAt ? formatTimestamp(checkedAt) : t("settings.updates_card.never") })}</span>
   </div>
 </Panel>
 
 <ConfirmDialog
   bind:open={rollbackOpen}
-  title="Go back to the previous version?"
-  body="The launcher and loader that this version replaced are put back, and QuarterMaster starts again. Your mods, profiles and saves are not changed."
-  confirmLabel="Go back and restart"
+  title={t("settings.updates_card.go_back_to_the_previous")}
+  body={t("settings.updates_card.rollback_body")}
+  confirmLabel={t("settings.updates_card.go_back_and_restart")}
   danger={false}
   onconfirm={() => updates.rollbackLauncher()}
 />

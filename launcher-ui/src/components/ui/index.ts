@@ -14,6 +14,7 @@ export { default as Menu } from "./Menu.svelte";
 export { default as Panel } from "./Panel.svelte";
 export { default as ProgressBar } from "./ProgressBar.svelte";
 export { default as RadioGroup } from "./RadioGroup.svelte";
+export { default as RichText } from "./RichText.svelte";
 export { default as Screen } from "./Screen.svelte";
 export { default as ScrollRegion } from "./ScrollRegion.svelte";
 export { default as Section } from "./Section.svelte";

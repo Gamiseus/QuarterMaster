@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import CodeEditor, { type LineMark } from "../../../components/CodeEditor.svelte";
   import { Badge, Button, Callout, EmptyState, Menu, Select, Switch } from "../../../components/ui";
   import type { StudioPatch, StudioPatchKind } from "../../../lib/bindings";
@@ -23,7 +24,7 @@
   });
 
   const fileItems = $derived(
-    (studio.files?.files ?? []).map((f) => ({ value: f.path, label: f.changed_by > 0 ? `${f.path} (changed by ${f.changed_by})` : f.path })),
+    (studio.files?.files ?? []).map((f) => ({ value: f.path, label: f.changed_by > 0 ? t("modengine.studio_view.changed_by", { path: f.path, count: f.changed_by }) : f.path })),
   );
 
   const gameMarks = $derived.by((): LineMark[] => {
@@ -45,17 +46,17 @@
     const o = p.outcome;
     switch (o.kind) {
       case "applied":
-        return { tone: "ok" as const, text: o.matched === 1 ? "Applies in 1 place" : `Applies in ${o.matched} places` };
+        return { tone: "ok" as const, text: t("modengine.studio_view.applies", { count: o.matched }) };
       case "no_match":
-        return { tone: "danger" as const, text: "Finds nothing in the file: the patch would not apply" };
+        return { tone: "danger" as const, text: t("modengine.studio_view.no_match") };
       case "wrong_count":
-        return { tone: "warn" as const, text: `Found ${o.matched} places, times asks for ${o.expected}` };
+        return { tone: "warn" as const, text: t("modengine.studio_view.wrong_count", { count: o.matched, expected: o.expected }) };
       case "skipped":
-        return { tone: "warn" as const, text: "Skipped" };
+        return { tone: "warn" as const, text: t("mods.common.state_skipped") };
       case "refused":
-        return { tone: "danger" as const, text: "QuarterMaster would not accept it" };
+        return { tone: "danger" as const, text: t("modengine.studio_view.refused") };
       default:
-        return { tone: "warn" as const, text: o.messages[0] ?? "The patch cannot be tried yet" };
+        return { tone: "warn" as const, text: o.messages[0] ?? t("modengine.studio_view.not_yet") };
     }
   });
 
@@ -82,62 +83,62 @@
 </script>
 
 <div class="studio">
-  <section class="left" aria-label="Game code">
+  <section class="left" aria-label={t("modengine.studio_view.game_code")}>
     <div class="bar">
       <div class="picker">
         <Select
-          label="Game file"
+          label={t("modengine.studio_view.game_file")}
           hideLabel
-          placeholder={studio.files?.game_ready === false ? "The game's files are not read yet" : "Pick a game file"}
+          placeholder={studio.files?.game_ready === false ? t("modengine.studio_view.not_read") : t("modengine.studio_view.pick_file")}
           items={fileItems}
           disabled={!studio.files?.game_ready}
           bind:value={() => studio.file?.path, (v) => v && studio.openFile(v).catch(() => {})}
         />
       </div>
-      <Switch label="Other mods' changes" checked={studio.withMods} onCheckedChange={(v: boolean) => void studio.setWithMods(v)} />
-      <div class="seg" role="group" aria-label="Show">
-        <button type="button" aria-pressed={pane === "game"} onclick={() => (pane = "game")}>Game file</button>
-        <button type="button" aria-pressed={pane === "result"} disabled={!studio.draft} onclick={() => (pane = "result")}>Result</button>
+      <Switch label={t("modengine.studio_view.other_mods_changes")} checked={studio.withMods} onCheckedChange={(v: boolean) => void studio.setWithMods(v)} />
+      <div class="seg" role="group" aria-label={t("common.show")}>
+        <button type="button" aria-pressed={pane === "game"} onclick={() => (pane = "game")}>{t("modengine.studio_view.game_file")}</button>
+        <button type="button" aria-pressed={pane === "result"} disabled={!studio.draft} onclick={() => (pane = "result")}>{t("modengine.studio_view.result")}</button>
       </div>
     </div>
 
     {#if studio.files?.game_ready === false}
-      <Callout tone="info" title="No game files yet">QuarterMaster reads the game's code once the game folder is set in Settings; the Patch Studio shows it from there.</Callout>
+      <Callout tone="info" title={t("modengine.studio_view.no_game_files_yet")}>{t("modengine.studio_view.quartermaster_reads_the_game_s")}</Callout>
     {/if}
 
     {#if pane === "game"}
       {#if studio.file}
         <div class="sel-bar" aria-live="polite">
           {#if studio.selection}
-            <span class="mono">Lines {studio.selection.from}{studio.selection.to !== studio.selection.from ? `-${studio.selection.to}` : ""}</span>
+            <span class="mono">{studio.selection.to !== studio.selection.from ? t("modengine.studio_view.lines_range", { from: studio.selection.from, to: studio.selection.to }) : t("modengine.studio_view.line_one", { line: studio.selection.from })}</span>
             {#if studio.matches}
               {@const m = matchText(studio.matches.count)}
               <Badge tone={m.tone}>{m.text}</Badge>
               {#if studio.matches.count > 1}
                 <span class="places">
-                  {#each studio.matches.lines as l (l)}<button type="button" class="link" onclick={() => goToLine(l)}>line {l}</button>{/each}
+                  {#each studio.matches.lines as l (l)}<button type="button" class="link" onclick={() => goToLine(l)}>{t("mods.anchor_picker.line", { line: l })}</button>{/each}
                 </span>
               {/if}
             {/if}
             <span class="spacer"></span>
-            <span class="tools" role="group" aria-label="Chosen lines">
-              <Button size="sm" variant="ghost" onclick={() => studio.extend(true)}>Extend up</Button>
-              <Button size="sm" variant="ghost" onclick={() => studio.extend()}>Extend down</Button>
-              <Button size="sm" variant="ghost" disabled={studio.selection.from === studio.selection.to} onclick={() => studio.shrink()}>Shrink</Button>
+            <span class="tools" role="group" aria-label={t("modengine.studio_view.chosen_lines")}>
+              <Button size="sm" variant="ghost" onclick={() => studio.extend(true)}>{t("modengine.studio_view.extend_up")}</Button>
+              <Button size="sm" variant="ghost" onclick={() => studio.extend()}>{t("modengine.studio_view.extend_down")}</Button>
+              <Button size="sm" variant="ghost" disabled={studio.selection.from === studio.selection.to} onclick={() => studio.shrink()}>{t("modengine.studio_view.shrink")}</Button>
             </span>
           {:else}
-            <span class="qm-muted">Click a line, or drag over several, to choose what the patch finds.</span>
+            <span class="qm-muted">{t("modengine.studio_view.click_a_line_or_drag")}</span>
           {/if}
         </div>
         {#if studio.withMods && !studio.file.with_mods}
-          <p class="qm-muted note">No mod in the active profile changes this file.</p>
+          <p class="qm-muted note">{t("modengine.studio_view.no_mod_in_the_active")}</p>
         {/if}
         <div class="code">
           <CodeEditor
             text={studio.file.text}
             docKey={`game:${studio.file.path}:${studio.file.with_mods}`}
             language="lua"
-            label={`Game file ${studio.file.path}`}
+            label={t("modengine.studio_view.game_file_label", { path: studio.file.path })}
             readOnly
             lineMarks={gameMarks}
             {jump}
@@ -145,60 +146,60 @@
           />
         </div>
       {:else}
-        <EmptyState title="Pick a game file" body="Choose a file of the game's code above, then the lines your patch finds." />
+        <EmptyState title={t("modengine.studio_view.pick_a_game_file")} body={t("modengine.studio_view.pick_text")} />
       {/if}
     {:else if studio.preview}
       <div class="sel-bar" aria-live="polite">
         {#if outcome}<Badge tone={outcome.tone}>{outcome.text}</Badge>{/if}
         {#if studio.preview.compile_error}
-          <Badge tone="danger">Lua error, {studio.preview.compile_error}</Badge>
+          <Badge tone="danger">{t("modengine.studio_view.lua_error", { error: studio.preview.compile_error })}</Badge>
         {:else if studio.preview.compile_checked && studio.preview.outcome.kind === "applied"}
-          <Badge tone="ok">Compiles</Badge>
+          <Badge tone="ok">{t("modengine.studio_view.compiles")}</Badge>
         {/if}
-        {#if studio.previewing}<span class="qm-muted">Working it out...</span>{/if}
+        {#if studio.previewing}<span class="qm-muted">{t("modengine.studio_view.working_it_out")}</span>{/if}
       </div>
       {#if studio.preview.mod_in_base}
-        <p class="qm-muted note">The active profile loads this mod, so its saved patches are already in the file; the result shows this patch on top of them.</p>
+        <p class="qm-muted note">{t("modengine.studio_view.the_active_profile_loads_this")}</p>
       {/if}
-      {#each studio.preview.outcome.messages as m, i (i)}<p class="note warn">{m}</p>{/each}
+      {#each studio.preview.outcome.messages as m, i (i)}<p class="note warn">{qm(m)}</p>{/each}
       <div class="code">
         <CodeEditor
           text={studio.preview.text}
           docKey={`result:${studio.preview.target}`}
           language="lua"
-          label={`Result ${studio.preview.target}`}
+          label={t("modengine.studio_view.result_label", { path: studio.preview.target })}
           readOnly
           lineMarks={resultMarks}
         />
       </div>
     {:else}
-      <EmptyState title="No result yet" body="Fill in the patch on the right; the result shows the file as the game would load it." />
+      <EmptyState title={t("modengine.studio_view.no_result_yet")} body={t("modengine.studio_view.no_result_text")} />
     {/if}
   </section>
 
-  <section class="right" aria-label="Patch Studio">
+  <section class="right" aria-label={t("modengine.studio_view.patch_studio")}>
     {#if studio.draft}
-      <h2 class="qm-stencil head">{studio.editing ? "Edit patch" : "New patch"}</h2>
+      <h2 class="qm-stencil head">{studio.editing ? t("modengine.studio_view.edit_patch") : t("modengine.studio_view.new_patch")}</h2>
       <PatchForm />
     {:else}
       <div class="list-head">
-        <h2 class="qm-stencil head">Patches of {engine.projects?.projects.find((p) => p.folder === folder)?.name ?? folder}</h2>
+        <h2 class="qm-stencil head">{t("modengine.studio_view.patches_of", { name: engine.projects?.projects.find((p) => p.folder === folder)?.name ?? folder })}</h2>
         <Menu
           align="end"
           items={[
-            { label: "Pattern patch", description: "Find lines and add code", onselect: () => newPatch("pattern") },
-            { label: "Regex patch", description: "Find with an expression", onselect: () => newPatch("regex") },
-            { label: "Module patch", description: "Load a Lua file of the mod", onselect: () => newPatch("module") },
-            { label: "Copy patch", description: "Add a file's text to a game file", onselect: () => newPatch("copy") },
+            { label: t("modengine.studio_view.pattern"), description: t("modengine.studio_view.pattern_text"), onselect: () => newPatch("pattern") },
+            { label: t("modengine.studio_view.regex"), description: t("modengine.studio_view.regex_text"), onselect: () => newPatch("regex") },
+            { label: t("modengine.studio_view.module"), description: t("modengine.studio_view.module_text"), onselect: () => newPatch("module") },
+            { label: t("modengine.studio_view.copy"), description: t("modengine.studio_view.copy_text"), onselect: () => newPatch("copy") },
           ]}
         >
           {#snippet trigger({ props })}
-            <Button {...props} size="sm" variant="primary">New patch</Button>
+            <Button {...props} size="sm" variant="primary">{t("modengine.studio_view.new_patch")}</Button>
           {/snippet}
         </Menu>
       </div>
       {#if (studio.patches?.patches.length ?? 0) === 0}
-        <p class="qm-muted">This mod has no patches yet. Pick lines in a game file, then New patch.</p>
+        <p class="qm-muted">{t("modengine.studio_view.this_mod_has_no_patches")}</p>
       {:else}
         <ul class="patches">
           {#each studio.patches?.patches ?? [] as p (`${p.at.file}:${p.at.form}:${p.at.kind}:${p.at.index}`)}
@@ -206,12 +207,12 @@
             <li class={["patch", { current }]}>
               <div class="meta">
                 <span class="name">{p.draft.name || p.draft.id}</span>
-                <span class="qm-muted small">{KIND_LABEL[p.at.kind]}{#if p.draft.target[0]}, {p.draft.target[0]}{/if}{#if p.at.file !== "qm.toml"}, in {p.at.file}{/if}</span>
+                <span class="qm-muted small">{KIND_LABEL[p.at.kind]}{#if p.draft.target[0]}, {p.draft.target[0]}{/if}{#if p.at.file !== "qm.toml"}, {t("modengine.studio_view.in_file", { file: p.at.file })}{/if}</span>
               </div>
               {#if p.editable}
-                <Button size="sm" variant="ghost" aria-label={`Edit ${p.draft.name || p.draft.id}`} onclick={() => open(p)}>Edit</Button>
+                <Button size="sm" variant="ghost" aria-label={t("modengine.studio_view.edit_label", { name: p.draft.name || p.draft.id })} onclick={() => open(p)}>{t("common.edit")}</Button>
               {:else}
-                <span class="qm-muted small" title="The Patch Studio writes qm.toml; edit this file in the Files view.">Read-only</span>
+                <span class="qm-muted small" title={t("modengine.studio_view.the_patch_studio_writes_qm")}>{t("modengine.studio_view.read_only")}</span>
               {/if}
             </li>
           {/each}

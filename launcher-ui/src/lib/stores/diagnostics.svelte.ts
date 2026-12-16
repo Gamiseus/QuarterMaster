@@ -18,6 +18,7 @@ import { app } from "./app.svelte";
 import { jobs } from "./jobs.svelte";
 import { loadOrder } from "./loadorder.svelte";
 import { toasts } from "./toasts.svelte";
+import { t } from "../i18n.svelte";
 
 /** Health report and crash list for the Diagnostics screen, plus its repair actions. */
 class DiagnosticsStore {
@@ -45,7 +46,7 @@ class DiagnosticsStore {
 
   async repairDll(): Promise<void> {
     await call(commands.dllRepair());
-    toasts.info("The game hook was repaired.");
+    toasts.info(t("diag.repaired"));
   }
 
   /**
@@ -62,20 +63,20 @@ class DiagnosticsStore {
       }
       throw e;
     }
-    toasts.info("The game folder is clean.");
+    toasts.info(t("diag.clean"));
     return "ok";
   }
 
   /** Empties the active profile's overwrite folder (files the game wrote into its Mods folder). */
   async clearOverwrite(): Promise<void> {
     const n = await call(commands.overwriteClear());
-    toasts.info(n === 1 ? "Removed 1 overwrite file." : `Removed ${n} overwrite files.`);
+    toasts.info(t("diag.overwrite_removed", { count: n }));
   }
 
   /** Records the current game build, so the game update warning stops. */
   async acknowledgeUpdate(): Promise<void> {
     await call(commands.gameUpdateAcknowledge());
-    toasts.info("The game update is marked as checked.");
+    toasts.info(t("diag.update_checked"));
   }
 
   async disableSuspect(crashId: string): Promise<void> {
@@ -124,7 +125,7 @@ class DiagnosticsStore {
   /** Builds the redacted bug report, then opens its fixed folder (never the path the job printed). */
   async buildBundle(): Promise<void> {
     const id = await call(commands.diagnosticBundleBuild());
-    await jobs.track(id, { label: "Building the bug report", success: () => "Bug report saved. Its folder is open." });
+    await jobs.track(id, { label: t("diag.building_report"), success: () => t("diag.report_saved") });
     await app.reveal("diagnostics");
   }
 

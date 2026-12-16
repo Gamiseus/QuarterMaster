@@ -54,7 +54,7 @@ import {
   searchEndText,
   searchModsNext,
   searchSources,
-  MODS_NEXT_NOTE,
+  modsNextNote,
   testCount,
   testSteps,
 } from "../../src/lib/diagnostics/safelaunch";
@@ -468,7 +468,7 @@ describe("the search for the cause", () => {
     const dialog = await screen.findByRole("dialog", { name: "Find the cause" });
     await user.click(await within(dialog).findByRole("button", { name: "Search recent changes" }));
     await within(dialog).findByText("The problem came back without each of them, so none of them is the cause.");
-    expect(within(dialog).getByText(MODS_NEXT_NOTE)).toBeTruthy();
+    expect(within(dialog).getByText(modsNextNote())).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Search the mods" }));
     await waitFor(() => expect(commands.bisectStart).toHaveBeenCalledTimes(2));
     await within(dialog).findByText("Searching 2 suspects: every mod in the profile.");

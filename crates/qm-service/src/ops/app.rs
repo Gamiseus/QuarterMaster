@@ -215,6 +215,13 @@ fn validate(p: &SettingsPatch) -> QmResult<()> {
             )));
         }
     }
+    if let Some(l) = &p.language {
+        if !valid_language(l) {
+            return Err(invalid(format!(
+                "Language must be a language code such as de or pt-BR, or empty (got {l:?})."
+            )));
+        }
+    }
     if let Some(n) = p.max_save_backups {
         if !MAX_BACKUPS.contains(&n) {
             return Err(invalid("Keep between 1 and 100 save backups.".to_string()));
@@ -277,6 +284,26 @@ fn apply(s: &mut LauncherSettings, p: SettingsPatch) {
     if let Some(v) = p.text_scale {
         s.text_scale = v;
     }
+    if let Some(v) = p.language {
+        s.language = v;
+    }
+}
+
+/// Empty (follow Windows), or a language code: 2 or 3 lower-case letters, then up to two
+/// subtags of 2 to 4 letters or digits (`de`, `pt-BR`, `zh-Hans`). The same rule as the UI's.
+fn valid_language(code: &str) -> bool {
+    if code.is_empty() {
+        return true;
+    }
+    let mut parts = code.split('-');
+    let first = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    (2..=3).contains(&first.len())
+        && first.bytes().all(|b| b.is_ascii_lowercase())
+        && rest.len() <= 2
+        && rest
+            .iter()
+            .all(|p| (2..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn invalid(msg: String) -> QmError {

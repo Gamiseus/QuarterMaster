@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, FieldRow, Panel, StencilHeading, Switch, TextField } from "../../components/ui";
   import { call } from "../../lib/api";
@@ -46,23 +47,23 @@
 </script>
 
 <Panel class="settings-card">
-  <StencilHeading level={2}>Backups</StencilHeading>
+  <StencilHeading level={2}>{t("settings.backups_card.backups")}</StencilHeading>
   <div>
-    <FieldRow label="Back up saves automatically" help="Before a slot switch or a restore.">
+    <FieldRow label={t("settings.backups_card.back_up_saves_automatically")} help={t("settings.backups_card.auto_help")}>
       <Switch
-        label="Back up saves automatically"
+        label={t("settings.backups_card.back_up_saves_automatically")}
         hideLabel
         {disabled}
         bind:checked={() => s?.auto_backup_saves ?? false, (v) => app.updateSettings({ auto_backup_saves: v }).catch(() => {})}
       />
     </FieldRow>
     <FieldRow
-      label="Keep auto-backups"
-      help="The oldest automatic backups are removed beyond this number. Manual backups are always kept."
+      label={t("settings.backups_card.keep_auto_backups")}
+      help={t("settings.backups_card.keep_help")}
     >
       <TextField
         class="number"
-        label="Keep auto-backups"
+        label={t("settings.backups_card.keep_auto_backups")}
         hideLabel
         type="number"
         min="1"
@@ -72,16 +73,16 @@
         onblur={commit}
       />
     </FieldRow>
-    <FieldRow label="Backups folder" help="Save backups, and the Mods folder of a manual install you imported.">
-      <Button size="sm" aria-label="Open the backups folder" onclick={() => app.reveal("backups").catch(() => {})}>Open</Button>
+    <FieldRow label={t("settings.backups_card.backups_folder")} help={t("settings.backups_card.folder_help")}>
+      <Button size="sm" aria-label={t("settings.backups_card.open_the_backups_folder")} onclick={() => app.reveal("backups").catch(() => {})}>{t("common.open")}</Button>
     </FieldRow>
     {#if copies.length > 0}
       <div data-testid="leftover-row">
         <FieldRow
-          label="Copies of old Mods folders"
-          help="{copies.length === 1 ? '1 copy uses' : `${copies.length} copies use`} {formatBytes(total)}. They are never used again."
+          label={t("settings.backups_card.copies_of_old_mods_folders")}
+          help={t("settings.backups_card.copies_help", { count: copies.length, size: formatBytes(total) })}
         >
-          <Button size="sm" aria-label="Review the copies of old Mods folders" onclick={() => (copiesOpen = true)}>Review...</Button>
+          <Button size="sm" aria-label={t("settings.backups_card.review_the_copies_of_old")} onclick={() => (copiesOpen = true)}>{t("common.review_more")}</Button>
         </FieldRow>
       </div>
     {/if}

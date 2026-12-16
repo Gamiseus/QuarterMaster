@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { call } from "../../lib/api";
   import { commands, type LaunchMethodChoice, type ModProfile } from "../../lib/bindings";
@@ -17,17 +18,17 @@
 
   let { open = $bindable(false) }: Props = $props();
 
-  const DELETE_ACTIVE_REASON = "Switch to another profile before deleting this one.";
-  const BUILTIN_REASON = "The Vanilla profile is built in and never loads mods.";
+  const DELETE_ACTIVE_REASON = $derived(t("profiles.manage_profiles_dialog.delete_active"));
+  const BUILTIN_REASON = $derived(t("profiles.manage_profiles_dialog.builtin"));
   const VANILLA_SLOT = "vanilla";
   /** The Select's value for "New slot on first launch" (stored as an empty slot id). */
   const NEW_SLOT = "__new_slot__";
 
-  const METHODS: { value: LaunchMethodChoice; label: string }[] = [
-    { value: "default", label: "Use default" },
-    { value: "steam_url", label: "Steam" },
-    { value: "direct_exe", label: "Direct" },
-  ];
+  const METHODS: { value: LaunchMethodChoice; label: string }[] = $derived([
+    { value: "default", label: t("profiles.manage_profiles_dialog.use_default") },
+    { value: "steam_url", label: t("common.launch_steam") },
+    { value: "direct_exe", label: t("common.launch_direct") },
+  ]);
 
   let selectedId = $state<string | null>(null);
   let doc = $state<ModProfile | null>(null);
@@ -57,7 +58,7 @@
     ...(saves.list ?? [])
       .filter((s) => builtin || s.profile.id !== VANILLA_SLOT)
       .map((s) => ({ value: s.profile.id, label: s.profile.name })),
-    ...(builtin ? [] : [{ value: NEW_SLOT, label: "New slot on first launch" }]),
+    ...(builtin ? [] : [{ value: NEW_SLOT, label: t("common.new_slot") }]),
   ]);
   const linkedOf = (d: ModProfile) => d.linked_save_profile_id || NEW_SLOT;
 
@@ -123,7 +124,7 @@
     run(async () => {
       if (!selectedId) return;
       apply(await call(commands.profileRename(selectedId, name.trim())));
-      toasts.info("Profile renamed.");
+      toasts.info(t("profiles.manage_profiles_dialog.renamed"));
     });
 
   const saveSettings = () =>
@@ -140,11 +141,11 @@
           }),
         ),
       );
-      toasts.info("Profile settings saved.");
+      toasts.info(t("profiles.manage_profiles_dialog.saved"));
     });
 
   function startClone() {
-    cloneName = doc ? `${doc.name} copy` : "";
+    cloneName = doc ? t("profiles.manage_profiles_dialog.copy_name", { name: doc.name }) : "";
     cloning = true;
   }
 
@@ -154,7 +155,7 @@
       const copy = await call(commands.profileClone(selectedId, cloneName.trim()));
       cloning = false;
       select(copy.id);
-      toasts.info("Profile cloned.");
+      toasts.info(t("profiles.manage_profiles_dialog.cloned"));
     });
 
   const remove = () =>
@@ -162,7 +163,7 @@
       if (!selectedId) return;
       await call(commands.profileDelete(selectedId));
       confirmingDelete = false;
-      toasts.info("Profile deleted.");
+      toasts.info(t("profiles.manage_profiles_dialog.deleted"));
       select(profiles.activeSummary?.id ?? "");
     });
 
@@ -173,7 +174,7 @@
       const name = doc.name;
       const id = await call(commands.modpackExport(selectedId, packFiles));
       if (id === null) return;
-      await jobs.track(id, { label: `Exporting ${name}`, success: (file) => (file ? `Saved the modpack as ${file}.` : "Modpack saved.") });
+      await jobs.track(id, { label: t("profiles.manage_profiles_dialog.exporting", { name }), success: (file) => (file ? t("profiles.manage_profiles_dialog.exported_as", { file }) : t("profiles.manage_profiles_dialog.exported")) });
     });
 
   const copyCode = () =>
@@ -184,7 +185,7 @@
       shareLeftOut = left_out;
       try {
         await navigator.clipboard.writeText(code);
-        toasts.info("Share code copied.");
+        toasts.info(t("common.share_code_copied"));
         // Mods a code can't bring: say so where it can be read.
         if (left_out.length > 0) shareOpen = true;
       } catch {
@@ -198,22 +199,22 @@
      whole dialog fits the window. In a narrow window the panes stack. -->
 <Dialog
   bind:open
-  title="Manage profiles"
-  description="A profile is a set of turned-on mods with its own load order, mod options and save slot. Switch profiles from the title bar."
+  title={t("profiles.manage_profiles_dialog.manage_profiles")}
+  description={t("profiles.manage_profiles_dialog.a_profile_is_a_set")}
   size="lg"
 >
   <div class="wrap">
   <div class="layout">
-    <ul class="list" aria-label="Profiles">
+    <ul class="list" aria-label={t("profiles.manage_profiles_dialog.profiles")}>
       {#each profiles.list as p (p.id)}
         <li>
           <button type="button" class="entry" aria-pressed={p.id === selectedId} onclick={() => select(p.id)}>
             <span class="entry-name">{p.name}</span>
             {#if p.is_builtin}
-              <Badge>Built in</Badge>
+              <Badge>{t("profiles.manage_profiles_dialog.built_in")}</Badge>
             {/if}
             {#if p.is_active}
-              <Badge tone="accent">Active</Badge>
+              <Badge tone="accent">{t("profiles.manage_profiles_dialog.active")}</Badge>
             {/if}
           </button>
         </li>
@@ -221,46 +222,46 @@
     </ul>
 
     {#if selected && doc}
-      <section class="detail" aria-label="Profile settings">
+      <section class="detail" aria-label={t("profiles.manage_profiles_dialog.profile_settings")}>
         {#if builtin}
           <p class="reason builtin">{BUILTIN_REASON}</p>
         {/if}
-        <StencilHeading level={3}>Name</StencilHeading>
+        <StencilHeading level={3}>{t("common.name")}</StencilHeading>
         <div class="row">
-          <TextField class="grow" label="Profile name" bind:value={name} disabled={!canEdit} />
-          <Button disabled={!canEdit || !renameDirty} onclick={rename}>Rename</Button>
+          <TextField class="grow" label={t("profiles.manage_profiles_dialog.profile_name")} bind:value={name} disabled={!canEdit} />
+          <Button disabled={!canEdit || !renameDirty} onclick={rename}>{t("common.rename")}</Button>
         </div>
 
-        <StencilHeading level={3}>Launch</StencilHeading>
+        <StencilHeading level={3}>{t("profiles.manage_profiles_dialog.launch")}</StencilHeading>
         <div class="pair">
-          <Select label="Save slot" items={saveItems} bind:value={saveId} disabled={!canEdit} placeholder="No save slot" />
-          <Select label="Start the game with" items={METHODS} bind:value={method} disabled={!canEdit} />
+          <Select label={t("profiles.manage_profiles_dialog.save_slot")} items={saveItems} bind:value={saveId} disabled={!canEdit} placeholder={t("profiles.manage_profiles_dialog.no_save_slot")} />
+          <Select label={t("profiles.manage_profiles_dialog.start_the_game_with")} items={METHODS} bind:value={method} disabled={!canEdit} />
         </div>
-        <TextField label="Launch arguments" bind:value={args} disabled={!canEdit} />
-        <p class="hint">Extra options passed to the game, separated by spaces. Quotes are not supported. The console window is one setting for all profiles, under Settings > Launch.</p>
+        <TextField label={t("profiles.manage_profiles_dialog.launch_arguments")} bind:value={args} disabled={!canEdit} />
+        <p class="hint">{t("profiles.manage_profiles_dialog.args_help")}</p>
         <div class="row end">
-          <Button variant="primary" disabled={!canEdit || !settingsDirty} onclick={saveSettings}>Save settings</Button>
+          <Button variant="primary" disabled={!canEdit || !settingsDirty} onclick={saveSettings}>{t("profiles.manage_profiles_dialog.save_settings")}</Button>
         </div>
 
-        <StencilHeading level={3}>Actions</StencilHeading>
+        <StencilHeading level={3}>{t("profiles.manage_profiles_dialog.actions")}</StencilHeading>
         {#if cloning}
           <div class="row">
-            <TextField class="grow" label="Name for the copy" bind:value={cloneName} />
-            <Button variant="primary" disabled={!canEdit || cloneName.trim().length === 0} onclick={clone}>Create copy</Button>
-            <Button variant="ghost" onclick={() => (cloning = false)}>Cancel</Button>
+            <TextField class="grow" label={t("profiles.manage_profiles_dialog.name_for_the_copy")} bind:value={cloneName} />
+            <Button variant="primary" disabled={!canEdit || cloneName.trim().length === 0} onclick={clone}>{t("profiles.manage_profiles_dialog.create_copy")}</Button>
+            <Button variant="ghost" onclick={() => (cloning = false)}>{t("common.cancel")}</Button>
           </div>
         {:else if confirmingDelete}
           <div class="row">
-            <p class="confirm">Delete {selected.name}? This cannot be undone.</p>
-            <Button variant="danger" disabled={!canEdit} onclick={remove}>Delete</Button>
-            <Button variant="ghost" onclick={() => (confirmingDelete = false)}>Keep</Button>
+            <p class="confirm">{t("profiles.manage_profiles_dialog.confirm_delete", { name: selected.name })}</p>
+            <Button variant="danger" disabled={!canEdit} onclick={remove}>{t("common.delete")}</Button>
+            <Button variant="ghost" onclick={() => (confirmingDelete = false)}>{t("common.keep")}</Button>
           </div>
         {:else}
           <div class="row">
-            <Button disabled={!canEdit} {...{ "aria-description": builtin ? BUILTIN_REASON : undefined }} onclick={startClone}>Clone</Button>
-            <Button disabled={!app.startupDone || busy || builtin} onclick={copyCode}>Copy share code</Button>
-            <Button disabled={profiles.list.length < 2} onclick={() => (compareOpen = true)}>Compare...</Button>
-            <Button disabled={!app.startupDone || busy || builtin} onclick={exportPack}>Export as modpack...</Button>
+            <Button disabled={!canEdit} {...{ "aria-description": builtin ? BUILTIN_REASON : undefined }} onclick={startClone}>{t("profiles.manage_profiles_dialog.clone")}</Button>
+            <Button disabled={!app.startupDone || busy || builtin} onclick={copyCode}>{t("profiles.manage_profiles_dialog.copy_share_code")}</Button>
+            <Button disabled={profiles.list.length < 2} onclick={() => (compareOpen = true)}>{t("profiles.manage_profiles_dialog.compare")}</Button>
+            <Button disabled={!app.startupDone || busy || builtin} onclick={exportPack}>{t("profiles.manage_profiles_dialog.export_as_modpack")}</Button>
             <Button
               class="apart"
               variant="danger"
@@ -268,14 +269,13 @@
               {...{ "aria-description": builtin ? BUILTIN_REASON : isActive ? DELETE_ACTIVE_REASON : undefined }}
               onclick={() => (confirmingDelete = true)}
             >
-              Delete
+              {t("common.delete")}
             </Button>
           </div>
           {#if !builtin}
-            <Checkbox label="Put every mod's files in the modpack" bind:checked={packFiles} disabled={busy} />
+            <Checkbox label={t("profiles.manage_profiles_dialog.put_every_mod_s_files")} bind:checked={packFiles} disabled={busy} />
             <p class="hint">
-              Without it, mods in Browse are downloaded when the modpack is imported. Turn it on for a modpack you attach to a release, or
-              for players without the internet.
+              {t("profiles.manage_profiles_dialog.without_it_mods_in_browse")}
             </p>
           {/if}
           {#if isActive && !builtin}
@@ -284,7 +284,7 @@
         {/if}
       </section>
     {:else}
-      <p class="reason">Loading...</p>
+      <p class="reason">{t("common.loading")}</p>
     {/if}
   </div>
   </div>

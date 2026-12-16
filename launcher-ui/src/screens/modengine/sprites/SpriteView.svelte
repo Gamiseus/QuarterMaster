@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, Dialog, EmptyState, Select, Switch } from "../../../components/ui";
   import type { SpriteItem, SpritePlace } from "../../../lib/bindings";
@@ -120,8 +121,8 @@
 
   function fromLabel(item: SpriteItem): string {
     const s = item.sprite;
-    if (s.source === "game") return "the game";
-    if (s.source === "workspace" && s.owner === folder) return "this mod";
+    if (s.source === "game") return t("modengine.sprite_view.the_game");
+    if (s.source === "workspace" && s.owner === folder) return t("modengine.sprite_view.this_mod");
     return sprites.shelves.find((x) => x.source === s.source && x.owner === s.owner)?.label ?? s.owner;
   }
 
@@ -233,121 +234,121 @@
   const useItems = $derived(
     (sprites.uses?.uses ?? []).map((u, i) => ({
       value: i,
-      label: `${u.global}${u.original ? "" : " (new image)"}, in ${u.target === "qm" ? "qm.toml" : "faction.toml"}`,
+      label: t(u.original ? "modengine.sprite_view.use_label" : "modengine.sprite_view.use_label_new", { name: u.global, file: u.target === "qm" ? "qm.toml" : "faction.toml" }),
     })),
   );
-  const scaleItems = [
-    { value: 1, label: "the game's size" },
-    { value: 2, label: "2x the game's size" },
-    { value: 3, label: "3x the game's size" },
-    { value: 4, label: "4x the game's size" },
-  ];
-  const grounds: { value: Ground; label: string }[] = [
-    { value: "checker", label: "Checks" },
-    { value: "dark", label: "Dark" },
-    { value: "light", label: "Light" },
-  ];
+  const scaleItems = $derived([
+    { value: 1, label: t("modengine.sprite_view.zoom_game_size") },
+    { value: 2, label: t("modengine.sprite_view.n_game_size", { n: 2 }) },
+    { value: 3, label: t("modengine.sprite_view.n_game_size", { n: 3 }) },
+    { value: 4, label: t("modengine.sprite_view.n_game_size", { n: 4 }) },
+  ]);
+  const grounds: { value: Ground; label: string }[] = $derived([
+    { value: "checker", label: t("modengine.structures_view.ground_checks") },
+    { value: "dark", label: t("modengine.structures_view.ground_dark") },
+    { value: "light", label: t("modengine.structures_view.ground_light") },
+  ]);
   const zoomText = $derived(`${Math.round(zoom * 100)}%`);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="sprites" {onkeydown}>
-  <section class="controls" aria-label="Sprite line-up">
+  <section class="controls" aria-label={t("modengine.sprite_view.sprite_line_up")}>
     <div class="scroll">
-      <h2 class="qm-stencil head">Sprites of {projectName}</h2>
+      <h2 class="qm-stencil head">{t("modengine.sprite_view.sprites_of", { name: projectName })}</h2>
       {#if !sprites.mine}
         <p class="qm-muted intro">
-          Line up an image of this mod with the game's image it replaces: move, size and turn yours over it until it sits right, then save that into the mod. The game then draws it there.
+          {t("modengine.sprite_view.line_up_an_image_of")}
         </p>
-        <Button variant="primary" onclick={() => (picking = "mine")}>Pick your sprite</Button>
+        <Button variant="primary" onclick={() => (picking = "mine")}>{t("modengine.sprite_view.pick_your_sprite")}</Button>
       {:else}
         <LayerCard
-          title="Your sprite"
-          who="your sprite"
+          title={t("modengine.sprite_view.your_sprite")}
+          who={t("modengine.unsaved_dialog.your_sprite")}
           layer={sprites.mine}
-          from="this mod"
+          from={t("modengine.sprite_view.this_mod")}
           set={mineSet}
-          pickLabel="Pick another"
+          pickLabel={t("modengine.sprite_view.pick_another")}
           onpick={() => (picking = "mine")}
           onstep={stepMine}
         >
           {#snippet extra()}
             <div class="scale">
-              <Select label="Drawn at" items={scaleItems} bind:value={sprites.fileScale} />
+              <Select label={t("modengine.sprite_view.drawn_at")} items={scaleItems} bind:value={sprites.fileScale} />
             </div>
           {/snippet}
         </LayerCard>
 
         <div class="where">
           {#if useItems.length > 1}
-            <Select label="Shown in game as" items={useItems} bind:value={() => sprites.useIndex, (v) => v !== undefined && void chooseUse(v)} />
+            <Select label={t("modengine.sprite_view.shown_in_game_as")} items={useItems} bind:value={() => sprites.useIndex, (v) => v !== undefined && void chooseUse(v)} />
           {:else if use}
             <p class="small">
-              Shown in game as <strong class="mono">{use.global}</strong>{use.original ? ", in place of the game's image" : ", a new image"}.
+              {t("modengine.sprite_view.shown_as")} <strong class="mono">{use.global}</strong>{use.original ? t("modengine.sprite_view.in_place") : t("modengine.sprite_view.new_image")}
             </p>
           {/if}
           {#if use?.size_rule}
-            <p class="qm-muted small">Its size rule, <span class="mono">{use.size_rule}</span>, sets the box the game's code sees.</p>
+            <p class="qm-muted small">{t("modengine.sprite_view.size_rule", { rule: qm(use.size_rule) })}</p>
           {/if}
           {#if sprites.uses?.note}
-            <Callout tone="info">{sprites.uses.note}</Callout>
+            <Callout tone="info">{qm(sprites.uses.note)}</Callout>
           {/if}
         </div>
 
         <LayerCard
-          title="Compare with"
-          who="the comparison"
+          title={t("modengine.sprite_view.compare_with")}
+          who={t("modengine.sprite_view.the_comparison")}
           layer={sprites.other}
           from={sprites.other ? fromLabel(sprites.other.item) : ""}
           set={otherSet}
-          pickLabel={sprites.other ? "Pick another" : "Pick an image"}
+          pickLabel={sprites.other ? t("modengine.sprite_view.pick_another") : t("modengine.sprite_view.pick_image")}
           onpick={() => (picking = "other")}
           onstep={(item) => void sprites.pickOther(item)}
         >
           {#snippet extra()}
-            <Switch label="On top" bind:checked={sprites.otherOnTop} />
+            <Switch label={t("modengine.sprite_view.on_top")} bind:checked={sprites.otherOnTop} />
             {#if notTheGames}
-              <Button size="sm" variant="ghost" title="Compare with the game's image your sprite replaces again." onclick={() => void sprites.compareWithGame()}>The game's image</Button>
+              <Button size="sm" variant="ghost" title={t("modengine.sprite_view.compare_with_the_game_s")} onclick={() => void sprites.compareWithGame()}>{t("modengine.sprite_view.the_game_s_image")}</Button>
             {/if}
           {/snippet}
         </LayerCard>
 
         {#if place}
-          <section class="card" aria-label="Place">
-            <h3 class="title">Place</h3>
+          <section class="card" aria-label={t("modengine.sprite_view.place")}>
+            <h3 class="title">{t("modengine.sprite_view.place")}</h3>
             <Button
               size="sm"
               variant="primary"
               disabled={!sprites.otherRect || matching}
               aria-busy={matching}
-              title="Sizes and moves your sprite so its drawn part (what is not see-through) covers the drawn part of the image you compare with. Then fine-tune by hand."
-              onclick={matchDrawing}>Match the drawing</Button
+              title={t("modengine.sprite_view.sizes_and_moves_your_sprite")}
+              onclick={matchDrawing}>{t("modengine.sprite_view.match")}</Button
             >
             {#if matchNote}<p class="note small" role="status">{matchNote}</p>{/if}
             <div class="nums">
-              <label title="How far right your sprite's top-left corner is from the box's, in the game's pixels"><span>X</span><input type="number" step="1" value={fmt(place.x)} onchange={(e) => setX(e.currentTarget)} aria-label="Move right" /></label>
-              <label title="How far down your sprite's top-left corner is from the box's, in the game's pixels"><span>Y</span><input type="number" step="1" value={fmt(place.y)} onchange={(e) => setY(e.currentTarget)} aria-label="Move down" /></label>
-              <label title="The width your sprite is drawn at, in the game's pixels"><span>W</span><input type="number" step="1" min="0.1" value={fmt(place.width)} onchange={(e) => setW(e.currentTarget)} aria-label="Width" /></label>
-              <label title="The height your sprite is drawn at, in the game's pixels"><span>H</span><input type="number" step="1" min="0.1" value={fmt(place.height)} onchange={(e) => setH(e.currentTarget)} aria-label="Height" /></label>
-              <label title="Degrees clockwise about its middle; minus turns the other way"><span>Turn</span><input type="number" step="1" value={fmt(place.rotate)} onchange={(e) => setTurn(e.currentTarget)} aria-label="Turn in degrees" /></label>
+              <label title={t("modengine.sprite_view.how_far_right_your_sprite")}><span>X</span><input type="number" step="1" value={fmt(place.x)} onchange={(e) => setX(e.currentTarget)} aria-label={t("modengine.sprite_view.move_right")} /></label>
+              <label title={t("modengine.sprite_view.how_far_down_your_sprite")}><span>Y</span><input type="number" step="1" value={fmt(place.y)} onchange={(e) => setY(e.currentTarget)} aria-label={t("modengine.sprite_view.move_down")} /></label>
+              <label title={t("modengine.sprite_view.the_width_your_sprite_is")}><span>W</span><input type="number" step="1" min="0.1" value={fmt(place.width)} onchange={(e) => setW(e.currentTarget)} aria-label={t("modengine.sprite_view.width")} /></label>
+              <label title={t("modengine.sprite_view.the_height_your_sprite_is")}><span>H</span><input type="number" step="1" min="0.1" value={fmt(place.height)} onchange={(e) => setH(e.currentTarget)} aria-label={t("modengine.sprite_view.height")} /></label>
+              <label title={t("modengine.sprite_view.degrees_clockwise_about_its_middle")}><span>{t("modengine.sprite_view.turn")}</span><input type="number" step="1" value={fmt(place.rotate)} onchange={(e) => setTurn(e.currentTarget)} aria-label={t("modengine.sprite_view.turn_in_degrees")} /></label>
             </div>
             <div class="row">
-              <Switch label="Keep shape" bind:checked={sprites.keepShape} />
+              <Switch label={t("modengine.sprite_view.keep_shape")} bind:checked={sprites.keepShape} />
             </div>
-            <div class="row wrap" role="group" aria-label="Mirror">
-              <span class="small">Mirror</span>
-              <button type="button" class="toggle" aria-pressed={place.flip_x} onclick={() => set({ ...place, flip_x: !place.flip_x })}>Left-right</button>
-              <button type="button" class="toggle" aria-pressed={place.flip_y} onclick={() => set({ ...place, flip_y: !place.flip_y })}>Up-down</button>
+            <div class="row wrap" role="group" aria-label={t("modengine.sprite_view.mirror")}>
+              <span class="small">{t("modengine.sprite_view.mirror")}</span>
+              <button type="button" class="toggle" aria-pressed={place.flip_x} onclick={() => set({ ...place, flip_x: !place.flip_x })}>{t("modengine.sprite_view.flip_x")}</button>
+              <button type="button" class="toggle" aria-pressed={place.flip_y} onclick={() => set({ ...place, flip_y: !place.flip_y })}>{t("modengine.sprite_view.flip_y")}</button>
             </div>
             <div class="buttons">
-              <Button size="sm" disabled={!sprites.otherRect} title="Your sprite takes the size and spot of the image you compare with." onclick={fitToIt}>Fit to it</Button>
-              <Button size="sm" title="Your sprite's middle on the middle of the image you compare with." onclick={centreOnIt}>Centre on it</Button>
-              <Button size="sm" disabled={!sprites.mine?.size} title="Your file at its own size in the game: its pixels over the size it is drawn at (above)." onclick={actualSize}>Actual size</Button>
-              <Button size="sm" title="Fill the game's box, unturned: how the game shows your sprite without a place." onclick={resetPlace}>Reset</Button>
+              <Button size="sm" disabled={!sprites.otherRect} title={t("modengine.sprite_view.your_sprite_takes_the_size")} onclick={fitToIt}>{t("modengine.sprite_view.fit_to_it")}</Button>
+              <Button size="sm" title={t("modengine.sprite_view.your_sprite_s_middle_on")} onclick={centreOnIt}>{t("modengine.sprite_view.centre_on_it")}</Button>
+              <Button size="sm" disabled={!sprites.mine?.size} title={t("modengine.sprite_view.your_file_at_its_own")} onclick={actualSize}>{t("modengine.sprite_view.actual_size")}</Button>
+              <Button size="sm" title={t("modengine.sprite_view.fill_the_game_s_box")} onclick={resetPlace}>{t("common.reset")}</Button>
             </div>
             <div class="row">
-              <Button size="sm" variant="ghost" disabled={sprites.undoSize === 0} onclick={() => sprites.undo()}>Undo</Button>
-              <Button size="sm" variant="ghost" disabled={sprites.redoSize === 0} onclick={() => sprites.redo()}>Redo</Button>
+              <Button size="sm" variant="ghost" disabled={sprites.undoSize === 0} onclick={() => sprites.undo()}>{t("common.undo")}</Button>
+              <Button size="sm" variant="ghost" disabled={sprites.redoSize === 0} onclick={() => sprites.redo()}>{t("common.redo")}</Button>
             </div>
           </section>
         {/if}
@@ -356,71 +357,71 @@
 
     {#if sprites.mine}
       <!-- Always in view, however long the column. -->
-      <section class="savebar" aria-label="Save">
+      <section class="savebar" aria-label={t("common.save")}>
         <div class="row wrap">
           <Button variant="primary" disabled={!use || !sprites.dirty || sprites.saving || editedThere} aria-busy={sprites.saving} onclick={() => void save()}>
-            {sprites.saving ? "Saving..." : "Save to mod"}
+            {sprites.saving ? t("common.saving") : t("modengine.sprite_view.save")}
           </Button>
           {#if sprites.dirty}
-            <Button variant="ghost" title="Back to the place saved in the mod." onclick={revert}>Revert</Button>
-            <Badge tone="warn">Not saved</Badge>
+            <Button variant="ghost" title={t("modengine.sprite_view.back_to_the_place_saved")} onclick={revert}>{t("modengine.sprite_view.revert")}</Button>
+            <Badge tone="warn">{t("modengine.sprite_view.not_saved")}</Badge>
           {/if}
         </div>
         {#if editedThere}
           <p class="note small" role="status">
-            {target} has changes not saved in the Files view. Save or undo them there first, so neither overwrites the other.
-            <button type="button" class="link" onclick={openTarget}>Open it</button>
+            {t("modengine.sprite_view.edited_there", { file: target })}
+            <button type="button" class="link" onclick={openTarget}>{t("modengine.sprite_view.open_it")}</button>
           </p>
         {:else if sprites.lastSaved}
-          <p class="saved small" role="status">{sprites.lastSaved.message}</p>
+          <p class="saved small" role="status">{qm(sprites.lastSaved.message)}</p>
           {#if sprites.lastSaved.written}
             <details class="lines">
-              <summary class="small">The lines in {sprites.lastSaved.file}</summary>
+              <summary class="small">{t("modengine.sprite_view.lines_in", { file: sprites.lastSaved.file })}</summary>
               <pre class="written">{sprites.lastSaved.written}</pre>
             </details>
           {/if}
         {:else if use}
-          <p class="qm-muted small">Into {target}, only what differs from the game's box.</p>
+          <p class="qm-muted small">{t("modengine.sprite_view.into", { file: target })}</p>
         {:else}
-          <p class="qm-muted small">The game does not load this file, so its place cannot be saved.</p>
+          <p class="qm-muted small">{t("modengine.sprite_view.the_game_does_not_load")}</p>
         {/if}
       </section>
     {/if}
   </section>
 
-  <section class="view" aria-label="Preview">
+  <section class="view" aria-label={t("modengine.sprite_view.preview")}>
     <div class="bar">
-      <div class="row" role="group" aria-label="Zoom">
-        <Button size="sm" variant="ghost" aria-label="Zoom out" disabled={zoom <= ZOOMS[0]} onclick={() => canvas?.zoomBy(-1)}>-</Button>
+      <div class="row" role="group" aria-label={t("modengine.sprite_view.zoom")}>
+        <Button size="sm" variant="ghost" aria-label={t("modengine.sprite_view.zoom_out")} disabled={zoom <= ZOOMS[0]} onclick={() => canvas?.zoomBy(-1)}>-</Button>
         <span class="zoom small" aria-live="polite">{zoomText}</span>
-        <Button size="sm" variant="ghost" aria-label="Zoom in" disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onclick={() => canvas?.zoomBy(1)}>+</Button>
-        <Button size="sm" variant="ghost" onclick={() => canvas?.fit()}>Fit</Button>
-        <Button size="sm" variant="ghost" onclick={() => canvas?.zoomTo(1)}>Game size</Button>
+        <Button size="sm" variant="ghost" aria-label={t("modengine.sprite_view.zoom_in")} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onclick={() => canvas?.zoomBy(1)}>+</Button>
+        <Button size="sm" variant="ghost" onclick={() => canvas?.fit()}>{t("modengine.sprite_view.fit")}</Button>
+        <Button size="sm" variant="ghost" onclick={() => canvas?.zoomTo(1)}>{t("modengine.sprite_view.game_size")}</Button>
       </div>
-      <div class="seg" role="group" aria-label="Background">
+      <div class="seg" role="group" aria-label={t("modengine.sprite_view.background")}>
         {#each grounds as g (g.value)}
           <button type="button" aria-pressed={sprites.ground === g.value} onclick={() => (sprites.ground = g.value)}>{g.label}</button>
         {/each}
       </div>
-      <button type="button" class="toggle" aria-pressed={sprites.blinking} disabled={!sprites.mine || !sprites.other} title="Shows one image, then the other, to spot what differs." onclick={() => (sprites.blinking = !sprites.blinking)}>Blink</button>
-      <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title="Cut jagged pieces from your sprite, sized like a vehicle's debris, as a start for its debris images." onclick={() => (debris = true)}>Make debris</Button>
-      <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title="Draw a burnt wreck from your vehicle's body, the size of the game's wreck for it, as a start for its wreck image." onclick={() => (wrecking = true)}>Make wreck</Button>
-      <Button size="sm" variant="ghost" title="Draw a crater in the game's look, the size of the game's crater, to replace it." onclick={() => (cratering = true)}>Make crater</Button>
+      <button type="button" class="toggle" aria-pressed={sprites.blinking} disabled={!sprites.mine || !sprites.other} title={t("modengine.sprite_view.shows_one_image_then_the")} onclick={() => (sprites.blinking = !sprites.blinking)}>{t("modengine.sprite_view.blink")}</button>
+      <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title={t("modengine.sprite_view.cut_jagged_pieces_from_your")} onclick={() => (debris = true)}>{t("modengine.sprite_view.make_debris")}</Button>
+      <Button size="sm" variant="ghost" disabled={!sprites.mine?.url} title={t("modengine.sprite_view.draw_a_burnt_wreck_from")} onclick={() => (wrecking = true)}>{t("modengine.sprite_view.make_wreck")}</Button>
+      <Button size="sm" variant="ghost" title={t("modengine.sprite_view.draw_a_crater_in_the")} onclick={() => (cratering = true)}>{t("modengine.sprite_view.make_crater")}</Button>
       {#if box && sprites.mine}
-        <span class="legend small" title="The space the game gives the image. Its code sees this size; your sprite is placed inside it.">
-          <span class="swatch box-swatch" aria-hidden="true"></span>Game's box {fmt(box.w)} x {fmt(box.h)}
-          <span class="swatch mine-swatch" aria-hidden="true"></span>Your sprite
+        <span class="legend small" title={t("modengine.sprite_view.the_space_the_game_gives")}>
+          <span class="swatch box-swatch" aria-hidden="true"></span>{t("modengine.sprite_view.game_box", { w: fmt(box.w), h: fmt(box.h) })}
+          <span class="swatch mine-swatch" aria-hidden="true"></span>{t("modengine.sprite_view.your_sprite")}
         </span>
       {/if}
     </div>
     {#if sprites.mine}
       <SpriteCanvas bind:this={canvas} bind:zoom />
       <p id="sprite-canvas-help" class="qm-muted small help">
-        Drag your sprite to move it, a corner to size it (Shift changes its shape), the round handle to turn it (Shift: steps of 15). Arrow keys move it one pixel, Shift ten. Scroll to zoom; drag the background to look around.
+        {t("modengine.sprite_view.drag_your_sprite_to_move")}
       </p>
     {:else}
       <div class="empty">
-        <EmptyState title="No sprite yet" body="Pick your sprite on the left. The game's image it replaces is put under it to compare." />
+        <EmptyState title={t("modengine.sprite_view.no_sprite_yet")} body={t("modengine.sprite_view.empty_text")} />
       </div>
       <p id="sprite-canvas-help" hidden></p>
     {/if}
@@ -431,7 +432,7 @@
   bind:open={wrecking}
   {folder}
   url={sprites.mine?.url ?? null}
-  name={sprites.mine?.item.name ?? "your sprite"}
+  name={sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite")}
   path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
   global={use?.global ?? null}
 />
@@ -442,7 +443,7 @@
   bind:open={debris}
   {folder}
   url={sprites.mine?.url ?? null}
-  name={sprites.mine?.item.name ?? "your sprite"}
+  name={sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite")}
   path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
   global={use?.global ?? null}
 />
@@ -458,18 +459,18 @@
 
 <Dialog
   bind:open={() => asking !== null, (v) => !v && asking?.resolve(false)}
-  title="Save the place first?"
-  description={`The place of ${sprites.mine?.item.name ?? "your sprite"} is not saved.`}
+  title={t("modengine.sprite_view.save_the_place_first")}
+  description={t("modengine.sprite_view.place_not_saved", { name: sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite") })}
 >
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => asking?.resolve(false)}>Cancel</Button>
+    <Button variant="ghost" onclick={() => asking?.resolve(false)}>{t("common.cancel")}</Button>
     <Button
       onclick={() => {
         sprites.discard();
         asking?.resolve(true);
-      }}>Don't save</Button
+      }}>{t("modengine.sprite_view.dont_save")}</Button
     >
-    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await save())}>Save</Button>
+    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await save())}>{t("common.save")}</Button>
   {/snippet}
 </Dialog>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { i18n, t } from "../../lib/i18n.svelte";
   import { Button, ConfirmDialog, Dialog } from "../../components/ui";
   import { call } from "../../lib/api";
   import { commands, type LeftoverBackup } from "../../lib/bindings";
@@ -25,7 +26,7 @@
     const m = /(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(c.name);
     const d = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : c.modified ? new Date(c.modified * 1000) : null;
     if (!d || Number.isNaN(d.getTime())) return c.name;
-    return d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleString(i18n.formatLocale(undefined), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
   function ask(c: LeftoverBackup) {
@@ -37,49 +38,49 @@
     if (!target) return;
     const gone = target;
     await call(commands.leftoverBackupDelete(gone.name));
-    toasts.info(`Deleted the copy from ${when(gone)} (${formatBytes(gone.size_bytes)}).`);
+    toasts.info(t("settings.copies_dialog.deleted", { when: when(gone), size: formatBytes(gone.size_bytes) }));
     await onchanged();
   }
 </script>
 
 <Dialog
   bind:open
-  title="Copies of old Mods folders"
-  description="When the game folder held a real Mods folder that the launcher did not make, the launcher copied it to its backups folder before putting its own in place. The copies are never used again; delete the ones you do not need."
+  title={t("settings.copies_dialog.copies_of_old_mods_folders")}
+  description={t("settings.copies_dialog.when_the_game_folder_held")}
   size="lg"
 >
   {#if copies.length === 0}
-    <p class="note" data-testid="no-leftovers">There are no copies.</p>
+    <p class="note" data-testid="no-leftovers">{t("settings.copies_dialog.there_are_no_copies")}</p>
   {:else}
     <p class="note" data-testid="leftover-total">
-      {copies.length === 1 ? "1 copy uses" : `${copies.length} copies use`} {formatBytes(total)}.
+      {t("settings.copies_dialog.total", { count: copies.length, size: formatBytes(total) })}
     </p>
-    <ul class="copies" aria-label="Copies of old Mods folders">
+    <ul class="copies" aria-label={t("settings.copies_dialog.copies_of_old_mods_folders")}>
       {#each copies as c (c.name)}
         <li data-testid="leftover-backup">
           <div class="what">
             <span class="when">{when(c)}</span>
-            <span class="qm-muted meta">{formatBytes(c.size_bytes)}, {c.file_count} {c.file_count === 1 ? "file" : "files"}</span>
+            <span class="qm-muted meta">{t("settings.copies_dialog.size_files", { size: formatBytes(c.size_bytes), count: c.file_count })}</span>
             {#if c.contents.length > 0}
-              <span class="qm-muted meta in">Holds: {c.contents.join(", ")}</span>
+              <span class="qm-muted meta in">{t("settings.copies_dialog.holds", { items: c.contents.join(", ") })}</span>
             {/if}
           </div>
-          <Button size="sm" variant="danger" aria-label={`Delete the copy from ${when(c)}`} onclick={() => ask(c)}>Delete</Button>
+          <Button size="sm" variant="danger" aria-label={t("settings.copies_dialog.delete_copy", { when: when(c) })} onclick={() => ask(c)}>{t("common.delete")}</Button>
         </li>
       {/each}
     </ul>
   {/if}
   {#snippet footer()}
-    <Button onclick={() => app.reveal("backups").catch(() => {})}>Open the backups folder</Button>
-    <Button variant="primary" onclick={() => (open = false)}>Done</Button>
+    <Button onclick={() => app.reveal("backups").catch(() => {})}>{t("common.open_backups")}</Button>
+    <Button variant="primary" onclick={() => (open = false)}>{t("common.done")}</Button>
   {/snippet}
 </Dialog>
 
 <ConfirmDialog
   bind:open={confirmOpen}
-  title="Delete this copy?"
-  body={target ? `The copy from ${when(target)} (${formatBytes(target.size_bytes)}) is deleted for good. This cannot be undone.` : ""}
-  confirmLabel="Delete"
+  title={t("settings.copies_dialog.delete_this_copy")}
+  body={target ? t("settings.copies_dialog.delete_body", { when: when(target), size: formatBytes(target.size_bytes) }) : ""}
+  confirmLabel={t("common.delete")}
   onconfirm={remove}
 />
 

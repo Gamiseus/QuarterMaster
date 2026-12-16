@@ -1,3 +1,4 @@
+import { t } from "../i18n.svelte";
 /** Pure helpers for the Patch Studio. */
 
 /** Removes the indentation the lines share; blank lines do not count. */
@@ -19,9 +20,8 @@ export function slugId(modId: string, name: string): string {
 
 /** How a match count reads, and its tone: one place is what a pattern wants. */
 export function matchText(count: number): { text: string; tone: "ok" | "warn" | "danger" } {
-  if (count === 0) return { text: "Found nowhere in the file", tone: "danger" };
-  if (count === 1) return { text: "Found in 1 place", tone: "ok" };
-  return { text: `Found in ${count} places`, tone: "warn" };
+  if (count === 0) return { text: t("studio.found_none"), tone: "danger" };
+  return { text: t("studio.found_in", { count }), tone: count === 1 ? "ok" : "warn" };
 }
 
 /**

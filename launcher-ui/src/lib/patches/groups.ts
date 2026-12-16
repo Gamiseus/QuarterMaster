@@ -2,6 +2,7 @@
 // not apply fold under that code's patch, and the Order view draws every anchor on another
 // patch's code as a dashed edge.
 import type { DetectedConflict, FailureGroup, FailureMember, InferredEdge } from "../bindings";
+import { t } from "../i18n.svelte";
 
 /** Conflicts that say a patch did not apply: these fold into a group. */
 const FAILURE_KINDS = new Set(["broken_anchor_order", "broken_anchor_replaced", "patch_aborts_file"]);
@@ -9,8 +10,10 @@ const FAILURE_KINDS = new Set(["broken_anchor_order", "broken_anchor_replaced", 
 /** "2 patches fail because Tactical HUD's Minimap is turned off." */
 export function groupText(g: FailureGroup, modName: (id: string) => string): string {
   const n = g.members.length;
-  const why = g.reason === "turned_off" ? "is turned off" : g.reason === "skipped" ? "is skipped" : "no longer applies";
-  return `${n === 1 ? "1 patch fails" : `${n} patches fail`} because ${modName(g.root_mod)}'s ${g.root_name} ${why}.`;
+  const args = { count: n, mod: modName(g.root_mod), name: g.root_name };
+  if (g.reason === "turned_off") return t("groups.fails_off", args);
+  if (g.reason === "skipped") return t("groups.fails_skipped", args);
+  return t("groups.fails_gone", args);
 }
 
 export type GroupMemberRow = { member: FailureMember; conflicts: DetectedConflict[] };
@@ -53,7 +56,7 @@ export function foldConflicts(conflicts: DetectedConflict[], groups: FailureGrou
 
 /** "Inferred: Compass uses Minimap's line" */
 export function edgeText(user: string, source: string): string {
-  return `Inferred: ${user} uses ${source}'s line`;
+  return t("groups.inferred", { user, source });
 }
 
 /** An inferred edge between two rows of the Order view: `user` anchors on `source`'s code. */

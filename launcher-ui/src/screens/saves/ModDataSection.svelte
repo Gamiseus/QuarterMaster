@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, ConfirmDialog, Section } from "../../components/ui";
   import type { ModSaveData, SaveProfile } from "../../lib/bindings";
   import { saves } from "../../lib/stores/saves.svelte";
@@ -20,7 +21,7 @@
   const lastUsed = $derived(new Set(Object.keys(profile.active_mods_fingerprint ?? {})));
 
   function keysText(d: ModSaveData): string {
-    return `${d.keys.length} ${d.keys.length === 1 ? "key" : "keys"}: ${d.keys.join(", ")}`;
+    return t("saves.mod_data_section.keys", { count: d.keys.length, keys: d.keys.join(", ") });
   }
 
   function ask(d: ModSaveData) {
@@ -32,33 +33,33 @@
     const d = removing;
     if (!d) return;
     await saves.removeModData(profile.id, d.mod_id);
-    toasts.info(`Removed the data of ${d.mod_id} from ${profile.name}. A backup was made first.`);
+    toasts.info(t("saves.mod_data_section.removed", { mod: d.mod_id, slot: profile.name }));
   }
 </script>
 
-<Section title="Mod data">
+<Section title={t("saves.mod_data_section.mod_data")}>
   <ul class="rows" data-testid="save-mod-data">
     {#each data as d (d.mod_id)}
       <li>
         <div class="what">
           <span class="id">{d.mod_id}</span>
-          <span class="qm-muted">{keysText(d)}{lastUsed.has(d.mod_id) ? "" : " (not among the mods last used)"}</span>
+          <span class="qm-muted">{keysText(d)}{lastUsed.has(d.mod_id) ? "" : " " + t("saves.mod_data_section.not_last_used")}</span>
         </div>
         <Button size="sm" disabled={blocked !== null} title={blocked ?? undefined} onclick={() => ask(d)}>
-          Remove...
+          {t("common.remove_more")}
         </Button>
       </li>
     {/each}
   </ul>
-  <p class="qm-muted note">Mods keep these values in the save with QM.Save. Removing a mod's data resets what it remembered for this slot.</p>
+  <p class="qm-muted note">{t("saves.mod_data_section.mods_keep_these_values_in")}</p>
   {#if blocked}<p class="qm-muted note" role="note">{blocked}</p>{/if}
 </Section>
 
 <ConfirmDialog
   bind:open={confirmOpen}
-  title="Remove the data of {removing?.mod_id ?? ''}?"
-  body="The mod's values are taken out of {profile.name}'s save; the rest of the save stays as it is. A backup is made first."
-  confirmLabel="Remove"
+  title={t("saves.mod_data_section.confirm_title", { mod: removing?.mod_id ?? "" })}
+  body={t("saves.mod_data_section.confirm_body", { slot: profile.name })}
+  confirmLabel={t("common.remove")}
   confirmDisabled={blocked !== null}
   onconfirm={remove}
 />

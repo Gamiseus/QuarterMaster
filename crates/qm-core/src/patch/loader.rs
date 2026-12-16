@@ -4576,10 +4576,11 @@ fn read_mods_with(
         }
 
         if let Some(Err(e)) = &manifest_read {
-            let kind = if is_zip { "zip" } else { "folder" };
-            let w = format!(
-                "{shown_name}: mod.json unreadable, using the {kind} name as id; fixes by id may not match ({e})"
-            );
+            let w = if is_zip {
+                format!("{shown_name}: mod.json unreadable, using the zip name as id; fixes by id may not match ({e})")
+            } else {
+                format!("{shown_name}: mod.json unreadable, using the folder name as id; fixes by id may not match ({e})")
+            };
             warn!("{w}");
             warnings.push(w);
         }

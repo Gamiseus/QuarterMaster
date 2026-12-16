@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import FileViewDialog from "../../../components/FileViewDialog.svelte";
   import { Badge, Section } from "../../../components/ui";
   import type { AssetFile } from "../../../lib/bindings";
@@ -27,26 +28,26 @@
   const unknown = $derived(files.some((f) => f.overrides_vanilla === null));
 </script>
 
-<Section title="Files" description={assetSummary(files)}>
+<Section title={t("mods.asset_files.files")} description={assetSummary(files)}>
   {#if unknown}
-    <p class="qm-muted note">Which files replace the game's own shows once the game files are read.</p>
+    <p class="qm-muted note">{t("mods.asset_files.which_files_replace_the_game")}</p>
   {/if}
   {#each groups as g (g.folder)}
     <details class="group" open={g.files.length <= OPEN_LIMIT}>
       <summary><span class="folder">{g.folder === "" ? "assets" : `assets/${g.folder}`}</span> <span class="qm-muted">{g.files.length}</span></summary>
-      <ul aria-label={`Files in ${g.folder === "" ? "assets" : g.folder}`}>
+      <ul aria-label={t("mods.asset_files.files_in", { folder: g.folder === "" ? "assets" : g.folder })}>
         {#each g.files as f (f.path)}
           <li>
             {#if modId}
-              <button type="button" class="name link" aria-label={`View ${f.name}`} onclick={() => view(f.path)}>{f.name}</button>
+              <button type="button" class="name link" aria-label={t("mods.assets_view.view_label", { name: f.name })} onclick={() => view(f.path)}>{f.name}</button>
             {:else}
               <span class="name">{f.name}</span>
             {/if}
             {#if f.overrides === true}
               <!-- Plain tones: replacing the game's files is what these mods are for, not a warning. -->
-              <Badge tone="accent">Overrides</Badge>
+              <Badge tone="accent">{t("mods.asset_files.overrides")}</Badge>
             {:else if f.overrides === false}
-              <Badge>Adds</Badge>
+              <Badge>{t("mods.asset_files.adds")}</Badge>
             {/if}
           </li>
         {/each}

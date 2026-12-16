@@ -1,0 +1,51 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: code recipes for the battle.
+# A pattern patch changes a number in a game line: each of Classic's waits between waves is 5
+# seconds shorter. recipes.lua adds a message on
+# a timer, a box drawn on the battle screen with a button on it, sandbags where you click after
+# the button (2 tactical points in Classic), reinforcements as the waves go on, and the wounded
+# patched up at each wave.
+# mod.json lists "events", "placed_objects", "vehicles" and "wave_tables" in qm_features.
+# Change first: what the button puts down, and the waves the reinforcements come at.
+# Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#code-recipes
+
+[manifest]
+version = "1.0.0"
+
+# Each of Classic's waits between waves 5 seconds shorter; advanced trench mode's clock,
+# timed by the same line, stays.
+[[patches]]
+[patches.pattern]
+id = "example_mod:wave_timer"
+target = "includes/urb_engine.lua"
+pattern = 'if(player.deployTimer > 60 + totalAxis()) then'
+position = "at"
+payload = 'if(player.deployTimer > (player.mnb2SubGame == 8 and 60 or 55) + totalAxis()) then'
+match_indent = true
+times = 1
+
+[[patches]]
+[patches.module]
+id = "example_mod:recipes_module"
+source = "recipes.lua"
+name = "includes/example_mod_recipes"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:recipes_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_recipes"'
+
+# The click after the button: first thing in love.mousereleased.
+[[patches]]
+[patches.pattern]
+id = "example_mod:recipes_click"
+target = "main.lua"
+pattern = 'function love.mousereleased(x,y,button)'
+position = "after"
+payload = 'if ExampleMod and ExampleMod.released then ExampleMod.released(x, y, button) end'
+match_indent = true

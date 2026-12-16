@@ -1,6 +1,7 @@
 import type {
   DetectedConflict, FileStat, InsertPosition, PatchDetail, PatchExecutionRecord, PatchRegion, SharedStack, SimulationOverview,
 } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 
 export type ExplainContext = {
   a?: PatchDetail;
@@ -27,10 +28,9 @@ export function actionOf(d: PatchDetail | undefined, rec?: PatchExecutionRecord)
   const def = d?.definition;
   const payload = def && "pattern" in def ? def.pattern.payload : def && "regex" in def ? def.regex.payload : "";
   const n = payload ? payload.split("\n").length : (rec?.regions[0] ? rec.regions[0].end_line - rec.regions[0].start_line + 1 : 0);
-  const lines = `${n} ${n === 1 ? "line" : "lines"}`;
-  if (!a) return def && "module" in def ? "adds a module" : "copies code into the file";
-  if (a.position === "at") return `replaces the matched line with ${lines}`;
-  return `adds ${lines} ${a.position} the matched line`;
+  if (!a) return def && "module" in def ? t("explain.adds_module") : t("explain.copies_code");
+  if (a.position === "at") return t("explain.replaces_with", { count: n });
+  return a.position === "after" ? t("explain.adds_after", { count: n }) : t("explain.adds_before", { count: n });
 }
 
 /**
@@ -41,13 +41,14 @@ export function runsAsValue(d: PatchDetail | undefined): string | null {
   const v = d?.runs_as;
   if (!v) return null;
   if (v.asks !== "edits" && (v.edits?.kept ?? 0) === 0) return null;
-  return v.text.replace(/^Runs as /, "");
+  // The service writes "Runs as " and a piece that is a message of its own.
+  return qm(v.text.replace(/^Runs as /, ""));
 }
 
 /** One mod's version of a line two patches change (D49): its new text, or what it does instead. */
 export function versionText(text: string | null | undefined): { text: string; code: boolean } {
-  if (text == null) return { text: "Replaces its lines as one block", code: false };
-  if (text === "") return { text: "Removes the line", code: false };
+  if (text == null) return { text: t("explain.one_block"), code: false };
+  if (text === "") return { text: t("explain.removes_line"), code: false };
   return { text, code: true };
 }
 
@@ -86,8 +87,8 @@ export function recordNotes(r: PatchExecutionRecord | null | undefined): string[
     // "<code>:<key>: <text>"
     const rest = w.slice(code.length + 1);
     const at = rest.indexOf(": ");
-    const text = at === -1 ? rest : rest.slice(at + 2);
-    return text.trim() ? [`${upperFirst(text.trim().replace(/\.$/, ""))}.`] : [];
+    const text = qm((at === -1 ? rest : rest.slice(at + 2)).trim());
+    return text ? [`${upperFirst(text.replace(/\.$/, ""))}.`] : [];
   });
 }
 
@@ -97,18 +98,18 @@ export function recordNotes(r: PatchExecutionRecord | null | undefined): string[
  */
 export function orderNotes(o: SimulationOverview, patchName: (id: string) => string = (id) => id): string[] {
   return [
-    ...(o.overridden_rules ?? []).map((r) => `Order rule not used: ${r.replace(/\.$/, "")}.`),
-    ...(o.unknown_ids ?? []).map((id) => `An order rule names "${id}", which matches no loaded patch.`),
+    ...(o.overridden_rules ?? []).map((r) => t("explain.rule_not_used", { rule: qm(r).replace(/\.$/, "") })),
+    ...(o.unknown_ids ?? []).map((id) => t("explain.rule_unknown", { id })),
     // The reason names the patch already.
-    ...(o.suspended_rungs ?? []).map((r) => `${upperFirst(r.reason).replace(/\.$/, "")}.`),
-    ...(o.invalid_rungs ?? []).map((r) => `${patchName(r.patch_id)}: place ${r.rung + 1} is never used: ${r.detail.replace(/\.$/, "")}.`),
+    ...(o.suspended_rungs ?? []).map((r) => `${upperFirst(qm(r.reason)).replace(/\.$/, "")}.`),
+    ...(o.invalid_rungs ?? []).map((r) => t("explain.rung_unused", { patch: patchName(r.patch_id), n: r.rung + 1, detail: qm(r.detail).replace(/\.$/, "") })),
   ];
 }
 
 /** A module replaces the record's file, so the game never runs the patch (G1). */
 export const isShadowed = (r: PatchExecutionRecord): boolean => r.warnings.some((w) => w.startsWith("shadowed_by_module:"));
 
-const nameOf = (d: PatchDetail | undefined, fallback: string) => d?.name ?? d?.patch_id ?? fallback;
+const nameOf = (d: PatchDetail | undefined, fallback: string) => qm(d?.name) ?? d?.patch_id ?? fallback;
 const named = (ctx: ExplainContext, id: string) => (id ? (ctx.patchName?.(id) ?? id) : id);
 
 /** A finding of the semantic checks (D69): a warning or a note, never a launch blocker. */
@@ -149,19 +150,18 @@ export function explainConflict(c: DetectedConflict, ctx: ExplainContext): strin
       const regionB = regionOf(ctx.records, c.patch_b_id);
       const posB = anchorOf(ctx.b)?.position;
       if (c.mod_b_id && regionB && posB) {
-        const verbB = posB === "at" ? "replaces" : posB === "after" ? "adds code after" : "adds code before";
         const lineB = posB === "at" ? regionB.start_line : posB === "after" ? regionB.start_line - 1 : regionB.end_line + 1;
-        const verbA =
-          anchorA?.position === "after" ? "adds code after that line" :
-          anchorA?.position === "before" ? "adds code before that line" : "replaces that line too";
-        return `${modB} ${verbB} line ${lineB} of ${file}. ${modA} ${verbA}, so "${patchA}" can no longer find it.`;
+        const first =
+          posB === "at" ? t("explain.b_replaces", { mod: modB, line: lineB, file }) :
+          posB === "after" ? t("explain.b_adds_after", { mod: modB, line: lineB, file }) : t("explain.b_adds_before", { mod: modB, line: lineB, file });
+        return `${first} ${lostSentence(modA, patchA, anchorA?.position ?? "at")}`;
       }
       if (c.mod_b_id) {
-        return `${modA}'s "${patchA}" looks for a line in ${file} that ${modB} changes first, so it can no longer find it.`;
+        return t("explain.changed_first", { modA, patchA, file, modB });
       }
       return anchorA
-        ? `${modA}'s "${patchA}" cannot find the line it looks for in ${file}: ${anchorA.pattern.trim()}`
-        : `${modA}'s "${patchA}" cannot find the line it looks for in ${file}.`;
+        ? t("explain.not_found_pattern", { modA, patchA, file, pattern: anchorA.pattern.trim() })
+        : t("explain.not_found", { modA, patchA, file });
     }
     case "overlapping_region": {
       const ra = regionOf(ctx.records, c.patch_a_id);
@@ -169,138 +169,146 @@ export function explainConflict(c: DetectedConflict, ctx: ExplainContext): strin
       const start = ra && rb ? Math.max(ra.start_line, rb.start_line) : 0;
       const end = ra && rb ? Math.min(ra.end_line, rb.end_line) : -1;
       if (ra && rb && start <= end) {
-        const lines = start === end ? `line ${start}` : `lines ${start} to ${end}`;
+        const lines = start === end ? t("explain.line", { line: start }) : t("explain.lines", { from: start, to: end });
         const ia = ctx.records.findIndex((r) => r.patch_id === c.patch_a_id);
         const ib = ctx.records.findIndex((r) => r.patch_id === c.patch_b_id);
         const later = ib > ia ? modB : modA;
-        return `${modA} and ${modB} both change ${lines} of ${file}. ${later} runs later, so its change is what the game gets there.`;
+        return t("explain.both_change", { modA, modB, lines, file, later });
       }
       if (rb) {
         // The later patch replaced what the earlier one wrote, so only its lines remain.
         const patchB = nameOf(ctx.b, named(ctx, c.patch_b_id ?? ""));
-        const at = rb.start_line === rb.end_line ? `line ${rb.start_line}` : `lines ${rb.start_line} to ${rb.end_line}`;
-        return `${modB}'s "${patchB}" replaces code that ${modA}'s "${patchA}" added to ${file} (now ${at}). ${modB} runs later, so its version is what the game gets.`;
+        const at = rb.start_line === rb.end_line ? t("explain.line", { line: rb.start_line }) : t("explain.lines", { from: rb.start_line, to: rb.end_line });
+        return t("explain.replaces_added", { modB, patchB, modA, patchA, file, at });
       }
-      return `${modA} and ${modB} both change the same lines of ${file}.`;
+      return t("explain.same_lines", { modA, modB, file });
     }
     case "sites_lost": {
       const [lost, total] = c.sites_lost ?? [0, 0];
       const took = c.consumer ? consumerSentence(c, ctx, anchorOf(ctx.a)?.position) : null;
-      const count = total > 0 ? `${lost} of its ${total} places` : "some of its places";
-      return `${took ? took + " " : ""}${modA}'s "${patchA}" lost ${count} in ${file}${modB ? ` to ${modB}` : ""}. It still adds its code at the others.`;
+      const count = total > 0 ? t("explain.n_of_places", { lost, total }) : t("explain.some_places");
+      const what = modB ? t("explain.lost_to", { modA, patchA, count, file, modB }) : t("explain.lost", { modA, patchA, count, file });
+      return `${took ? took + " " : ""}${what}`;
     }
     case "duplicate_module":
-      return `${modA} and ${modB} both add the module "${file}". The one loaded last, ${modB}, replaces the other.`;
+      return t("explain.duplicate_module", { modA, modB, file });
     case "shadowed_file":
-      return `${modA} replaces ${file} with a module of its own, so the game never runs ${file} or the patches on it.`;
+      return t("explain.shadowed_file", { modA, file });
     case "target_matches_several":
-      return `${modA}'s "${patchA}" names its file "${file}", which matches more than one game file. The game patches each of them.`;
+      return t("explain.target_matches_several", { modA, patchA, file });
     case "target_without_boundary":
-      return `${modA}'s "${patchA}" also patches ${file}, because the game matches the end of the file path.`;
+      return t("explain.target_without_boundary", { modA, patchA, file });
     case "patch_aborts_file":
-      return `${modA}'s "${patchA}" cannot find its line in ${file} and is set to stop when that happens, so the game fails to load ${file} and stops with a Lua error.`;
+      return t("explain.patch_aborts_file", { modA, patchA, file });
     case "sites_gained":
-      return `${modB}'s code has a copy of the line ${modA}'s "${patchA}" looks for in ${file}, so "${patchA}" also adds its code there.`;
+      return t("explain.sites_gained", { modB, modA, patchA, file });
     case "multi_match":
-      return `${modA}'s "${patchA}" has no match count and matches more than one place in ${file}, so it runs at each of them.`;
+      return t("explain.multi_match", { modA, patchA, file });
     case "target_is_module":
-      return `${modA}'s "${patchA}" targets ${file}, which is ${modB}'s module, not a game file. Modules are not patch targets, so the patch never runs.`;
+      return t("explain.target_is_module", { modA, patchA, file, modB });
     case "var_collision":
-      return `${modA} and ${modB} set the same variable to different values. The game uses ${modB}'s value in every patch.`;
+      return t("explain.var_collision", { modA, modB });
     case "same_key": {
       const name = c.patch_a_id.slice(c.patch_a_id.indexOf(":") + 1);
-      if (c.patch_a_id.startsWith("weapon:")) return `${modA} and ${modB} both define the weapon ${name} in their factions. The game keeps ${modB}'s.`;
-      return `${modA} and ${modB} both give the image ${name} a size or place of its own ([sprites]), and they differ. The game uses only one of them.`;
+      if (c.patch_a_id.startsWith("weapon:")) return t("explain.same_weapon", { modA, modB, name });
+      return t("explain.same_sprite", { modA, modB, name });
     }
     case "capture_before_define": {
-      const name = semanticName(c) || "a function";
-      return `${modA}'s "${patchA}" keeps a copy of ${name} from before ${modB} defines it, so it calls the old ${name} (or nothing), not ${modB}'s.`;
+      const name = semanticName(c) || t("explain.a_function");
+      return t("explain.capture", { modA, patchA, name, modB });
     }
     case "redefined_global": {
-      const name = semanticName(c) || "the same function";
+      const name = semanticName(c) || t("explain.same_function");
       if (c.description.includes("depends on when")) {
-        return `${modA} and ${modB} both define ${name}. The one that runs last replaces the other, and which one that is depends on when the game calls their code.`;
+        return t("explain.redefined_when", { modA, modB, name });
       }
-      return `${modA} and ${modB} both define ${name}. ${modB}'s runs later and replaces ${modA}'s, so ${modA}'s ${name} never runs.`;
+      return t("explain.redefined", { modA, modB, name });
     }
     case "dead_code":
-      if (isNote(c)) return `${modA}'s "${patchA}" turns off some of the game's code in ${file} with an "if" that is never true.`;
-      return `${modA}'s "${patchA}" adds code to ${file} inside an "if" that is never true${modB ? ` (from ${modB})` : ""}, so that code never runs.`;
+      if (isNote(c)) return t("explain.dead_note", { modA, patchA, file });
+      return modB ? t("explain.dead_from", { modA, patchA, file, modB }) : t("explain.dead", { modA, patchA, file });
     case "early_return_shadow": {
       const patchB = nameOf(ctx.b, named(ctx, c.patch_b_id ?? ""));
       const where = semanticName(c) || file;
-      return `${modB}'s "${patchB}" returns from ${where} before ${modA}'s "${patchA}" code in ${file}, so that code never runs.`;
+      return t("explain.early_return", { modB, patchB, where, modA, patchA, file });
     }
     case "table_literal_reset": {
-      const name = semanticName(c) || "a table";
-      return `${modB} sets ${name} to a new table after ${modA} adds to it, so what ${modA} added is gone.`;
+      const name = semanticName(c) || t("explain.a_table");
+      return t("explain.table_reset", { modB, name, modA });
     }
     case "shared_file_writer": {
-      const name = semanticName(c) || "the same file";
-      if (isNote(c)) return `${modA} and ${modB} both save ${name}. Both read it first and keep what is in it.`;
+      const name = semanticName(c) || t("explain.same_file");
+      if (isNote(c)) return t("explain.save_note", { modA, modB, name });
       if (c.description.includes("Neither reads")) {
-        return `${modA} and ${modB} both save ${name} without reading it first, so the one that saves last drops what the other saved.`;
+        return t("explain.save_neither", { modA, modB, name });
       }
-      return `${modA} and ${modB} both save ${name}. ${modB} writes the whole file without reading it first, so it can drop what ${modA} saved.`;
+      return t("explain.save_one", { modA, modB, name });
     }
     case "key_collision": {
-      const key = keyLabel(semanticName(c)) || "the same key";
-      const when = c.description.includes("player releases") ? "released" : "pressed";
-      return `${modA} and ${modB} both use ${key}, so both act when it is ${when}.`;
+      const key = keyLabel(semanticName(c)) || t("explain.same_key_word");
+      return c.description.includes("player releases") ? t("explain.key_released", { modA, modB, key }) : t("explain.key_pressed", { modA, modB, key });
     }
     case "double_hook": {
-      const name = semanticName(c) || "the same function";
-      return `${modA} and ${modB} both wrap ${name}, but ${modB}'s wrapper does not call ${modA}'s, so ${modA}'s wrapper never runs.`;
+      const name = semanticName(c) || t("explain.same_function");
+      return t("explain.double_hook", { modA, modB, name });
     }
     case "bypassed_hook": {
-      const name = semanticName(c) || "it";
+      const name = semanticName(c) || t("explain.it");
       if (c.description.includes(" tests `")) {
-        return `${modB} replaces every "${name}" test in the game's code, but ${modA}'s "${patchA}" still tests it, so ${modB}'s change does not reach that code.`;
+        return t("explain.bypassed_test", { modB, name, modA, patchA });
       }
-      return `${modB} replaces every call of ${name} in the game's code, but ${modA}'s "${patchA}" still calls it, so ${modB}'s change does not reach that code.`;
+      return t("explain.bypassed_call", { modB, name, modA, patchA });
     }
     case "shared_field": {
-      const name = semanticName(c) || "one";
-      return `${modA} and ${modB} both keep their own data in the ${name} field of game objects. The game never uses that field, so check that both mean the same by it.`;
+      const name = semanticName(c) || t("explain.one");
+      return t("explain.shared_field", { modA, modB, name });
     }
     case "name_collision": {
       const name = semanticName(c);
       if (name.startsWith("menuPage=")) {
-        return `${modA} and ${modB} both use menu page ${name.slice("menuPage=".length)}, which the game does not use, so their screens share one page number.`;
+        return t("explain.menu_page", { modA, modB, page: name.slice("menuPage=".length) });
       }
-      return `${modA} and ${modB} both add a button whose click calls ${name || "the same function"}, so both buttons do the same thing.`;
+      return t("explain.button_name", { modA, modB, name: name || t("explain.same_function") });
     }
     case "block_balance": {
       if (c.patch_b_id) {
         const patchB = nameOf(ctx.b, named(ctx, c.patch_b_id));
         // The service says why the partner falls short: turned off, fewer places, or not applied.
         const why = c.description.includes("applied at fewer places")
-          ? "applies at fewer places"
+          ? t("explain.why_fewer")
           : c.description.includes("is turned off")
-            ? "is turned off"
-            : "did not apply";
-        return `${modA}'s "${patchA}" and "${patchB}" open and close one block in ${file}, but "${patchB}" ${why}, so the blocks no longer match and ${file} does not compile.`;
+            ? t("explain.why_off")
+            : t("explain.why_not_applied");
+        return t("explain.blocks_pair", { modA, patchA, patchB, file, why });
       }
-      return `${modA}'s "${patchA}" opens and closes a different number of blocks in ${file}, so ${file} may not compile.`;
+      return t("explain.blocks", { modA, patchA, file });
     }
     case "moved_scope": {
-      const name = semanticName(c) || "another function";
-      return `With this fix, ${modA}'s "${patchA}" runs in ${name} instead of where its author put it, so it runs at another time and sees other variables.`;
+      const name = semanticName(c) || t("explain.another_function");
+      return t("explain.moved_scope", { modA, patchA, name });
     }
     case "free_name_changed": {
-      const name = semanticName(c) || "a name";
-      return `With this fix, ${name} in ${modA}'s "${patchA}" means another variable than the one its author wrote it for.`;
+      const name = semanticName(c) || t("explain.a_name");
+      return t("explain.free_name", { name, modA, patchA });
     }
     case "same_line_edit": {
-      const at = c.same_line ? `line ${c.same_line.line}` : "the same line";
-      return `${modA} and ${modB} both change ${at} of ${file}. Only one change can stay; the other patch can skip its change there and keep the rest.`;
+      const at = c.same_line ? t("explain.line", { line: c.same_line.line }) : t("explain.the_same_line");
+      return t("explain.same_line", { modA, modB, at, file });
     }
     default:
-      return c.description;
+      return qm(c.description);
   }
 }
 
-const quote = (t: string) => `"${t.trim()}"`;
+const quote = (text: string) => `"${text.trim()}"`;
+
+/** "<A> adds code after that line, so "<patch>" can no longer find it." by where A's code goes. */
+function lostSentence(modA: string, patchA: string, posA: InsertPosition | undefined): string {
+  if (posA === "after") return t("explain.lost_after", { modA, patchA });
+  if (posA === "before") return t("explain.lost_before", { modA, patchA });
+  if (posA === "at") return t("explain.lost_at", { modA, patchA });
+  return t("explain.lost_looks", { modA, patchA });
+}
 
 /** What the patch that took A's line did to it (§9.1), as one or two sentences; null when unknown. */
 function consumerSentence(c: DetectedConflict, ctx: ExplainContext, posA: InsertPosition | undefined): string | null {
@@ -310,28 +318,26 @@ function consumerSentence(c: DetectedConflict, ctx: ExplainContext, posA: Insert
   const modB = ctx.modName(k.mod_id);
   const patchA = nameOf(ctx.a, named(ctx, c.patch_a_id));
   const file = c.target_file;
-  const line = k.site_line > 0 ? `line ${k.site_line}` : "a line";
-  const verbA =
-    posA === "after" ? "adds code after that line" : posA === "before" ? "adds code before that line" : posA === "at" ? "replaces that line too" : "looks for that line";
-  const lost = `${modA} ${verbA}, so "${patchA}" can no longer find it.`;
+  const line = k.site_line > 0 ? t("explain.line", { line: k.site_line }) : t("explain.a_line");
+  const lost = lostSentence(modA, patchA, posA);
   const added = (k.new_text ?? "").split("\n").filter((l) => l.trim() !== "").length;
   switch (k.kind) {
     case "rewritten_1to1":
-      return `${modB} replaces ${line} of ${file}. ${lost}`;
+      return t("explain.k_rewritten", { modB, line, file, lost });
     case "replaced_by_block":
-      return `${modB} replaces ${line} of ${file} with ${added} ${added === 1 ? "line" : "lines"} of its own. ${lost}`;
+      return t("explain.k_block", { modB, line, file, count: added, lost });
     case "deleted":
-      return `${modB} removes ${line} of ${file}. ${lost}`;
+      return t("explain.k_deleted", { modB, line, file, lost });
     case "reemitted":
-      return `${modB} rewrites the code at ${line} of ${file} and writes ${quote(k.old_text)} back, but not the lines around it. So "${patchA}" can no longer find its place.`;
+      return t("explain.k_reemitted", { modB, line, file, old: quote(k.old_text), patchA });
     case "split":
-      return `${modB} adds code between the lines "${patchA}" looks for at ${line} of ${file}, so ${modA} can no longer find them.`;
+      return t("explain.k_split", { modB, patchA, line, file, modA });
   }
 }
 
 /** The line a card shows for a fix that puts code next to another mod's code. */
 export function fallbackLine(modB: string): string {
-  return `Uses its own line if ${modB} is off.`;
+  return t("explain.fallback", { mod: modB });
 }
 
 /**
@@ -347,26 +353,24 @@ export function stackSentences(patchId: string, stacks: SharedStack[], modName: 
     const line = s.file_line;
     switch (r.kind) {
       case "below_dependency":
-        return [`${me} loads after ${modName(r.of)}, so its code goes below ${modName(r.of)}'s at line ${line}.`];
+        return [t("explain.stack_below_dependency", { me, of: modName(r.of), line })];
       case "above_dependent":
-        return [`${modName(r.of)} loads after ${me}, so ${me}'s code goes above ${modName(r.of)}'s at line ${line}.`];
+        return [t("explain.stack_above_dependent", { me, of: modName(r.of), line })];
       case "load_order":
-        return [`Code at line ${line} runs in load order, so ${me}'s code comes after the mods loaded before it.`];
+        return [t("explain.stack_load_order", { me, line })];
       case "unsatisfiable":
-        return [`At line ${line}, ${me} should go below ${modName(r.below)} and above ${modName(r.above)}. No place fits both, so it goes below ${modName(r.below)}.`];
+        return [t("explain.stack_unsatisfiable", { me, line, below: modName(r.below), above: modName(r.above) })];
       case "guard_clamped":
-        return [`${me}'s code stays in the older place at line ${line}, so it does not cross its next match.`];
+        return [t("explain.stack_guard_clamped", { me, line })];
       case "user_rule":
-        return [`You moved ${me}'s code at line ${line}.`];
+        return [t("explain.stack_user_rule", { me, line })];
       case "compat_rule":
-        return [`${modName(r.mod_id)} moves ${me}'s code at line ${line}.`];
+        return [t("explain.stack_compat_rule", { me, mod: modName(r.mod_id), line })];
       case "author_hint": {
         if (r.of === b.mod_id) {
-          const where = r.hint === "first" ? "on top" : "at the bottom";
-          return [`${me} asks to run ${r.hint} at line ${line}, so its code goes ${where}.`];
+          return [r.hint === "first" ? t("explain.stack_hint_first_own", { me, line }) : t("explain.stack_hint_last_own", { me, line })];
         }
-        const where = r.hint === "first" ? "below" : "above";
-        return [`${modName(r.of)} asks to run ${r.hint} at line ${line}, so ${me}'s code goes ${where} it.`];
+        return [r.hint === "first" ? t("explain.stack_hint_first", { of: modName(r.of), me, line }) : t("explain.stack_hint_last", { of: modName(r.of), me, line })];
       }
     }
   });

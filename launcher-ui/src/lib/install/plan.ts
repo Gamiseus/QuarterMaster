@@ -1,4 +1,5 @@
 import type { ArchiveModCandidate, ImportRequest } from "../bindings";
+import { t } from "../i18n.svelte";
 
 /** What to do with a mod that is already installed (two of the backend's `ConflictPolicy` values). */
 export type Choice = "upgrade" | "install_alongside";
@@ -16,18 +17,18 @@ export interface ChoiceItem {
 export function choicesFor(c: ArchiveModCandidate): ChoiceItem[] {
   if (c.already_installed_version === null) return [];
   if (c.already_installed_version === c.manifest.version) {
-    return [{ value: "upgrade", label: "Reinstall", description: "Install this version again over the installed copy." }];
+    return [{ value: "upgrade", label: t("plan.reinstall"), description: t("plan.reinstall_text") }];
   }
   return [
     {
       value: "upgrade",
-      label: "Upgrade",
-      description: "This version takes the place of the installed one. A version another profile is set to use stays.",
+      label: t("plan.upgrade"),
+      description: t("plan.upgrade_text"),
     },
     {
       value: "install_alongside",
-      label: "Install alongside",
-      description: "Keep the installed versions too. Profiles stay on the version they use.",
+      label: t("plan.alongside"),
+      description: t("plan.alongside_text"),
     },
   ];
 }

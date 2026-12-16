@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Callout } from "../../../components/ui";
   import type { PreviewImpact } from "../../../lib/bindings";
   import { factionChanges } from "../../../lib/patches/impact";
@@ -15,11 +16,11 @@
 </script>
 
 {#if changes.length > 0}
-  <Callout tone="warn" title="This changes which faction a side plays as.">
+  <Callout tone="warn" title={t("mods.faction_note.this_changes_which_faction_a")}>
     <ul class="factions">
       {#each changes as c (c)}<li>{c}.</li>{/each}
     </ul>
-    <p>Switching factions resets that side's unlocks in your save.</p>
+    <p>{t("mods.faction_note.switching_factions_resets_that_side")}</p>
   </Callout>
 {/if}
 

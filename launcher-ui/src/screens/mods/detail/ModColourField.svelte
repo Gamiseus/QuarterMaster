@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { call } from "../../../lib/api";
   import { commands } from "../../../lib/bindings";
   import { MOD_COLOURS } from "../../../lib/patches/colors";
@@ -30,22 +31,22 @@
   }
 </script>
 
-<div class="colour" role="group" aria-label={`Colour of ${modName} in the patch views`} data-testid="mod-colour">
-  <span class="label">Colour in the patch views</span>
+<div class="colour" role="group" aria-label={t("mods.mod_colour_field.label", { name: modName })} data-testid="mod-colour">
+  <span class="label">{t("mods.mod_colour_field.colour_in_the_patch_views")}</span>
   <span class="swatches">
     {#each Array.from({ length: MOD_COLOURS }, (_, i) => i + 1) as n (n)}
       <button
         type="button"
         class={["swatch", `c${n}`, { on: shown === n }]}
-        aria-label={`Colour ${n}`}
+        aria-label={t("mods.mod_colour_field.colour_n", { n })}
         aria-pressed={shown === n}
         disabled={busy}
         onclick={() => set(n)}
       ></button>
     {/each}
-    <button type="button" class="auto" disabled={busy || picked === null} onclick={() => set(null)}>Automatic</button>
+    <button type="button" class="auto" disabled={busy || picked === null} onclick={() => set(null)}>{t("mods.mod_colour_field.automatic")}</button>
   </span>
-  <span class="qm-muted help">{picked === null ? "Picked by the launcher. Choose one to keep it." : "Your choice, used wherever this mod's changes are shown."}</span>
+  <span class="qm-muted help">{picked === null ? t("mods.mod_colour_field.auto") : t("mods.mod_colour_field.chosen")}</span>
 </div>
 
 <style>

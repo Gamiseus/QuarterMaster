@@ -558,11 +558,12 @@ pub(crate) fn place_in_stack(
         .filter_map(|&i| {
             let (rule, src) = (rules.get(i)?, sources.get(i)?);
             let other = item_names(rule.item).map(|n| n.0).unwrap_or_default();
-            let place = if rule.below { "below" } else { "above" };
-            Some(format!(
-                "{} to put this block {place} {other}'s is overridden by a stronger rule",
-                upper_first(&src.label())
-            ))
+            let who = upper_first(&src.label());
+            Some(if rule.below {
+                format!("{who} to put this block below {other}'s is overridden by a stronger rule")
+            } else {
+                format!("{who} to put this block above {other}'s is overridden by a stronger rule")
+            })
         })
         .collect();
     for o in &overridden {

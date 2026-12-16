@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import type { Attachment } from "svelte/attachments";
   import { IconChevronDown, IconEdit, IconGrip, IconTrash } from "../../components/icons";
   import { IconButton } from "../../components/ui";
@@ -29,7 +30,7 @@
   class={["row", `sep-${sepColorIndex(sep.color)}`, { selected }]}
   tabindex={tab}
   aria-selected={selected}
-  aria-label={`Separator ${sep.title}`}
+  aria-label={t("mods.separator_row.label", { name: sep.title })}
   data-key={`sep:${sep.id}`}
 >
   <div role="gridcell" class="cell">
@@ -38,21 +39,21 @@
   <div role="gridcell" class="cell title">
     <span class="qm-stencil label">{sep.title}</span>
     {#if collapsed}
-      <span class="count">{count} {count === 1 ? "mod" : "mods"} hidden</span>
+      <span class="count">{t("mods.separator_row.hidden", { count })}</span>
     {/if}
   </div>
   <div role="gridcell" class="cell actions">
     <IconButton
       icon={IconChevronDown}
-      label={collapsed ? "Expand section" : "Collapse section"}
+      label={collapsed ? t("mods.separator_row.expand") : t("mods.separator_row.collapse")}
       class={collapsed ? "chevron collapsed" : "chevron"}
       aria-expanded={!collapsed}
       disabled={!canMutate}
       tabindex={tab}
       onclick={ontogglecollapse}
     />
-    <IconButton icon={IconEdit} label="Edit separator" disabled={!canMutate} tabindex={tab} onclick={onedit} />
-    <IconButton icon={IconTrash} label="Remove separator" disabled={!canMutate} tabindex={tab} onclick={onremove} />
+    <IconButton icon={IconEdit} label={t("mods.separator_row.edit_separator")} disabled={!canMutate} tabindex={tab} onclick={onedit} />
+    <IconButton icon={IconTrash} label={t("mods.separator_row.remove_separator")} disabled={!canMutate} tabindex={tab} onclick={onremove} />
   </div>
 </div>
 

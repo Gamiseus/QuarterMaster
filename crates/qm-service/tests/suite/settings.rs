@@ -314,6 +314,40 @@ fn appearance_settings_validate_and_roundtrip() {
 }
 
 #[test]
+fn language_validates_and_roundtrips() {
+    let c = ctx();
+    assert_eq!(c.svc.settings_get().language, "");
+    for good in ["de", "pt-BR", "zh-Hans", ""] {
+        let view = c
+            .svc
+            .settings_update(SettingsPatch {
+                language: Some(good.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(view.language, good);
+        assert_eq!(c.fx.paths.load_settings().language, good);
+    }
+    c.svc
+        .settings_update(SettingsPatch {
+            language: Some("fr".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    for bad in ["DE", "german", "de_DE", "d", "de-", "../x", "de-BR-x-y"] {
+        let err = c
+            .svc
+            .settings_update(SettingsPatch {
+                language: Some(bad.into()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidInput, "{bad}");
+    }
+    assert_eq!(c.fx.paths.load_settings().language, "fr");
+}
+
+#[test]
 fn old_token_in_settings_is_dropped_on_save() {
     let c = ctx();
     let raw = std::fs::read_to_string(&c.fx.paths.settings_file).unwrap();

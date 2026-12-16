@@ -1,6 +1,8 @@
+import { errorText } from "./api";
 import { listen } from "@tauri-apps/api/event";
 import type { QmEvent } from "./bindings";
 import { toasts } from "./stores/toasts.svelte";
+import { t } from "./i18n.svelte";
 
 export const EVENT_NAME = "qm://event";
 const MOCK_EVENT = "qm";
@@ -43,7 +45,7 @@ export function onEvent(handler: (e: QmEvent) => void): () => void {
     })
     .catch((e: unknown) => {
       console.error("event listen failed", e);
-      toasts.error("Live updates are unavailable. Restart QuarterMaster.", e instanceof Error ? e.message : String(e));
+      toasts.error(t("events.unavailable"), errorText(e));
     });
   return () => {
     disposed = true;

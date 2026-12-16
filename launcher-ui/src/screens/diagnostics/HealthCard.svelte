@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { Badge, Button, ConfirmDialog, Inset, Panel, ScrollRegion, Skeleton, StencilHeading } from "../../components/ui";
   import type { RunEntry } from "../../lib/bindings";
   import { canRepairDll, canRestoreClean, healthRows, type HealthTone } from "../../lib/diagnostics/health";
@@ -8,7 +9,12 @@
   import { profiles } from "../../lib/stores/profiles.svelte";
   import SafeLaunchDialog from "./SafeLaunchDialog.svelte";
 
-  const TONE_LABEL: Record<HealthTone, string> = { ok: "OK", warn: "Check", danger: "Problem", neutral: "Info" };
+  const TONE_LABEL: Record<HealthTone, string> = $derived({
+    ok: t("settings.appearance_card.sample_ok"),
+    warn: t("settings.appearance_card.sample_check"),
+    danger: t("settings.appearance_card.sample_problem"),
+    neutral: t("settings.appearance_card.sample_info"),
+  });
   /** Files named in the card and in the clear dialog; the rest are counted. */
   const SHOWN_FILES = 10;
 
@@ -56,33 +62,33 @@
   <ul class="files" aria-label={label}>
     {#each files.slice(0, SHOWN_FILES) as file (file)}<li>{file}</li>{/each}
     {#if files.length > SHOWN_FILES}
-      <li class="qm-muted">and {files.length - SHOWN_FILES} more</li>
+      <li class="qm-muted">{t("common.and_more", { count: files.length - SHOWN_FILES })}</li>
     {/if}
   </ul>
 {/snippet}
 
 <Panel class="health">
-  <StencilHeading level={2}>Health</StencilHeading>
+  <StencilHeading level={2}>{t("diagnostics.health_card.health")}</StencilHeading>
   {#if !report}
-    <div aria-busy="true" aria-label="Checking the game folder"><Skeleton lines={5} /></div>
+    <div aria-busy="true" aria-label={t("diagnostics.health_card.checking_the_game_folder")}><Skeleton lines={5} /></div>
   {:else}
-    <ScrollRegion class="card-scroll" label="Health details">
-      <ul class="rows" aria-label="Health checks">
+    <ScrollRegion class="card-scroll" label={t("diagnostics.health_card.health_details")}>
+      <ul class="rows" aria-label={t("diagnostics.health_card.health_checks")}>
         {#each rows as row (row.label)}
           <li class="row">
             <span class="label">{row.label}</span>
             <Badge tone={row.tone}>{TONE_LABEL[row.tone]}</Badge>
             <div class="detail">
-              <span>{row.detail}</span>
+              <span>{qm(row.detail)}</span>
               {#if row.action === "clear_overwrite"}
                 {#if files.length > 0}
-                  <Inset>{@render fileList("Overwrite files")}</Inset>
+                  <Inset>{@render fileList(t("diagnostics.health_card.overwrite_files"))}</Inset>
                 {/if}
-                <Button size="sm" disabled={!canChange} onclick={() => (clearOpen = true)}>Clear overwrite folder</Button>
+                <Button size="sm" disabled={!canChange} onclick={() => (clearOpen = true)}>{t("diagnostics.health_card.clear_overwrite_folder")}</Button>
               {:else if row.action === "acknowledge_update"}
-                <Button size="sm" disabled={!app.startupDone || acknowledging} onclick={acknowledge}>Mark as checked</Button>
+                <Button size="sm" disabled={!app.startupDone || acknowledging} onclick={acknowledge}>{t("diagnostics.health_card.mark_as_checked")}</Button>
               {:else if row.action === "find_cause"}
-                <Button size="sm" disabled={!canChange} onclick={() => findCause()}>Find the cause</Button>
+                <Button size="sm" disabled={!canChange} onclick={() => findCause()}>{t("diagnostics.health_card.find_the_cause")}</Button>
               {/if}
             </div>
           </li>
@@ -92,15 +98,15 @@
     <div class="actions">
       <Button
         disabled={!canRepair}
-        title="Put the game hook (winmm.dll) back if mods stop loading."
-        onclick={() => (repairOpen = true)}>Repair game hook</Button
+        title={t("diagnostics.health_card.put_the_game_hook_winmm")}
+        onclick={() => (repairOpen = true)}>{t("diagnostics.health_card.repair_hook")}</Button
       >
       <Button
         disabled={!canRestore}
-        title="Remove QuarterMaster's files from the game folder so the game runs as if it were never modded."
-        onclick={() => (restoreOpen = true)}>Restore clean game folder</Button
+        title={t("diagnostics.health_card.remove_quartermaster_s_files_from")}
+        onclick={() => (restoreOpen = true)}>{t("diagnostics.health_card.restore_clean")}</Button
       >
-      {#if game.isBusy}<span class="qm-muted reason">Close the game to repair, restore or clear.</span>{/if}
+      {#if game.isBusy}<span class="qm-muted reason">{t("diagnostics.health_card.close_the_game_to_repair")}</span>{/if}
     </div>
   {/if}
 </Panel>
@@ -108,26 +114,26 @@
 <SafeLaunchDialog bind:open={causeOpen} run={causeRun} />
 <ConfirmDialog
   bind:open={repairOpen}
-  title="Repair the game hook?"
-  body="The winmm.dll in the game folder is replaced with the one that ships with this launcher. It is the small library that loads your mods when the game starts."
-  confirmLabel="Repair"
+  title={t("diagnostics.health_card.repair_the_game_hook")}
+  body={t("diagnostics.health_card.repair_body")}
+  confirmLabel={t("diagnostics.health_card.repair")}
   onconfirm={() => diagnostics.repairDll()}
 />
 <ConfirmDialog
   bind:open={restoreOpen}
-  title="Restore the clean game folder?"
-  body="QuarterMaster removes its files from the game folder. Your mods and saves are not touched."
-  confirmLabel="Restore"
+  title={t("diagnostics.health_card.restore_the_clean_game_folder")}
+  body={t("diagnostics.health_card.restore_body")}
+  confirmLabel={t("diagnostics.health_card.restore")}
   onconfirm={() => diagnostics.restoreClean()}
 />
 <ConfirmDialog
   bind:open={clearOpen}
-  title="Clear the overwrite folder?"
-  body="These files were written by the game or a mod into the active profile's Mods folder. They are deleted, not backed up."
-  confirmLabel="Clear"
+  title={t("diagnostics.health_card.clear_the_overwrite_folder")}
+  body={t("diagnostics.health_card.clear_body")}
+  confirmLabel={t("common.clear")}
   onconfirm={() => diagnostics.clearOverwrite()}
 >
-  <Inset>{@render fileList("Files to delete")}</Inset>
+  <Inset>{@render fileList(t("diagnostics.health_card.files_to_delete"))}</Inset>
 </ConfirmDialog>
 
 <style>

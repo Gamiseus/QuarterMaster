@@ -13,7 +13,7 @@
 </script>
 
 <!-- Tokens render as text in spans: file content is never HTML. -->
-<pre class="lua" aria-label={label}><code>{#each tokens as t, i (i)}<span class={`tok-${t.kind}`}>{t.text}</span>{/each}</code></pre>
+<pre class="lua" aria-label={label}><code>{#each tokens as tok, i (i)}<span class={`tok-${tok.kind}`}>{tok.text}</span>{/each}</code></pre>
 
 <style>
   .lua {

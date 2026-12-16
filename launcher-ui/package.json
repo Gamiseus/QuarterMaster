@@ -8,6 +8,7 @@
     "dev:mock": "vite --mode mock",
     "build": "vite build --outDir .dist-build --emptyOutDir && node scripts/sync-dist.mjs .dist-build dist",
     "check": "svelte-check --fail-on-warnings",
+    "locales": "node scripts/locales.mjs",
     "test": "vitest run",
     "e2e": "playwright test",
     "e2e:serve": "vite build --config vite.e2e.config.ts --mode mock && vite preview --config vite.e2e.config.ts --mode mock"

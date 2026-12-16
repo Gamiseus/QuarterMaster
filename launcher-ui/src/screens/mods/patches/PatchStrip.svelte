@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge } from "../../../components/ui";
   import type { PatchExecutionRecord, PatchOutcomeStatus } from "../../../lib/bindings";
   import { modColours } from "../../../lib/stores/modcolours.svelte";
@@ -16,17 +17,17 @@
 
   let { records, selected, modNames, onselect, colourMods }: Props = $props();
 
-  const STATUS: Record<PatchOutcomeStatus, { label: string; tone: "ok" | "danger" | "neutral" }> = {
-    applied: { label: "Applied", tone: "ok" },
-    zero_matches: { label: "Broken", tone: "danger" },
-    count_mismatch: { label: "Broken", tone: "danger" },
-    aborted: { label: "Broken", tone: "danger" },
-    skipped_by_policy: { label: "Skipped", tone: "neutral" },
-    skipped_disabled: { label: "Disabled", tone: "neutral" },
-  };
+  const STATUS: Record<PatchOutcomeStatus, { label: string; tone: "ok" | "danger" | "neutral" }> = $derived({
+    applied: { label: t("mods.common.state_applied"), tone: "ok" },
+    zero_matches: { label: t("mods.common.state_broken"), tone: "danger" },
+    count_mismatch: { label: t("mods.common.state_broken"), tone: "danger" },
+    aborted: { label: t("mods.common.state_broken"), tone: "danger" },
+    skipped_by_policy: { label: t("mods.common.state_skipped"), tone: "neutral" },
+    skipped_disabled: { label: t("mods.common.state_disabled"), tone: "neutral" },
+  });
 
   /** A module replaces the file, so the game never runs its patches (G1). */
-  const NOT_RUN = { label: "Does not run in the game", tone: "warn" } as const;
+  const NOT_RUN = $derived({ label: t("mods.common.state_not_run"), tone: "warn" } as const);
   const badgeOf = (r: PatchExecutionRecord) => (r.status !== "skipped_disabled" && isShadowed(r) ? NOT_RUN : STATUS[r.status]);
 
   const colours = $derived(modColours(colourMods ?? records.map((r) => r.mod_id)));
@@ -50,8 +51,8 @@
 
 <ol
   class="strip"
-  aria-label="Patches in application order"
-  title="Patches in this file, in the order they run. Pick one to jump to its change and see what it does."
+  aria-label={t("mods.patch_strip.patches_in_application_order")}
+  title={t("mods.patch_strip.patches_in_this_file_in")}
   bind:this={strip}
   {onwheel}
 >
@@ -66,7 +67,7 @@
       >
         <span class="n">{i + 1}</span>
         <span class="what">
-          <span class="name">{r.patch_name || r.patch_id}</span>
+          <span class="name">{qm(r.patch_name) || r.patch_id}</span>
           <span class="sub">
             <span class="mod qm-muted">{modNames[r.mod_id] ?? r.mod_id}</span>
             <!-- The group its author filed it under, when it has one. -->

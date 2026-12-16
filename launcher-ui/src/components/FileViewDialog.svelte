@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { call } from "../lib/api";
+  import { qm, t } from "../lib/i18n.svelte";
+  import { call, errorText } from "../lib/api";
   import { commands, type FileView } from "../lib/bindings";
   import { formatBytes } from "../lib/saves/format";
   import LuaCode from "../screens/mods/patches/LuaCode.svelte";
@@ -35,7 +36,7 @@
       const data = await call(commands.fileView(f.source, f.path), { expect: ["not_found", "invalid_input"] });
       loaded[key] = { status: "ready", data };
     } catch (e) {
-      loaded[key] = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      loaded[key] = { status: "error", message: errorText(e) };
     }
   }
 
@@ -58,7 +59,7 @@
 <Dialog bind:open {title} size="lg" initialFocus="content">
   <div class="file-view" data-testid="file-view">
     {#if files.length > 1}
-      <div class="tabs" role="group" aria-label="Version">
+      <div class="tabs" role="group" aria-label={t("common.version")}>
         {#each files as f, i (keyOf(f))}
           <Button size="sm" variant={i === at ? "secondary" : "ghost"} aria-pressed={i === at} onclick={() => (at = i)}>{f.label}</Button>
         {/each}
@@ -69,9 +70,9 @@
         {current.label}: {current.path}{entry.status === "ready" ? `, ${formatBytes(entry.data.size_bytes)}` : ""}
       </p>
       {#if entry.status === "loading"}
-        <div aria-busy="true" aria-label="Loading the file"><Skeleton lines={5} /></div>
+        <div aria-busy="true" aria-label={t("components.file_view_dialog.loading_the_file")}><Skeleton lines={5} /></div>
       {:else if entry.status === "error"}
-        <p class="missing" role="note">{entry.message}</p>
+        <p class="missing" role="note">{qm(entry.message)}</p>
       {:else if entry.data.kind === "text"}
         <div class="code">
           {#if current.path.toLowerCase().endsWith(".lua")}
@@ -85,12 +86,12 @@
       {:else if entry.data.kind === "audio" && entry.data.data_url}
         <audio controls src={entry.data.data_url} aria-label={`${current.label}: ${current.path}`}></audio>
       {:else}
-        <p class="missing" role="note">The launcher cannot show this kind of file.</p>
+        <p class="missing" role="note">{t("components.file_view_dialog.the_launcher_cannot_show_this")}</p>
       {/if}
     {/if}
   </div>
   {#snippet footer()}
-    <Button onclick={() => (open = false)}>Close</Button>
+    <Button onclick={() => (open = false)}>{t("common.close")}</Button>
   {/snippet}
 </Dialog>
 

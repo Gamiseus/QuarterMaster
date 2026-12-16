@@ -6,7 +6,8 @@
 # vehicle tougher, Axis vehicles glance off more hits, horse carts become Opel trucks, the
 # M20 leaves a wreck of its own (a placeholder image), half-tracks carry grunts who get out at
 # the front, and the Opel's riflemen get out as SS.
-# mod.json lists "events", "vehicles" and "vehicle_wrecks" in qm_features.
+# mod.json lists "events", "vehicles", "conditions", "combat_events", "vehicle_wrecks" and
+# "civilians" in qm_features.
 # Change first: what each handler does.
 # Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#game-events-qmevents
 

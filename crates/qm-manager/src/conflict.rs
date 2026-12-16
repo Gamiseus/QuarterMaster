@@ -164,13 +164,13 @@ pub fn runs_as_verdict(
         (ApplyAs::Edits, Some(_)) => ApplyAs::Edits,
         _ => ApplyAs::Literal,
     };
-    let text = match (runs_as, edits, refused) {
+    // "Runs as " and a whole piece: the launcher shows and translates the piece on its own.
+    let what = match (runs_as, edits, refused) {
         (ApplyAs::Edits, Some(c), _) => runs_as_text(&c),
-        (_, _, Some(r)) if asks == ApplyAs::Edits => {
-            format!("Runs as one replacement ({})", r.why())
-        }
-        _ => "Runs as one replacement".to_string(),
+        (_, _, Some(r)) if asks == ApplyAs::Edits => format!("one replacement ({})", r.why()),
+        _ => "one replacement".to_string(),
     };
+    let text = format!("Runs as {what}");
     Some(RunsAsVerdict {
         patch_id: p.id.clone().unwrap_or_default(),
         mod_id: p.mod_id.clone().unwrap_or_default(),
@@ -182,25 +182,32 @@ pub fn runs_as_verdict(
     })
 }
 
-/// "Runs as 3 insertions", "Runs as 1 insertion and 1 changed line".
+/// "3 insertions", "1 insertion and 1 changed line" (after "Runs as ").
 fn runs_as_text(c: &EditCounts) -> String {
-    let count = |n: u32, one: &str, many: &str| match n {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        n => Some(format!("{n} {many}")),
-    };
     let parts: Vec<String> = [
-        count(c.inserted, "insertion", "insertions"),
-        count(c.changed, "changed line", "changed lines"),
-        count(c.removed, "removed line", "removed lines"),
+        match c.inserted {
+            0 => None,
+            1 => Some("1 insertion".to_string()),
+            n => Some(format!("{n} insertions")),
+        },
+        match c.changed {
+            0 => None,
+            1 => Some("1 changed line".to_string()),
+            n => Some(format!("{n} changed lines")),
+        },
+        match c.removed {
+            0 => None,
+            1 => Some("1 removed line".to_string()),
+            n => Some(format!("{n} removed lines")),
+        },
     ]
     .into_iter()
     .flatten()
     .collect();
     match parts.as_slice() {
-        [] => "Runs as separate edits that change no line".to_string(),
-        [one] => format!("Runs as {one}"),
-        [rest @ .., last] => format!("Runs as {} and {last}", rest.join(", ")),
+        [] => "separate edits that change no line".to_string(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -1166,9 +1173,9 @@ fn reanchored_glue(
     ) {
         return None;
     }
-    let side = match victim.position {
-        InsertPosition::Before => "before",
-        InsertPosition::After => "after",
+    let before = match victim.position {
+        InsertPosition::Before => true,
+        InsertPosition::After => false,
         InsertPosition::At => return None,
     };
     let Some((Patch::Pattern(b), _, _)) = full_table
@@ -1191,10 +1198,17 @@ fn reanchored_glue(
     let id = format!("glue:{}", failed_rec.patch_id);
     let glue = GluePatchEntry {
         id: id.clone(),
-        name: format!(
-            "Re-anchored '{}' {side} '{}'",
-            failed_rec.patch_name, consumer_rec.mod_id
-        ),
+        name: if before {
+            format!(
+                "Re-anchored '{}' before '{}'",
+                failed_rec.patch_name, consumer_rec.mod_id
+            )
+        } else {
+            format!(
+                "Re-anchored '{}' after '{}'",
+                failed_rec.patch_name, consumer_rec.mod_id
+            )
+        },
         replaces_patch_id: Some(failed_rec.patch_id.clone()),
         priority: failed_rec.priority,
         patch: Patch::Pattern(PatternPatch {
@@ -1233,10 +1247,17 @@ fn reanchored_glue(
     };
     Some(ConflictResolutionSuggestion::GenerateGluePatch {
         glue_patch: glue,
-        explanation: format!(
-            "Add a compatibility patch that puts '{}' {side} the code '{}' wrote in its place (`{}`).",
-            failed_rec.patch_name, consumer_rec.mod_id, anchor
-        ),
+        explanation: if before {
+            format!(
+                "Add a compatibility patch that puts '{}' before the code '{}' wrote in its place (`{}`).",
+                failed_rec.patch_name, consumer_rec.mod_id, anchor
+            )
+        } else {
+            format!(
+                "Add a compatibility patch that puts '{}' after the code '{}' wrote in its place (`{}`).",
+                failed_rec.patch_name, consumer_rec.mod_id, anchor
+            )
+        },
     })
 }
 
@@ -2425,7 +2446,7 @@ end
                 changed: 2,
                 removed: 1
             }),
-            "Runs as 1 insertion, 2 changed lines and 1 removed line"
+            "1 insertion, 2 changed lines and 1 removed line"
         );
     }
 }

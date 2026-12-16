@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type DebrisInfo, type DebrisSaved } from "../../../lib/bindings";
   import { cutPieces, defaultPrefix, pieceSizes, planPieces, solidOf, vehicleOf } from "../../../lib/engine/debris";
 
@@ -49,7 +50,7 @@
       prefix = defaultPrefix(path, guess);
       await pick(guess);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   }
 
@@ -63,7 +64,7 @@
   $effect(() => {
     const t = tag;
     if (!open || !t || info?.tag === t) return;
-    void pick(t).catch((e) => (error = e instanceof Error ? e.message : String(e)));
+    void pick(t).catch((e) => (error = errorText(e)));
   });
 
   // The image, once per URL.
@@ -102,66 +103,66 @@
     try {
       saved = await call(commands.engineDebrisSave(folder, { prefix, pieces }), { expect: ["invalid_input", "not_found"] });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       saving = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Make debris" description={`Jagged pieces cut from ${name}, sized like the game's debris for a vehicle: a start to draw over.`} size="lg">
+<Dialog bind:open title={t("modengine.debris_maker.make_debris")} description={t("modengine.debris_maker.intro", { name })} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label="Sized like the debris of" items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
+      <Select label={t("modengine.debris_maker.sized_like_the_debris_of")} items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
       <label class="field">
-        <span>Pieces</span>
-        <input type="number" min="1" max="40" bind:value={count} aria-label="How many pieces" />
-        <span class="qm-muted small">The game has {info?.pieces.length ?? "?"} for this vehicle; fewer are spread over them.</span>
+        <span>{t("modengine.debris_maker.pieces")}</span>
+        <input type="number" min="1" max="40" bind:value={count} aria-label={t("modengine.debris_maker.how_many_pieces")} />
+        <span class="qm-muted small">{t("modengine.debris_maker.game_has", { count: info?.pieces.length ?? "?" })}</span>
       </label>
       <label class="field">
-        <span>Jagged edges</span>
-        <input type="range" min="0" max="100" bind:value={roughness} aria-label="How jagged the edges are" />
+        <span>{t("modengine.debris_maker.jagged_edges")}</span>
+        <input type="range" min="0" max="100" bind:value={roughness} aria-label={t("modengine.debris_maker.how_jagged_the_edges_are")} />
       </label>
       <label class="check">
-        <input type="checkbox" bind:checked={burnt} aria-label="Burnt" />
-        <span>Burnt</span>
-        <span class="qm-muted small">Darker, scorched toward the middle.</span>
+        <input type="checkbox" bind:checked={burnt} aria-label={t("modengine.debris_maker.burnt")} />
+        <span>{t("modengine.debris_maker.burnt")}</span>
+        <span class="qm-muted small">{t("modengine.debris_maker.darker_scorched_toward_the_middle")}</span>
       </label>
       <Select
-        label="Ink"
+        label={t("modengine.debris_maker.ink")}
         items={[
-          { value: 0, label: "None" },
+          { value: 0, label: t("common.none") },
           { value: 1, label: "1 pixel" },
           { value: 2, label: "2 pixels" },
           { value: 3, label: "3 pixels" },
         ]}
         bind:value={ink}
       />
-      <span class="qm-muted small">A dark outline, as the game's debris has.</span>
+      <span class="qm-muted small">{t("modengine.debris_maker.a_dark_outline_as_the")}</span>
       <div class="row">
-        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title="Other spots and outlines.">Cut again</Button>
-        <span class="qm-muted small">Cut {seed}</span>
+        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title={t("modengine.debris_maker.other_spots_and_outlines")}>{t("modengine.debris_maker.cut_again")}</Button>
+        <span class="qm-muted small">{t("modengine.debris_maker.cut", { n: seed })}</span>
       </div>
       <label class="field">
-        <span>Save as</span>
-        <input type="text" bind:value={prefix} aria-label="File name before the number" spellcheck="false" />
-        <span class="qm-muted small">{prefix}1.png, {prefix}2.png ... (files of those names are replaced)</span>
+        <span>{t("modengine.debris_maker.save_as")}</span>
+        <input type="text" bind:value={prefix} aria-label={t("modengine.debris_maker.file_name_before_the_number")} spellcheck="false" />
+        <span class="qm-muted small">{t("modengine.debris_maker.files", { prefix })}</span>
       </label>
     </div>
-    <div class="pieces" aria-label="The pieces" role="list">
+    <div class="pieces" aria-label={t("modengine.debris_maker.the_pieces")} role="list">
       {#each pieces as p, i (i)}
-        <img src={p} alt={`Piece ${i + 1}`} role="listitem" />
+        <img src={p} alt={t("modengine.debris_maker.piece", { n: i + 1 })} role="listitem" />
       {/each}
     </div>
   </div>
   {#if error}<Callout tone="danger">{error}</Callout>{/if}
   {#if saved}
-    <p class="small" role="status">{saved.message}</p>
+    <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? "Done" : "Cancel"}</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
     <Button variant="primary" disabled={pieces.length === 0 || saving || !prefix.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? "Saving..." : `Save ${pieces.length} pieces`}
+      {saving ? t("common.saving") : t("modengine.debris_maker.save", { count: pieces.length })}
     </Button>
   {/snippet}
 </Dialog>

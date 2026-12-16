@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorText } from "../../../lib/api";
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { ConfirmDialog, Skeleton } from "../../../components/ui";
   import type { FixView, UndoPreview } from "../../../lib/bindings";
   import { confirmReason, fixes } from "../../../lib/stores/fixes.svelte";
@@ -18,7 +20,7 @@
   let refused = $state<string | null>(null);
   let token = 0;
 
-  const label = (id: string) => fixes.list.find((f) => f.id === id)?.label ?? id;
+  const label = (id: string) => qm(fixes.list.find((f) => f.id === id)?.label) ?? id;
   const name = (patchId: string) => {
     for (const f of fixes.list) {
       for (const l of [f.patch, ...f.related]) if (l && l.patch_id === patchId) return l.name ?? patchId;
@@ -40,7 +42,7 @@
         if (mine === token) preview = p;
       })
       .catch((e: unknown) => {
-        if (mine === token) error = e instanceof Error ? e.message : String(e);
+        if (mine === token) error = errorText(e);
       });
   });
 
@@ -63,32 +65,32 @@
 
 <ConfirmDialog
   bind:open
-  title={fix ? `Undo "${fix.label}"?` : "Undo fix?"}
-  body="The fix is taken out of this profile. The game code goes back to how it was without it."
-  confirmLabel={refused ? "Undo anyway" : "Undo fix"}
+  title={fix ? t("mods.undo_fix_dialog.title", { name: fix.label }) : t("mods.undo_fix_dialog.title_plain")}
+  body={t("mods.undo_fix_dialog.body")}
+  confirmLabel={refused ? t("mods.undo_fix_dialog.anyway") : t("mods.undo_fix_dialog.confirm")}
   danger={false}
   confirmDisabled={checking}
   onconfirm={confirm}
 >
   <div class="undo" aria-live="polite">
     {#if refused}
-      <p role="alert">Undo changes more than this fix: {refused}</p>
+      <p role="alert">{t("mods.undo_fix_dialog.refused", { reason: refused })}</p>
     {:else if error}
-      <p class="error" role="alert">Could not check what undo changes: {error}</p>
+      <p class="error" role="alert">{t("mods.undo_fix_dialog.check_failed", { error })}</p>
     {:else if !preview}
-      <div aria-busy="true" aria-label="Checking what undo changes"><Skeleton lines={2} /></div>
+      <div aria-busy="true" aria-label={t("mods.undo_fix_dialog.checking_what_undo_changes")}><Skeleton lines={2} /></div>
     {:else}
       <ImpactNotes impact={preview.impact} {modNames} {name} />
       {#if preview.also_undoes.length > 0}
-        <p>Also undoes, because it was made later on the same patch:</p>
-        <ul aria-label="Also undone">
+        <p>{t("mods.undo_fix_dialog.also_undoes_because_it_was")}</p>
+        <ul aria-label={t("mods.undo_fix_dialog.also_undone")}>
           {#each preview.also_undoes as id (id)}<li>{label(id)}</li>{/each}
         </ul>
       {/if}
       {#if preview.asks.length > 0}
-        <p>You changed this since; undo leaves it as it is:</p>
-        <ul aria-label="Left as it is">
-          {#each preview.asks as ask (ask)}<li>{ask}</li>{/each}
+        <p>{t("mods.undo_fix_dialog.you_changed_this_since_undo")}</p>
+        <ul aria-label={t("mods.undo_fix_dialog.left_as_it_is")}>
+          {#each preview.asks as ask (ask)}<li>{qm(ask)}</li>{/each}
         </ul>
       {/if}
     {/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { call } from "../../lib/api";
+  import { call, errorText } from "../../lib/api";
   import { commands, type ModpackPreview } from "../../lib/bindings";
   import { Button, Dialog, TextField } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
@@ -60,7 +61,7 @@
           name = r.name;
         })
         .catch((e) => {
-          if (mine === seq) error = e instanceof Error ? e.message : String(e);
+          if (mine === seq) error = errorText(e);
         });
     }, 250);
     return () => clearTimeout(timer);
@@ -69,9 +70,9 @@
   async function copy() {
     try {
       await navigator.clipboard.writeText(code);
-      toasts.info("Share code copied.");
+      toasts.info(t("common.share_code_copied"));
     } catch {
-      toasts.error("Could not copy the share code.", "Select the code and copy it manually.");
+      toasts.error(t("profiles.share_code_dialog.copy_failed"), t("profiles.share_code_dialog.copy_failed_text"));
     }
   }
 
@@ -83,7 +84,7 @@
     try {
       const id = await call(commands.profileImportCode(input.trim(), label, slot === NEW_SLOT ? null : slot));
       open = false;
-      await jobs.track(id, { label: `Importing ${label}`, success: () => `Imported ${label}. Switch to it from the profile menu.` });
+      await jobs.track(id, { label: t("profiles.modpack_dialog.importing", { name: label }), success: () => t("profiles.share_code_dialog.imported", { name: label }) });
     } catch {
       // call() or jobs.track already reported it.
     } finally {
@@ -93,37 +94,36 @@
 </script>
 
 {#if mode === "export"}
-  <Dialog bind:open title="Share code" description="Send this code to another player to share the profile.">
-    <TextField label="Share code" value={code} readonly />
+  <Dialog bind:open title={t("profiles.share_code_dialog.share_code")} description={t("profiles.share_code_dialog.send_this_code_to_another")}>
+    <TextField label={t("profiles.share_code_dialog.share_code")} value={code} readonly />
     {#if leftOut.length > 0}
       <p class="note" role="note">
-        Not in Browse, so a code can't bring {leftOut.length === 1 ? "it" : "them"}: {leftOut.join(", ")}. Export a modpack to share
-        {leftOut.length === 1 ? "it" : "them"} too.
+        {t("profiles.share_code_dialog.left_out", { count: leftOut.length, mods: leftOut.join(", ") })}
       </p>
     {/if}
     {#snippet footer()}
-      <Button variant="ghost" onclick={() => (open = false)}>Close</Button>
-      <Button variant="primary" onclick={copy}>Copy share code</Button>
+      <Button variant="ghost" onclick={() => (open = false)}>{t("common.close")}</Button>
+      <Button variant="primary" onclick={copy}>{t("profiles.share_code_dialog.copy_share_code")}</Button>
     {/snippet}
   </Dialog>
 {:else}
   <Dialog
     bind:open
-    title="Import share code"
-    description="Create a new profile from a share code. Mods you don't have are downloaded from Browse. It stays inactive until you switch to it."
+    title={t("profiles.share_code_dialog.import_share_code")}
+    description={t("profiles.share_code_dialog.create_a_new_profile_from")}
     size="lg"
     dismissible={!busy}
   >
     <form id="import-form" class="form" onsubmit={submit}>
-      <TextField label="Share code" bind:value={input} placeholder="QM2-..." />
+      <TextField label={t("profiles.share_code_dialog.share_code")} bind:value={input} placeholder="QM2-..." />
       {#if error}
         <p role="alert" class="note">{error}</p>
       {:else if preview}
-        <PackImport {preview} bind:name bind:slot listLabel="Mods in this profile" />
+        <PackImport {preview} bind:name bind:slot listLabel={t("profiles.share_code_dialog.list")} />
       {/if}
     </form>
     {#snippet footer()}
-      <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>Cancel</Button>
+      <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
       <Button
         variant="primary"
         type="submit"
@@ -131,7 +131,7 @@
         disabled={!preview || !name.trim() || busy || blocked !== null || !app.startupDone}
         title={blocked ?? undefined}
       >
-        Import
+        {t("profiles.share_code_dialog.import")}
       </Button>
     {/snippet}
   </Dialog>

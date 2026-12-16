@@ -1,4 +1,5 @@
 import type { AssetFile } from "../bindings";
+import { t } from "../i18n.svelte";
 
 export type AssetGroup = {
   /** Folder under `assets/` (`sounds/vo`), or "" for files directly in it. */
@@ -27,12 +28,12 @@ export function groupAssetFiles(files: AssetFile[]): AssetGroup[] {
 /** "12 files: 8 override the game, 4 are new." (or just the count while overrides are unknown). */
 export function assetSummary(files: AssetFile[]): string {
   const n = files.length;
-  const count = `${n} ${n === 1 ? "file" : "files"}`;
+  const count = t("mods.file_list.files", { count: n });
   if (n === 0 || files.some((f) => f.overrides_vanilla === null)) return `${count}.`;
   const over = files.filter((f) => f.overrides_vanilla).length;
   const added = n - over;
   const parts = [];
-  if (over > 0) parts.push(`${over} ${over === 1 ? "overrides" : "override"} the game`);
-  if (added > 0) parts.push(`${added} ${added === 1 ? "is" : "are"} new`);
-  return `${count}: ${parts.join(", ")}.`;
+  if (over > 0) parts.push(t("modassets.override", { count: over }));
+  if (added > 0) parts.push(t("modassets.new", { count: added }));
+  return t("modassets.summary", { count, parts: parts.join(", ") });
 }

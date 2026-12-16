@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import iconUrl from "../assets/app-icon.svg";
   import ProfilePicker from "../screens/profiles/ProfilePicker.svelte";
@@ -24,13 +25,13 @@
   <HealthSummary />
   <LaunchButton />
   <div class="controls">
-    <button type="button" aria-label="Minimize" onclick={() => win("minimize")}>
+    <button type="button" aria-label={t("components.title_bar.minimize")} onclick={() => win("minimize")}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" /></svg>
     </button>
-    <button type="button" aria-label="Maximize" onclick={() => win("toggleMaximize")}>
+    <button type="button" aria-label={t("components.title_bar.maximize")} onclick={() => win("toggleMaximize")}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" /></svg>
     </button>
-    <button type="button" class="close" aria-label="Close" onclick={() => win("close")}>
+    <button type="button" class="close" aria-label={t("common.close")} onclick={() => win("close")}>
       <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
     </button>
   </div>

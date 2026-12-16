@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, EmptyState, Panel, ScrollRegion, Skeleton, Tabs } from "../../components/ui";
   import type { SaveSummary } from "../../lib/bindings";
@@ -11,12 +12,12 @@
   import SlotHeader from "./SlotHeader.svelte";
   import SoldiersTab from "./SoldiersTab.svelte";
 
-  const TABS = [
-    { value: "dossier", label: "Dossier" },
-    { value: "ribbons", label: "Ribbons" },
-    { value: "soldiers", label: "Soldiers" },
-    { value: "backups", label: "Backups" },
-  ];
+  const TABS = $derived([
+    { value: "dossier", label: t("saves.slot_detail.dossier") },
+    { value: "ribbons", label: t("saves.slot_detail.ribbons") },
+    { value: "soldiers", label: t("saves.slot_detail.soldiers") },
+    { value: "backups", label: t("saves.slot_detail.backups") },
+  ]);
 
   let tab = $state("dossier");
   /** The last dossier shown per slot, kept on screen while a refetch runs after an invalidation. */
@@ -37,20 +38,20 @@
 
   const summary = $derived(detail?.status === "ready" ? detail.data : shown && shown.id === id ? shown.data : null);
 
-  const startup = $derived(app.startupDone ? null : "Available once startup has finished.");
+  const startup = $derived(app.startupDone ? null : t("common.after_startup"));
   const activeBusy = $derived(slot?.is_active && game.isBusy);
-  const backupBlocked = $derived(startup ?? (activeBusy ? "Close the game to back up the active slot." : null));
-  const restoreBlocked = $derived(startup ?? (game.isBusy ? "Close the game to restore a backup." : null));
-  const changeBlocked = $derived(startup ?? (activeBusy ? "Close the game to change the active slot's save." : null));
-  const tabLabel = $derived(TABS.find((t) => t.value === tab)?.label ?? "");
+  const backupBlocked = $derived(startup ?? (activeBusy ? t("saves.common.close_to_back_up") : null));
+  const restoreBlocked = $derived(startup ?? (game.isBusy ? t("saves.slot_detail.close_to_restore") : null));
+  const changeBlocked = $derived(startup ?? (activeBusy ? t("saves.slot_detail.close_to_change") : null));
+  const tabLabel = $derived(TABS.find((x) => x.value === tab)?.label ?? "");
 </script>
 
 <Panel corners class="slot-detail">
   {#if !slot}
     {#if saves.list === null}
-      <div aria-busy="true" aria-label="Loading the slot"><Skeleton lines={6} /></div>
+      <div aria-busy="true" aria-label={t("saves.slot_detail.loading_slot")}><Skeleton lines={6} /></div>
     {:else}
-      <EmptyState title="No save slots" body="Save slots appear here once the game folder is set up." />
+      <EmptyState title={t("saves.slot_detail.no_slots")} body={t("saves.slot_detail.no_slots_text")} />
     {/if}
   {:else}
     <SlotHeader {slot} {summary} />
@@ -69,11 +70,11 @@
             {/if}
           {:else if detail?.status === "error"}
             <div role="alert" class="error">
-              <p>{detail.message}</p>
-              <Button size="sm" onclick={() => id && saves.loadDetail(id)}>Retry</Button>
+              <p>{qm(detail.message)}</p>
+              <Button size="sm" onclick={() => id && saves.loadDetail(id)}>{t("common.retry")}</Button>
             </div>
           {:else}
-            <div aria-busy="true" aria-label="Loading the dossier"><Skeleton lines={6} /></div>
+            <div aria-busy="true" aria-label={t("saves.slot_detail.loading_dossier")}><Skeleton lines={6} /></div>
           {/if}
         </ScrollRegion>
       {/snippet}

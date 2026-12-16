@@ -82,6 +82,10 @@ The launcher's **Mod Engine** (the switch at the bottom of the sidebar) is a wor
 
 Built-in helpers cover faction mods without code (units, weapons, classes, voices, vehicles and their variants, ranks), new grenades, rifle grenades, mortars, artillery, air strikes and supply drops, class skills, buffs, perks, commander abilities, battle conditions, loot pools, vehicle numbers and swaps, text written into the game's code, game events for your Lua, and image sizes independent of a file's resolution.
 
+## Translating
+
+The launcher can show its text in other languages. Each language is one text file; [TRANSLATING.md](TRANSLATING.md) explains how to add one.
+
 ## Building from source
 
 You need [Rust](https://rustup.rs) (the pinned nightly toolchain is selected automatically), the Visual Studio C++ build tools with "Desktop development with C++", and Node.js 20 or newer for the launcher.

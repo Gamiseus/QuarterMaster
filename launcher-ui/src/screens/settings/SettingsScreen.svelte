@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Screen } from "../../components/ui";
   import AboutCard from "./AboutCard.svelte";
   import AppearanceCard from "./AppearanceCard.svelte";
@@ -10,12 +11,12 @@
   import UpdatesCard from "./UpdatesCard.svelte";
 </script>
 
-<Screen title="Settings">
+<Screen title={t("common.settings")}>
   <!-- Three groups on one grid of up to three columns. Cards in a row are equally tall, so every
        row starts and ends on one line; a card that spans columns lays its rows out in columns. -->
   <div class="settings">
     <section class="group" aria-labelledby="settings-game">
-      <h2 class="group-title" id="settings-game">Game</h2>
+      <h2 class="group-title" id="settings-game">{t("settings.settings_screen.game")}</h2>
       <div class="grid game">
         <div class="cell paths"><PathsCard /></div>
         <div class="cell launch"><LaunchCard /></div>
@@ -23,7 +24,7 @@
       </div>
     </section>
     <section class="group" aria-labelledby="settings-mods">
-      <h2 class="group-title" id="settings-mods">Mods and saves</h2>
+      <h2 class="group-title" id="settings-mods">{t("settings.settings_screen.mods_and_saves")}</h2>
       <div class="grid mods">
         <div class="cell updates"><UpdatesCard /></div>
         <div class="cell backups"><BackupsCard /></div>
@@ -31,7 +32,7 @@
       </div>
     </section>
     <section class="group" aria-labelledby="settings-app">
-      <h2 class="group-title" id="settings-app">QuarterMaster</h2>
+      <h2 class="group-title" id="settings-app">{t("settings.settings_screen.quartermaster")}</h2>
       <div class="grid app">
         <div class="cell appearance"><AppearanceCard /></div>
         <div class="cell about"><AboutCard /></div>

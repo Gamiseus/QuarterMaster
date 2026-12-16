@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Checkbox, Inset, RadioGroup } from "../../../components/ui";
   import type { ArchiveModCandidate } from "../../../lib/bindings";
   import { choicesFor, type Choice } from "../../../lib/install/plan";
@@ -14,18 +15,18 @@
   let { candidates, checked = $bindable(), choices = $bindable() }: Props = $props();
 </script>
 
-<ul class="list" aria-label="Mods in this archive">
+<ul class="list" aria-label={t("mods.candidate_list.mods_in_this_archive")}>
   {#each candidates as c (c.manifest.id)}
     {@const id = c.manifest.id}
     {@const items = choicesFor(c)}
     <li>
       <Inset class="item">
-        <Checkbox bind:checked={checked[id]} label="{c.manifest.name} {c.manifest.version}" />
+        <Checkbox bind:checked={checked[id]} label={t("mods.candidate_list.name_version", { name: c.manifest.name, version: c.manifest.version })} />
         {#if c.all_installed_versions.length > 0}
-          <span class="qm-muted installed">Installed: {c.all_installed_versions.join(", ")}</span>
+          <span class="qm-muted installed">{t("mods.candidate_list.installed", { versions: c.all_installed_versions.join(", ") })}</span>
         {/if}
         {#if items.length > 0 && checked[id]}
-          <RadioGroup class="choice" bind:value={choices[id]} {items} label="{c.manifest.name} is already installed" />
+          <RadioGroup class="choice" bind:value={choices[id]} {items} label={t("mods.candidate_list.already", { name: c.manifest.name })} />
         {/if}
       </Inset>
     </li>

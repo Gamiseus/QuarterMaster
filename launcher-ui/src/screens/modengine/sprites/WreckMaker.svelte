@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type SpriteItem, type WreckInfo, type WreckSaved } from "../../../lib/bindings";
   import { vehicleOf } from "../../../lib/engine/debris";
   import { defaultWreckPath, drawWreck, planWreck, type TurretLies } from "../../../lib/engine/wreck";
@@ -57,7 +58,7 @@
       mine = cat.items.filter((i) => i.sprite.path !== path);
       await pick(guess);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   }
 
@@ -78,7 +79,7 @@
   $effect(() => {
     const t = tag;
     if (!open || !t || info?.tag === t) return;
-    void pick(t).catch((e) => (error = e instanceof Error ? e.message : String(e)));
+    void pick(t).catch((e) => (error = errorText(e)));
   });
 
   function load(u: string | null, set: (img: HTMLImageElement | null) => void) {
@@ -112,7 +113,7 @@
     }
     void call(commands.engineSpriteImage(ref), { expect: ["not_found", "invalid_input"] })
       .then((u) => load(u, (img) => (turret = img)))
-      .catch((e) => (error = e instanceof Error ? e.message : String(e)));
+      .catch((e) => (error = errorText(e)));
   });
 
   // The wreck, drawn again whenever a setting changes.
@@ -142,8 +143,8 @@
   });
 
   const turretItems = $derived([
-    { value: "none", label: "None" },
-    ...(info?.turret ? [{ value: "game", label: "The game's turret" }] : []),
+    { value: "none", label: t("common.none") },
+    ...(info?.turret ? [{ value: "game", label: t("modengine.wreck_maker.game_turret") }] : []),
     ...mine.map((i) => ({ value: i.sprite.path, label: i.sprite.path })),
   ]);
 
@@ -153,47 +154,49 @@
     try {
       saved = await call(commands.engineWreckSave(folder, { path: file, image: wreck, tag }), { expect: ["invalid_input", "not_found"] });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       saving = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Make wreck" description={`A burnt wreck drawn from ${name}, the size of the game's wreck for a vehicle: a start to draw over.`} size="lg">
+<Dialog bind:open title={t("modengine.wreck_maker.make_wreck")} description={t("modengine.wreck_maker.intro", { name })} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label="Wreck of" items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
+      <Select label={t("modengine.wreck_maker.wreck_of")} items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
       {#if info}
         <span class="qm-muted small" role="note">
-          The game's wreck is {info.husk.width} x {info.husk.height}{info.left !== `${info.tag}_husk` ? `, and it leaves ${info.left} for this vehicle; your wreck is shown in its place` : ""}.
+          {info.left !== `${info.tag}_husk`
+            ? t("modengine.wreck_maker.size_left", { w: info.husk.width, h: info.husk.height, left: info.left })
+            : t("modengine.wreck_maker.size", { w: info.husk.width, h: info.husk.height })}
         </span>
       {/if}
-      <Select label="Turret" items={turretItems} bind:value={turretFrom} />
+      <Select label={t("modengine.wreck_maker.turret")} items={turretItems} bind:value={turretFrom} />
       {#if turretFrom !== "none"}
-        <div class="seg" role="group" aria-label="Where the turret lies">
-          <button type="button" aria-pressed={lies === "on"} onclick={() => (lies = "on")}>On the hull</button>
-          <button type="button" aria-pressed={lies === "off"} onclick={() => (lies = "off")}>Blown off</button>
-          <button type="button" aria-pressed={lies === "none"} onclick={() => (lies = "none")}>Gone</button>
+        <div class="seg" role="group" aria-label={t("modengine.wreck_maker.where_the_turret_lies")}>
+          <button type="button" aria-pressed={lies === "on"} onclick={() => (lies = "on")}>{t("modengine.wreck_maker.on_the_hull")}</button>
+          <button type="button" aria-pressed={lies === "off"} onclick={() => (lies = "off")}>{t("modengine.wreck_maker.blown_off")}</button>
+          <button type="button" aria-pressed={lies === "none"} onclick={() => (lies = "none")}>{t("modengine.wreck_maker.gone")}</button>
         </div>
         <label class="field">
-          <span>Turret turned {turn} degrees</span>
-          <input type="range" min="-180" max="180" bind:value={turn} aria-label="How far the turret is turned" />
+          <span>{t("modengine.wreck_maker.turned", { n: turn })}</span>
+          <input type="range" min="-180" max="180" bind:value={turn} aria-label={t("modengine.wreck_maker.how_far_the_turret_is")} />
         </label>
       {/if}
       <label class="field">
-        <span>Scorch marks</span>
-        <input type="range" min="0" max="100" bind:value={soot} aria-label="How many scorch marks" />
+        <span>{t("modengine.wreck_maker.scorch_marks")}</span>
+        <input type="range" min="0" max="100" bind:value={soot} aria-label={t("modengine.wreck_maker.how_many_scorch_marks")} />
       </label>
       <label class="check">
-        <input type="checkbox" bind:checked={burnt} aria-label="Burnt" />
-        <span>Burnt</span>
-        <span class="qm-muted small">Darker, scorched toward the middle.</span>
+        <input type="checkbox" bind:checked={burnt} aria-label={t("modengine.wreck_maker.burnt")} />
+        <span>{t("modengine.wreck_maker.burnt")}</span>
+        <span class="qm-muted small">{t("modengine.wreck_maker.darker_scorched_toward_the_middle")}</span>
       </label>
       <Select
-        label="Ink"
+        label={t("modengine.wreck_maker.ink")}
         items={[
-          { value: 0, label: "None" },
+          { value: 0, label: t("common.none") },
           { value: 1, label: "1 pixel" },
           { value: 2, label: "2 pixels" },
           { value: 3, label: "3 pixels" },
@@ -201,27 +204,27 @@
         bind:value={ink}
       />
       <div class="row">
-        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title="Other scorch marks and another fall of the turret.">Again</Button>
-        <span class="qm-muted small">Try {seed}</span>
+        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title={t("modengine.wreck_maker.other_scorch_marks_and_another")}>{t("modengine.wreck_maker.again")}</Button>
+        <span class="qm-muted small">{t("modengine.common.try", { n: seed })}</span>
       </div>
       <label class="field">
-        <span>Save as</span>
-        <input type="text" bind:value={file} aria-label="Wreck file" spellcheck="false" />
-        <span class="qm-muted small">A file of that name is replaced.</span>
+        <span>{t("modengine.wreck_maker.save_as")}</span>
+        <input type="text" bind:value={file} aria-label={t("modengine.wreck_maker.wreck_file")} spellcheck="false" />
+        <span class="qm-muted small">{t("modengine.wreck_maker.a_file_of_that_name")}</span>
       </label>
     </div>
-    <div class="preview" aria-label="The wreck">
-      {#if wreck}<img src={wreck} alt={`Wreck of the ${tag}`} />{/if}
+    <div class="preview" aria-label={t("modengine.wreck_maker.the_wreck")}>
+      {#if wreck}<img src={wreck} alt={t("modengine.wreck_maker.wreck_of_tag", { tag })} />{/if}
     </div>
   </div>
   {#if error}<Callout tone="danger">{error}</Callout>{/if}
   {#if saved}
-    <p class="small" role="status">{saved.message}</p>
+    <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? "Done" : "Cancel"}</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
     <Button variant="primary" disabled={!wreck || saving || !file.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? "Saving..." : "Save wreck"}
+      {saving ? t("common.saving") : t("modengine.wreck_maker.save")}
     </Button>
   {/snippet}
 </Dialog>

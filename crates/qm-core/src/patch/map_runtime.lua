@@ -861,8 +861,9 @@ do
       ctx = ctx or {}
       if type(pl) ~= "table" then return 0 end
       if pl.where ~= nil then
+        -- A where block is the Campaign's: Classic keeps a step count of its own (player.gainz).
         local W = _G.QM and _G.QM.Where
-        if not (W and W.check and W.check(pl.where)) then return 0 end
+        if not (W and W.campaign and W.campaign() and W.check and W.check(pl.where)) then return 0 end
       end
       local object = pl.object or "prop"
       local def = M.OBJECTS[object]

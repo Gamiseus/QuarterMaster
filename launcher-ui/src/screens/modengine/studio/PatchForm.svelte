@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import CodeEditor from "../../../components/CodeEditor.svelte";
   import { Button, Checkbox, ConfirmDialog, Select, TextField } from "../../../components/ui";
   import type { PatchDraft, StudioPatchKind } from "../../../lib/bindings";
@@ -17,27 +18,27 @@
   /** A new draft gives the payload editor a new document (and its own undo history). */
   const payloadKey = $derived(`payload-${studio.draftSeq}`);
 
-  const KINDS: { value: StudioPatchKind; label: string }[] = [
-    { value: "pattern", label: "Pattern: find lines and add code" },
-    { value: "regex", label: "Regex: find with an expression" },
-    { value: "module", label: "Module: load a Lua file of the mod" },
-    { value: "copy", label: "Copy: add a file's text to a game file" },
-  ];
-  const POSITIONS = [
-    { value: "after", label: "After the lines" },
-    { value: "before", label: "Before the lines" },
-    { value: "at", label: "In place of the lines" },
-  ];
-  const COPY_POSITIONS = [
-    { value: "append", label: "At the end of the file" },
-    { value: "prepend", label: "At the start of the file" },
-  ];
-  const FAILURE = [
-    { value: "", label: "Log it and go on (default)" },
-    { value: "skip_patch", label: "Skip this patch" },
-    { value: "skip_mod", label: "Skip the mod's other patches in this file" },
-    { value: "abort", label: "Stop the game with an error" },
-  ];
+  const KINDS: { value: StudioPatchKind; label: string }[] = $derived([
+    { value: "pattern", label: t("modengine.patch_form.kind_pattern") },
+    { value: "regex", label: t("modengine.patch_form.kind_regex") },
+    { value: "module", label: t("modengine.patch_form.kind_module") },
+    { value: "copy", label: t("modengine.patch_form.kind_copy") },
+  ]);
+  const POSITIONS = $derived([
+    { value: "after", label: t("modengine.patch_form.pos_after") },
+    { value: "before", label: t("modengine.patch_form.pos_before") },
+    { value: "at", label: t("modengine.patch_form.pos_at") },
+  ]);
+  const COPY_POSITIONS = $derived([
+    { value: "append", label: t("modengine.patch_form.append") },
+    { value: "prepend", label: t("modengine.patch_form.prepend") },
+  ]);
+  const FAILURE = $derived([
+    { value: "", label: t("modengine.patch_form.fail_default") },
+    { value: "skip_patch", label: t("mods.patch_inspector.fail_skip_patch") },
+    { value: "skip_mod", label: t("modengine.patch_form.fail_skip_mod") },
+    { value: "abort", label: t("modengine.patch_form.fail_abort") },
+  ]);
 
   function close() {
     if (studio.dirty) leaving = true;
@@ -45,78 +46,78 @@
   }
 </script>
 
-<form class="form" aria-label="Patch" onsubmit={(e) => (e.preventDefault(), void studio.save())}>
+<form class="form" aria-label={t("modengine.patch_form.patch")} onsubmit={(e) => (e.preventDefault(), void studio.save())}>
   <div class="grid">
-    <Select label="Kind" items={KINDS} bind:value={() => kind, (v) => v && studio.update({ kind: v })} />
-    <TextField label="Name" placeholder="What the patch does" bind:value={() => d.name, (v) => studio.update({ name: v })} />
-    <TextField label="Id" bind:value={() => d.id, (v) => studio.update({ id: v })} />
-    <TextField label="Group" placeholder="Optional" bind:value={() => d.group, (v) => studio.update({ group: v })} />
+    <Select label={t("modengine.patch_form.kind")} items={KINDS} bind:value={() => kind, (v) => v && studio.update({ kind: v })} />
+    <TextField label={t("common.name")} placeholder={t("modengine.patch_form.what_the_patch_does")} bind:value={() => d.name, (v) => studio.update({ name: v })} />
+    <TextField label={t("modengine.patch_form.id")} bind:value={() => d.id, (v) => studio.update({ id: v })} />
+    <TextField label={t("modengine.patch_form.group")} placeholder={t("modengine.patch_form.optional")} bind:value={() => d.group, (v) => studio.update({ group: v })} />
   </div>
 
   {#if anchored}
     <p class="target">
-      <span class="qm-muted">Game file</span>
-      <span class="mono">{d.target[0] ?? "Pick a game file on the left"}</span>
+      <span class="qm-muted">{t("modengine.patch_form.game_file")}</span>
+      <span class="mono">{d.target[0] ?? t("modengine.patch_form.pick_file")}</span>
     </p>
     <label class="area">
-      <span>{kind === "regex" ? "Expression" : "Lines to find"}</span>
+      <span>{kind === "regex" ? t("modengine.patch_form.expression") : t("modengine.patch_form.lines")}</span>
       <textarea
         class="mono"
         rows={Math.min(6, Math.max(2, d.pattern.split("\n").length))}
-        placeholder={kind === "regex" ? "A Lua pattern or regex the loader matches" : "Pick lines in the game file, or type them"}
+        placeholder={kind === "regex" ? t("modengine.patch_form.expression_hint") : t("modengine.patch_form.lines_hint")}
         value={d.pattern}
         oninput={(e) => studio.update({ pattern: e.currentTarget.value })}
       ></textarea>
     </label>
     <div class="grid">
-      <Select label="Where the code goes" items={POSITIONS} bind:value={() => d.position || "after", (v) => v && studio.update({ position: v })} />
+      <Select label={t("modengine.patch_form.where_the_code_goes")} items={POSITIONS} bind:value={() => d.position || "after", (v) => v && studio.update({ position: v })} />
       <TextField
-        label="Times to apply"
+        label={t("modengine.patch_form.times_to_apply")}
         type="number"
-        placeholder="Every match"
+        placeholder={t("modengine.patch_form.every_match")}
         value={d.times === null ? "" : String(d.times)}
         oninput={(e: Event) => {
           const v = (e.currentTarget as HTMLInputElement).value;
           studio.update({ times: v === "" ? null : Math.max(1, Math.floor(Number(v))) });
         }}
       />
-      <Select label="If it finds nothing" items={FAILURE} bind:value={() => d.on_failure, (v) => studio.update({ on_failure: v ?? "" })} />
+      <Select label={t("modengine.patch_form.if_it_finds_nothing")} items={FAILURE} bind:value={() => d.on_failure, (v) => studio.update({ on_failure: v ?? "" })} />
       {#if kind === "pattern"}
-        <Checkbox label="Match the game's indentation" bind:checked={() => d.match_indent ?? true, (v) => studio.update({ match_indent: v })} />
+        <Checkbox label={t("modengine.patch_form.match_the_game_s_indentation")} bind:checked={() => d.match_indent ?? true, (v) => studio.update({ match_indent: v })} />
       {/if}
     </div>
 
     <div class="payload">
-      <span class="label">Code to add</span>
-      {#if context.above.length}<pre class="context" aria-label="Game lines above">{context.above.join("\n")}</pre>{/if}
+      <span class="label">{t("modengine.patch_form.code_to_add")}</span>
+      {#if context.above.length}<pre class="context" aria-label={t("modengine.patch_form.game_lines_above")}>{context.above.join("\n")}</pre>{/if}
       <div class="payload-editor">
         <CodeEditor
           text={d.payload}
           docKey={payloadKey}
           language="lua"
-          label="Code to add"
+          label={t("modengine.patch_form.code_to_add")}
           onchange={(t) => studio.update({ payload: t })}
           onsave={() => void studio.save()}
         />
       </div>
-      {#if context.below.length}<pre class="context" aria-label="Game lines below">{context.below.join("\n")}</pre>{/if}
+      {#if context.below.length}<pre class="context" aria-label={t("modengine.patch_form.game_lines_below")}>{context.below.join("\n")}</pre>{/if}
     </div>
 
     <IdPicker
-      label="Requires"
-      help="Patches that must apply first; when one did not, this one is skipped."
+      label={t("modengine.patch_form.requires")}
+      help={t("modengine.patch_form.requires_help")}
       value={d.requires}
       onchange={(ids) => studio.update({ requires: ids })}
     />
   {:else if kind === "module"}
-    <TextField label="Lua file of the mod" placeholder="main.lua" value={d.source[0] ?? ""} oninput={(e: Event) => studio.update({ source: [(e.currentTarget as HTMLInputElement).value] })} />
-    <TextField label="Load before (game file)" placeholder="main.lua" bind:value={() => d.load_before, (v) => studio.update({ load_before: v })} />
+    <TextField label={t("modengine.patch_form.lua_file_of_the_mod")} placeholder="main.lua" value={d.source[0] ?? ""} oninput={(e: Event) => studio.update({ source: [(e.currentTarget as HTMLInputElement).value] })} />
+    <TextField label={t("modengine.patch_form.load_before_game_file")} placeholder="main.lua" bind:value={() => d.load_before, (v) => studio.update({ load_before: v })} />
   {:else}
-    <TextField label="Game file" placeholder="conf.lua" value={d.target[0] ?? ""} oninput={(e: Event) => studio.update({ target: [(e.currentTarget as HTMLInputElement).value] })} />
-    <Select label="Where it goes" items={COPY_POSITIONS} bind:value={() => d.position || "append", (v) => v && studio.update({ position: v })} />
+    <TextField label={t("modengine.patch_form.game_file")} placeholder="conf.lua" value={d.target[0] ?? ""} oninput={(e: Event) => studio.update({ target: [(e.currentTarget as HTMLInputElement).value] })} />
+    <Select label={t("modengine.patch_form.where_it_goes")} items={COPY_POSITIONS} bind:value={() => d.position || "append", (v) => v && studio.update({ position: v })} />
     <TextField
-      label="Files of the mod to copy"
-      placeholder="extra.lua, more.lua"
+      label={t("modengine.patch_form.files_of_the_mod_to")}
+      placeholder={t("modengine.patch_form.extra_lua_more_lua")}
       value={d.source.join(", ")}
       oninput={(e: Event) =>
         studio.update({
@@ -129,34 +130,34 @@
   {/if}
 
   {#if kind !== "module"}
-    <IdPicker label="Run before" help="Patches this one goes ahead of in the same file." value={d.before} onchange={(ids) => studio.update({ before: ids })} />
-    <IdPicker label="Run after" help="Patches this one follows in the same file." value={d.after} onchange={(ids) => studio.update({ after: ids })} />
+    <IdPicker label={t("modengine.patch_form.run_before")} help={t("modengine.patch_form.before_help")} value={d.before} onchange={(ids) => studio.update({ before: ids })} />
+    <IdPicker label={t("modengine.patch_form.run_after")} help={t("modengine.patch_form.after_help")} value={d.after} onchange={(ids) => studio.update({ after: ids })} />
   {/if}
 
   <div class="actions">
     {#if studio.editing}
-      <Button variant="ghost" onclick={() => (removing = true)}>Remove</Button>
+      <Button variant="ghost" onclick={() => (removing = true)}>{t("common.remove")}</Button>
     {/if}
     <span class="spacer"></span>
-    <Button variant="ghost" onclick={close}>Close</Button>
+    <Button variant="ghost" onclick={close}>{t("common.close")}</Button>
     <Button variant="primary" type="submit" disabled={studio.saving || !d.id.trim()} aria-busy={studio.saving}>
-      {studio.editing ? "Save" : "Add to qm.toml"}
+      {studio.editing ? t("common.save") : t("modengine.patch_form.add")}
     </Button>
   </div>
 </form>
 
 <ConfirmDialog
   bind:open={removing}
-  title="Remove this patch?"
-  body={`${d.name || d.id} is taken out of qm.toml. The rest of the file stays as it is.`}
-  confirmLabel="Remove"
+  title={t("modengine.patch_form.remove_this_patch")}
+  body={t("modengine.patch_form.remove_body", { name: d.name || d.id })}
+  confirmLabel={t("common.remove")}
   onconfirm={() => studio.editing && studio.remove(studio.editing)}
 />
 <ConfirmDialog
   bind:open={leaving}
-  title="Close without saving?"
-  body="The changes to this patch are lost when it closes."
-  confirmLabel="Close without saving"
+  title={t("modengine.patch_form.close_without_saving_2")}
+  body={t("modengine.patch_form.leave_body")}
+  confirmLabel={t("modengine.patch_form.close_without_saving")}
   onconfirm={() => studio.closeDraft()}
 />
 

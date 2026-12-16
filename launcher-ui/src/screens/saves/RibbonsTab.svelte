@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { EmptyState } from "../../components/ui";
   import type { SaveSummary } from "../../lib/bindings";
@@ -16,20 +17,20 @@
   const ribbons = $derived(
     summary.ribbons.map((id) => {
       const info = saves.ribbons?.get(id);
-      return { id, name: info?.name ?? `Ribbon ${id}`, description: info?.description ?? "" };
+      return { id, name: info?.name ?? t("saves.ribbons_tab.ribbon", { id }), description: info?.description ?? "" };
     }),
   );
 </script>
 
 {#if ribbons.length === 0}
-  <EmptyState title="No ribbons yet." body="Ribbons the game awards show up here." />
+  <EmptyState title={t("saves.ribbons_tab.no_ribbons_yet")} body={t("saves.ribbons_tab.empty_text")} />
 {:else}
-  <ul class="grid" aria-label="Ribbons">
+  <ul class="grid" aria-label={t("saves.ribbons_tab.ribbons")}>
     {#each ribbons as r (r.id)}
       <li class="ribbon">
         <SpriteImage kind="ribbon" id={r.id} alt={r.name} class="image" />
         <span class="name">{r.name}</span>
-        {#if r.description}<span class="qm-muted desc">{r.description}</span>{/if}
+        {#if r.description}<span class="qm-muted desc">{qm(r.description)}</span>{/if}
       </li>
     {/each}
   </ul>

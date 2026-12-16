@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Badge, Button, Callout, TextField } from "../../components/ui";
-  import { call } from "../../lib/api";
+  import { call, errorText } from "../../lib/api";
   import { commands, type ReleaseInfo, type ReleaseZip } from "../../lib/bindings";
   import { changelogLines, publishSnippet, registryText, releasePageUrl } from "../../lib/engine/release";
   import { openExternal } from "../../lib/external";
@@ -49,7 +50,7 @@
       await load();
       // A zip of the version before is not this release's.
       if (zip && zip.version !== version.trim()) zip = null;
-      toasts.info(`${info?.name ?? folder} is now version ${version.trim()}.`);
+      toasts.info(t("modengine.release_view.versioned", { name: info?.name ?? folder, version: version.trim() }));
     } catch {
       // call() reported it.
     } finally {
@@ -63,7 +64,7 @@
     try {
       zip = await call(commands.releasePack(folder), { expect: ["invalid_input"] });
     } catch (e) {
-      packError = e instanceof Error ? e.message : String(e);
+      packError = errorText(e);
     } finally {
       busy = false;
     }
@@ -72,85 +73,87 @@
   async function copy(text: string, what: string) {
     try {
       await navigator.clipboard.writeText(text);
-      toasts.info(`Copied ${what}.`);
+      toasts.info(t("modengine.release_view.copied", { what }));
     } catch {
-      toasts.error("The text could not be copied.");
+      toasts.error(t("modengine.release_view.copy_failed"));
     }
   }
 </script>
 
-<section class="release" aria-label="Release">
+<section class="release" aria-label={t("modengine.release_view.release")}>
   {#if info}
     <ol class="steps">
       <li class="step">
-        <h2 class="qm-stencil head">1. Version</h2>
+        <h2 class="qm-stencil head">{t("modengine.release_view.1_version")}</h2>
         <p class="qm-muted">
-          Now {current ?? "no version"}{#if mismatch}; mod.json says {info.json_version} and qm.toml says {info.toml_version}{/if}.
+          {mismatch
+            ? t("modengine.release_view.now_mismatch", { version: current ?? t("setup.manual_install_dialog.no_version"), json: info.json_version, toml: info.toml_version })
+            : t("modengine.release_view.now", { version: current ?? t("setup.manual_install_dialog.no_version") })}
         </p>
         <div class="row">
           {#each info.next as v, i (v)}
             <Button size="sm" variant={version === v ? "primary" : "secondary"} onclick={() => (version = v)}>
-              {["Fix", "Feature", "Major"][i]}: {v}
+              {[t("modengine.release_view.bump_fix"), t("modengine.release_view.bump_feature"), t("modengine.release_view.bump_major")][i]}: {v}
             </Button>
           {/each}
-          <div class="field"><TextField label="New version" hideLabel placeholder="New version" bind:value={version} /></div>
+          <div class="field"><TextField label={t("modengine.release_view.new_version")} hideLabel placeholder={t("modengine.release_view.new_version")} bind:value={version} /></div>
         </div>
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">2. Changelog</h2>
+        <h2 class="qm-stencil head">{t("modengine.release_view.2_changelog")}</h2>
         <label class="area">
-          <span>What changed, one line each. They go into CHANGELOG.md under the new version.</span>
-          <textarea rows="4" bind:value={notes} placeholder="What a player notices, such as: fixed the menu closing on Escape"></textarea>
+          <span>{t("modengine.release_view.what_changed_one_line_each")}</span>
+          <textarea rows="4" bind:value={notes} placeholder={t("modengine.release_view.what_a_player_notices_such")}></textarea>
         </label>
         <div class="row">
-          <Button variant="primary" disabled={busy || !version.trim()} onclick={prepare}>Write version and changelog</Button>
-          {#if prepared}<Badge tone="ok">Written</Badge>{/if}
+          <Button variant="primary" disabled={busy || !version.trim()} onclick={prepare}>{t("modengine.release_view.write_version_and_changelog")}</Button>
+          {#if prepared}<Badge tone="ok">{t("modengine.release_view.written")}</Badge>{/if}
         </div>
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">3. Check and pack</h2>
-        <p class="qm-muted">The full check runs first; the zip is made only when it passes. It goes to _releases\{folder} in the workspace folder.</p>
+        <h2 class="qm-stencil head">{t("modengine.release_view.3_check_and_pack")}</h2>
+        <p class="qm-muted">{t("modengine.release_view.zip_text", { folder })}</p>
         <div class="row">
-          <Button variant="primary" disabled={busy} aria-busy={busy} onclick={pack}>Check and pack</Button>
-          <Button variant="ghost" onclick={() => call(commands.releaseReveal(folder)).catch(() => {})}>Open the folder</Button>
+          <Button variant="primary" disabled={busy} aria-busy={busy} onclick={pack}>{t("modengine.release_view.check_and_pack")}</Button>
+          <Button variant="ghost" onclick={() => call(commands.releaseReveal(folder)).catch(() => {})}>{t("components.report_issue_dialog.open_folder")}</Button>
         </div>
-        {#if packError}<Callout tone="danger" title="Not packed">{packError}</Callout>{/if}
+        {#if packError}<Callout tone="danger" title={t("modengine.release_view.not_packed")}>{packError}</Callout>{/if}
         {#if zip}
           <dl class="zip">
-            <dt>Zip</dt><dd class="mono">{zip.version ? `${zip.name} (${zip.version})` : zip.name}, {formatBytes(zip.size_bytes)}</dd>
-            <dt>SHA-256</dt><dd class="mono sha">{zip.sha256}</dd>
+            <dt>{t("modengine.release_view.zip")}</dt><dd class="mono">{zip.version ? `${zip.name} (${zip.version})` : zip.name}, {formatBytes(zip.size_bytes)}</dd>
+            <dt>{t("modengine.release_view.sha_256")}</dt><dd class="mono sha">{zip.sha256}</dd>
           </dl>
         {/if}
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">4. Publish</h2>
+        <h2 class="qm-stencil head">{t("modengine.release_view.4_publish")}</h2>
         {#if info.repository}
-          <p class="qm-muted">GitHub's new release page for {info.repository} opens with the tag, title and changelog filled in. Attach the zip there and publish.</p>
+          <p class="qm-muted">{t("modengine.release_view.github_text", { repo: info.repository })}</p>
           <div class="row">
             <Button
               variant="primary"
               disabled={!zip || !releaseVersion}
               onclick={() => info?.repository && openExternal(releasePageUrl(info.repository, releaseVersion, info.name, releaseLines))}
             >
-              Open new release page
+              {t("modengine.release_view.open_new_release_page")}
             </Button>
           </div>
         {:else}
-          <Callout tone="info" title="No repository">Add repository to the [publish] table of qm.toml, or github to mod.json, to open its release page from here.</Callout>
+          <Callout tone="info" title={t("modengine.release_view.no_repository")}>{t("modengine.release_view.add_repository_to_the_publish")}</Callout>
         {/if}
         {#if !info.has_publish}
-          <p class="qm-muted">To be listed on the site and in the launcher's Browse tab, add this to qm.toml:</p>
+          <p class="qm-muted">{t("modengine.release_view.to_be_listed_on_the")}</p>
           <pre class="snippet">{publishSnippet(info.repository ?? "", info.asset_name)}</pre>
-          <Button size="sm" variant="ghost" onclick={() => copy(publishSnippet(info?.repository ?? "", info?.asset_name ?? ""), "the [publish] table")}>Copy</Button>
+          <Button size="sm" variant="ghost" onclick={() => copy(publishSnippet(info?.repository ?? "", info?.asset_name ?? ""), t("modengine.release_view.publish_table"))}>{t("common.copy")}</Button>
           {@const reg = registryText(info.repository ?? "")}
-          <p class="qm-muted">Then add the topic quartermaster-mod to the repository, or register it with a pull request that adds {reg.file}:</p>
+          <p class="qm-muted">{t("modengine.release_view.register_text", { file: reg.file })}</p>
           <pre class="snippet">{reg.text}</pre>
-          <Button size="sm" variant="ghost" onclick={() => copy(reg.text, "the registry line")}>Copy</Button>
+          <Button size="sm" variant="ghost" onclick={() => copy(reg.text, t("modengine.release_view.registry_line"))}>{t("common.copy")}</Button>
         {/if}
-        {#if !info.has_readme}<p class="warn">The mod has no README.md; it becomes the mod's page on the site.</p>{/if}
+        {#if !info.has_readme}<p class="warn">{t("modengine.release_view.the_mod_has_no_readme")}</p>{/if}
       </li>
     </ol>
   {/if}

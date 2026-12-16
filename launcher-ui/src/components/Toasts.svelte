@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { qm, t } from "../lib/i18n.svelte";
   import { jobs } from "../lib/stores/jobs.svelte";
   import { toasts, type Toast } from "../lib/stores/toasts.svelte";
   import { IconClose } from "./icons";
   import { Badge, Button, IconButton, ProgressBar } from "./ui";
 
-  const BADGE = { info: "Info", error: "Error", progress: "Working" } as const;
+  const BADGE = $derived({ info: t("settings.appearance_card.sample_info"), error: t("modengine.common.error"), progress: t("toasts.working") });
   const TONE = { info: "info", error: "danger", progress: "neutral" } as const;
 
   function jobOf(toast: Toast) {
@@ -37,7 +38,7 @@
     <div class="toast" class:error={toast.tone === "error"} role={toast.tone === "error" ? "alert" : "status"}>
       <div class="row">
         <Badge tone={TONE[toast.tone]}>{BADGE[toast.tone]}</Badge>
-        <p class="message">{toast.message}</p>
+        <p class="message">{qm(toast.message)}</p>
         {#each [...(toast.action ? [toast.action] : []), ...(toast.actions ?? [])] as action, i (i)}
           <Button
             size="sm"
@@ -47,19 +48,19 @@
             }}>{action.label}</Button
           >
         {/each}
-        <IconButton icon={IconClose} label="Dismiss" onclick={() => toasts.dismiss(toast.id)} />
+        <IconButton icon={IconClose} label={t("common.dismiss")} onclick={() => toasts.dismiss(toast.id)} />
       </div>
       {#if toast.tone === "progress"}
         {@const job = jobOf(toast)}
-        <ProgressBar class="progress" value={job?.progress ?? 0} label={toast.message} />
+        <ProgressBar class="progress" value={job?.progress ?? 0} label={qm(toast.message)} />
         {#if job && job.label && job.label !== toast.message}
-          <p class="step">{job.label}</p>
+          <p class="step">{qm(job.label)}</p>
         {/if}
       {/if}
       {#if toast.details}
         <details>
-          <summary>Details</summary>
-          <pre>{toast.details}</pre>
+          <summary>{t("common.details")}</summary>
+          <pre>{qm(toast.details)}</pre>
         </details>
       {/if}
     </div>

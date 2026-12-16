@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Screen } from "../../components/ui";
   import { saves } from "../../lib/stores/saves.svelte";
@@ -15,8 +16,8 @@
 
 <!-- The slot strip across the top, the selected slot below it filling the rest (spec 7.1). -->
 <Screen
-  title="Saves"
-  intro="Each profile plays on one save slot, so modded and vanilla progress stay apart. Pick a slot to see its progress, back it up or switch to it."
+  title={t("saves.saves_screen.saves")}
+  intro={t("saves.saves_screen.intro")}
   scroll={false}
 >
   <SlotStrip />

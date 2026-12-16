@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import type { Attachment } from "svelte/attachments";
   import type { Action } from "svelte/action";
   import { dndzone, type DndEvent, type DndZoneAttributes, type Options } from "svelte-dnd-action";
   import { IconGrip, IconLock } from "../../../components/icons";
   import { Badge, Button, Callout, Checkbox, Dialog, Skeleton, Tooltip } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type InferredEdge, type OrderRule, type PatchDetail, type PreviewResult } from "../../../lib/bindings";
   import { modColours } from "../../../lib/stores/modcolours.svelte";
   import { edgeLanes, laneSegments } from "../../../lib/patches/groups";
@@ -62,7 +63,7 @@
       .map((d) => ({
         id: d.patch_id,
         d,
-        item: { id: d.patch_id, mod: d.mod_id, name: d.name ?? d.patch_id, priority: d.priority, before: d.declared_before, after: d.declared_after },
+        item: { id: d.patch_id, mod: d.mod_id, name: qm(d.name) ?? d.patch_id, priority: d.priority, before: d.declared_before, after: d.declared_after },
       }));
   }
 
@@ -79,7 +80,7 @@
       const data = await call(commands.simulationPreview({ order_rules: [rule], focus_file: file }), { expect: ["cancelled", "conflict"] });
       if (mine === previewSeq && pending) pending.preview = { status: "ready", data };
     } catch (e) {
-      if (mine === previewSeq && pending) pending.preview = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      if (mine === previewSeq && pending) pending.preview = { status: "error", message: errorText(e) };
     }
   }
 
@@ -152,21 +153,21 @@
 
   function lockText(id: string): string[] {
     return edges.flatMap((e) =>
-      e.then === id ? [`Must run after ${nameOf(e.first)} (set by ${mod(e.setBy)})`] :
-      e.first === id ? [`Must run before ${nameOf(e.then)} (set by ${mod(e.setBy)})`] : [],
+      e.then === id ? [t("mods.order_view.must_after", { name: nameOf(e.first), mod: mod(e.setBy) })] :
+      e.first === id ? [t("mods.order_view.must_before", { name: nameOf(e.then), mod: mod(e.setBy) })] : [],
     );
   }
 </script>
 
 <div class="order-view">
   <p class="qm-muted summary" role="status">{summary}</p>
-  <p class="qm-muted summary">Drag a patch to change when it runs in this file. You see what the move changes before it is applied.</p>
+  <p class="qm-muted summary">{t("mods.order_view.drag_a_patch_to_change")}</p>
   {#if rows === null}
-    <div aria-busy="true" aria-label="Loading the order"><Skeleton lines={4} /></div>
+    <div aria-busy="true" aria-label={t("mods.order_view.loading_the_order")}><Skeleton lines={4} /></div>
   {:else}
     <ul
       class="rows"
-      aria-label={`Patch order in ${file}`}
+      aria-label={t("mods.order_view.order_in", { file })}
       use:zone={options}
       onconsider={(e) => (dragItems = e.detail.items)}
       {onfinalize}
@@ -195,7 +196,7 @@
           <span class="n">{i + 1}</span>
           <span class="name">{r.item.name}</span>
           <span class="qm-muted mod">{mod(r.item.mod)}</span>
-          <span class="qm-muted prio">Priority {r.item.priority}</span>
+          <span class="qm-muted prio">{t("mods.order_view.priority", { n: r.item.priority })}</span>
           {#each locks as text (text)}
             <Tooltip {text}>
               {#snippet children({ props })}
@@ -204,8 +205,8 @@
             </Tooltip>
           {/each}
           {#if r.d.profile_rules.some((x) => x.patch === r.id)}
-            <Badge tone="info">Moved by you</Badge>
-            <Button size="sm" variant="ghost" disabled={!canMutate} onclick={() => call(commands.patchOrderReset(r.id)).catch(() => {})}>Reset</Button>
+            <Badge tone="info">{t("mods.order_view.moved_by_you")}</Badge>
+            <Button size="sm" variant="ghost" disabled={!canMutate} onclick={() => call(commands.patchOrderReset(r.id)).catch(() => {})}>{t("common.reset")}</Button>
           {/if}
         </li>
       {/each}
@@ -220,41 +221,43 @@
   {@const warnings = p.preview.status === "ready" ? (p.preview.data.impact.relation_warnings ?? []) : []}
   <Dialog
     bind:open={confirmOpen}
-    title={crossed ? `Override ${mod(p.crossed[0].setBy)}'s rule for this profile?` : `Move ${nameOf(p.rule.patch)}?`}
+    title={crossed ? t("mods.order_view.override_title", { mod: mod(p.crossed[0].setBy) }) : t("mods.order_view.move_title", { name: nameOf(p.rule.patch) })}
     description={crossed
-      ? p.crossed.map((e) => `${nameOf(e.then)} must run after ${nameOf(e.first)}.`).join(" ") + " The mod's author set this; moving the patch may break it."
-      : `${nameOf(p.rule.patch)} will run ${p.rule.before?.length ? `before ${p.rule.before.map(nameOf).join(", ")}` : `after ${(p.rule.after ?? []).map(nameOf).join(", ")}`} in ${file}.`}
+      ? p.crossed.map((e) => t("mods.order_view.must_run_after", { name: nameOf(e.then), other: nameOf(e.first) })).join(" ") + " " + t("mods.order_view.author_set")
+      : p.rule.before?.length
+        ? t("mods.order_view.will_run_before", { name: nameOf(p.rule.patch), others: p.rule.before.map(nameOf).join(", "), file })
+        : t("mods.order_view.will_run_after", { name: nameOf(p.rule.patch), others: (p.rule.after ?? []).map(nameOf).join(", "), file })}
     initialFocus="content"
     size="lg"
     dismissible={!busy}
   >
     {#if p.preview.status === "loading"}
-      <div aria-busy="true" aria-label="Checking what changes"><Skeleton lines={3} /></div>
+      <div aria-busy="true" aria-label={t("mods.order_view.checking_what_changes")}><Skeleton lines={3} /></div>
     {:else if p.preview.status === "error"}
-      <Callout tone="danger" title="Could not check what this changes.">
-        {p.preview.message}
-        {#snippet action()}<Button size="sm" onclick={() => preview(p.rule)}>Retry</Button>{/snippet}
+      <Callout tone="danger" title={t("mods.order_view.could_not_check_what_this")}>
+        {qm(p.preview.message)}
+        {#snippet action()}<Button size="sm" onclick={() => preview(p.rule)}>{t("common.retry")}</Button>{/snippet}
       </Callout>
     {:else}
       <ImpactNotes impact={p.preview.data.impact} {modNames} name={nameOf} />
       {#if warnings.length > 0}
-        <Callout tone="warn" title="This order may break a mod.">
+        <Callout tone="warn" title={t("mods.order_view.this_order_may_break_a")}>
           <ul class="warnings">
-            {#each warnings as w (w.rule + w.text)}<li>{w.text}.</li>{/each}
+            {#each warnings as w (w.rule + w.text)}<li>{qm(w.text)}.</li>{/each}
           </ul>
-          {#snippet action()}<Checkbox label="I understand" bind:checked={understood} disabled={busy} />{/snippet}
+          {#snippet action()}<Checkbox label={t("mods.order_view.i_understand")} bind:checked={understood} disabled={busy} />{/snippet}
         </Callout>
       {/if}
     {/if}
     {#snippet footer()}
-      <Button variant={crossed ? "primary" : "secondary"} disabled={busy} onclick={() => (confirmOpen = false)}>Cancel</Button>
+      <Button variant={crossed ? "primary" : "secondary"} disabled={busy} onclick={() => (confirmOpen = false)}>{t("common.cancel")}</Button>
       <Button
         variant={crossed ? "danger" : "primary"}
         disabled={busy || p.preview.status !== "ready" || breaks || (warnings.length > 0 && !understood)}
         aria-busy={busy}
         onclick={apply}
       >
-        {crossed ? "Override for this profile" : "Move it"}
+        {crossed ? t("mods.order_view.override") : t("mods.order_view.move")}
       </Button>
     {/snippet}
   </Dialog>

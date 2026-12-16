@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t as tl } from "../../../lib/i18n.svelte";
   import { Badge, Button, Callout, Checkbox, Dialog, EmptyState, Select } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { untrack } from "svelte";
   import { commands, type OverlayDef, type RunCarry, type SpriteItem, type TurretDef, type TurretRun, type TurretRunRequest, type VehicleChoice, type VehicleOverlay, type VehiclePart, type VehicleTurret, type VehicleView } from "../../../lib/bindings";
   import { engine, isDirty } from "../../../lib/stores/engine.svelte";
@@ -84,14 +85,14 @@
   /** Where the run on show started: a restart carries on from there. */
   let shownFrom: RunCarry | null = null;
 
-  const ZOOMS = [
-    { value: "fit", label: "Fit" },
-    { value: "ranges", label: "Fit ranges" },
+  const ZOOMS = $derived([
+    { value: "fit", label: tl("modengine.vehicles_view.zoom_fit") },
+    { value: "ranges", label: tl("modengine.vehicles_view.zoom_ranges") },
     { value: "0.5", label: "50%" },
     { value: "1", label: "100%" },
     { value: "1.5", label: "150%" },
     { value: "2", label: "200%" },
-  ];
+  ]);
 
   const mine = $derived(vehicleEdits.folder === folder && vehicleEdits.tag === tag && vehicleEdits.variant === (variant || null));
   /** The lists as edited (or as the files have them, before the view is in). */
@@ -105,7 +106,7 @@
       list = await call(commands.engineVehicleList(folder), { expect: ["not_found"] });
       if (!list.some((v) => v.tag === tag)) tag = (list.find((v) => v.changed) ?? list[0])?.tag ?? "";
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   }
 
@@ -129,7 +130,7 @@
       if (selectedOverlay !== null && selectedOverlay >= vehicleEdits.overlays.length) selectedOverlay = null;
       for (const item of images(v)) void fetchImage(item);
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     }
   }
 
@@ -309,17 +310,20 @@
   }
 
   const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
-  const arcText = (t: VehicleTurret) => (t.aims !== "target" ? "points with its parent" : t.arc ? `${fmt(t.arc[0])} to ${fmt(t.arc[1])} degrees` : "all round");
+  const arcText = (t: VehicleTurret) => (t.aims !== "target" ? tl("modengine.vehicles_view.arc_parent") : t.arc ? tl("modengine.vehicles_view.arc_range", { from: fmt(t.arc[0]), to: fmt(t.arc[1]) }) : tl("modengine.zone_card.all_round").toLowerCase());
   const whereText = (p: VehiclePart) =>
-    p.shown.from === "game" ? "the game's" : p.shown.from === "variant" ? "the variant's" : p.shown.from === "faction" ? "faction.toml" : "assets";
+    p.shown.from === "game" ? tl("modengine.vehicles_view.from_game") : p.shown.from === "variant" ? tl("modengine.vehicles_view.from_variant") : p.shown.from === "faction" ? "faction.toml" : "assets";
   const placed = (p: VehiclePart) => {
     const s = p.shown;
     const whole = s.place.x === 0 && s.place.y === 0 && s.place.width === s.box_width && s.place.height === s.box_height && s.place.rotate === 0 && !s.place.flip_x && !s.place.flip_y;
-    return whole ? "" : `, drawn ${fmt(s.place.width)} x ${fmt(s.place.height)} at ${fmt(s.place.x)}, ${fmt(s.place.y)}${s.place.rotate ? `, turned ${fmt(s.place.rotate)}` : ""}`;
+    if (whole) return "";
+    const drawn = tl("modengine.vehicles_view.drawn_at", { w: fmt(s.place.width), h: fmt(s.place.height), x: fmt(s.place.x), y: fmt(s.place.y) });
+    return ", " + drawn + (s.place.rotate ? ", " + tl("modengine.vehicles_view.turned", { n: fmt(s.place.rotate) }) : "");
   };
   const settled = (id: string) => view?.turrets.find((t) => t.id === id);
   /** Where a list is read from and saved to, in one line. */
-  const whereFrom = (from: string | null, to: string) => (from ? (from === to ? `In ${to}.` : `From ${from}.`) : `None yet; added ones go in ${to}.`);
+  const whereFrom = (from: string | null, to: string) =>
+    from ? (from === to ? tl("modengine.vehicles_view.in_file", { file: to }) : tl("modengine.vehicles_view.from_file", { file: from })) : tl("modengine.vehicles_view.none_yet", { file: to });
 
   // ---- Editing ----
 
@@ -442,11 +446,11 @@
 
   // ---- In action ----
 
-  const TARGET_MODES = [
-    { value: "off", label: "No targets" },
-    { value: "each", label: "One per turret" },
-    { value: "shared", label: "One for all" },
-  ];
+  const TARGET_MODES = $derived([
+    { value: "off", label: tl("modengine.vehicles_view.targets_off") },
+    { value: "each", label: tl("modengine.vehicles_view.targets_each") },
+    { value: "shared", label: tl("modengine.vehicles_view.targets_shared") },
+  ]);
   const COLOURS = ["#e8b04a", "#5fb3e8", "#e86a5f", "#8fd16b", "#c58be8", "#e8e05f", "#5fe8c8", "#f0f0f0"];
 
   /** The markers: one per turret that turns to a target, and the game turret's; or one for
@@ -458,7 +462,7 @@
     return [...(view.game_turret ? ["turret"] : []), ...view.turrets.filter((t) => t.aims === "target").map((t) => t.id)];
   });
   const colourOf = (k: string) => COLOURS[Math.max(0, markerKeys.indexOf(k)) % COLOURS.length];
-  const markerName = (k: string) => (k === "shared" ? "all turrets" : k === "turret" ? "the game's turret" : k);
+  const markerName = (k: string) => (k === "shared" ? tl("modengine.vehicles_view.all_turrets") : k === "turret" ? tl("modengine.vehicles_view.game_turret_lower") : k);
   /** The game turret's marker, when it has one. */
   const gameMarker = $derived(view?.game_turret ? (markers.turret && markerKeys.includes("turret") ? "turret" : markerKeys.includes("shared") ? "shared" : null) : null);
   /** Whether the markers' kind matters here: a turret that takes one kind, or the game's turret
@@ -594,7 +598,7 @@
     } catch (e) {
       if (g !== gen) return;
       fetching = false;
-      runError = e instanceof Error ? e.message : String(e);
+      runError = errorText(e);
       playing = false;
     }
   }
@@ -729,73 +733,81 @@
       const parts: string[] = [];
       const own = targets === "shared" ? "shared" : t.id;
       if (runWhy[t.id]) {
-        parts.push(runWhy[t.id]);
-        if (t.aims === "target" && holding[t.id] && holding[t.id] !== own) parts.push(`It takes the marker for ${markerName(holding[t.id])} instead.`);
-      } else if (holding[t.id]) parts.push(t.aims === "target" ? "On its target." : "Its parent's target.");
-      if (t.gun && (roundsFired[t.id] ?? 0) > 0) parts.push(`${roundsFired[t.id]} rounds fired${roundsLeft[t.id] !== undefined ? `, ${roundsLeft[t.id]} left` : ""}.`);
-      else if (t.gun && roundsLeft[t.id] === 0) parts.push("Out of rounds.");
+        parts.push(qm(runWhy[t.id]));
+        if (t.aims === "target" && holding[t.id] && holding[t.id] !== own) parts.push(tl("modengine.vehicles_view.takes_marker", { name: markerName(holding[t.id]) }));
+      } else if (holding[t.id]) parts.push(t.aims === "target" ? tl("modengine.vehicles_view.on_target") : tl("modengine.vehicles_view.parent_target"));
+      if (t.gun && (roundsFired[t.id] ?? 0) > 0) parts.push(roundsLeft[t.id] !== undefined ? tl("modengine.vehicles_view.fired_left", { count: roundsFired[t.id], left: roundsLeft[t.id] }) : tl("modengine.vehicles_view.fired", { count: roundsFired[t.id] }));
+      else if (t.gun && roundsLeft[t.id] === 0) parts.push(tl("modengine.vehicles_view.out_of_rounds"));
       if (parts.length > 0) out.push({ id: t.id, text: parts.join(" ") });
     }
     return out;
   });
 
-  const vehicleItems = $derived(list.map((v) => ({ value: v.tag, label: `${v.tag}${v.changed ? " (changed)" : ""}` })));
-  const variantItems = $derived([{ value: "", label: "Itself" }, ...(view?.variants ?? []).map((v) => ({ value: v, label: v }))]);
+  const vehicleItems = $derived(list.map((v) => ({ value: v.tag, label: v.changed ? tl("modengine.vehicles_view.changed_tag", { tag: v.tag }) : v.tag })));
+  const variantItems = $derived([{ value: "", label: tl("modengine.vehicles_view.itself") }, ...(view?.variants ?? []).map((v) => ({ value: v, label: v }))]);
   const layerOverlays = (layer: string): VehicleOverlay[] => (view?.overlays ?? []).filter((o) => o.layer === layer && shows(o.when, crew));
   const layerTurrets = (layer: string): VehicleTurret[] => (view?.turrets ?? []).filter((t) => t.layer === layer && shows(t.when, crew));
-  const changedLists = $derived([vehicleEdits.turretsDirty ? "turrets" : null, vehicleEdits.overlaysDirty ? "overlays" : null].filter(Boolean).join(" and "));
+  const changedLists = $derived(
+    vehicleEdits.turretsDirty && vehicleEdits.overlaysDirty
+      ? tl("modengine.vehicles_view.turrets_and_overlays")
+      : vehicleEdits.turretsDirty
+        ? tl("modengine.vehicles_view.word_turrets")
+        : vehicleEdits.overlaysDirty
+          ? tl("modengine.vehicles_view.word_overlays")
+          : "",
+  );
 </script>
 
-<section class="vehicles" aria-label="Vehicle">
+<section class="vehicles" aria-label={tl("modengine.vehicles_view.vehicle")}>
   {#if error && !view}
-    <Callout tone="danger" title="The vehicles can't be read">{error}</Callout>
+    <Callout tone="danger" title={tl("modengine.vehicles_view.the_vehicles_can_t_be")}>{error}</Callout>
   {:else if list.length === 0}
-    <div class="center"><EmptyState title="No vehicles to show" body="Set the game in Settings, Paths: its vehicles are read from its files." /></div>
+    <div class="center"><EmptyState title={tl("modengine.vehicles_view.no_vehicles_to_show")} body={tl("modengine.vehicles_view.no_vehicles_text")} /></div>
   {:else}
     <aside class="side">
-      <Select label="Vehicle" items={vehicleItems} bind:value={() => tag, (v) => void pickTag(v)} />
+      <Select label={tl("modengine.vehicles_view.vehicle")} items={vehicleItems} bind:value={() => tag, (v) => void pickTag(v)} />
       {#if view && view.variants.length > 0}
-        <Select label="Variant" items={variantItems} bind:value={() => variant, (v) => void pickVariant(v)} />
+        <Select label={tl("modengine.vehicles_view.variant")} items={variantItems} bind:value={() => variant, (v) => void pickVariant(v)} />
       {/if}
       <label class="field">
-        <span>Hull turned {hull} degrees</span>
-        <input type="range" min="-180" max="180" bind:value={hull} aria-label="Hull turned" />
+        <span>{tl("modengine.vehicles_view.hull_turned_n", { n: hull })}</span>
+        <input type="range" min="-180" max="180" bind:value={hull} aria-label={tl("modengine.vehicles_view.hull_turned")} />
       </label>
       {#if view?.game_turret}
         <label class="field">
-          <span>Turret turned {fmt(turretDeg)} degrees</span>
-          <input type="range" min="-180" max="180" bind:value={turretDeg} aria-label="Turret turned" />
+          <span>{tl("modengine.wreck_maker.turned", { n: fmt(turretDeg) })}</span>
+          <input type="range" min="-180" max="180" bind:value={turretDeg} aria-label={tl("modengine.vehicles_view.turret_turned")} />
         </label>
       {/if}
       {#if uses.driver || uses.gunner || uses.passengers || uses.moving || uses.firing}
         <fieldset class="checks">
-          <legend>Crew and state</legend>
-          {#if uses.driver}<span title="The game draws its driver, and its turret takes aim, only with crew in."><Checkbox label="Driver in" bind:checked={driver} /></span>{/if}
-          {#if uses.gunner}<span title="The game draws its gunner, and its guns fire, only with the gunner in; some turrets and overlays show only with the gunner in or out."><Checkbox label="Gunner in" bind:checked={gunner} /></span>{/if}
-          {#if uses.passengers}<span title="The game draws its passengers' picture while they ride in it."><Checkbox label="Passengers" bind:checked={passengers} /></span>{/if}
-          {#if uses.moving}<span title="Shows the overlays drawn only while it moves, or only while it stands."><Checkbox label="Moving" bind:checked={moving} /></span>{/if}
-          {#if uses.firing}<span title="Shows the overlays drawn as it fires."><Checkbox label="Firing" bind:checked={firing} /></span>{/if}
+          <legend>{tl("modengine.vehicles_view.crew_and_state")}</legend>
+          {#if uses.driver}<span title={tl("modengine.vehicles_view.the_game_draws_its_driver")}><Checkbox label={tl("modengine.vehicles_view.driver_in")} bind:checked={driver} /></span>{/if}
+          {#if uses.gunner}<span title={tl("modengine.vehicles_view.the_game_draws_its_gunner")}><Checkbox label={tl("modengine.vehicles_view.gunner_in")} bind:checked={gunner} /></span>{/if}
+          {#if uses.passengers}<span title={tl("modengine.vehicles_view.the_game_draws_its_passengers")}><Checkbox label={tl("modengine.vehicles_view.passengers")} bind:checked={passengers} /></span>{/if}
+          {#if uses.moving}<span title={tl("modengine.vehicles_view.shows_the_overlays_drawn_only")}><Checkbox label={tl("modengine.vehicles_view.moving")} bind:checked={moving} /></span>{/if}
+          {#if uses.firing}<span title={tl("modengine.vehicles_view.shows_the_overlays_drawn_as")}><Checkbox label={tl("modengine.vehicles_view.firing")} bind:checked={firing} /></span>{/if}
         </fieldset>
       {/if}
       <fieldset class="checks">
-        <legend>Show</legend>
-        <Checkbox label="Arcs" bind:checked={showArcs} />
-        <Checkbox label="Ranges" bind:checked={showRanges} />
-        <Checkbox label="Pivots and links" bind:checked={showPivots} />
+        <legend>{tl("common.show")}</legend>
+        <Checkbox label={tl("modengine.vehicles_view.arcs")} bind:checked={showArcs} />
+        <Checkbox label={tl("modengine.vehicles_view.ranges")} bind:checked={showRanges} />
+        <Checkbox label={tl("modengine.vehicles_view.pivots_and_links")} bind:checked={showPivots} />
       </fieldset>
       {#if view && (view.game_turret || view.turrets.some((t) => t.aims === "target" || t.gun))}
         <fieldset class="checks">
-          <legend>Targets</legend>
-          <div class="mode"><Select label="Targets" hideLabel items={TARGET_MODES} bind:value={targets} /></div>
+          <legend>{tl("modengine.vehicles_view.targets")}</legend>
+          <div class="mode"><Select label={tl("modengine.vehicles_view.targets")} hideLabel items={TARGET_MODES} bind:value={targets} /></div>
           {#if targets !== "off"}
             <div class="play">
-              <Button size="sm" variant="secondary" aria-pressed={playing} onclick={togglePlay}>{playing ? "Pause" : "Play"}</Button>
-              <span class="small qm-muted" aria-live="polite">{playing ? "Running" : battleTime > 0 ? "Paused" : "Stopped"}, {battleTime.toFixed(1)} s</span>
+              <Button size="sm" variant="secondary" aria-pressed={playing} onclick={togglePlay}>{playing ? tl("diagnostics.log_console.pause") : tl("modengine.vehicles_view.play")}</Button>
+              <span class="small qm-muted" aria-live="polite">{tl("modengine.vehicles_view.clock", { state: playing ? tl("components.launch_button.running") : battleTime > 0 ? tl("fixes.badge_paused") : tl("modengine.vehicles_view.stopped"), s: battleTime.toFixed(1) })}</span>
             </div>
             {#if kindMatters}
-              <span title="The markers count as vehicles: a turret that takes soldiers only lets them go, and the game's machine gun needs a vehicle within 5 degrees, a soldier within 15.">
+              <span title={tl("modengine.vehicles_view.the_markers_count_as_vehicles")}>
                 <Checkbox
-                  label="Targets are vehicles"
+                  label={tl("modengine.vehicles_view.targets_are_vehicles")}
                   bind:checked={vehicleTargets}
                   onCheckedChange={(c) => {
                     vehicleTargets = c;
@@ -807,56 +819,56 @@
           {/if}
         </fieldset>
         {#if targets !== "off"}
-          {#if runError}<Callout tone="warn" title="The turrets can't run">{runError}</Callout>{/if}
-          <ul class="plain small" aria-label="What the turrets do">
+          {#if runError}<Callout tone="warn" title={tl("modengine.vehicles_view.the_turrets_can_t_run")}>{runError}</Callout>{/if}
+          <ul class="plain small" aria-label={tl("modengine.vehicles_view.what_the_turrets_do")}>
             {#each doing as d (d.id)}<li><strong>{d.id}</strong>: {d.text}</li>{/each}
             {#if gameMarker}
               <li>
-                <strong>The game's turret</strong>:
-                {#if gameWhy}{gameWhy}{:else if locked}Locked on: its main gun fires from here once loaded{sights ? ", and its machine gun has it in its sights" : ""}.{:else if sights}In its machine gun's sights.{:else}Turning to its target.{/if}
+                <strong>{tl("modengine.vehicles_view.the_game_s_turret")}</strong>:
+                {#if gameWhy}{gameWhy}{:else if locked}{sights ? tl("modengine.vehicles_view.locked_sights") : tl("modengine.vehicles_view.locked")}{:else if sights}{tl("modengine.vehicles_view.in_sights")}{:else}{tl("modengine.vehicles_view.turning")}{/if}
               </li>
             {/if}
-            {#each runWarnings as w, i (i)}<li><Badge tone="warn">Runtime</Badge> {w}</li>{/each}
+            {#each runWarnings as w, i (i)}<li><Badge tone="warn">{tl("modengine.vehicles_view.runtime")}</Badge> {qm(w)}</li>{/each}
           </ul>
           <p class="qm-muted small">
-            Drag a marker, or move it with the arrow keys: the turrets turn to it and fire as the game runs them. A turret that points with its parent fires at what its parent aims at.
-            {#if gameMarker}The game's own turret stops about 4 degrees counterclockwise of its target (its code adds 1.5 radians where a quarter turn is 1.571), so its barrel passes beside the marker as in a battle; and it never turns through straight down, so a target that crosses below it sends it the long way round.{/if}
+            {tl("modengine.vehicles_view.markers_help")}
+            {#if gameMarker}{tl("modengine.vehicles_view.game_turret_help")}{/if}
           </p>
         {/if}
       {/if}
 
       {#if view}
         <div class="head">
-          <h3>Turrets</h3>
-          <Button size="sm" variant="ghost" disabled={!mine} onclick={addTurret}>Add turret</Button>
+          <h3>{tl("modengine.vehicles_view.turrets")}</h3>
+          <Button size="sm" variant="ghost" disabled={!mine} onclick={addTurret}>{tl("modengine.vehicles_view.add_turret")}</Button>
         </div>
         <p class="qm-muted small saves">{whereFrom(view.turrets_from, view.turrets_saves_to)}</p>
         {#if turretEdits.length > 0}
-          <ul class="turrets" aria-label="Turrets">
+          <ul class="turrets" aria-label={tl("modengine.vehicles_view.turrets")}>
             {#each turretEdits as e, i (i)}
               {@const t = settled(e.def.id)}
               <li class={{ open: selected === i }}>
                 <button type="button" class="turret" aria-pressed={selected === i} onclick={() => (selected = selected === i ? null : i)}>
                   <strong>{e.def.id}</strong>
                   {#if t}
-                    <span class="small">on {t.parent}, {arcText(t)}, range {fmt(t.range)}{t.gun ? `, ${t.gun.fires ? `fires ${t.gun.fires}` : "machine gun"}` : ""}</span>
+                    <span class="small">{tl("modengine.vehicles_view.turret_line", { parent: t.parent, arc: arcText(t), range: fmt(t.range) })}{t.gun ? ", " + (t.gun.fires ? tl("modengine.vehicles_view.fires", { name: t.gun.fires }) : tl("modengine.vehicles_view.machine_gun")) : ""}</span>
                   {:else}
-                    <span class="small warn">left out: see the notes below</span>
+                    <span class="small warn">{tl("modengine.vehicles_view.left_out_see_the_notes")}</span>
                   {/if}
                 </button>
                 {#if selected === i}
                   <div class="detail small">
                     <div class="row">
-                      <Button size="sm" variant="ghost" disabled={i === 0} title="Drawn earlier among its layer's" onclick={() => moveTurret(i, -1)}>Move up</Button>
-                      <Button size="sm" variant="ghost" disabled={i === turretEdits.length - 1} title="Drawn later among its layer's" onclick={() => moveTurret(i, 1)}>Move down</Button>
-                      <Button size="sm" variant="ghost" onclick={() => removeTurret(i)}>Remove</Button>
+                      <Button size="sm" variant="ghost" disabled={i === 0} title={tl("modengine.vehicles_view.drawn_earlier_among_its_layer")} onclick={() => moveTurret(i, -1)}>{tl("modengine.vehicles_view.move_up")}</Button>
+                      <Button size="sm" variant="ghost" disabled={i === turretEdits.length - 1} title={tl("modengine.vehicles_view.drawn_later_among_its_layer")} onclick={() => moveTurret(i, 1)}>{tl("modengine.vehicles_view.move_down")}</Button>
+                      <Button size="sm" variant="ghost" onclick={() => removeTurret(i)}>{tl("common.remove")}</Button>
                     </div>
                     {#if t}
-                      <span>Takes {t.targets}; drawn {t.layer.replace("_", " ")}{t.when !== "always" ? `, only ${t.when}` : ""}. Drag its pivot on the drawing to move it{t.aims === "target" && t.arc ? ", its arc's ends to turn them" : ""}{t.gun ? ", its muzzle to place it" : ""}.</span>
+                      <span>{tl("modengine.vehicles_view.takes", { targets: t.targets, layer: t.layer.replace("_", " ") })}{t.when !== "always" ? ", " + tl("modengine.vehicles_view.only_when", { when: t.when }) : ""}. {tl("modengine.vehicles_view.drag_pivot")}{t.aims === "target" && t.arc ? ", " + tl("modengine.vehicles_view.drag_arc") : ""}{t.gun ? ", " + tl("modengine.vehicles_view.drag_muzzle") : ""}.</span>
                       {#if t.aims === "target"}
                         <label class="field">
-                          <span>Turned {fmt(turned[t.id] ?? 0)} degrees</span>
-                          <input type="range" min={arcOf(t)[0]} max={arcOf(t)[1]} value={turned[t.id] ?? 0} oninput={(ev) => setTurned(t, Number((ev.currentTarget as HTMLInputElement).value))} aria-label={`${t.id} turned`} />
+                          <span>{tl("modengine.vehicles_view.turned_n", { n: fmt(turned[t.id] ?? 0) })}</span>
+                          <input type="range" min={arcOf(t)[0]} max={arcOf(t)[1]} value={turned[t.id] ?? 0} oninput={(ev) => setTurned(t, Number((ev.currentTarget as HTMLInputElement).value))} aria-label={tl("modengine.vehicles_view.id_turned", { id: t.id })} />
                         </label>
                       {/if}
                     {/if}
@@ -869,25 +881,25 @@
         {/if}
 
         <div class="head">
-          <h3>Overlays</h3>
-          <Button size="sm" variant="ghost" disabled={!mine} onclick={addOverlay}>Add overlay</Button>
+          <h3>{tl("modengine.vehicles_view.overlays")}</h3>
+          <Button size="sm" variant="ghost" disabled={!mine} onclick={addOverlay}>{tl("modengine.vehicles_view.add_overlay")}</Button>
         </div>
         <p class="qm-muted small saves">{whereFrom(view.overlays_from, view.overlays_saves_to)}</p>
         {#if overlayEdits.length > 0}
-          <ul class="turrets" aria-label="Overlays">
+          <ul class="turrets" aria-label={tl("modengine.vehicles_view.overlays")}>
             {#each overlayEdits as e, i (i)}
               {@const o = view.overlays[i]}
               <li class={{ open: selectedOverlay === i }}>
                 <button type="button" class="turret" aria-pressed={selectedOverlay === i} onclick={() => (selectedOverlay = selectedOverlay === i ? null : i)}>
-                  <strong>{e.def.file || "(no image)"}</strong>
-                  {#if o}<span class="small">follows the {o.follows}, {o.layer.replace("_", " ")}{o.when !== "always" ? `, only ${o.when}` : ""}</span>{/if}
+                  <strong>{e.def.file || tl("modengine.vehicles_view.no_image")}</strong>
+                  {#if o}<span class="small">{tl("modengine.vehicles_view.follows", { part: o.follows, layer: o.layer.replace("_", " ") })}{o.when !== "always" ? ", " + tl("modengine.vehicles_view.only_when", { when: o.when }) : ""}</span>{/if}
                 </button>
                 {#if selectedOverlay === i}
                   <div class="detail small">
                     <div class="row">
-                      <Button size="sm" variant="ghost" disabled={i === 0} title="Drawn earlier among its layer's" onclick={() => moveOverlay(i, -1)}>Move up</Button>
-                      <Button size="sm" variant="ghost" disabled={i === overlayEdits.length - 1} title="Drawn later among its layer's" onclick={() => moveOverlay(i, 1)}>Move down</Button>
-                      <Button size="sm" variant="ghost" onclick={() => removeOverlay(i)}>Remove</Button>
+                      <Button size="sm" variant="ghost" disabled={i === 0} title={tl("modengine.vehicles_view.drawn_earlier_among_its_layer")} onclick={() => moveOverlay(i, -1)}>{tl("modengine.vehicles_view.move_up")}</Button>
+                      <Button size="sm" variant="ghost" disabled={i === overlayEdits.length - 1} title={tl("modengine.vehicles_view.drawn_later_among_its_layer")} onclick={() => moveOverlay(i, 1)}>{tl("modengine.vehicles_view.move_down")}</Button>
+                      <Button size="sm" variant="ghost" onclick={() => removeOverlay(i)}>{tl("common.remove")}</Button>
                     </div>
                   </div>
                   <OverlayForm def={e.def} shown={o} onchange={(d) => setOverlay(i, d)} />
@@ -897,17 +909,17 @@
           </ul>
         {/if}
 
-        <h3 class="head">Images</h3>
-        <ul class="plain small" aria-label="Images">
+        <h3 class="head">{tl("modengine.vehicles_view.images")}</h3>
+        <ul class="plain small" aria-label={tl("modengine.vehicles_view.images")}>
           {#each view.parts as p, i (i)}
             <li>
-              <strong>{p.part}</strong>: {p.shown.from === "game" ? p.shown.global : p.shown.image.sprite.path} ({whereText(p)}), box {fmt(p.shown.box_width)} x {fmt(p.shown.box_height)}{placed(p)}{p.when !== "always" ? `; while the ${p.when} ${p.when === "passengers" ? "are" : "is"} in` : ""}
+              <strong>{p.part}</strong>: {p.shown.from === "game" ? p.shown.global : p.shown.image.sprite.path} ({whereText(p)}), {tl("modengine.vehicles_view.box", { w: fmt(p.shown.box_width), h: fmt(p.shown.box_height) })}{placed(p)}{p.when !== "always" ? "; " + (p.when === "passengers" ? tl("modengine.vehicles_view.while_passengers") : tl("modengine.vehicles_view.while_in", { who: p.when })) : ""}
             </li>
           {/each}
         </ul>
         {#if view.notes.length > 0}
-          <ul class="plain small" aria-label="Notes">
-            {#each view.notes as n, i (i)}<li><Badge tone="warn">Note</Badge> {n}</li>{/each}
+          <ul class="plain small" aria-label={tl("modengine.vehicles_view.notes")}>
+            {#each view.notes as n, i (i)}<li><Badge tone="warn">{tl("modengine.vehicles_view.note")}</Badge> {qm(n)}</li>{/each}
           </ul>
         {/if}
       {/if}
@@ -915,28 +927,28 @@
 
     <div class="stage">
       <div class="bar">
-        <div class="zoom"><Select label="Zoom" hideLabel items={ZOOMS} bind:value={zoom} /></div>
-        <Button size="sm" variant="ghost" title="Read the mod's files again" disabled={vehicleEdits.dirty} onclick={() => loadView().catch(() => {})}>Reload</Button>
+        <div class="zoom"><Select label={tl("modengine.vehicles_view.zoom")} hideLabel items={ZOOMS} bind:value={zoom} /></div>
+        <Button size="sm" variant="ghost" title={tl("modengine.vehicles_view.read_the_mod_s_files")} disabled={vehicleEdits.dirty} onclick={() => loadView().catch(() => {})}>{tl("modengine.editor_pane.reload")}</Button>
         {#if error}<span class="err small">{error}</span>{/if}
         {#if mine && vehicleEdits.dirty}
-          <span class="edits small" role="status">Unsaved {changedLists}</span>
-          <Button size="sm" variant="ghost" disabled={vehicleEdits.saving} onclick={() => vehicleEdits.discard()}>Discard</Button>
+          <span class="edits small" role="status">{tl("modengine.vehicles_view.unsaved", { what: changedLists })}</span>
+          <Button size="sm" variant="ghost" disabled={vehicleEdits.saving} onclick={() => vehicleEdits.discard()}>{tl("common.discard")}</Button>
           <Button
             size="sm"
             variant="primary"
             disabled={vehicleEdits.saving || editedThere}
             aria-busy={vehicleEdits.saving}
-            title={editedThere ? "qm.toml or faction.toml has unsaved edits in Files: save or undo them there first." : `Writes the ${changedLists} to ${vehicleEdits.turretsDirty ? view?.turrets_saves_to : view?.overlays_saves_to}.`}
-            onclick={() => void save()}>Save</Button
+            title={editedThere ? tl("modengine.vehicles_view.edited_there") : tl("modengine.vehicles_view.writes", { what: changedLists, file: vehicleEdits.turretsDirty ? view?.turrets_saves_to : view?.overlays_saves_to })}
+            onclick={() => void save()}>{tl("common.save")}</Button
           >
         {:else if mine && vehicleEdits.saved}
-          <span class="small qm-muted" role="status">{vehicleEdits.saved.message}</span>
+          <span class="small qm-muted" role="status">{qm(vehicleEdits.saved.message)}</span>
         {/if}
       </div>
-      {#if mine && vehicleEdits.error}<Callout tone="danger" title="Not saved">{vehicleEdits.error}</Callout>{/if}
+      {#if mine && vehicleEdits.error}<Callout tone="danger" title={tl("modengine.vehicles_view.not_saved")}>{qm(vehicleEdits.error)}</Callout>{/if}
       {#if mine && vehicleEdits.saved && vehicleEdits.saved.warnings.length > 0 && !vehicleEdits.dirty}
         <ul class="plain small">
-          {#each vehicleEdits.saved.warnings as w, i (i)}<li><Badge tone="warn">Check</Badge> {w}</li>{/each}
+          {#each vehicleEdits.saved.warnings as w, i (i)}<li><Badge tone="warn">{tl("modengine.vehicles_view.check")}</Badge> {qm(w)}</li>{/each}
         </ul>
       {/if}
       {#if view}
@@ -947,7 +959,7 @@
             height="100%"
             viewBox={`${-viewW} ${-viewH} ${viewW * 2} ${viewH * 2}`}
             role="img"
-            aria-label={`${view.tag}${view.variant ? ` as ${view.variant}` : ""}, put together as the game draws it`}
+            aria-label={view.variant ? tl("modengine.vehicles_view.drawing_variant", { tag: view.tag, variant: view.variant }) : tl("modengine.vehicles_view.drawing", { tag: view.tag })}
             onpointermove={moveHandle}
             onpointerup={dropHandle}
             onpointercancel={dropHandle}
@@ -996,7 +1008,7 @@
                 {@const picked = selectedId === t.id}
                 {@const dim = selectedId !== null && !picked}
                 {#if showRanges}
-                  <circle class={["range", { dim }]} cx={tp.x} cy={tp.y} r={t.range}><title>{t.id}: range {t.range}</title></circle>
+                  <circle class={["range", { dim }]} cx={tp.x} cy={tp.y} r={t.range}><title>{tl("modengine.vehicles_view.range_title", { id: t.id, range: t.range })}</title></circle>
                 {/if}
                 {#if showArcs && (t.aims === "target" || picked)}
                   <path class={["arc", { dim, fixed: t.aims !== "target" }]} d={arcPath(tp.x, tp.y, tp.rest, t.aims === "target" ? t.arc : [-(t.gun?.cone ?? 0), t.gun?.cone ?? 0], 70)}>
@@ -1010,7 +1022,7 @@
                   <line class={["aim", { dim }]} x1={tp.x} y1={tp.y} x2={tp.x + f.x * 40} y2={tp.y + f.y * 40} />
                   {#if t.gun && !picked}
                     {@const m = turn(tp.x, tp.y, tp.a, t.gun.muzzle[0], t.gun.muzzle[1])}
-                    <circle class={["muzzle", { dim }]} cx={m.x} cy={m.y} r="2.5"><title>{t.id}: muzzle</title></circle>
+                    <circle class={["muzzle", { dim }]} cx={m.x} cy={m.y} r="2.5"><title>{tl("modengine.vehicles_view.muzzle_title", { id: t.id })}</title></circle>
                   {/if}
                   {#if !picked}
                     <circle
@@ -1020,12 +1032,12 @@
                       r="5"
                       role="button"
                       tabindex="0"
-                      aria-label={`Turret ${t.id}`}
+                      aria-label={tl("modengine.turret_form.label", { id: t.id })}
                       onclick={() => pick(t.id)}
                       onkeydown={(e) => {
                         if (e.key === "Enter" || e.key === " ") pick(t.id);
                       }}
-                    ><title>{t.id}, on {t.parent}</title></circle>
+                    ><title>{tl("modengine.vehicles_view.on_title", { id: t.id, parent: t.parent })}</title></circle>
                   {/if}
                 {/if}
               {/if}
@@ -1045,7 +1057,7 @@
                     r={6 / scale}
                     aria-hidden="true"
                     data-handle={`${t.id} arc ${end === 0 ? "from" : "to"}`}
-                    onpointerdown={(ev) => grabHandle(ev, end === 0 ? "arc0" : "arc1", t.id)}><title>Drag to turn this end of the arc</title></circle
+                    onpointerdown={(ev) => grabHandle(ev, end === 0 ? "arc0" : "arc1", t.id)}><title>{tl("modengine.vehicles_view.arc_end_title")}</title></circle
                   >
                 {/each}
               {/if}
@@ -1058,7 +1070,7 @@
                   r={5 / scale}
                   aria-hidden="true"
                   data-handle={`${t.id} muzzle`}
-                  onpointerdown={(e) => grabHandle(e, "muzzle", t.id)}><title>{t.id}: muzzle, drag it</title></circle
+                  onpointerdown={(e) => grabHandle(e, "muzzle", t.id)}><title>{tl("modengine.vehicles_view.muzzle_drag_title", { id: t.id })}</title></circle
                 >
               {/if}
               <circle
@@ -1068,7 +1080,7 @@
                 r={6 / scale}
                 role="button"
                 tabindex="0"
-                aria-label={`Turret ${t.id}`}
+                aria-label={tl("modengine.turret_form.label", { id: t.id })}
                 onpointerdown={(e) => grabHandle(e, "offset", t.id)}
                 onclick={() => {
                   if (suppressClick) suppressClick = false;
@@ -1077,7 +1089,7 @@
                 onkeydown={(e) => {
                   if (e.key === "Enter" || e.key === " ") pick(t.id);
                 }}
-              ><title>{t.id}, on {t.parent}: drag it to move it</title></circle>
+              ><title>{tl("modengine.vehicles_view.on_drag_title", { id: t.id, parent: t.parent })}</title></circle>
             {/if}
             <!-- In action: what each turret holds, the game turret's barrel, shots, and the markers. -->
             {#each Object.entries(holding) as [id, k] (id)}
@@ -1089,10 +1101,10 @@
               {@const m = markers[gameMarker]}
               {@const f = facing(pose.turret)}
               {@const len = Math.hypot(m.x, m.y)}
-              <line class={["barrel", { locked }]} x1="0" y1="0" x2={f.x * len} y2={f.y * len} style={`stroke: ${colourOf(gameMarker)}`}><title>Where the game's turret points{locked ? ": locked on" : ""}</title></line>
+              <line class={["barrel", { locked }]} x1="0" y1="0" x2={f.x * len} y2={f.y * len} style={`stroke: ${colourOf(gameMarker)}`}><title>{locked ? tl("modengine.vehicles_view.points_locked") : tl("modengine.vehicles_view.points")}</title></line>
             {/if}
             {#each shots as s, i (i)}
-              <line class="tracer" x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2}><title>{s.id} fires</title></line>
+              <line class="tracer" x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2}><title>{tl("modengine.vehicles_view.fires_title", { id: s.id })}</title></line>
               <circle class="flash" cx={s.x1} cy={s.y1} r={7 / scale} />
             {/each}
             {#each markerKeys as k (k)}
@@ -1104,7 +1116,7 @@
                   transform={`translate(${m.x} ${m.y}) scale(${1 / scale})`}
                   role="button"
                   tabindex="0"
-                  aria-label={`Target for ${markerName(k)}`}
+                  aria-label={tl("modengine.vehicles_view.target_for", { name: markerName(k) })}
                   onpointerdown={(e) => grab(e, k)}
                   onpointermove={(e) => drag(e, k)}
                   onpointerup={() => drop(k)}
@@ -1115,24 +1127,24 @@
                   <line x1="-16" y1="0" x2="16" y2="0" />
                   <line x1="0" y1="-16" x2="0" y2="16" />
                   <text y="-20">{k === "shared" ? "target" : k}</text>
-                  <title>Target for {markerName(k)}: drag it</title>
+                  <title>{tl("modengine.vehicles_view.target_drag", { name: markerName(k) })}</title>
                 </g>
               {/if}
             {/each}
             {#if showPivots}
-              <circle class="pivot middle" cx="0" cy="0" r="4"><title>The vehicle's middle: the body's and the game turret's pivot</title></circle>
+              <circle class="pivot middle" cx="0" cy="0" r="4"><title>{tl("modengine.vehicles_view.middle_title")}</title></circle>
               {#if view.muzzle}
                 {@const m = turn(0, 0, pose.turret, view.muzzle[0], view.muzzle[1])}
-                <circle class="muzzle" cx={m.x} cy={m.y} r="3"><title>The main gun's muzzle</title></circle>
+                <circle class="muzzle" cx={m.x} cy={m.y} r="3"><title>{tl("modengine.vehicles_view.main_muzzle_title")}</title></circle>
               {/if}
             {/if}
           </svg>
           {#if showRanges && zoom !== "ranges" && rangesHalf > Math.max(viewW, viewH)}
-            <p class="note small">Ranges reach past the view: Fit ranges shows them whole.</p>
+            <p class="note small">{tl("modengine.vehicles_view.ranges_reach_past_the_view")}</p>
           {/if}
         </div>
         <p class="qm-muted small">
-          As the game draws it, at the game's size. Arcs start where each turret rests; a turret that points with its parent shows its gun's cone when picked. Pick a turret to change it: its fields in the list, or its pivot, arc and muzzle on the drawing.
+          {tl("modengine.vehicles_view.as_the_game_draws_it")}
         </p>
       {/if}
     </div>
@@ -1141,18 +1153,18 @@
 
 <Dialog
   bind:open={() => asking !== null, (v) => !v && asking?.resolve(false)}
-  title="Save the vehicle's changes first?"
-  description={`The ${changedLists} of ${vehicleEdits.tag} are not saved.`}
+  title={tl("modengine.vehicles_view.save_the_vehicle_s_changes")}
+  description={tl("modengine.vehicles_view.not_saved_desc", { what: changedLists, tag: vehicleEdits.tag })}
 >
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => asking?.resolve(false)}>Cancel</Button>
+    <Button variant="ghost" onclick={() => asking?.resolve(false)}>{tl("common.cancel")}</Button>
     <Button
       onclick={() => {
         vehicleEdits.discard();
         asking?.resolve(true);
-      }}>Don't save</Button
+      }}>{tl("modengine.sprite_view.dont_save")}</Button
     >
-    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await vehicleEdits.save())}>Save</Button>
+    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await vehicleEdits.save())}>{tl("common.save")}</Button>
   {/snippet}
 </Dialog>
 

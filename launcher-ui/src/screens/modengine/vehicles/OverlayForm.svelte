@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Select } from "../../../components/ui";
   import type { OverlayDef, VehicleOverlay } from "../../../lib/bindings";
   import { cleanDef, numOf, pairOf, show } from "../../../lib/engine/vehicle";
@@ -16,54 +17,54 @@
   }
 
   const UNSET = "";
-  const followItems = [
-    { value: UNSET, label: "the body" },
-    { value: "turret", label: "the game's turret" },
-    { value: "target", label: "its target" },
-  ];
-  const layerItems = [
-    { value: UNSET, label: "above body" },
-    { value: "above_turret", label: "above turret" },
-    { value: "top", label: "top" },
-  ];
-  const whenItems = [
-    { value: UNSET, label: "always" },
-    { value: "moving", label: "while it moves" },
-    { value: "stopped", label: "while it stands" },
-    { value: "firing", label: "as it fires" },
-  ];
-  const gunItems = [
-    { value: UNSET, label: "either gun" },
-    { value: "main", label: "the main gun" },
-    { value: "coax", label: "the machine gun" },
-  ];
+  const followItems = $derived([
+    { value: UNSET, label: t("modengine.overlay_form.follow_body") },
+    { value: "turret", label: t("modengine.vehicles_view.game_turret_lower") },
+    { value: "target", label: t("modengine.overlay_form.follow_target") },
+  ]);
+  const layerItems = $derived([
+    { value: UNSET, label: t("modengine.common.above_body") },
+    { value: "above_turret", label: t("modengine.common.above_turret") },
+    { value: "top", label: t("modengine.common.top") },
+  ]);
+  const whenItems = $derived([
+    { value: UNSET, label: t("modengine.common.always") },
+    { value: "moving", label: t("modengine.overlay_form.moving") },
+    { value: "stopped", label: t("modengine.overlay_form.stopped") },
+    { value: "firing", label: t("modengine.overlay_form.firing") },
+  ]);
+  const gunItems = $derived([
+    { value: UNSET, label: t("modengine.overlay_form.either_gun") },
+    { value: "main", label: t("modengine.overlay_form.main_gun") },
+    { value: "coax", label: t("modengine.overlay_form.machine_gun") },
+  ]);
 </script>
 
-<div class="form" role="group" aria-label={`Overlay ${def.file}`}>
+<div class="form" role="group" aria-label={t("modengine.overlay_form.label", { file: def.file })}>
   <div class="nums">
-    <label class="wide" title="An image in the mod, drawn as the game draws vehicles: seen from above, the front at the bottom."><span>Image</span><input value={def.file} onchange={(e) => set("file", e.currentTarget.value.trim())} aria-label="Image" /></label>
-    {@render pair("Offset", "Where its pivot sits, from the middle of the vehicle's picture, in game pixels: right and down as the picture lies.", def.offset, [0, 0], (v) => set("offset", v))}
-    {@render pair("Pivot", "The point it turns about, from its middle.", def.pivot, [0, 0], (v) => set("pivot", v))}
-    {@render pair("Size", "The size it is drawn at, in game pixels. Empty: its picture's own.", def.size, shown?.image ? [shown.image.width, shown.image.height] : null, (v) => set("size", v))}
-    {@render one("Spin", "Degrees a second it turns on its own, as a rotor does.", def.spin, 0, (v) => set("spin", v))}
+    <label class="wide" title={t("modengine.overlay_form.an_image_in_the_mod")}><span>{t("modengine.overlay_form.image")}</span><input value={def.file} onchange={(e) => set("file", e.currentTarget.value.trim())} aria-label={t("modengine.overlay_form.image")} /></label>
+    {@render pair(t("modengine.overlay_form.f_offset"), t("modengine.overlay_form.f_offset_help"), def.offset, [0, 0], (v) => set("offset", v))}
+    {@render pair(t("modengine.overlay_form.f_pivot"), t("modengine.overlay_form.f_pivot_help"), def.pivot, [0, 0], (v) => set("pivot", v))}
+    {@render pair(t("modengine.overlay_form.f_size"), t("modengine.overlay_form.f_size_help"), def.size, shown?.image ? [shown.image.width, shown.image.height] : null, (v) => set("size", v))}
+    {@render one(t("modengine.overlay_form.f_spin"), t("modengine.overlay_form.f_spin_help"), def.spin, 0, (v) => set("spin", v))}
   </div>
   <div class="selects">
-    <Select label="Turns with" items={followItems} bind:value={() => (def.follows === "body" ? UNSET : (def.follows ?? UNSET)), (v) => set("follows", v || null)} />
-    <Select label="Drawn" items={layerItems} bind:value={() => (def.layer === "above_body" ? UNSET : (def.layer ?? UNSET)), (v) => set("layer", v || null)} />
-    <Select label="Shows" items={whenItems} bind:value={() => (def.when === "always" ? UNSET : (def.when ?? UNSET)), (v) => set("when", v || null)} />
+    <Select label={t("modengine.overlay_form.turns_with")} items={followItems} bind:value={() => (def.follows === "body" ? UNSET : (def.follows ?? UNSET)), (v) => set("follows", v || null)} />
+    <Select label={t("modengine.overlay_form.drawn")} items={layerItems} bind:value={() => (def.layer === "above_body" ? UNSET : (def.layer ?? UNSET)), (v) => set("layer", v || null)} />
+    <Select label={t("modengine.overlay_form.shows")} items={whenItems} bind:value={() => (def.when === "always" ? UNSET : (def.when ?? UNSET)), (v) => set("when", v || null)} />
   </div>
   {#if def.follows === "target"}
     <div class="nums">
-      {@render one("Range", "How near an enemy it turns to, in game pixels.", def.range, 600, (v) => set("range", v))}
-      {@render one("Turn", "Degrees a second it turns.", def.turn_rate, 180, (v) => set("turn_rate", v))}
+      {@render one(t("modengine.overlay_form.f_range"), t("modengine.overlay_form.f_range_help"), def.range, 600, (v) => set("range", v))}
+      {@render one(t("modengine.overlay_form.f_turn"), t("modengine.overlay_form.f_turn_help"), def.turn_rate, 180, (v) => set("turn_rate", v))}
     </div>
   {/if}
   {#if def.when === "firing"}
     <div class="selects">
-      <Select label="Fired by" items={gunItems} bind:value={() => (def.gun === "any" ? UNSET : (def.gun ?? UNSET)), (v) => set("gun", v || null)} />
+      <Select label={t("modengine.overlay_form.fired_by")} items={gunItems} bind:value={() => (def.gun === "any" ? UNSET : (def.gun ?? UNSET)), (v) => set("gun", v || null)} />
     </div>
     <div class="nums">
-      {@render one("Flash", "Seconds it shows after a shot.", def.flash, 0.15, (v) => set("flash", v))}
+      {@render one(t("modengine.overlay_form.f_flash"), t("modengine.overlay_form.f_flash_help"), def.flash, 0.15, (v) => set("flash", v))}
     </div>
   {/if}
 </div>

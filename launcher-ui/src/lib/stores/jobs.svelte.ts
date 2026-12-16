@@ -2,6 +2,7 @@ import { call, QmCommandError } from "../api";
 import { commands, type JobId, type JobInfo, type JobKind, type QmError, type QmEvent } from "../bindings";
 import { game } from "./game.svelte";
 import { toasts } from "./toasts.svelte";
+import { t } from "../i18n.svelte";
 
 /** Kinds the UI always tracks with `track`, so `handle` never toasts their errors. */
 const TRACKED_KINDS: ReadonlySet<JobKind> = new Set<JobKind>([
@@ -101,7 +102,7 @@ class JobsStore {
           tone: "error",
           message: err.message,
           details: err.details,
-          action: retry ? { label: "Retry", run: () => void retry() } : undefined,
+          action: retry ? { label: t("common.retry"), run: () => void retry() } : undefined,
         });
       }
       throw err;

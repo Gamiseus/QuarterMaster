@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { IconMore, IconPlus } from "../../components/icons";
   import { Button, IconButton, Menu, TextField } from "../../components/ui";
   import type { FilterChip } from "../../lib/modlist/filter";
@@ -38,12 +39,12 @@
   const COMPACT_BELOW = 640;
   const isCompact = $derived(compact || (barWidth > 0 && barWidth < COMPACT_BELOW));
 
-  const CHIPS: { value: FilterChip; label: string }[] = [
-    { value: "enabled", label: "Enabled" },
-    { value: "disabled", label: "Disabled" },
-    { value: "conflicts", label: "Conflicts" },
-    { value: "updates", label: "Updates" },
-  ];
+  const CHIPS: { value: FilterChip; label: string }[] = $derived([
+    { value: "enabled", label: t("mods.detail_panel.enabled") },
+    { value: "disabled", label: t("mods.common.state_disabled") },
+    { value: "conflicts", label: t("mods.filter_bar.conflicts") },
+    { value: "updates", label: t("settings.updates_card.updates") },
+  ]);
 
   function toggle(chip: FilterChip) {
     const next = new Set(chips);
@@ -54,9 +55,9 @@
   // Update all stays a button (updates are time-sensitive); only Add separator folds into More.
   const moreItems = $derived([
     {
-      label: "Add separator",
+      label: t("mods.filter_bar.add_separator"),
       disabled: !canMutate,
-      disabledReason: canMutate ? undefined : "Available once startup has finished.",
+      disabledReason: canMutate ? undefined : t("common.after_startup"),
       onselect: onaddseparator,
     },
   ]);
@@ -64,26 +65,26 @@
 
 <div class="bar" bind:clientWidth={barWidth}>
   <div class="top">
-    <TextField class="search" label="Filter mods" placeholder="Name or id" bind:value={text} />
+    <TextField class="search" label={t("mods.filter_bar.filter_mods")} placeholder={t("mods.filter_bar.name_or_id")} bind:value={text} />
     <div class="actions">
       {#if updateCount > 0}
         <Button disabled={updateBlocked !== null} title={updateBlocked ?? undefined} onclick={onupdateall}>
-          Update all ({updateCount})
+          {t("mods.filter_bar.update_all", { count: updateCount })}
         </Button>
       {/if}
       {#if isCompact}
         <Menu items={moreItems} align="end">
           {#snippet trigger({ props })}
-            <IconButton icon={IconMore} label="More actions" {...props} />
+            <IconButton icon={IconMore} label={t("mods.filter_bar.more_actions")} {...props} />
           {/snippet}
         </Menu>
       {:else}
-        <Button disabled={!canMutate} onclick={onaddseparator}><IconPlus />Add separator</Button>
+        <Button disabled={!canMutate} onclick={onaddseparator}><IconPlus />{t("mods.filter_bar.add_separator")}</Button>
       {/if}
-      <Button variant="primary" disabled={!canMutate} onclick={onaddmod}><IconPlus />Add mod</Button>
+      <Button variant="primary" disabled={!canMutate} onclick={onaddmod}><IconPlus />{t("mods.filter_bar.add_mod")}</Button>
     </div>
   </div>
-  <div class="chips" role="group" aria-label="Show only">
+  <div class="chips" role="group" aria-label={t("mods.filter_bar.show_only")}>
     {#each CHIPS as chip (chip.value)}
       <button
         type="button"
@@ -95,7 +96,7 @@
       </button>
     {/each}
     {#if onselectall}
-      <Button class="select-all" size="sm" variant="ghost" onclick={onselectall}>Select all</Button>
+      <Button class="select-all" size="sm" variant="ghost" onclick={onselectall}>{t("mods.filter_bar.select_all")}</Button>
     {/if}
   </div>
 </div>

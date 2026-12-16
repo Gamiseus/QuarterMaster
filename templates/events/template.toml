@@ -33,3 +33,7 @@ file = "qm.toml"
 section = "Battle conditions: `QM.Conditions`"
 block = 1
 file = "events.lua"
+[[examples]]
+section = "Ordnance, civilians and the map"
+block = 1
+file = "events.lua"

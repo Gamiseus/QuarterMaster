@@ -1,5 +1,6 @@
 import { call } from "../api";
 import { commands, type JobKind, type LauncherUpdateInfo, type Loadable, type ModUpdateInfo, type QmEvent, type UpdatesReport } from "../bindings";
+import { t } from "../i18n.svelte";
 import { app } from "./app.svelte";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
@@ -55,8 +56,8 @@ class UpdatesStore {
     try {
       const id = await call(commands.launcherUpdateInstall(), { retry });
       await jobs.track(id, {
-        label: `Downloading QuarterMaster ${version}`,
-        success: () => `QuarterMaster ${version} is ready. Starting it now.`,
+        label: t("updates.downloading", { version }),
+        success: () => t("updates.ready_start", { version }),
         retry,
       });
       await call(commands.launcherUpdateApply());
@@ -119,8 +120,8 @@ class UpdatesStore {
       this.#announced.add(ownKey);
       // Never by itself: it closes the launcher, so the user picks the moment.
       toasts.notice(
-        `QuarterMaster ${own.latest_version} is available.`,
-        [{ label: "Update and restart", run: () => void this.installLauncher().catch(() => {}) }],
+        t("updates.available", { version: own.latest_version }),
+        [{ label: t("settings.updates_card.update_restart"), run: () => void this.installLauncher().catch(() => {}) }],
         READY_TOAST_MS,
       );
     }
@@ -143,10 +144,10 @@ class UpdatesStore {
     // It closes by itself: the update stays on the Mods screen ("Update all", the Updates
     // filter), and a toast left open covers the corner of whatever is under it.
     this.#readyToast = toasts.notice(
-      n === 1 ? "1 mod update is ready." : `${n} mod updates are ready.`,
+      t("updates.mods_ready", { count: n }),
       [
-        { label: "Install", run: () => void this.installMods(ids) },
-        { label: "Review", run: () => this.onReview?.() },
+        { label: t("common.install"), run: () => void this.installMods(ids) },
+        { label: t("common.review"), run: () => this.onReview?.() },
       ],
       READY_TOAST_MS,
     );
@@ -156,7 +157,7 @@ class UpdatesStore {
   async refresh(): Promise<void> {
     const retry = () => this.refresh().catch(() => {});
     const id = await call(commands.updatesRefresh(), { retry });
-    await jobs.track(id, { label: "Checking for updates", success: () => "Update check finished.", retry });
+    await jobs.track(id, { label: t("updates.checking"), success: () => t("updates.checked"), retry });
   }
 
   /** Installs one mod's update and moves the active profile to it. Rejects on failure (already reported). */
@@ -171,8 +172,8 @@ class UpdatesStore {
       await loadOrder.whileChanging(async () => {
         const id = await call(commands.modUpdateInstall(modId), { retry });
         await jobs.track(id, {
-          label: `Updating ${name}`,
-          success: () => (version ? `Updated ${name} to ${version}.` : `Updated ${name}.`),
+          label: t("updates.updating", { name }),
+          success: () => (version ? t("updates.updated_to", { name, version }) : t("updates.updated", { name })),
           retry,
         });
       });

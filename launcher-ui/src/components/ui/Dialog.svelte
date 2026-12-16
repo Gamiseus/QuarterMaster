@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { BitsConfig, Portal } from "bits-ui";
   import { tick, type Snippet } from "svelte";
   import { IconClose } from "../icons";
@@ -176,7 +177,7 @@
       <BitsConfig defaultPortalTo={content ?? undefined}>
         <header class="head">
           <h2 id="{uid}-title" class="qm-dialog-title">{title}</h2>
-          <IconButton icon={IconClose} label="Close" disabled={!dismissible} onclick={close} />
+          <IconButton icon={IconClose} label={t("common.close")} disabled={!dismissible} onclick={close} />
         </header>
         {#if description}
           <p id="{uid}-description" class="qm-dialog-description">{description}</p>

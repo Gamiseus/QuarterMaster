@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, Checkbox, Dialog } from "../../components/ui";
   import type { LeftoverFields } from "../../lib/bindings";
   import { cleanedText, leftoverRows } from "../../lib/saves/leftover";
@@ -46,8 +47,8 @@
 
 <Dialog
   bind:open
-  title="Clean up {slotName}?"
-  description="These values were written by mods that no profile on this slot loads any more. The game keeps them in the save until they are removed."
+  title={t("saves.cleanup_dialog.title", { name: slotName })}
+  description={t("saves.cleanup_dialog.these_values_were_written_by")}
   initialFocus="content"
   dismissible={!busy}
 >
@@ -57,7 +58,7 @@
       {#each removable as r (r.field)}
         <li>
           <Checkbox
-            label={`${r.field} (from ${r.mods.join(", ")})`}
+            label={t("saves.cleanup_dialog.field_from", { field: r.field, mods: r.mods.join(", ") })}
             bind:checked={() => !skipped[r.field], (v) => (skipped[r.field] = !v)}
             disabled={busy}
           />
@@ -67,26 +68,26 @@
   {/if}
   {#if kept.length > 0}
     <div class="kept-block">
-      <p class="qm-muted">Not removed, because more than one mod wrote them:</p>
+      <p class="qm-muted">{t("saves.cleanup_dialog.not_removed_because_more_than")}</p>
       <ul class="kept" data-testid="cleanup-kept">
         {#each kept as r (r.field)}
-          <li>{r.field} (from {r.mods.join(", ")})</li>
+          <li>{t("saves.cleanup_dialog.field_from", { field: r.field, mods: r.mods.join(", ") })}</li>
         {/each}
       </ul>
     </div>
   {/if}
   <p class="qm-muted">
     {removable.length > 0
-      ? "A backup is made first. Only the ticked values are taken out; everything else in the save stays as it is."
-      : "Nothing here can be removed safely."}
+      ? t("saves.cleanup_dialog.note")
+      : t("saves.cleanup_dialog.nothing")}
   </p>
   {#if blocked}<p class="qm-muted" role="note">{blocked}</p>{/if}
   </div>
   {#snippet footer()}
-    <Button disabled={busy} onclick={() => (open = false)}>{removable.length > 0 ? "Cancel" : "Close"}</Button>
+    <Button disabled={busy} onclick={() => (open = false)}>{removable.length > 0 ? t("common.cancel") : t("common.close")}</Button>
     {#if removable.length > 0}
       <Button variant="primary" disabled={busy || blocked !== null || chosen.length === 0} aria-busy={busy} onclick={cleanUp}>
-        Clean up
+        {t("saves.cleanup_dialog.clean_up")}
       </Button>
     {/if}
   {/snippet}

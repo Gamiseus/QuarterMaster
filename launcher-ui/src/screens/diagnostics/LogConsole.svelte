@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
   import { Button, Panel, StencilHeading, Tabs, TextField } from "../../components/ui";
   import type { LogSource } from "../../lib/bindings";
@@ -7,11 +8,11 @@
   import { logs } from "../../lib/stores/logs.svelte";
   import { toasts } from "../../lib/stores/toasts.svelte";
 
-  const TABS: { value: LogSource; label: string }[] = [
-    { value: "runtime", label: "Game" },
-    { value: "runtime_errors", label: "Game errors" },
-    { value: "launcher", label: "Launcher" },
-  ];
+  const TABS: { value: LogSource; label: string }[] = $derived([
+    { value: "runtime", label: t("diagnostics.log_console.game") },
+    { value: "runtime_errors", label: t("diagnostics.log_console.game_errors") },
+    { value: "launcher", label: t("diagnostics.log_console.launcher") },
+  ]);
 
   let source = $state<LogSource>("runtime");
   let view = $state<HTMLElement | null>(null);
@@ -67,28 +68,28 @@
   }
 
   function pick(v: string) {
-    source = (TABS.find((t) => t.value === v)?.value ?? "runtime") as LogSource;
+    source = (TABS.find((x) => x.value === v)?.value ?? "runtime") as LogSource;
     resume();
   }
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(visible.map((l) => l.line).join("\n"));
-      toasts.info(query.trim() ? "Matching lines copied." : "Log copied.");
+      toasts.info(query.trim() ? t("diagnostics.log_console.lines_copied") : t("diagnostics.log_console.log_copied"));
     } catch {
-      toasts.error("Could not copy the log.", "Select the lines and copy them manually.");
+      toasts.error(t("diagnostics.log_console.copy_failed"), t("diagnostics.log_console.copy_failed_text"));
     }
   }
 </script>
 
 <Panel class="console">
   <div class="head">
-    <StencilHeading level={2}>Live log</StencilHeading>
+    <StencilHeading level={2}>{t("diagnostics.log_console.live_log")}</StencilHeading>
     <div class="tools">
-      <TextField class="filter" label="Filter log lines" hideLabel placeholder="Filter lines" bind:value={query} />
-      <Button size="sm" class="pause" aria-pressed={paused} onclick={togglePause}>Pause</Button>
-      <Button size="sm" disabled={visible.length === 0} onclick={copy}>Copy</Button>
-      <Button size="sm" variant="ghost" disabled={lines.length === 0} onclick={() => logs.clear(source)}>Clear</Button>
+      <TextField class="filter" label={t("diagnostics.log_console.filter_label")} hideLabel placeholder={t("diagnostics.log_console.filter")} bind:value={query} />
+      <Button size="sm" class="pause" aria-pressed={paused} onclick={togglePause}>{t("diagnostics.log_console.pause")}</Button>
+      <Button size="sm" disabled={visible.length === 0} onclick={copy}>{t("common.copy")}</Button>
+      <Button size="sm" variant="ghost" disabled={lines.length === 0} onclick={() => logs.clear(source)}>{t("common.clear")}</Button>
     </div>
   </div>
   <Tabs fill bind:value={() => source, pick} tabs={TABS}>
@@ -97,11 +98,11 @@
         <!-- Lines are plain text, never HTML; matches are marked with elements built from text. -->
         <!-- The view takes focus so keyboard users can scroll it. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="view" role="log" aria-label="Log lines" tabindex="0" bind:this={view} {onscroll}>
+        <div class="view" role="log" aria-label={t("diagnostics.log_console.lines")} tabindex="0" bind:this={view} {onscroll}>
           {#if lines.length === 0}
-            <p class="qm-muted none">No log lines yet.</p>
+            <p class="qm-muted none">{t("diagnostics.log_console.no_lines")}</p>
           {:else if visible.length === 0}
-            <p class="qm-muted none">No lines match the filter.</p>
+            <p class="qm-muted none">{t("diagnostics.log_console.no_match")}</p>
           {:else}
             {#each visible as entry (entry.seq)}
               <div class="line">
@@ -112,7 +113,7 @@
         </div>
         {#if newCount > 0}
           <Button size="sm" variant="primary" class="new-lines" onclick={resume}>
-            {newCount} new {newCount === 1 ? "line" : "lines"}
+            {t("diagnostics.log_console.new_lines", { count: newCount })}
           </Button>
         {/if}
       </div>

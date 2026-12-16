@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Skeleton, TextField } from "../../components/ui";
   import { call } from "../../lib/api";
   import { commands, type DiagnosticRunResult } from "../../lib/bindings";
@@ -33,11 +34,11 @@
   const modName = (id: string) => (mods.list.status === "ready" ? mods.list.data.find((m) => m.id === id)?.name : undefined) ?? id;
   const blocked = $derived(
     !app.startupDone
-      ? "Available once startup has finished."
+      ? t("common.after_startup")
       : game.isBusy
-        ? "Close the game to start a test run."
+        ? t("diagnostics.trace_dialog.close_game")
         : (profiles.activeSummary?.is_builtin ?? false)
-          ? "The Vanilla profile loads no mods, so there is nothing to trace."
+          ? t("diagnostics.trace_dialog.vanilla")
           : null,
   );
   const nothing = $derived(parseNames(globals).length + parseNames(hooks).length === 0);
@@ -88,20 +89,19 @@
 
 <Dialog
   bind:open
-  title="Trace globals in a test run"
-  description="Starts the game once and notes, while it loads, which mod sets each name below and in what order. It also counts the places that call the functions you list. Normal launches are never traced."
+  title={t("diagnostics.trace_dialog.title")}
+  description={t("diagnostics.trace_dialog.intro")}
   initialFocus="content"
   dismissible={!busy}
 >
   {#if !loaded}
-    <div aria-busy="true" aria-label="Loading the suggested names"><Skeleton lines={2} /></div>
+    <div aria-busy="true" aria-label={t("diagnostics.trace_dialog.loading")}><Skeleton lines={2} /></div>
   {:else}
     <div class="fields">
-      <TextField label="Globals to watch" bind:value={globals} placeholder="loadModSettings, saveModSettings" disabled={busy} />
-      <TextField label="Functions whose callers to count" bind:value={hooks} placeholder="onDeath, Events.fire" disabled={busy} />
+      <TextField label={t("diagnostics.trace_dialog.globals")} bind:value={globals} placeholder="loadModSettings, saveModSettings" disabled={busy} />
+      <TextField label={t("diagnostics.trace_dialog.hooks")} bind:value={hooks} placeholder="onDeath, Events.fire" disabled={busy} />
       <p class="qm-muted">
-        Separate names with commas. The fields start with the names the code checks flagged. Your save is backed up
-        first, and the game loads more slowly during this run.
+        {t("diagnostics.trace_dialog.fields_help")}
       </p>
     </div>
   {/if}
@@ -109,22 +109,21 @@
 
   {#if result}
     {@const r = result}
-    <section class="result" aria-label="Last diagnostic run" data-testid="trace-result">
-      <h4>Last run</h4>
+    <section class="result" aria-label={t("diagnostics.trace_dialog.last_run_label")} data-testid="trace-result">
+      <h4>{t("diagnostics.trace_dialog.last_run")}</h4>
       <p class="qm-muted">{resultStatus(r)}</p>
       {#if r.reported || r.globals_trace.length > 0}
-        {#each globalTraces(r) as t (t.name)}
+        {#each globalTraces(r) as tr (tr.name)}
           <div class="item" data-testid="trace-global">
-            <p><span class="name">{t.name}</span> {traceSummary(t)}</p>
-            {#if t.changes.length > 0}
+            <p><span class="name">{tr.name}</span> {traceSummary(tr)}</p>
+            {#if tr.changes.length > 0}
               <ol>
-                {#each t.changes as c (c.seq)}<li>{changeLine(c, modName)}</li>{/each}
+                {#each tr.changes as c (c.seq)}<li>{changeLine(c, modName)}</li>{/each}
               </ol>
             {/if}
-            {#if t.mods > 1}
-              <Callout tone="warn" title="More than one mod sets this name.">
-                The last one in the list is the one the game ends up with. An order rule under Patches can change which
-                mod runs last.
+            {#if tr.mods > 1}
+              <Callout tone="warn" title={t("diagnostics.trace_dialog.many_mods")}>
+                {t("diagnostics.trace_dialog.many_mods_text")}
               </Callout>
             {/if}
           </div>
@@ -144,9 +143,9 @@
   {/if}
 
   {#snippet footer()}
-    <Button disabled={busy} onclick={() => (open = false)}>Close</Button>
+    <Button disabled={busy} onclick={() => (open = false)}>{t("common.close")}</Button>
     <Button variant="primary" disabled={busy || blocked !== null || nothing || !loaded} aria-busy={busy} onclick={start}>
-      Start test run
+      {t("diagnostics.trace_dialog.start")}
     </Button>
   {/snippet}
 </Dialog>

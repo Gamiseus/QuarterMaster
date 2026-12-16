@@ -1,3 +1,4 @@
+import { qm } from "../i18n.svelte";
 import { call, QmCommandError } from "../api";
 import { commands, type ApprovedImpact, type FixChangeDraft, type FixDraft, type PreviewResult } from "../bindings";
 import type { FixAction } from "../patches/fixes";
@@ -118,7 +119,7 @@ class ResolverStore {
     if (!r) return { also: [], asks: [] };
     const also: string[] = [];
     const asks: string[] = [];
-    const label = (id: string) => fixes.list.find((f) => f.id === id)?.label ?? id;
+    const label = (id: string) => qm(fixes.list.find((f) => f.id === id)?.label) ?? id;
     // One preview at a time (the backend runs one per window).
     for (const id of r.fixIds) {
       let p;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RichText from "../../../components/ui/RichText.svelte";
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Select } from "../../../components/ui";
   import type { SpriteItem, StructureZone } from "../../../lib/bindings";
@@ -48,13 +50,13 @@
   const buildingItems = $derived((list?.buildings ?? []).map((b) => ({ value: b, label: b })));
   const whatLabel = $derived(
     opened?.what === "building"
-      ? "A building of the game: its floor picture, with the floors the game lays under it."
+      ? t("modengine.structures_view.what_building")
       : opened?.what === "game_image"
-        ? "An image of the game: a map object, a ruin or a wreck."
+        ? t("modengine.structures_view.what_game_image")
         : opened?.what === "mod_file"
-          ? "A picture of this mod."
+          ? t("modengine.structures_view.what_mod_file")
           : opened?.what === "other_mod_file"
-            ? "A picture of another mod."
+            ? t("modengine.structures_view.what_other_mod")
             : "",
   );
 
@@ -121,7 +123,7 @@
   function duplicateZone(i: number) {
     if (!profile) return;
     const z = clone(profile.zones[i]);
-    const copy = { ...z, origin: null, name: z.name ? `${z.name} copy` : null, points: z.points.map(([x, y]) => [x + 10, y + 10] as [number, number]) };
+    const copy = { ...z, origin: null, name: z.name ? t("profiles.manage_profiles_dialog.copy_name", { name: z.name }) : null, points: z.points.map(([x, y]) => [x + 10, y + 10] as [number, number]) };
     const zones = [...profile.zones.slice(0, i + 1), copy, ...profile.zones.slice(i + 1)];
     structures.set({ ...profile, zones });
     structures.selected = i + 1;
@@ -215,68 +217,68 @@
     }
   }
 
-  const tools: { value: Tool; label: string; title: string }[] = [
-    { value: "select", label: "Select", title: "Pick a zone to move it or drag its handles. Delete removes it; arrow keys move it." },
-    { value: "line", label: "Line", title: "Drag from one end to the other: a wall, a window, a door." },
-    { value: "box", label: "Box", title: "Drag from corner to corner." },
-    { value: "circle", label: "Circle", title: "Drag from the middle out." },
-    { value: "poly", label: "Polygon", title: "Click each corner; click the first again, double-click or press Enter to close it." },
-    { value: "test", label: "Test", title: "Drag from a shooter to a soldier: sight and the soldier's cover, as the game rolls it." },
-  ];
-  const stateItems: { value: State; label: string }[] = [
-    { value: "standing", label: "Standing" },
-    { value: "fortified", label: "Fortified" },
-    { value: "destroyed", label: "Destroyed" },
-  ];
-  const grounds: { value: Ground; label: string }[] = [
-    { value: "checker", label: "Checks" },
-    { value: "dark", label: "Dark" },
-    { value: "light", label: "Light" },
-  ];
+  const tools: { value: Tool; label: string; title: string }[] = $derived([
+    { value: "select", label: t("modengine.structures_view.tool_select"), title: t("modengine.structures_view.tool_select_help") },
+    { value: "line", label: t("modengine.structures_view.tool_line"), title: t("modengine.structures_view.tool_line_help") },
+    { value: "box", label: t("modengine.structures_view.tool_box"), title: t("modengine.structures_view.tool_box_help") },
+    { value: "circle", label: t("modengine.structures_view.tool_circle"), title: t("modengine.structures_view.tool_circle_help") },
+    { value: "poly", label: t("modengine.structures_view.tool_poly"), title: t("modengine.structures_view.tool_poly_help") },
+    { value: "test", label: t("modengine.structures_view.tool_test"), title: t("modengine.structures_view.tool_test_help") },
+  ]);
+  const stateItems: { value: State; label: string }[] = $derived([
+    { value: "standing", label: t("modengine.zone_card.standing") },
+    { value: "fortified", label: t("modengine.zone_card.fortified") },
+    { value: "destroyed", label: t("modengine.structures_view.destroyed") },
+  ]);
+  const grounds: { value: Ground; label: string }[] = $derived([
+    { value: "checker", label: t("modengine.structures_view.ground_checks") },
+    { value: "dark", label: t("modengine.structures_view.ground_dark") },
+    { value: "light", label: t("modengine.structures_view.ground_light") },
+  ]);
   const zoomText = $derived(`${Math.round(zoom * 100)}%`);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="structures" {onkeydown}>
-  <section class="controls" aria-label="Structures">
+  <section class="controls" aria-label={t("modengine.structures_view.structures")}>
     <div class="scroll">
-      <h2 class="qm-stencil head">Structures of {projectName}</h2>
+      <h2 class="qm-stencil head">{t("modengine.structures_view.structures_of", { name: projectName })}</h2>
       {#if !opened}
         <p class="qm-muted intro">
-          Walls, windows, doors and cover zones for a building, a map object or a picture of a mod, drawn on its picture and saved into the mod's structures.toml. The game uses them when a loaded mod has the profile.
+          {t("modengine.structures_view.walls_windows_doors_and_cover")}
         </p>
         {#if list?.problem}
-          <Callout tone="warn">structures.toml has a mistake: {list.problem}</Callout>
+          <Callout tone="warn">{t("modengine.structures_view.toml_problem", { problem: qm(list.problem) })}</Callout>
         {/if}
-        <section class="card" aria-label="In this mod">
-          <h3 class="title">In this mod</h3>
+        <section class="card" aria-label={t("modengine.structures_view.in_this_mod")}>
+          <h3 class="title">{t("modengine.structures_view.in_this_mod")}</h3>
           {#if list && list.entries.length}
             <ul class="entries">
               {#each list.entries as e (e.key)}
                 <li>
                   <button type="button" class="entry" onclick={() => void openKey(e.key)}>
                     <span class="mono key">{e.key}</span>
-                    <span class="qm-muted small">{e.zones} zone{e.zones === 1 ? "" : "s"}</span>
-                    {#if e.problem}<Badge tone="warn">Can't be read</Badge>{/if}
+                    <span class="qm-muted small">{t("modengine.structures_view.zone_count", { count: e.zones })}</span>
+                    {#if e.problem}<Badge tone="warn">{t("modengine.structures_view.can_t_be_read")}</Badge>{/if}
                   </button>
                 </li>
               {/each}
             </ul>
           {:else}
-            <p class="qm-muted small">{list?.exists ? "structures.toml has no profiles yet." : "No structures.toml yet; saving a profile makes one."}</p>
+            <p class="qm-muted small">{list?.exists ? t("modengine.structures_view.no_profiles") : t("modengine.structures_view.no_file")}</p>
           {/if}
         </section>
-        <section class="card" aria-label="Open a structure">
-          <h3 class="title">Open</h3>
+        <section class="card" aria-label={t("modengine.structures_view.open_a_structure")}>
+          <h3 class="title">{t("common.open")}</h3>
           {#if buildingItems.length}
             <div class="row">
-              <div class="grow"><Select label="A building of the game" items={buildingItems} bind:value={building} placeholder="Choose a building" /></div>
-              <Button size="sm" disabled={!building} onclick={() => building && void openKey(building)}>Open</Button>
+              <div class="grow"><Select label={t("modengine.structures_view.a_building_of_the_game")} items={buildingItems} bind:value={building} placeholder={t("modengine.structures_view.choose_a_building")} /></div>
+              <Button size="sm" disabled={!building} onclick={() => building && void openKey(building)}>{t("common.open")}</Button>
             </div>
           {:else}
-            <p class="qm-muted small">The game's buildings show once its files are read (Settings, Paths).</p>
+            <p class="qm-muted small">{t("modengine.structures_view.the_game_s_buildings_show")}</p>
           {/if}
-          <Button onclick={() => (picking = true)}>Pick an image</Button>
+          <Button onclick={() => (picking = true)}>{t("modengine.structures_view.pick_an_image")}</Button>
           <form
             class="row"
             onsubmit={(e) => {
@@ -284,42 +286,42 @@
               void openKey(typed);
             }}
           >
-            <label class="field grow"><span class="small qm-muted">Or its name</span><input type="text" bind:value={typed} placeholder="church, sandBags, art/hut.png" aria-label="Structure name" /></label>
-            <Button size="sm" type="submit" disabled={!typed.trim()}>Open</Button>
+            <label class="field grow"><span class="small qm-muted">{t("modengine.structures_view.or_its_name")}</span><input type="text" bind:value={typed} placeholder={t("modengine.structures_view.church_sandbags_art_hut_png")} aria-label={t("modengine.structures_view.structure_name")} /></label>
+            <Button size="sm" type="submit" disabled={!typed.trim()}>{t("common.open")}</Button>
           </form>
         </section>
         {#if structures.error}
-          <Callout tone="warn">{structures.error}</Callout>
+          <Callout tone="warn">{qm(structures.error)}</Callout>
         {/if}
       {:else if profile}
-        <section class="card" aria-label="Structure">
+        <section class="card" aria-label={t("modengine.structures_view.structure")}>
           <div class="row spread">
             <h3 class="title mono key" title={opened.key}>{opened.key}</h3>
-            <Button size="sm" variant="ghost" onclick={() => void close()}>Open another</Button>
+            <Button size="sm" variant="ghost" onclick={() => void close()}>{t("modengine.structures_view.open_another")}</Button>
           </div>
-          <p class="qm-muted small">{whatLabel}{opened.saved ? "" : " Not in structures.toml yet."}</p>
-          {#if opened.note}<Callout tone="info">{opened.note}</Callout>{/if}
-          {#if opened.problem}<Callout tone="warn">The saved profile can't be read ({opened.problem}). Saving replaces it.</Callout>{/if}
+          <p class="qm-muted small">{whatLabel}{opened.saved ? "" : " " + t("modengine.structures_view.not_in_file")}</p>
+          {#if opened.note}<Callout tone="info">{qm(opened.note)}</Callout>{/if}
+          {#if opened.problem}<Callout tone="warn">{t("modengine.structures_view.unreadable", { problem: opened.problem })}</Callout>{/if}
           {#if opened.destroyed_key}
-            <p class="qm-muted small">Destroyed, it leaves <span class="mono">{opened.destroyed_key}</span>: a profile of that wins over the zones here that hold while destroyed.</p>
+            <p class="qm-muted small">{t("modengine.structures_view.destroyed_leaves", { key: opened.destroyed_key })}</p>
           {/if}
         </section>
 
         {#if structures.building}
-          <section class="card" aria-label="Floor cover">
-            <h3 class="title">Floor cover</h3>
-            <p class="qm-muted small">The cover of the building's floors, where no zone decides. Empty: the game's (its floors' own; 75 fortified).</p>
+          <section class="card" aria-label={t("modengine.structures_view.floor_cover")}>
+            <h3 class="title">{t("modengine.structures_view.floor_cover")}</h3>
+            <p class="qm-muted small">{t("modengine.structures_view.the_cover_of_the_building")}</p>
             <div class="nums">
-              <label><span>Standing</span><input type="number" min="0" max="100" step="1" value={profile.floor_standing === null ? "" : fmt(profile.floor_standing)} placeholder="game's" onchange={(e) => setFloor("floor_standing", e.currentTarget)} aria-label="Floor cover standing" /></label>
-              <label><span>Fortified</span><input type="number" min="0" max="100" step="1" value={profile.floor_fortified === null ? "" : fmt(profile.floor_fortified)} placeholder="75" onchange={(e) => setFloor("floor_fortified", e.currentTarget)} aria-label="Floor cover fortified" /></label>
+              <label><span>{t("modengine.structures_view.standing")}</span><input type="number" min="0" max="100" step="1" value={profile.floor_standing === null ? "" : fmt(profile.floor_standing)} placeholder={t("modengine.structures_view.games")} onchange={(e) => setFloor("floor_standing", e.currentTarget)} aria-label={t("modengine.structures_view.floor_cover_standing")} /></label>
+              <label><span>{t("modengine.structures_view.fortified")}</span><input type="number" min="0" max="100" step="1" value={profile.floor_fortified === null ? "" : fmt(profile.floor_fortified)} placeholder="75" onchange={(e) => setFloor("floor_fortified", e.currentTarget)} aria-label={t("modengine.structures_view.floor_cover_fortified")} /></label>
             </div>
           </section>
         {/if}
 
-        <section class="card" aria-label="Zones">
-          <h3 class="title">Zones</h3>
+        <section class="card" aria-label={t("modengine.structures_view.zones")}>
+          <h3 class="title">{t("modengine.structures_view.zones")}</h3>
           {#if profile.zones.length}
-            <p class="qm-muted small">In order: the first that holds a soldier decides the soldier's cover.</p>
+            <p class="qm-muted small">{t("modengine.structures_view.in_order_the_first_that")}</p>
             <ul class="zones">
               {#each profile.zones as z, i (i)}
                 <li>
@@ -332,7 +334,7 @@
               {/each}
             </ul>
           {:else}
-            <p class="qm-muted small">None yet. Draw one with Line, Box, Circle or Polygon above the picture.</p>
+            <p class="qm-muted small">{t("modengine.structures_view.none_yet_draw_one_with")}</p>
           {/if}
         </section>
 
@@ -350,27 +352,29 @@
           />
         {/if}
 
-        <section class="card" aria-label="Test">
-          <h3 class="title">Test</h3>
+        <section class="card" aria-label={t("modengine.structures_view.test")}>
+          <h3 class="title">{t("modengine.structures_view.test")}</h3>
           <div class="nums">
-            <label title="The shooter's weapon penetration, as the game's weapons have it."><span>Penetration</span><input type="number" step="1" value={structures.penetration} onchange={(e) => setPen(e.currentTarget)} aria-label="Penetration" /></label>
+            <label title={t("modengine.structures_view.the_shooter_s_weapon_penetration")}><span>{t("modengine.structures_view.penetration")}</span><input type="number" step="1" value={structures.penetration} onchange={(e) => setPen(e.currentTarget)} aria-label={t("modengine.structures_view.penetration")} /></label>
           </div>
           {#if result}
             <p class="small" role="status">
-              Sight: {#if result.s.blockedBy === null}<strong class="ok">passes</strong>{:else}<strong class="bad">blocked</strong> by {zoneLabel(profile.zones[result.s.blockedBy], result.s.blockedBy)}{/if}.
+              {t("modengine.structures_view.sight")} {#if result.s.blockedBy === null}<strong class="ok">{t("modengine.structures_view.passes")}</strong>{:else}<strong class="bad">{t("modengine.structures_view.blocked")}</strong> {t("modengine.structures_view.blocked_by", { zone: zoneLabel(profile.zones[result.s.blockedBy], result.s.blockedBy) })}{/if}.
             </p>
             <p class="small" role="status">
               {#if result.c.zone !== null}
-                Cover {fmt(result.c.cover)} from {zoneLabel(profile.zones[result.c.zone], result.c.zone)}{result.c.resist > 0 ? `, penetration ${fmt(result.c.penetration)} after its resist` : ""}:
+                {result.c.resist > 0
+                  ? t("modengine.structures_view.cover_from_resist", { cover: fmt(result.c.cover), zone: zoneLabel(profile.zones[result.c.zone], result.c.zone), pen: fmt(result.c.penetration) })
+                  : t("modengine.structures_view.cover_from", { cover: fmt(result.c.cover), zone: zoneLabel(profile.zones[result.c.zone], result.c.zone) })}
               {:else if result.c.floor !== null}
-                Cover {fmt(result.c.cover)} from the floor:
+                {t("modengine.structures_view.cover_floor", { cover: fmt(result.c.cover) })}
               {:else}
-                No cover where the soldier stands:
+                {t("modengine.structures_view.no_cover")}
               {/if}
-              <strong>{Math.round(result.c.chance * 100)}%</strong> of hits stopped.
+              <RichText key="modengine.structures_view.stopped" args={{ pct: Math.round(result.c.chance * 100) }} />
             </p>
             {#if result.c.facingAway.length}
-              <p class="qm-muted small">{result.c.facingAway.map((n) => zoneLabel(profile.zones[n], n)).join(", ")} covers only against shooters on its other side.</p>
+              <p class="qm-muted small">{t("modengine.structures_view.facing_away", { zones: result.c.facingAway.map((n) => zoneLabel(profile.zones[n], n)).join(", ") })}</p>
             {/if}
             <Button
               size="sm"
@@ -378,103 +382,103 @@
               onclick={() => {
                 structures.shooter = null;
                 structures.soldier = null;
-              }}>Clear</Button
+              }}>{t("common.clear")}</Button
             >
           {:else}
-            <p class="qm-muted small">With Test, drag from a shooter to a soldier on the picture.</p>
+            <p class="qm-muted small">{t("modengine.structures_view.with_test_drag_from_a")}</p>
           {/if}
         </section>
 
         <div class="row">
-          <Button size="sm" variant="ghost" disabled={structures.undoSize === 0} onclick={() => structures.undo()}>Undo</Button>
-          <Button size="sm" variant="ghost" disabled={structures.redoSize === 0} onclick={() => structures.redo()}>Redo</Button>
+          <Button size="sm" variant="ghost" disabled={structures.undoSize === 0} onclick={() => structures.undo()}>{t("common.undo")}</Button>
+          <Button size="sm" variant="ghost" disabled={structures.redoSize === 0} onclick={() => structures.redo()}>{t("common.redo")}</Button>
         </div>
       {/if}
     </div>
 
     {#if opened && profile}
-      <section class="savebar" aria-label="Save">
+      <section class="savebar" aria-label={t("common.save")}>
         <div class="row wrap">
           <Button variant="primary" disabled={!structures.dirty || structures.saving || editedThere} aria-busy={structures.saving} onclick={() => void save()}>
-            {structures.saving ? "Saving..." : "Save to mod"}
+            {structures.saving ? t("common.saving") : t("modengine.sprite_view.save")}
           </Button>
           {#if structures.dirty}
-            <Button variant="ghost" title="Back to the profile as saved." onclick={() => structures.discard()}>Revert</Button>
-            <Badge tone="warn">Not saved</Badge>
+            <Button variant="ghost" title={t("modengine.structures_view.back_to_the_profile_as")} onclick={() => structures.discard()}>{t("modengine.structures_view.revert")}</Button>
+            <Badge tone="warn">{t("modengine.structures_view.not_saved")}</Badge>
           {:else if opened.saved}
-            <Button variant="ghost" disabled={structures.saving || editedThere} title="Take this profile out of structures.toml." onclick={() => (confirmRemove = true)}>Remove from mod</Button>
+            <Button variant="ghost" disabled={structures.saving || editedThere} title={t("modengine.structures_view.take_this_profile_out_of")} onclick={() => (confirmRemove = true)}>{t("modengine.structures_view.remove_from_mod")}</Button>
           {/if}
         </div>
         {#if editedThere}
           <p class="note small" role="status">
-            structures.toml has changes not saved in the Files view. Save or undo them there first, so neither overwrites the other.
-            <button type="button" class="link" onclick={openFile}>Open it</button>
+            {t("modengine.sprite_view.edited_there", { file: "structures.toml" })}
+            <button type="button" class="link" onclick={openFile}>{t("modengine.sprite_view.open_it")}</button>
           </p>
         {:else if structures.lastSaved}
-          <p class="saved small" role="status">{structures.lastSaved.message}</p>
+          <p class="saved small" role="status">{qm(structures.lastSaved.message)}</p>
           {#each structures.lastSaved.warnings as w (w)}
-            <p class="note small">{w}</p>
+            <p class="note small">{qm(w)}</p>
           {/each}
           {#if structures.lastSaved.written}
             <details class="lines">
-              <summary class="small">The lines in structures.toml</summary>
+              <summary class="small">{t("modengine.structures_view.the_lines_in_structures_toml")}</summary>
               <pre class="written">{structures.lastSaved.written}</pre>
             </details>
           {/if}
         {:else}
-          <p class="qm-muted small">Into structures.toml, keeping its comments.</p>
+          <p class="qm-muted small">{t("modengine.structures_view.into_structures_toml_keeping_its")}</p>
         {/if}
       </section>
     {/if}
   </section>
 
-  <section class="view" aria-label="Picture">
+  <section class="view" aria-label={t("modengine.structures_view.picture")}>
     {#if opened}
       <div class="bar">
-        <div class="seg" role="group" aria-label="Tool">
-          {#each tools as t (t.value)}
-            <button type="button" title={t.title} aria-pressed={structures.tool === t.value} onclick={() => (structures.tool = t.value)}>{t.label}</button>
+        <div class="seg" role="group" aria-label={t("modengine.structures_view.tool")}>
+          {#each tools as tool (tool.value)}
+            <button type="button" title={tool.title} aria-pressed={structures.tool === tool.value} onclick={() => (structures.tool = tool.value)}>{tool.label}</button>
           {/each}
         </div>
-        <div class="row" role="group" aria-label="Zoom">
-          <Button size="sm" variant="ghost" aria-label="Zoom out" disabled={zoom <= ZOOMS[0]} onclick={() => canvas?.zoomBy(-1)}>-</Button>
+        <div class="row" role="group" aria-label={t("modengine.structures_view.zoom")}>
+          <Button size="sm" variant="ghost" aria-label={t("modengine.structures_view.zoom_out")} disabled={zoom <= ZOOMS[0]} onclick={() => canvas?.zoomBy(-1)}>-</Button>
           <span class="zoom small" aria-live="polite">{zoomText}</span>
-          <Button size="sm" variant="ghost" aria-label="Zoom in" disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onclick={() => canvas?.zoomBy(1)}>+</Button>
-          <Button size="sm" variant="ghost" onclick={() => canvas?.fit()}>Fit</Button>
-          <Button size="sm" variant="ghost" onclick={() => canvas?.zoomTo(1)}>Game size</Button>
+          <Button size="sm" variant="ghost" aria-label={t("modengine.structures_view.zoom_in")} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} onclick={() => canvas?.zoomBy(1)}>+</Button>
+          <Button size="sm" variant="ghost" onclick={() => canvas?.fit()}>{t("modengine.structures_view.fit")}</Button>
+          <Button size="sm" variant="ghost" onclick={() => canvas?.zoomTo(1)}>{t("modengine.structures_view.game_size")}</Button>
         </div>
       </div>
       <div class="bar">
-        <div class="seg" role="group" aria-label="State">
+        <div class="seg" role="group" aria-label={t("modengine.structures_view.state")}>
           {#each stateItems as s (s.value)}
             <button type="button" aria-pressed={structures.state === s.value} onclick={() => (structures.state = s.value)}>{s.label}</button>
           {/each}
         </div>
-        <label class="inline small" title="Turn the preview, as the object can be turned on the map. The zones turn with it.">Turn <input type="number" step="15" value={fmt(structures.turn)} onchange={(e) => setTurn(e.currentTarget)} aria-label="Preview turn in degrees" /></label>
+        <label class="inline small" title={t("modengine.structures_view.turn_the_preview_as_the")}>{t("modengine.structures_view.turn")} <input type="number" step="15" value={fmt(structures.turn)} onchange={(e) => setTurn(e.currentTarget)} aria-label={t("modengine.structures_view.preview_turn_in_degrees")} /></label>
         {#if !structures.building}
-          <label class="inline small" title="The size the object is drawn at on the map: 10 is the picture's own.">Size <input type="number" step="1" min="1" value={fmt(structures.size)} onchange={(e) => setSize(e.currentTarget)} aria-label="Preview size" /></label>
+          <label class="inline small" title={t("modengine.structures_view.the_size_the_object_is")}>{t("modengine.structures_view.size")} <input type="number" step="1" min="1" value={fmt(structures.size)} onchange={(e) => setSize(e.currentTarget)} aria-label={t("modengine.structures_view.preview_size")} /></label>
         {:else}
-          <button type="button" class="toggle" aria-pressed={structures.showFloors} title="The floor areas the game lays for the building, with their cover." onclick={() => (structures.showFloors = !structures.showFloors)}>Floors</button>
+          <button type="button" class="toggle" aria-pressed={structures.showFloors} title={t("modengine.structures_view.the_floor_areas_the_game")} onclick={() => (structures.showFloors = !structures.showFloors)}>{t("modengine.structures_view.floors")}</button>
         {/if}
-        <button type="button" class="toggle" aria-pressed={structures.showImage} onclick={() => (structures.showImage = !structures.showImage)}>Picture</button>
-        <div class="seg" role="group" aria-label="Background">
+        <button type="button" class="toggle" aria-pressed={structures.showImage} onclick={() => (structures.showImage = !structures.showImage)}>{t("modengine.structures_view.picture")}</button>
+        <div class="seg" role="group" aria-label={t("modengine.structures_view.background")}>
           {#each grounds as g (g.value)}
             <button type="button" aria-pressed={structures.ground === g.value} onclick={() => (structures.ground = g.value)}>{g.label}</button>
           {/each}
         </div>
       </div>
-      <div class="legend small" aria-label="Legend">
+      <div class="legend small" aria-label={t("modengine.structures_view.legend")}>
         {#each LEGEND as l (l.label)}
           <span class="item"><span class="swatch" style:background={l.colour} aria-hidden="true"></span>{l.label}</span>
         {/each}
       </div>
       <StructureCanvas bind:this={canvas} bind:zoom />
       <p id="structure-canvas-help" class="qm-muted small help">
-        Zones snap to the picture's edges and other zones' corners (Alt: no snapping). Faint zones don't hold in the state shown. The dashed box is the cover area the game lays for the selected zone. Scroll to zoom; drag the background to look around.
+        {t("modengine.structures_view.zones_snap_to_the_picture")}
       </p>
     {:else}
       <div class="empty">
-        <EmptyState title="No structure open" body="Open a building, a map object or a picture on the left." />
+        <EmptyState title={t("modengine.structures_view.no_structure_open")} body={t("modengine.structures_view.empty_text")} />
       </div>
       <p id="structure-canvas-help" hidden></p>
     {/if}
@@ -485,26 +489,26 @@
 
 <Dialog
   bind:open={() => asking !== null, (v) => !v && asking?.resolve(false)}
-  title="Save the profile first?"
-  description={`The profile of ${structures.opened?.key ?? "this structure"} is not saved.`}
+  title={t("modengine.structures_view.save_the_profile_first")}
+  description={t("modengine.structures_view.not_saved_desc", { name: structures.opened?.key ?? t("modengine.structures_view.this_structure") })}
 >
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => asking?.resolve(false)}>Cancel</Button>
+    <Button variant="ghost" onclick={() => asking?.resolve(false)}>{t("common.cancel")}</Button>
     <Button
       onclick={() => {
         if (structures.saved) structures.profile = clone(structures.saved);
         asking?.resolve(true);
-      }}>Don't save</Button
+      }}>{t("modengine.sprite_view.dont_save")}</Button
     >
-    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await save())}>Save</Button>
+    <Button variant="primary" data-autofocus="" disabled={editedThere} onclick={async () => asking?.resolve(await save())}>{t("common.save")}</Button>
   {/snippet}
 </Dialog>
 
 <ConfirmDialog
   bind:open={confirmRemove}
-  title="Remove the profile?"
-  body={`[${structures.opened?.key ?? ""}] comes out of structures.toml, with its comments.`}
-  confirmLabel="Remove"
+  title={t("modengine.structures_view.remove_the_profile")}
+  body={t("modengine.structures_view.remove_body", { key: structures.opened?.key ?? "" })}
+  confirmLabel={t("common.remove")}
   onconfirm={() => void structures.remove()}
 />
 

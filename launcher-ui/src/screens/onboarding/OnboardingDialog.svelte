@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RichText from "../../components/ui/RichText.svelte";
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Dialog, RadioGroup, Skeleton } from "../../components/ui";
   import type { DetectedPaths, LaunchMethod } from "../../lib/bindings";
@@ -7,20 +9,20 @@
   import { setup } from "../../lib/stores/setup.svelte";
   import PathField from "../settings/PathField.svelte";
 
-  const STEP_TITLES: Record<OnboardingStep, string> = {
-    game: "The game and your saves",
-    workspace: "Workspace folder",
-    launch: "Launch method",
+  const STEP_TITLES: Record<OnboardingStep, () => string> = {
+    game: () => t("onboarding.onboarding_dialog.step_game"),
+    workspace: () => t("onboarding.onboarding_dialog.step_workspace"),
+    launch: () => t("onboarding.onboarding_dialog.step_launch"),
   };
   const STEP_NUMBER: Record<OnboardingStep, number> = { game: 1, workspace: 2, launch: 3 };
-  const GAME_FIELDS: { key: Exclude<PathKey, "workspace_mods_dir">; label: string; kind: "exe" | "dir" }[] = [
-    { key: "game_exe_path", label: "Game executable (mnb.exe)", kind: "exe" },
-    { key: "save_dir_path", label: "Save folder", kind: "dir" },
-  ];
-  const METHODS: { value: LaunchMethod; label: string; description: string }[] = [
-    { value: "steam_url", label: "Steam", description: "Starts the game through Steam. Best for a Steam copy." },
-    { value: "direct_exe", label: "Direct", description: "Starts mnb.exe directly." },
-  ];
+  const GAME_FIELDS: { key: Exclude<PathKey, "workspace_mods_dir">; label: string; kind: "exe" | "dir" }[] = $derived([
+    { key: "game_exe_path", label: t("common.game_exe"), kind: "exe" },
+    { key: "save_dir_path", label: t("common.save_folder"), kind: "dir" },
+  ]);
+  const METHODS: { value: LaunchMethod; label: string; description: string }[] = $derived([
+    { value: "steam_url", label: t("common.launch_steam"), description: t("onboarding.onboarding_dialog.steam_text") },
+    { value: "direct_exe", label: t("common.launch_direct"), description: t("onboarding.onboarding_dialog.direct_text") },
+  ]);
 
   let step = $state<OnboardingStep>("game");
   let found = $state<DetectedPaths | null>(null);
@@ -89,25 +91,23 @@
 
 <Dialog
   bind:open={() => shown, (v) => !v && later()}
-  title="Welcome to QuarterMaster"
-  description="Three quick steps to get the game ready for mods. You can change all of this later in Settings."
+  title={t("onboarding.onboarding_dialog.welcome_to_quartermaster")}
+  description={t("onboarding.onboarding_dialog.three_quick_steps_to_get")}
   size="lg"
   explicitClose
 >
   <div class="steps">
-    <p class="qm-muted count">Step {STEP_NUMBER[step]} of 3</p>
-    <h3 class="step-title">{STEP_TITLES[step]}</h3>
+    <p class="qm-muted count">{t("onboarding.onboarding_dialog.step_of", { step: STEP_NUMBER[step], total: 3 })}</p>
+    <h3 class="step-title">{STEP_TITLES[step]()}</h3>
     {#if step === "game"}
       {#if !found}
-        <div aria-busy="true" aria-label="Looking for the game"><Skeleton lines={5} /></div>
+        <div aria-busy="true" aria-label={t("onboarding.onboarding_dialog.looking_for_the_game")}><Skeleton lines={5} /></div>
       {:else}
         <p class="qm-muted intro">
           {#if found.game_exe_path}
-            QuarterMaster looked for the game and found it{found.game_version ? ` (version ${found.game_version})` : ""}.
-            Check the two paths; Auto-detect looks again, Browse picks another.
+            {found.game_version ? t("onboarding.onboarding_dialog.found_version", { version: found.game_version }) : t("onboarding.onboarding_dialog.found")}
           {:else}
-            QuarterMaster could not find the game by itself. Press Auto-detect to look again, or Browse to
-            <code>mnb.exe</code> in the Mud and Blood folder.
+            <RichText key="onboarding.onboarding_dialog.not_found" />
           {/if}
         </p>
         {#each GAME_FIELDS as f (f.key)}
@@ -123,11 +123,9 @@
       {/if}
     {:else if step === "workspace"}
       <p class="intro">
-        The workspace is a folder for <strong>making</strong> mods: each folder inside it is a mod you are working on,
-        and QuarterMaster can run them as they are. Mods you install do not go here; they go into QuarterMaster's
-        library.
+        <RichText key="onboarding.onboarding_dialog.workspace_intro" />
       </p>
-      <PathField label="Workspace mods folder" kind="dir" value={draft.workspace_mods_dir} onchange={(p) => (draft.workspace_mods_dir = p)}>
+      <PathField label={t("onboarding.onboarding_dialog.workspace_mods_folder")} kind="dir" value={draft.workspace_mods_dir} onchange={(p) => (draft.workspace_mods_dir = p)}>
         {#snippet actions()}
           <Button
             size="sm"
@@ -135,26 +133,25 @@
             disabled={suggested === null || draft.workspace_mods_dir === suggested}
             onclick={() => (draft.workspace_mods_dir = suggested)}
           >
-            Use the suggested folder
+            {t("onboarding.onboarding_dialog.use_suggested")}
           </Button>
         {/snippet}
       </PathField>
       <ul class="qm-muted notes">
-        <li>The suggested folder sits beside QuarterMaster and is made for you. If you only play, leave it as it is.</li>
-        <li>Already have a folder of your own mods? Pick it with Browse. Any folder on any drive works.</li>
+        <li>{t("onboarding.onboarding_dialog.the_suggested_folder_sits_beside")}</li>
+        <li>{t("onboarding.onboarding_dialog.already_have_a_folder_of")}</li>
       </ul>
     {:else}
       <p class="qm-muted intro">
-        This is how the Launch button starts the game. If you are not sure, keep the one chosen for you. After setup,
-        add mods on the Mods screen's Browse tab, then press Launch.
+        {t("onboarding.onboarding_dialog.this_is_how_the_launch")}
       </p>
-      <RadioGroup label="Default launch method" items={METHODS} bind:value={method} />
+      <RadioGroup label={t("onboarding.onboarding_dialog.default_launch_method")} items={METHODS} bind:value={method} />
     {/if}
   </div>
   {#snippet footer()}
-    <Button variant="ghost" class="later" disabled={busy} onclick={later}>Set up later</Button>
+    <Button variant="ghost" class="later" disabled={busy} onclick={later}>{t("onboarding.onboarding_dialog.set_up_later")}</Button>
     {#if step !== "game"}
-      <Button disabled={busy} onclick={() => (step = prevStep(step))}>Back</Button>
+      <Button disabled={busy} onclick={() => (step = prevStep(step))}>{t("common.back")}</Button>
     {/if}
     <!-- One button for Next and Finish, so focus stays on it when the last step opens. -->
     <Button
@@ -162,7 +159,7 @@
       disabled={busy || !found}
       onclick={() => (step === "launch" ? void finish() : (step = nextStep(step)))}
     >
-      {step === "launch" ? "Finish" : "Next"}
+      {step === "launch" ? t("common.finish") : t("common.next")}
     </Button>
   {/snippet}
 </Dialog>
@@ -199,10 +196,6 @@
     font-size: var(--qm-text-12);
   }
 
-  code {
-    font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-12);
-  }
 
   :global(.qm-dialog .later) {
     margin-right: auto;

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Badge, Button, ConfirmDialog } from "../../../components/ui";
   import type { CatalogEntry } from "../../../lib/bindings";
   import { formatLicense, formatUpdated } from "../../../lib/catalog/format";
@@ -14,7 +15,7 @@
 
   const uid = $props.id();
   const nexus = $derived(entry.source_type === "NexusMods");
-  const reason = $derived(entry.download_url ? installs.blockReason() : "No download for this entry.");
+  const reason = $derived(entry.download_url ? installs.blockReason() : t("mods.catalog_card.no_download"));
   // The list can name an older release than the one installed (the site has not caught up yet).
   let olderOpen = $state(false);
   const install = () => catalog.install(entry).catch(() => {});
@@ -27,7 +28,7 @@
       <span class="qm-muted owner">{entry.owner}</span>
     </div>
     {#if entry.installed}
-      <Badge tone="ok">Installed {entry.installed_version ?? ""}</Badge>
+      <Badge tone="ok">{t("mods.catalog_card.installed", { version: entry.installed_version ?? "" })}</Badge>
     {/if}
   </header>
   {#if entry.description}
@@ -36,16 +37,16 @@
   <dl class="meta">
     {#if !nexus}
       <!-- The mod list has no star counts (it is not read from GitHub's API); a 0 would only mislead. -->
-      {#if entry.stargazers_count > 0}<div><dt>Stars</dt><dd>{entry.stargazers_count}</dd></div>{/if}
+      {#if entry.stargazers_count > 0}<div><dt>{t("mods.catalog_card.stars")}</dt><dd>{entry.stargazers_count}</dd></div>{/if}
     {/if}
-    {#if entry.latest_version}<div><dt>Version</dt><dd>{entry.latest_version}</dd></div>{/if}
-    <div><dt>Updated</dt><dd>{formatUpdated(entry.updated_at)}</dd></div>
+    {#if entry.latest_version}<div><dt>{t("common.version")}</dt><dd>{entry.latest_version}</dd></div>{/if}
+    <div><dt>{t("mods.catalog_card.updated")}</dt><dd>{formatUpdated(entry.updated_at)}</dd></div>
     {#if !nexus}
-      <div><dt>License</dt><dd>{formatLicense(entry.license)}</dd></div>
+      <div><dt>{t("mods.catalog_card.license")}</dt><dd>{formatLicense(entry.license)}</dd></div>
     {/if}
   </dl>
   {#if entry.topics.length > 0}
-    <ul class="topics" aria-label="Topics">
+    <ul class="topics" aria-label={t("mods.catalog_card.topics")}>
       {#each entry.topics as topic (topic)}
         <li><Badge>{topic}</Badge></li>
       {/each}
@@ -53,14 +54,14 @@
   {/if}
   <footer class="actions">
     {#if nexus}
-      <Button size="sm" variant="primary" onclick={() => openExternal(entry.html_url)}>Open page</Button>
+      <Button size="sm" variant="primary" onclick={() => openExternal(entry.html_url)}>{t("mods.catalog_card.open_page")}</Button>
     {:else}
-      <Button size="sm" variant="ghost" onclick={() => openExternal(entry.html_url)}>Open page</Button>
+      <Button size="sm" variant="ghost" onclick={() => openExternal(entry.html_url)}>{t("mods.catalog_card.open_page")}</Button>
       {#if entry.installed_newer}
-        <Button size="sm" variant="ghost" disabled={reason !== null} onclick={() => (olderOpen = true)}>Install older version</Button>
+        <Button size="sm" variant="ghost" disabled={reason !== null} onclick={() => (olderOpen = true)}>{t("mods.catalog_card.install_older_version")}</Button>
       {:else}
         <Button size="sm" variant="primary" disabled={reason !== null} onclick={install}>
-          {entry.installed ? "Reinstall" : "Install"}
+          {entry.installed ? t("plan.reinstall") : t("common.install")}
         </Button>
       {/if}
       {#if reason}
@@ -72,9 +73,9 @@
 
 <ConfirmDialog
   bind:open={olderOpen}
-  title={`Install the older ${entry.name}?`}
-  body={`The mod list offers ${entry.name} ${entry.latest_version ?? ""}, older than the ${entry.installed_version ?? ""} you have. A release can be out before the list names it: Check now in Settings, Updates looks for it. Installing this one puts the older version in place of yours, unless Settings keeps the old version when a mod updates.`}
-  confirmLabel={`Install ${entry.latest_version ?? "it"}`}
+  title={t("mods.catalog_card.older_title", { name: entry.name })}
+  body={t("mods.catalog_card.older_body", { name: entry.name, version: entry.latest_version ?? "", installed: entry.installed_version ?? "" })}
+  confirmLabel={entry.latest_version ? t("mods.catalog_card.install_version", { version: entry.latest_version }) : t("mods.catalog_card.install_it")}
   onconfirm={install}
 />
 

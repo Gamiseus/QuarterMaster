@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import type { StructureZone } from "../../../lib/bindings";
   import { zoomStep } from "../../../lib/engine/sprites";
@@ -443,7 +444,7 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
   role="application"
-  aria-label="Structure canvas"
+  aria-label={t("modengine.structure_canvas.structure_canvas")}
   aria-describedby="structure-canvas-help"
   tabindex="0"
   style:cursor
@@ -524,7 +525,7 @@
 
   {#each floorShapes as f (f.i)}
     {#if opened?.floors[f.i] && zoom >= 0.3}
-      <span class="floor-label" style:left="{f.label.x}px" style:top="{f.label.y}px">{opened.floors[f.i].name || "floor"}{profile ? `, cover ${Math.round(floorCover(profile, opened.floors[f.i], structures.state))}` : ""}</span>
+      <span class="floor-label" style:left="{f.label.x}px" style:top="{f.label.y}px">{opened.floors[f.i].name || t("modengine.structure_canvas.floor")}{profile ? ", " + t("modengine.structure_canvas.cover", { n: Math.round(floorCover(profile, opened.floors[f.i], structures.state)) }) : ""}</span>
     {/if}
   {/each}
 

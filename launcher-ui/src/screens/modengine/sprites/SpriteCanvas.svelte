@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { onDestroy, untrack } from "svelte";
   import type { SpritePlace } from "../../../lib/bindings";
   import { bounds, centreOf, corners, moved, resized, turnHandle, turned, zoomStep, type Point } from "../../../lib/engine/sprites";
@@ -244,7 +245,7 @@
   bind:clientWidth={width}
   bind:clientHeight={height}
   role="application"
-  aria-label="Line-up canvas"
+  aria-label={t("modengine.sprite_canvas.line_up_canvas")}
   aria-describedby="sprite-canvas-help"
   tabindex="0"
   style:cursor

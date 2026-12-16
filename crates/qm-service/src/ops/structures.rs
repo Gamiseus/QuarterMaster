@@ -422,10 +422,10 @@ impl Service {
             None
         };
         let mut message = match &def {
+            Some(d) if d.zones.len() == 1 => format!("Saved [{key}] to {STRUCTURES_FILE}: 1 zone."),
             Some(d) => format!(
-                "Saved [{key}] to {STRUCTURES_FILE}: {} zone{}.",
-                d.zones.len(),
-                if d.zones.len() == 1 { "" } else { "s" }
+                "Saved [{key}] to {STRUCTURES_FILE}: {} zones.",
+                d.zones.len()
             ),
             None => format!("Took [{key}] out of {STRUCTURES_FILE}."),
         };

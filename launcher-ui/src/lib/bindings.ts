@@ -4849,7 +4849,11 @@ export type SettingsPatch = { game_exe_path: string | null; save_dir_path: strin
 /**
  * `Some(true)` unsets the workspace mods folder (`workspace_mods_dir` is ignored then).
  */
-clear_workspace_mods_dir: boolean | null; color_vision: string | null; high_contrast: boolean | null; text_scale: number | null }
+clear_workspace_mods_dir: boolean | null; color_vision: string | null; high_contrast: boolean | null; text_scale: number | null; 
+/**
+ * A language code ("de", "pt-BR"), or empty to follow Windows.
+ */
+language: string | null }
 /**
  * `LauncherSettings` without the token itself.
  */
@@ -4858,6 +4862,10 @@ export type SettingsView = { game_exe_path: string | null; save_dir_path: string
  * A mod update keeps the old version installed as well.
  */
 keep_old_mod_versions: boolean; color_vision: string; high_contrast: boolean; text_scale: number; 
+/**
+ * The launcher's language code; empty follows Windows.
+ */
+language: string; 
 /**
  * Mod id -> the colour (1 to 8) picked for it.
  */

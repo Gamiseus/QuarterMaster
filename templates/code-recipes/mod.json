@@ -1,0 +1,19 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Code recipes for the battle: shorter waits between Classic's waves, a message on a timer, a box and a button drawn on the battle screen, sandbags where you click for tactical points, reinforcements as the waves go on, and the wounded patched up at each wave.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "events",
+    "placed_objects",
+    "vehicles",
+    "wave_tables"
+  ]
+}

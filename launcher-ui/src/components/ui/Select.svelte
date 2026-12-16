@@ -1,4 +1,5 @@
 <script lang="ts" generics="T">
+  import { t } from "../../lib/i18n.svelte";
   import { Select } from "bits-ui";
   import IconCheck from "../icons/IconCheck.svelte";
   import IconChevronDown from "../icons/IconChevronDown.svelte";
@@ -18,7 +19,7 @@
     value = $bindable(),
     items,
     label,
-    placeholder = "Select...",
+    placeholder,
     hideLabel = false,
     disabled = false,
     class: className = "",
@@ -32,7 +33,7 @@
   // bits-ui values are strings; use the item index so T can be any type.
   const selectedIndex = $derived(items.findIndex((item) => item.value === value));
   const selectedKey = $derived(selectedIndex < 0 ? "" : String(selectedIndex));
-  const selectedLabel = $derived(selectedIndex < 0 ? placeholder : items[selectedIndex].label);
+  const selectedLabel = $derived(selectedIndex < 0 ? (placeholder ?? t("ui.select.placeholder")) : items[selectedIndex].label);
   const bitsItems = $derived(items.map((item, i) => ({ value: String(i), label: item.label })));
 
   function onValueChange(key: string) {

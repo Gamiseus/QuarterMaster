@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Callout } from "../../../components/ui";
   import { lineRules } from "../../../lib/stores/linerules.svelte";
 
@@ -27,13 +28,12 @@
   }
 </script>
 
-<Callout tone="info" title="Newer rules for shared lines" class="line-rules-notice">
+<Callout tone="info" title={t("mods.line_rules_notice.newer_rules_for_shared_lines")} class="line-rules-notice">
   <p>
-    QuarterMaster now keeps code a mod adds below a line it rewrites with that line, and follows
-    a mod's lines after another mod edits them. This changes {lineRules.countText} in this profile.
+    {t("mods.line_rules_notice.text", { places: lineRules.countText })}
   </p>
   <div class="actions">
-    <Button size="sm" variant="primary" disabled={!canMutate || busy} onclick={() => run(true)}>Use the new order</Button>
+    <Button size="sm" variant="primary" disabled={!canMutate || busy} onclick={() => run(true)}>{t("mods.line_rules_notice.use_the_new_order")}</Button>
     <Button
       size="sm"
       disabled={lines.length === 0}
@@ -41,12 +41,12 @@
       aria-controls={`${uid}-review`}
       onclick={() => (reviewing = !reviewing)}
     >
-      Review
+      {t("common.review")}
     </Button>
-    <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => run(false)}>Keep the older order</Button>
+    <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => run(false)}>{t("mods.line_rules_notice.keep_the_older_order")}</Button>
   </div>
   {#if reviewing && lines.length > 0}
-    <ul id={`${uid}-review`} class="review" aria-label="What changes">
+    <ul id={`${uid}-review`} class="review" aria-label={t("mods.line_rules_notice.what_changes")}>
       {#each lines as line, i (`${line}:${i}`)}<li>{line}</li>{/each}
     </ul>
   {/if}

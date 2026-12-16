@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, EmptyState, Section, Skeleton, Switch } from "../../../components/ui";
   import { call } from "../../../lib/api";
@@ -167,10 +168,10 @@
   {@const like = runLikeText(f, modNames)}
   {@const last = runLastText(f)}
   <li>
-    <article class="fix" aria-label={f.label}>
+    <article class="fix" aria-label={qm(f.label)}>
       <div class="top">
         <Badge tone={badge.tone}>{badge.text}</Badge>
-        <span class="label" id={named}>{f.label}</span>
+        <span class="label" id={named}>{qm(f.label)}</span>
       </div>
       {#if f.target_file || f.patch}
         <p class="where">
@@ -179,19 +180,19 @@
       {/if}
       <p class="qm-muted small">{provenanceText(f)}</p>
       {#if note}<p class="small">{note}</p>{/if}
-      {#if f.fallback_text}<p class="small">{f.fallback_text}</p>{/if}
+      {#if f.fallback_text}<p class="small">{qm(f.fallback_text)}</p>{/if}
       <div class="actions">
         {#if !f.legacy}
-          <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => askUndo(f)}>Undo...</Button>
+          <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => askUndo(f)}>{t("common.undo_more")}</Button>
         {:else if removal}
           <!-- A row from before the fix list: taken out with the command that made it (D38). -->
           <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => run(() => fixes.removeLegacy(f))}>{removal.text}</Button>
         {/if}
         {#if f.patch}
-          <Button size="sm" variant="ghost" aria-describedby={named} onclick={() => show(f)}>Show in file</Button>
+          <Button size="sm" variant="ghost" aria-describedby={named} onclick={() => show(f)}>{t("mods.fixes_view.show_in_file")}</Button>
         {/if}
         {#if canReview(f)}
-          <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => review(f)}>Review...</Button>
+          <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => review(f)}>{t("common.review_more")}</Button>
         {/if}
         {#if like}
           <!-- An older copy runs after every mod's patches; this runs it as its base mod (D58). -->
@@ -203,7 +204,7 @@
         <!-- A load order change cannot be paused; one paused before can still resume. -->
         {#if !f.legacy && (f.kind !== "mod_order" || f.paused)}
           <Switch
-            label="Pause"
+            label={t("mods.fixes_view.pause")}
             aria-describedby={named}
             checked={f.paused}
             disabled={!canMutate || busy}
@@ -216,8 +217,8 @@
             variant="ghost"
             aria-describedby={named}
             disabled={!canMutate || busy || !f.can_export}
-            title={f.export_blocked_reason ?? undefined}
-            onclick={() => saveAsCompat(f)}>Save as compatibility patch...</Button
+            title={qm(f.export_blocked_reason) ?? undefined}
+            onclick={() => saveAsCompat(f)}>{t("mods.fixes_view.save_compat")}</Button
           >
         {/if}
       </div>
@@ -227,35 +228,35 @@
 
 <div class="fixes-view" aria-busy={fixes.refreshing}>
   {#if view.status === "loading"}
-    <div aria-busy="true" aria-label="Loading fixes"><Skeleton lines={5} /></div>
+    <div aria-busy="true" aria-label={t("mods.fixes_view.loading_fixes")}><Skeleton lines={5} /></div>
   {:else if view.status === "error"}
-    <Callout tone="danger" title="Could not load the fixes.">
-      {view.message}
-      {#snippet action()}<Button size="sm" onclick={() => fixes.load().catch(() => {})}>Retry</Button>{/snippet}
+    <Callout tone="danger" title={t("mods.fixes_view.could_not_load_the_fixes")}>
+      {qm(view.message)}
+      {#snippet action()}<Button size="sm" onclick={() => fixes.load().catch(() => {})}>{t("common.retry")}</Button>{/snippet}
     </Callout>
   {:else if data}
     {#if imported > 0}
       <Callout tone="info">
-        QuarterMaster now keeps a list of your fixes. {imported} earlier {imported === 1 ? "change was" : "changes were"} imported.
-        {#snippet action()}<Button size="sm" disabled={busy} onclick={dismissImport}>Got it</Button>{/snippet}
+        {t("mods.fixes_view.imported", { count: imported })}
+        {#snippet action()}<Button size="sm" disabled={busy} onclick={dismissImport}>{t("mods.fixes_view.got_it")}</Button>{/snippet}
       </Callout>
     {/if}
     {#if !data.migrated && data.migration_error}
-      <Callout tone="warn" title="Your earlier fixes could not be imported yet.">
+      <Callout tone="warn" title={t("mods.fixes_view.your_earlier_fixes_could_not")}>
         {data.migration_error}
         {#snippet action()}
-          <Button size="sm" disabled={!canMutate || busy} onclick={() => run(() => fixes.retryImport())}>Retry import</Button>
+          <Button size="sm" disabled={!canMutate || busy} onclick={() => run(() => fixes.retryImport())}>{t("mods.fixes_view.retry_import")}</Button>
         {/snippet}
       </Callout>
     {/if}
     {#if !data.migrated && list.length > 0}
       <p class="qm-muted small">
-        These are changes you made before QuarterMaster kept a list of fixes. Remove them here, or change them where you made them.
+        {t("mods.fixes_view.these_are_changes_you_made")}
       </p>
     {/if}
     {#if data.unreadable_fixes > 0}
       <p class="qm-muted small">
-        {data.unreadable_fixes} {data.unreadable_fixes === 1 ? "fix was" : "fixes were"} made by a newer QuarterMaster and {data.unreadable_fixes === 1 ? "is" : "are"} kept as {data.unreadable_fixes === 1 ? "it is" : "they are"}.
+        {t("mods.fixes_view.unreadable", { count: data.unreadable_fixes })}
       </p>
     {/if}
 
@@ -264,34 +265,34 @@
     {/if}
 
     {#if data.suggestions_pending}
-      <p class="qm-muted small" role="status">Checking for suggested fixes...</p>
+      <p class="qm-muted small" role="status">{t("mods.fixes_view.checking_for_suggested_fixes")}</p>
     {:else if data.suggestions_note}
-      <p class="qm-muted small">{data.suggestions_note}</p>
+      <p class="qm-muted small">{qm(data.suggestions_note)}</p>
     {/if}
 
     {#if list.length === 0 && suggestions.length === 0}
-      <EmptyState title="No fixes in this profile" body="Fixes you make in the conflict resolver or in patch order show here." />
+      <EmptyState title={t("mods.fixes_view.no_fixes_in_this_profile")} body={t("mods.fixes_view.empty_text")} />
     {:else}
       {#if attention.length > 0}
-        <Section title="Needs your attention">
-          <ul class="rows" aria-label="Fixes that need your attention">
+        <Section title={t("mods.fixes_view.needs_your_attention")}>
+          <ul class="rows" aria-label={t("mods.fixes_view.fixes_that_need_your_attention")}>
             {#each attention as f (f.id)}{@render row(f)}{/each}
           </ul>
         </Section>
       {/if}
       {#if suggestions.length > 0}
-        <Section title="Suggested">
-          <ul class="rows" aria-label="Suggested fixes">
+        <Section title={t("mods.fixes_view.suggested")}>
+          <ul class="rows" aria-label={t("mods.fixes_view.suggested_fixes")}>
             {#each suggestions as s (s.key)}
               {@const p = suggestionPreviews[s.key]}
               {@const failed = previewErrors[s.key]}
               {@const about = s.fix_id ? list.find((f) => f.id === s.fix_id) : undefined}
               {@const named = labelId(`suggestion-${s.key}`)}
               <li>
-                <article class="fix" aria-label={s.label}>
+                <article class="fix" aria-label={qm(s.label)}>
                   <div class="top">
-                    <Badge tone="info">Suggested</Badge>
-                    <span class="label" id={named}>{s.label}</span>
+                    <Badge tone="info">{t("mods.fixes_view.suggested")}</Badge>
+                    <span class="label" id={named}>{qm(s.label)}</span>
                   </div>
                   {#if p}<ImpactNotes impact={p.impact} {modNames} {name} />{/if}
                   {#if failed && p === undefined}<p class="small failed" role="alert">{failed}</p>{/if}
@@ -299,19 +300,19 @@
                     {#if s.kind === "rebind"}
                       <!-- Nothing to apply: the user checks the fix itself. -->
                       {#if about}
-                        <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => review(about)}>Review...</Button>
+                        <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => review(about)}>{t("common.review_more")}</Button>
                       {/if}
                     {:else}
-                      <Button size="sm" aria-describedby={named} disabled={p === null} onclick={() => previewSuggestion(s)}>{p === null ? "Checking..." : "Preview"}</Button>
+                      <Button size="sm" aria-describedby={named} disabled={p === null} onclick={() => previewSuggestion(s)}>{p === null ? t("common.checking") : t("mods.fixes_view.preview")}</Button>
                       <Button
                         size="sm"
                         variant="primary"
                         aria-describedby={named}
                         disabled={!canMutate || busy || !p || p.impact.breaks_file}
-                        onclick={() => run(() => applySuggestion(s))}>Apply</Button
+                        onclick={() => run(() => applySuggestion(s))}>{t("common.apply")}</Button
                       >
                     {/if}
-                    <Button size="sm" variant="ghost" aria-describedby={named} onclick={() => fixes.putOff(s.key)}>Not now</Button>
+                    <Button size="sm" variant="ghost" aria-describedby={named} onclick={() => fixes.putOff(s.key)}>{t("mods.fixes_view.not_now")}</Button>
                   </div>
                 </article>
               </li>
@@ -320,24 +321,24 @@
         </Section>
       {/if}
       {#if working.length > 0}
-        <Section title="Working">
-          <ul class="rows" aria-label="Working fixes">
+        <Section title={t("mods.fixes_view.working")}>
+          <ul class="rows" aria-label={t("mods.fixes_view.working_fixes")}>
             {#each working as f (f.id)}{@render row(f)}{/each}
           </ul>
         </Section>
       {/if}
     {/if}
     {#if exports.length > 0}
-      <Section title="Saved as compatibility patches">
-        <ul class="rows" aria-label="Saved as compatibility patches">
+      <Section title={t("mods.fixes_view.saved_as_compatibility_patches")}>
+        <ul class="rows" aria-label={t("mods.fixes_view.saved_as_compatibility_patches")}>
           {#each exports as j (j.at)}
             {@const named = labelId(`step-${j.at}`)}
             <li>
-              <article class="fix" aria-label={j.label}>
-                <div class="top"><span class="label" id={named}>{j.label}</span></div>
-                <p class="where qm-muted">{j.removed === 1 ? "1 fix" : `${j.removed} fixes`} moved into the mod.</p>
+              <article class="fix" aria-label={qm(j.label)}>
+                <div class="top"><span class="label" id={named}>{qm(j.label)}</span></div>
+                <p class="where qm-muted">{t("mods.fixes_view.moved_into_mod", { count: j.removed })}</p>
                 <div class="actions">
-                  <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => run(() => fixes.askJournalUndo(j.at))}>Undo...</Button>
+                  <Button size="sm" aria-describedby={named} disabled={!canMutate || busy} onclick={() => run(() => fixes.askJournalUndo(j.at))}>{t("common.undo_more")}</Button>
                 </div>
               </article>
             </li>

@@ -1,4 +1,4 @@
-import { call } from "../api";
+import { call, errorText } from "../api";
 import { commands, type OverlayEdit, type TurretEdit, type VehicleEdits, type VehicleView } from "../bindings";
 
 /** The Vehicles view's edits: a vehicle's turrets and overlays as the mod writes them, changed
@@ -66,7 +66,7 @@ class VehicleEditStore {
       this.overlays = structuredClone($state.snapshot(this.baseOverlays));
       return true;
     } catch (e) {
-      this.error = e instanceof Error ? e.message : String(e);
+      this.error = errorText(e);
       return false;
     } finally {
       this.saving = false;

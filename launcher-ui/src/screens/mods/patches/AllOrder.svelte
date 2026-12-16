@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Skeleton } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type FileStat, type PatchExecutionRecord } from "../../../lib/bindings";
@@ -25,14 +26,14 @@
 <div class="all-order">
   {#each stats as s (s.target_file)}
     {@const recs = byFile[s.target_file]}
-    <section aria-label={`Order in ${s.target_file}`}>
+    <section aria-label={t("mods.all_order.order_in", { file: s.target_file })}>
       <h4 class="file">{s.target_file}</h4>
       {#if recs === undefined || recs === null}
         <Skeleton lines={2} />
       {:else}
         <ol>
           {#each recs as r (r.patch_id)}
-            <li><span class="name">{r.patch_name || r.patch_id}</span> <span class="qm-muted">{modNames[r.mod_id] ?? r.mod_id}</span></li>
+            <li><span class="name">{qm(r.patch_name) || r.patch_id}</span> <span class="qm-muted">{modNames[r.mod_id] ?? r.mod_id}</span></li>
           {/each}
         </ol>
       {/if}

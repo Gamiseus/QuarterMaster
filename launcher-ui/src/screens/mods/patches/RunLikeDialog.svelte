@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { ConfirmDialog, Skeleton } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type FixView, type PreviewResult, type RunAs } from "../../../lib/bindings";
@@ -21,8 +22,8 @@
   let error = $state<string | null>(null);
   let token = 0;
 
-  const mod = $derived(fix?.run_like_mod ? (modNames[fix.run_like_mod] ?? fix.run_like_mod) : "its mod");
-  const base = $derived(fix?.patch ? patchText(fix.patch) : "the patch it stands in for");
+  const mod = $derived(fix?.run_like_mod ? (modNames[fix.run_like_mod] ?? fix.run_like_mod) : t("mods.run_like_dialog.its_mod"));
+  const base = $derived(fix?.patch ? patchText(fix.patch) : t("mods.run_like_dialog.the_patch"));
   const name = (patchId: string) => {
     for (const f of fixes.list) {
       for (const l of [f.patch, ...f.related]) if (l && l.patch_id === patchId) return l.name ?? patchId;
@@ -38,7 +39,7 @@
     preview = null;
     error = null;
     if (!draft) {
-      error = "This copy cannot change how it runs.";
+      error = t("mods.run_like_dialog.cannot");
       return;
     }
     call(commands.simulationPreview({ add_fixes: [draft], focus_file: fix.target_file ?? null }), { expect: ["cancelled", "conflict", "invalid_input", "not_found"] })
@@ -60,8 +61,8 @@
 
   const last = $derived(runAs === "legacy");
   const title = $derived(
-    !fix ? (last ? "Run the copy last again?" : "Run the copy like its mod?")
-    : last ? `Run "${fix.label}" last again?` : `Run "${fix.label}" like ${mod}?`,
+    !fix ? (last ? t("mods.run_like_dialog.title_last") : t("mods.run_like_dialog.title_like"))
+    : last ? t("mods.run_like_dialog.title_last_named", { name: fix.label }) : t("mods.run_like_dialog.title_like_named", { name: fix.label, mod }),
   );
 </script>
 
@@ -69,9 +70,9 @@
   bind:open
   {title}
   body={last
-    ? `The copy runs after every mod's patches again, instead of in the place of ${base}.`
-    : `The copy runs as ${mod}, in the place of ${base}, instead of after every mod's patches.`}
-  confirmLabel={last ? "Run it last again" : `Run it like ${mod}`}
+    ? t("mods.run_like_dialog.body_last", { base })
+    : t("mods.run_like_dialog.body_like", { mod, base })}
+  confirmLabel={last ? t("mods.run_like_dialog.confirm_last") : t("mods.run_like_dialog.confirm_like", { mod })}
   danger={false}
   confirmDisabled={blocked}
   onconfirm={confirm}
@@ -80,7 +81,7 @@
     {#if error}
       <p class="error" role="alert">{error}</p>
     {:else if !preview}
-      <div aria-busy="true" aria-label="Checking what changes"><Skeleton lines={2} /></div>
+      <div aria-busy="true" aria-label={t("mods.run_like_dialog.checking_what_changes")}><Skeleton lines={2} /></div>
     {:else}
       <ImpactNotes impact={preview.impact} {modNames} {name} />
     {/if}

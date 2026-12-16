@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, Dialog } from "../../components/ui";
   import { engine, isDirty } from "../../lib/stores/engine.svelte";
   import { sprites } from "../../lib/stores/sprites.svelte";
@@ -9,10 +10,10 @@
   let busy = $state(false);
   const dirty = $derived([
     ...engine.files.filter(isDirty).map((f) => f.path),
-    ...(studio.dirty && studio.draft ? [`The patch ${studio.draft.name || studio.draft.id || "being written"}`] : []),
-    ...(sprites.dirty ? [`The place of ${sprites.mine?.item.name ?? "your sprite"}`] : []),
-    ...(structures.dirty ? [`The profile of ${structures.opened?.key ?? "a structure"}`] : []),
-    ...(vehicleEdits.dirty ? [`The turrets and overlays of ${vehicleEdits.tag}`] : []),
+    ...(studio.dirty && studio.draft ? [t("modengine.unsaved_dialog.patch", { name: studio.draft.name || studio.draft.id || t("modengine.unsaved_dialog.being_written") })] : []),
+    ...(sprites.dirty ? [t("modengine.unsaved_dialog.sprite", { name: sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite") })] : []),
+    ...(structures.dirty ? [t("modengine.unsaved_dialog.structure", { name: structures.opened?.key ?? t("modengine.unsaved_dialog.a_structure") })] : []),
+    ...(vehicleEdits.dirty ? [t("modengine.unsaved_dialog.vehicle", { name: vehicleEdits.tag })] : []),
   ]);
 
   async function saveAll() {
@@ -34,8 +35,8 @@
 
 <Dialog
   bind:open={() => engine.pendingLeave !== null, (v) => !v && engine.pendingLeave?.resolve(false)}
-  title="Save your changes?"
-  description={dirty.length === 1 ? `${dirty[0]} has changes that are not saved.` : `${dirty.length} files have changes that are not saved.`}
+  title={t("modengine.unsaved_dialog.save_your_changes")}
+  description={dirty.length === 1 ? t("modengine.unsaved_dialog.one", { name: dirty[0] }) : t("modengine.unsaved_dialog.many", { count: dirty.length })}
   dismissible={!busy}
 >
   {#if dirty.length > 1}
@@ -44,9 +45,9 @@
     </ul>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" disabled={busy} onclick={() => engine.pendingLeave?.resolve(false)}>Cancel</Button>
-    <Button variant="secondary" disabled={busy} onclick={dontSave}>Don't save</Button>
-    <Button variant="primary" disabled={busy} aria-busy={busy} data-autofocus="" onclick={saveAll}>Save all</Button>
+    <Button variant="ghost" disabled={busy} onclick={() => engine.pendingLeave?.resolve(false)}>{t("common.cancel")}</Button>
+    <Button variant="secondary" disabled={busy} onclick={dontSave}>{t("modengine.unsaved_dialog.don_t_save")}</Button>
+    <Button variant="primary" disabled={busy} aria-busy={busy} data-autofocus="" onclick={saveAll}>{t("modengine.unsaved_dialog.save_all")}</Button>
   {/snippet}
 </Dialog>
 

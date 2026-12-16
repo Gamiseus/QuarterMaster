@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { IconMore } from "../../components/icons";
   import { Badge, Button, ConfirmDialog, IconButton, Menu, Select, StencilHeading } from "../../components/ui";
   import type { SaveSlotSummary, SaveSummary } from "../../lib/bindings";
   import { dossierText } from "../../lib/saves/dossier";
-  import { slotTags } from "../../lib/saves/tags";
+  import { slotTags, tagText } from "../../lib/saves/tags";
   import { app } from "../../lib/stores/app.svelte";
   import { game } from "../../lib/stores/game.svelte";
   import { profiles } from "../../lib/stores/profiles.svelte";
@@ -22,8 +23,8 @@
 
   let { slot, summary }: Props = $props();
 
-  const UNLOCK_WARNING = "Loading this save with mods marks it as modded for good.";
-  const DELETE_ACTIVE = "Switch to another slot before deleting this one.";
+  const UNLOCK_WARNING = $derived(t("saves.slot_header.unlock_warning"));
+  const DELETE_ACTIVE = $derived(t("saves.slot_header.delete_active"));
 
   let renameOpen = $state(false);
   let cloneOpen = $state(false);
@@ -37,20 +38,20 @@
 
   const p = $derived(slot.profile);
   const builtin = $derived(p.builtin ?? false);
-  const startup = $derived(app.startupDone ? null : "Available once startup has finished.");
+  const startup = $derived(app.startupDone ? null : t("common.after_startup"));
   const vanillaMismatch = $derived(
     (p.id === "vanilla") !== (profiles.activeSummary?.is_builtin ?? false)
       ? p.id === "vanilla"
-        ? "The Vanilla save slot belongs to the Vanilla profile."
-        : "The Vanilla profile always uses the Vanilla save slot."
+        ? t("saves.slot_header.vanilla_slot")
+        : t("saves.slot_header.vanilla_profile")
       : null,
   );
-  const switchBlocked = $derived(startup ?? (game.isBusy ? "Close the game to switch slots." : vanillaMismatch));
+  const switchBlocked = $derived(startup ?? (game.isBusy ? t("saves.slot_header.close_to_switch") : vanillaMismatch));
   const activeBusy = $derived(slot.is_active && game.isBusy);
-  const backupBlocked = $derived(startup ?? (activeBusy ? "Close the game to back up the active slot." : null));
-  const cloneBlocked = $derived(startup ?? (activeBusy ? "Close the game to clone the active slot." : null));
-  const resetBlocked = $derived(startup ?? (game.isBusy ? "Close the game to reset a slot." : null));
-  const cleanupBlocked = $derived(activeBusy ? "Close the game to clean up the active slot." : null);
+  const backupBlocked = $derived(startup ?? (activeBusy ? t("saves.common.close_to_back_up") : null));
+  const cloneBlocked = $derived(startup ?? (activeBusy ? t("saves.slot_header.close_to_clone") : null));
+  const resetBlocked = $derived(startup ?? (game.isBusy ? t("saves.slot_header.close_to_reset") : null));
+  const cleanupBlocked = $derived(activeBusy ? t("saves.slot_header.close_to_clean") : null);
   const deleteBlocked = $derived(startup ?? (slot.is_active ? DELETE_ACTIVE : null));
   const others = $derived(
     (saves.list ?? []).filter((s) => s.profile.id !== p.id).map((s) => ({ value: s.profile.id, label: s.profile.name })),
@@ -69,15 +70,15 @@
     }
   }
 
-  const switchSlot = () => act(() => saves.activate(p.id), `Switched to ${p.name}.`);
-  const backUp = () => act(async () => void (await saves.backup(p.id, "Manual backup")), `Backed up ${p.name}.`);
-  const lock = () => act(() => saves.setLock(p.id, true), `${p.name} is locked as vanilla.`);
+  const switchSlot = () => act(() => saves.activate(p.id), t("saves.slot_header.switched", { name: p.name }));
+  const backUp = () => act(async () => void (await saves.backup(p.id, t("saves.common.manual_backup"))), t("saves.common.backed_up", { name: p.name }));
+  const lock = () => act(() => saves.setLock(p.id, true), t("saves.slot_header.locked", { name: p.name }));
 
   async function exportDossier() {
     if (!summary) return;
     await act(async () => {
       const file = await saves.exportDossier(p.name, dossierText(summary, p));
-      if (file) toasts.info(`Saved the dossier as ${file}.`);
+      if (file) toasts.info(t("saves.slot_header.dossier_saved", { file }));
     });
   }
 
@@ -90,9 +91,9 @@
   const more = $derived(
     builtin
       ? [
-          { label: "Export dossier", disabled: summary === null, onselect: exportDossier },
+          { label: t("saves.slot_header.export_dossier"), disabled: summary === null, onselect: exportDossier },
           {
-            label: "Reset to a new game...",
+            label: t("saves.slot_header.reset_more"),
             separatorBefore: true,
             disabled: resetBlocked !== null,
             disabledReason: resetBlocked ?? undefined,
@@ -100,16 +101,16 @@
           },
         ]
       : [
-          { label: "Rename...", disabled: startup !== null, disabledReason: startup ?? undefined, onselect: () => (renameOpen = true) },
-          { label: "Export dossier", disabled: summary === null, onselect: exportDossier },
+          { label: t("common.rename_more"), disabled: startup !== null, disabledReason: startup ?? undefined, onselect: () => (renameOpen = true) },
+          { label: t("saves.slot_header.export_dossier"), disabled: summary === null, onselect: exportDossier },
           {
-            label: "Reset to a new game...",
+            label: t("saves.slot_header.reset_more"),
             disabled: resetBlocked !== null,
             disabledReason: resetBlocked ?? undefined,
             onselect: () => (resetOpen = true),
           },
           {
-            label: "Delete...",
+            label: t("common.delete_more"),
             separatorBefore: true,
             disabled: deleteBlocked !== null,
             disabledReason: deleteBlocked ?? undefined,
@@ -122,46 +123,46 @@
 <header class="head">
   <div class="title">
     <StencilHeading level={2}>{p.name}</StencilHeading>
-    {#if slot.is_active}<Badge tone="accent">Active</Badge>{/if}
+    {#if slot.is_active}<Badge tone="accent">{t("saves.slot_header.active")}</Badge>{/if}
     {#each slotTags(p) as tag (tag.label)}
-      <Badge tone={tag.tone} icon={false}>{tag.label}</Badge>
+      <Badge tone={tag.tone} icon={false}>{tagText(tag.label)}</Badge>
     {/each}
   </div>
   {#if slot.tamper_note}
-    <p class="note" role="note">{slot.tamper_note}</p>
+    <p class="note" role="note">{qm(slot.tamper_note)}</p>
   {/if}
   {#if slot.leftover}
     <div class="leftover" data-testid="save-leftover">
       <p class="note" role="note">{leftoverNote(slot.leftover)}</p>
       <Button size="sm" disabled={startup !== null} onclick={() => (cleanupOpen = true)}>
-        {slot.leftover.cleanable.length > 0 ? "Clean up..." : "Show them"}
+        {slot.leftover.cleanable.length > 0 ? t("saves.slot_header.clean_up") : t("saves.slot_header.show_them")}
       </Button>
     </div>
   {/if}
   <div class="actions">
     <Button variant="primary" disabled={slot.is_active || switchBlocked !== null || busy} onclick={switchSlot}>
-      Switch to this slot
+      {t("saves.slot_header.switch_to_this_slot")}
     </Button>
     {#if builtin}
-      <Button disabled={backupBlocked !== null || busy} onclick={backUp}>Back up now</Button>
+      <Button disabled={backupBlocked !== null || busy} onclick={backUp}>{t("saves.slot_header.back_up_now")}</Button>
     {:else}
-      <Button disabled={cloneBlocked !== null} onclick={() => (cloneOpen = true)}>Clone...</Button>
+      <Button disabled={cloneBlocked !== null} onclick={() => (cloneOpen = true)}>{t("common.clone_more")}</Button>
       {#if p.locked_vanilla}
-        <Button disabled={startup !== null || busy} onclick={() => (unlockOpen = true)}>Unlock</Button>
+        <Button disabled={startup !== null || busy} onclick={() => (unlockOpen = true)}>{t("saves.slot_header.unlock")}</Button>
       {:else}
         <Button
           disabled={startup !== null || busy}
-          title="Refuses to launch a profile with mods on this slot, so its progress stays vanilla."
-          onclick={lock}>Lock as vanilla</Button
+          title={t("saves.slot_header.refuses_to_launch_a_profile")}
+          onclick={lock}>{t("saves.slot_header.lock")}</Button
         >
       {/if}
     {/if}
     {#if others.length > 0}
-      <Select class="compare" label="Compare with" hideLabel placeholder="Compare with..." items={others} bind:value={() => undefined, pickCompare} />
+      <Select class="compare" label={t("saves.slot_header.compare_with_2")} hideLabel placeholder={t("saves.slot_header.compare_with")} items={others} bind:value={() => undefined, pickCompare} />
     {/if}
     <Menu items={more} align="end">
       {#snippet trigger({ props })}
-        <IconButton icon={IconMore} label="More slot actions" {...props} />
+        <IconButton icon={IconMore} label={t("saves.slot_header.more_slot_actions")} {...props} />
       {/snippet}
     </Menu>
   </div>
@@ -169,48 +170,46 @@
     <p class="qm-muted reason">{switchBlocked}</p>
   {/if}
   {#if builtin}
-    <p class="qm-muted reason">The built-in slot for the Vanilla profile. It is always locked and cannot be renamed or deleted.</p>
+    <p class="qm-muted reason">{t("saves.slot_header.the_built_in_slot_for")}</p>
   {/if}
 </header>
 
 <NameDialog
   bind:open={renameOpen}
   title="Rename {p.name}"
-  label="Slot name"
-  submitLabel="Rename"
+  label={t("saves.slot_header.slot_name")}
+  submitLabel={t("common.rename")}
   initial={p.name}
-  onsubmit={(name) => act(() => saves.rename(p.id, name), "Slot renamed.")}
+  onsubmit={(name) => act(() => saves.rename(p.id, name), t("saves.slot_header.renamed"))}
 />
 <NameDialog
   bind:open={cloneOpen}
   title="Clone {p.name}"
-  label="New slot name"
-  submitLabel="Clone"
+  label={t("saves.slot_header.new_slot_name")}
+  submitLabel={t("common.clone")}
   disabled={cloneBlocked !== null}
-  onsubmit={(name) => act(() => saves.clone(p.id, name), `Cloned to ${name}.`)}
+  onsubmit={(name) => act(() => saves.clone(p.id, name), t("saves.slot_header.cloned", { name }))}
 />
 <ConfirmDialog
   bind:open={deleteOpen}
-  title="Delete {p.name}?"
-  body="The slot and its backups move to the deleted slots folder, where they are kept for 30 days."
-  confirmLabel="Delete"
-  onconfirm={() => saves.remove(p.id).then(() => toasts.info(`Deleted ${p.name}.`))}
+  title={t("saves.slot_header.delete_title", { name: p.name })}
+  body={t("saves.slot_header.delete_body")}
+  confirmLabel={t("common.delete")}
+  onconfirm={() => saves.remove(p.id).then(() => toasts.info(t("saves.backups_tab.deleted", { name: p.name })))}
 />
 <ConfirmDialog
   bind:open={unlockOpen}
   title="Unlock {p.name}?"
   body={UNLOCK_WARNING}
-  confirmLabel="Unlock"
-  onconfirm={() => saves.setLock(p.id, false).then(() => toasts.info(`${p.name} is unlocked.`))}
+  confirmLabel={t("saves.slot_header.unlock")}
+  onconfirm={() => saves.setLock(p.id, false).then(() => toasts.info(t("saves.slot_header.unlocked", { name: p.name })))}
 />
 <ConfirmDialog
   bind:open={resetOpen}
-  title="Reset {p.name} to a new game?"
-  body={builtin
-    ? "A backup is made first. The slot then starts a fresh vanilla game."
-    : "A backup is made first. The slot then starts a fresh game; its tags stay."}
-  confirmLabel="Reset"
-  onconfirm={() => saves.resetSlot(p.id).then(() => toasts.info(`${p.name} starts a new game.`))}
+  title={t("saves.slot_header.reset_title", { name: p.name })}
+  body={builtin ? t("saves.slot_header.reset_body_vanilla") : t("saves.slot_header.reset_body")}
+  confirmLabel={t("common.reset")}
+  onconfirm={() => saves.resetSlot(p.id).then(() => toasts.info(t("saves.slot_header.reset_done", { name: p.name })))}
 />
 <CompareDialog bind:open={compareOpen} a={p.id} b={compareWith} />
 {#if slot.leftover}

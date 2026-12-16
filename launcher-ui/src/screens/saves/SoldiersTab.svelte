@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { EmptyState } from "../../components/ui";
   import type { SaveSummary } from "../../lib/bindings";
-  import { soldierRows } from "../../lib/saves/dossier";
+  import { groupLabel, soldierRows } from "../../lib/saves/dossier";
   import SpriteImage from "./SpriteImage.svelte";
 
   interface Props {
@@ -16,25 +17,25 @@
 </script>
 
 {#if rows.length === 0}
-  <EmptyState title="No soldiers yet." body="Deployed and reserve soldiers show up here once the save has them." />
+  <EmptyState title={t("saves.soldiers_tab.no_soldiers_yet")} body={t("saves.soldiers_tab.empty_text")} />
 {:else}
   <table class="soldiers">
     <thead>
       <tr>
-        <th scope="col">Name</th>
-        <th scope="col">Group</th>
-        <th scope="col">Rank</th>
-        <th scope="col">Role</th>
-        <th scope="col" class="num">Level</th>
-        <th scope="col" class="num">Kills</th>
-        <th scope="col">Awards</th>
+        <th scope="col">{t("common.name")}</th>
+        <th scope="col">{t("saves.soldiers_tab.group")}</th>
+        <th scope="col">{t("saves.soldiers_tab.rank")}</th>
+        <th scope="col">{t("saves.soldiers_tab.role")}</th>
+        <th scope="col" class="num">{t("saves.soldiers_tab.level")}</th>
+        <th scope="col" class="num">{t("saves.soldiers_tab.kills")}</th>
+        <th scope="col">{t("saves.soldiers_tab.awards")}</th>
       </tr>
     </thead>
     <tbody>
       {#each rows as s, i (i)}
         <tr>
           <td>{s.name}</td>
-          <td>{s.group}</td>
+          <td>{groupLabel(s.group)}</td>
           <td>{s.rank}</td>
           <td>{s.role}</td>
           <td class="num">{s.level}</td>
@@ -42,7 +43,7 @@
           <td>
             <span class="awards">
               {#each s.awards.slice(0, SHOWN_AWARDS) as icon, j (j)}
-                <SpriteImage kind="award" id={icon} alt="Award {icon}" class="award" />
+                <SpriteImage kind="award" id={icon} alt={t("saves.soldiers_tab.award", { id: icon })} class="award" />
               {/each}
               <span class="qm-muted count">{s.awards.length}</span>
             </span>

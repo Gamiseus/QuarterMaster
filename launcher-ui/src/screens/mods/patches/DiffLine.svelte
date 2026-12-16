@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import type { ViewLine } from "../../../lib/patches/diff";
 
   interface Props {
@@ -23,7 +24,7 @@
 {#if line.fold}
   <div class={["row", "fold", { changed: line.fold.changed }, line.fold.changed && colour > 0 && `c${colour}`]}>
     <button type="button" class="expand" onclick={onexpand}>
-      {line.fold.changed ? `Show ${hidden} more lines of this change` : `Show ${hidden} unchanged lines`}
+      {line.fold.changed ? t("mods.diff_line.show_more", { count: hidden }) : t("mods.diff_line.show_unchanged", { count: hidden })}
     </button>
   </div>
 {:else}

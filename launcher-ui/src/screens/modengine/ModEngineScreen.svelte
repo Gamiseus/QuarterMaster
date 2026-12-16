@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { onDestroy, onMount } from "svelte";
   import { Button, EmptyState, Screen, Skeleton } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
@@ -62,27 +63,27 @@
 </script>
 
 <Screen
-  title="Mod Engine"
-  intro="For mod makers: edit the mods in your workspace folder, check and test them, and prepare a release."
+  title={t("modengine.mod_engine_screen.mod_engine")}
+  intro={t("modengine.mod_engine_screen.intro")}
   scroll={false}
 >
   {#snippet actions()}
     {#if workspace}
-      <div class="views" role="group" aria-label="View">
-        <button type="button" title="Edit the mod's files" aria-pressed={engine.view === "files"} onclick={() => (engine.view = "files")}>Files</button>
-        <button type="button" title="Build a patch to the game's code and preview the result" aria-pressed={engine.view === "studio"} onclick={() => (engine.view = "studio")}>Patch Studio</button>
-        <button type="button" title="Line a sprite up against the game's image it replaces" aria-pressed={engine.view === "sprites"} onclick={() => (engine.view = "sprites")}>Sprites</button>
-        <button type="button" title="Put a vehicle together as the game draws it: its images, the mod's turrets and overlays, their arcs" aria-pressed={engine.view === "vehicles"} onclick={() => (engine.view = "vehicles")}>Vehicles</button>
-        <button type="button" title="Draw walls, windows, doors and cover zones on a building or map object" aria-pressed={engine.view === "structures"} onclick={() => (engine.view = "structures")}>Structures</button>
-        <button type="button" title="Sketch the mod's map types: where a seed puts the roads, buildings and rooftops" aria-pressed={engine.view === "maps"} onclick={() => (engine.view = "maps")}>Maps</button>
-        <button type="button" title="Pack the mod and open its release page" aria-pressed={engine.view === "release"} onclick={() => (engine.view = "release")}>Release</button>
+      <div class="views" role="group" aria-label={t("modengine.mod_engine_screen.view")}>
+        <button type="button" title={t("modengine.mod_engine_screen.edit_the_mod_s_files")} aria-pressed={engine.view === "files"} onclick={() => (engine.view = "files")}>{t("modengine.mod_engine_screen.files")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.build_a_patch_to_the")} aria-pressed={engine.view === "studio"} onclick={() => (engine.view = "studio")}>{t("modengine.mod_engine_screen.patch_studio")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.line_a_sprite_up_against")} aria-pressed={engine.view === "sprites"} onclick={() => (engine.view = "sprites")}>{t("modengine.mod_engine_screen.sprites")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.put_a_vehicle_together_as")} aria-pressed={engine.view === "vehicles"} onclick={() => (engine.view = "vehicles")}>{t("modengine.mod_engine_screen.vehicles")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.draw_walls_windows_doors_and")} aria-pressed={engine.view === "structures"} onclick={() => (engine.view = "structures")}>{t("modengine.mod_engine_screen.structures")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.sketch_the_mod_s_map")} aria-pressed={engine.view === "maps"} onclick={() => (engine.view = "maps")}>{t("modengine.mod_engine_screen.maps")}</button>
+        <button type="button" title={t("modengine.mod_engine_screen.pack_the_mod_and_open")} aria-pressed={engine.view === "release"} onclick={() => (engine.view = "release")}>{t("modengine.mod_engine_screen.release")}</button>
       </div>
-      <Button size="sm" variant="primary" disabled={game.isBusy} title={engine.testPlan?.message ?? undefined} onclick={test}>Test in game</Button>
-      <Button size="sm" title="Looks for mistakes in the mod's files" disabled={engine.linting} aria-busy={engine.linting} onclick={() => engine.runLint()}>
-        {engine.linting ? "Checking..." : "Check mod"}
+      <Button size="sm" variant="primary" disabled={game.isBusy} title={qm(engine.testPlan?.message) ?? undefined} onclick={test}>{t("modengine.mod_engine_screen.test_in_game")}</Button>
+      <Button size="sm" title={t("modengine.mod_engine_screen.looks_for_mistakes_in_the")} disabled={engine.linting} aria-busy={engine.linting} onclick={() => engine.runLint()}>
+        {engine.linting ? t("common.checking") : t("modengine.mod_engine_screen.check")}
       </Button>
-      <Button size="sm" variant="ghost" title="Add a small working example to this mod" onclick={() => engine.openTemplates("add")}>Add example</Button>
-      <Button size="sm" variant="ghost" onclick={() => engine.reveal().catch(() => {})}>Open folder</Button>
+      <Button size="sm" variant="ghost" title={t("modengine.mod_engine_screen.add_a_small_working_example")} onclick={() => engine.openTemplates("add")}>{t("modengine.mod_engine_screen.add_example")}</Button>
+      <Button size="sm" variant="ghost" onclick={() => engine.reveal().catch(() => {})}>{t("modengine.mod_engine_screen.open_folder")}</Button>
     {/if}
   {/snippet}
 
@@ -91,11 +92,11 @@
   {:else if !engine.projects.workspace_set}
     <div class="center">
       <EmptyState
-        title="Set a workspace mods folder"
-        body="The Mod Engine edits the mods in your workspace mods folder, where you make and test your own mods. Choose that folder in Settings first."
+        title={t("modengine.mod_engine_screen.set_a_workspace_mods_folder")}
+        body={t("modengine.mod_engine_screen.no_workspace_text")}
       >
         {#snippet action()}
-          <Button variant="primary" onclick={() => app.goTo("launcher", "settings")}>Open Settings</Button>
+          <Button variant="primary" onclick={() => app.goTo("launcher", "settings")}>{t("modengine.mod_engine_screen.open_settings")}</Button>
         {/snippet}
       </EmptyState>
     </div>
@@ -135,11 +136,11 @@
       {:else}
         <div class="pick">
           <EmptyState
-            title="Pick a mod"
-            body="Choose a mod from your workspace to edit it, or open a library mod to read it and copy it to the workspace. To start a new one, pick a template: each is a small working mod for one part of the modding kit."
+            title={t("modengine.mod_engine_screen.pick_a_mod")}
+            body={t("modengine.mod_engine_screen.pick_text")}
           >
             {#snippet action()}
-              <Button variant="primary" onclick={() => engine.openTemplates("new")}>New mod from a template</Button>
+              <Button variant="primary" onclick={() => engine.openTemplates("new")}>{t("modengine.mod_engine_screen.new_mod_from_a_template")}</Button>
             {/snippet}
           </EmptyState>
         </div>

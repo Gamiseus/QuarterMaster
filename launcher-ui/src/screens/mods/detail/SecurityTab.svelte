@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Badge, StencilHeading } from "../../../components/ui";
   import type { IntegrityVerifyResult, SecurityCapability, SecurityScanReport } from "../../../lib/bindings";
 
@@ -9,32 +10,37 @@
 
   let { report, integrity }: Props = $props();
 
-  const CAPABILITY: Record<SecurityCapability, string> = {
-    process_execution: "Runs programs or deletes and renames files",
-    native_ffi: "Loads native code",
-    network_access: "Uses the network",
-    raw_filesystem_io: "Reads or writes files outside the game sandbox",
-    dynamic_code_execution: "Runs code built at runtime",
-  };
+  const CAPABILITY: Record<SecurityCapability, string> = $derived({
+    process_execution: t("mods.security_tab.cap_process"),
+    native_ffi: t("mods.security_tab.cap_native"),
+    network_access: t("mods.security_tab.cap_network"),
+    raw_filesystem_io: t("mods.security_tab.cap_files"),
+    dynamic_code_execution: t("mods.security_tab.cap_dynamic"),
+  });
+  const SEVERITY: Record<string, string> = $derived({
+    high: t("mods.security_tab.severity_high"),
+    medium: t("mods.security_tab.severity_medium"),
+    low: t("mods.security_tab.severity_low"),
+  });
 
   const tone = (severity: string) => (severity === "high" ? "danger" : severity === "medium" ? "warn" : "neutral");
   const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const changed = $derived([
-    { label: "Modified", files: integrity.modified },
-    { label: "Missing", files: integrity.missing },
-    { label: "Untracked", files: integrity.untracked },
+    { label: t("mods.security_tab.modified"), files: integrity.modified },
+    { label: t("mods.security_tab.missing"), files: integrity.missing },
+    { label: t("mods.security_tab.untracked"), files: integrity.untracked },
   ].filter((g) => g.files.length > 0));
 </script>
 
 <div class="security">
   <section>
-    <StencilHeading level={3}>Static scan</StencilHeading>
-    <p class="qm-muted">QuarterMaster reads the mod's code, without running it, for anything that could affect your computer.</p>
+    <StencilHeading level={3}>{t("mods.security_tab.static_scan")}</StencilHeading>
+    <p class="qm-muted">{t("mods.security_tab.quartermaster_reads_the_mod_s")}</p>
     {#if report.has_high_risk}
-      <p><Badge tone="danger">High risk</Badge> This mod uses capabilities that can affect your system.</p>
+      <p><Badge tone="danger">{t("mods.security_tab.high_risk")}</Badge> {t("mods.security_tab.high_risk_text")}</p>
     {/if}
     {#if report.capabilities.length === 0}
-      <p class="qm-muted">No risky capabilities found.</p>
+      <p class="qm-muted">{t("mods.security_tab.no_risky_capabilities_found")}</p>
     {:else}
       <ul class="list">
         {#each report.capabilities as cap (cap)}
@@ -46,12 +52,12 @@
 
   {#if report.findings.length > 0}
     <section>
-      <StencilHeading level={3}>Findings</StencilHeading>
+      <StencilHeading level={3}>{t("mods.security_tab.findings")}</StencilHeading>
       <ul class="findings">
         {#each report.findings as f, i (i)}
           <li>
             <div class="where">
-              <Badge tone={tone(f.severity)}>{sentence(f.severity)}</Badge>
+              <Badge tone={tone(f.severity)}>{SEVERITY[f.severity] ?? sentence(f.severity)}</Badge>
               <code>{f.file}:{f.line}</code>
             </div>
             <pre>{f.snippet || f.pattern}</pre>
@@ -62,13 +68,13 @@
   {/if}
 
   <section>
-    <StencilHeading level={3}>Integrity</StencilHeading>
-    <p class="qm-muted">Checks that the mod's files are still the ones that were installed.</p>
+    <StencilHeading level={3}>{t("mods.security_tab.integrity")}</StencilHeading>
+    <p class="qm-muted">{t("mods.security_tab.checks_that_the_mod_s")}</p>
     {#if integrity.is_pristine}
-      <p class="qm-muted">Files match the installed version.</p>
+      <p class="qm-muted">{t("mods.security_tab.files_match_the_installed_version")}</p>
     {:else}
       {#each changed as group (group.label)}
-        <p>{group.label}: {group.files.length}</p>
+        <p>{t("mods.security_tab.group_count", { label: group.label, count: group.files.length })}</p>
         <ul class="list files">
           {#each group.files as file (file)}
             <li><code>{file}</code></li>

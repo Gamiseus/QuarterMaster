@@ -1,6 +1,7 @@
 import type { ErrorKind, QmError } from "./bindings";
 import { game } from "./stores/game.svelte";
 import { toasts } from "./stores/toasts.svelte";
+import { qm, t } from "./i18n.svelte";
 
 export class QmCommandError extends Error {
   kind: ErrorKind;
@@ -29,10 +30,15 @@ function route(err: QmCommandError, opts: CallOptions): void {
     game.banner = err.message;
   } else if (err.kind === "network") {
     const retry = opts.retry;
-    toasts.error(err.message, err.details, retry ? { label: "Retry", run: () => void retry() } : undefined);
+    toasts.error(err.message, err.details, retry ? { label: t("common.retry"), run: () => void retry() } : undefined);
   } else {
     toasts.error(err.message, err.details);
   }
+}
+
+/** An error as the player reads it: QuarterMaster's message in the player's language. */
+export function errorText(e: unknown): string {
+  return qm(e instanceof Error ? e.message : String(e));
 }
 
 /** Bindings pass any non-Error rejection through as `error` (e.g. a plain string from an ACL denial). */
@@ -47,7 +53,7 @@ function toQmError(e: unknown): QmError {
       };
     }
   }
-  return { kind: "internal", message: "Unexpected error.", details: String(e) };
+  return { kind: "internal", message: t("api.unexpected"), details: String(e) };
 }
 
 /** Unwraps a generated command result, routing errors to the banner or a toast. */
@@ -58,7 +64,7 @@ export async function call<T>(p: Promise<CommandResult<T>>, opts: CallOptions = 
   } catch (e) {
     const err = new QmCommandError({
       kind: "internal",
-      message: "The launcher could not run that command.",
+      message: t("api.could_not_run"),
       details: e instanceof Error ? e.message : String(e),
     });
     route(err, opts);

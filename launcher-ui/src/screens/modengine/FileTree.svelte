@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { ConfirmDialog, IconButton } from "../../components/ui";
   import { IconChevronDown, IconChevronRight, IconEdit, IconFolderPlus, IconPlus, IconTrash } from "../../components/icons";
@@ -86,22 +87,22 @@
   }
 </script>
 
-<section class="files" aria-label="Files">
+<section class="files" aria-label={t("modengine.file_tree.files")}>
   <header class="bar">
-    <h2 class="qm-stencil head">Files</h2>
+    <h2 class="qm-stencil head">{t("modengine.file_tree.files")}</h2>
     {#if editable}
       <div class="tools">
-        <IconButton icon={IconPlus} label="New file" onclick={() => (creating = "file")} />
-        <IconButton icon={IconFolderPlus} label="New folder" onclick={() => (creating = "folder")} />
-        <IconButton icon={IconEdit} label="Rename" disabled={!pickedEntry} onclick={() => (renaming = true)} />
-        <IconButton icon={IconTrash} label="Move to the Recycle Bin" disabled={!pickedEntry} onclick={() => (deleting = true)} />
+        <IconButton icon={IconPlus} label={t("modengine.file_tree.new_file")} onclick={() => (creating = "file")} />
+        <IconButton icon={IconFolderPlus} label={t("modengine.file_tree.new_folder")} onclick={() => (creating = "folder")} />
+        <IconButton icon={IconEdit} label={t("common.rename")} disabled={!pickedEntry} onclick={() => (renaming = true)} />
+        <IconButton icon={IconTrash} label={t("modengine.file_tree.move_to_the_recycle_bin")} disabled={!pickedEntry} onclick={() => (deleting = true)} />
       </div>
     {/if}
   </header>
   {#if rows.length === 0}
-    <p class="qm-muted empty">{editable ? "This mod has no files yet. Use New file to start." : "No files."}</p>
+    <p class="qm-muted empty">{editable ? t("modengine.file_tree.empty_editable") : t("modengine.file_tree.empty")}</p>
   {:else}
-    <ul class="tree" role="tree" aria-label="Files of the mod">
+    <ul class="tree" role="tree" aria-label={t("modengine.file_tree.files_of_the_mod")}>
       {#each rows as r (r.entry.path)}
         {@const open = !collapsed.has(r.entry.path)}
         <li role="none">
@@ -120,36 +121,36 @@
               <span class={["dot", `k-${r.entry.kind}`]} aria-hidden="true"></span>
             {/if}
             <span class="label">{r.name}</span>
-            {#if dirtyPaths.has(r.entry.path)}<span class="unsaved" aria-label="Unsaved changes">*</span>{/if}
+            {#if dirtyPaths.has(r.entry.path)}<span class="unsaved" aria-label={t("modengine.file_tree.unsaved_changes")}>*</span>{/if}
           </button>
         </li>
       {/each}
     </ul>
-    {#if engine.treeTruncated}<p class="qm-muted empty">Some files are not listed: the mod has too many.</p>{/if}
+    {#if engine.treeTruncated}<p class="qm-muted empty">{t("modengine.file_tree.some_files_are_not_listed")}</p>{/if}
   {/if}
 </section>
 
 <NameDialog
   bind:open={() => creating !== null, (v) => !v && (creating = null)}
-  title={creating === "folder" ? "New folder" : "New file"}
-  label={creating === "folder" ? "Folder name" : "File name"}
-  description={baseFolder ? `In ${baseFolder}/. A name with / makes folders too.` : "In the mod's folder. A name with / makes folders too."}
-  submitLabel="Create"
+  title={creating === "folder" ? t("modengine.file_tree.new_folder") : t("modengine.file_tree.new_file")}
+  label={creating === "folder" ? t("modengine.file_tree.folder_name") : t("modengine.file_tree.file_name")}
+  description={baseFolder ? t("modengine.file_tree.in_folder", { folder: baseFolder }) : t("modengine.file_tree.in_mod")}
+  submitLabel={t("common.create")}
   onsubmit={create}
 />
 <NameDialog
   bind:open={renaming}
-  title="Rename"
-  label="New name"
+  title={t("common.rename")}
+  label={t("modengine.file_tree.new_name")}
   initial={pickedEntry ? pickedEntry.path.slice(parentOf(pickedEntry.path).length ? parentOf(pickedEntry.path).length + 1 : 0) : ""}
-  submitLabel="Rename"
+  submitLabel={t("common.rename")}
   onsubmit={rename}
 />
 <ConfirmDialog
   bind:open={deleting}
-  title="Move to the Recycle Bin?"
-  body={pickedEntry ? `${pickedEntry.path}${pickedEntry.folder ? " and everything in it" : ""} goes to the Recycle Bin. You can restore it from there.` : ""}
-  confirmLabel="Move to the Recycle Bin"
+  title={t("modengine.file_tree.move_to_the_recycle_bin_2")}
+  body={pickedEntry ? (pickedEntry.folder ? t("modengine.file_tree.delete_folder_body", { path: pickedEntry.path }) : t("modengine.file_tree.delete_body", { path: pickedEntry.path })) : ""}
+  confirmLabel={t("modengine.file_tree.move_to_the_recycle_bin")}
   onconfirm={remove}
 />
 

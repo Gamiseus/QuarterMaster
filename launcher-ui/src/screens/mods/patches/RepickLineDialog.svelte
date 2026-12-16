@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Callout, Dialog, Skeleton } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type AnchorCandidate, type FixDraft, type FixView, type PreviewResult, type RegionOptions, type SiteKey } from "../../../lib/bindings";
   import { edgeChange, lineCheck, moveChange, withinChange, type AnchorChange, type AnchorPick } from "../../../lib/patches/fixes";
   import { fixes } from "../../../lib/stores/fixes.svelte";
@@ -52,7 +53,7 @@
       if (mine !== token) return;
       loaded = { file, patchId, original: diff?.original_lines ?? [], region: r, candidates };
     } catch (e) {
-      if (mine === token) error = e instanceof Error ? e.message : String(e);
+      if (mine === token) error = errorText(e);
     }
   }
 
@@ -114,16 +115,16 @@
 
 <Dialog
   bind:open
-  title={fix ? `Pick a new line for "${fix.label}"` : "Pick a new line"}
-  description={fix?.status_text}
+  title={fix ? t("mods.repick_line_dialog.title", { name: fix.label }) : t("mods.repick_line_dialog.title_plain")}
+  description={qm(fix?.status_text)}
   size="lg"
   initialFocus="content"
   dismissible={!busy}
 >
   {#if error}
-    <Callout tone="danger" title="Could not load the lines.">{error}</Callout>
+    <Callout tone="danger" title={t("mods.repick_line_dialog.could_not_load_the_lines")}>{error}</Callout>
   {:else if !loaded}
-    <div aria-busy="true" aria-label="Loading the lines"><Skeleton lines={5} /></div>
+    <div aria-busy="true" aria-label={t("mods.repick_line_dialog.loading_the_lines")}><Skeleton lines={5} /></div>
   {:else}
     <AnchorPicker
       candidates={loaded.candidates}

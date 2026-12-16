@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, KeyValueList } from "../../../components/ui";
   import { engine } from "../../../lib/stores/engine.svelte";
   import AssetFiles from "./AssetFiles.svelte";
@@ -33,12 +34,12 @@
       call(commands.modReadmeImage(detail.summary.id, path), { expect: ["not_found", "invalid_input", "io"] }).catch(() => null),
     ),
   );
-  const authors = $derived(detail.summary.authors.length > 0 ? detail.summary.authors.join(", ") : "Unknown");
+  const authors = $derived(detail.summary.authors.length > 0 ? detail.summary.authors.join(", ") : t("mods.overview_tab.unknown"));
   const links = $derived.by(() => {
     const m = detail.manifest;
     const github = m.github && GITHUB_REPO.test(m.github) ? `https://github.com/${m.github}` : m.github;
     return [
-      { label: "Homepage", url: m.homepage },
+      { label: t("mods.overview_tab.homepage"), url: m.homepage },
       { label: "GitHub", url: github },
       { label: "Nexus Mods", url: m.nexus },
     ].filter((l): l is { label: string; url: string } => isHttpsUrl(l.url));
@@ -51,18 +52,18 @@
     <p class="description">{detail.manifest.description}</p>
   {/if}
   <KeyValueList
-    label="Mod facts"
+    label={t("mods.overview_tab.mod_facts")}
     items={[
-      { label: "Authors", value: authors },
-      ...(detail.summary.category ? [{ label: "Category", value: detail.summary.category }] : []),
+      { label: t("mods.overview_tab.authors"), value: authors },
+      ...(detail.summary.category ? [{ label: t("mods.overview_tab.category"), value: detail.summary.category }] : []),
       ...(faction
-        ? [{ label: "Faction", value: `${faction.name}. Replaces ${factionSide(faction)} in game; enable one faction per side.` }]
+        ? [{ label: t("mods.overview_tab.faction"), value: t("mods.overview_tab.faction_text", { name: faction.name, side: factionSide(faction) }) }]
         : []),
       ...(assetsOnly
-        ? [{ label: "Type", value: "Assets only. The game loads its files from the assets folder; it has no update source." }]
+        ? [{ label: t("mods.overview_tab.type"), value: t("mods.overview_tab.assets_only_text") }]
         : manyVersions
           ? []
-          : [{ label: "Installed version", value: detail.summary.installed_versions.join(", ") || detail.summary.version }]),
+          : [{ label: t("mods.overview_tab.installed_version"), value: detail.summary.installed_versions.join(", ") || detail.summary.version }]),
     ]}
   />
   {#if manyVersions}
@@ -86,7 +87,7 @@
   {/if}
   <div class="engine">
     <Button size="sm" onclick={() => engine.openMod(detail.summary, detail.summary.is_workspace_linked).catch(() => {})}>
-      {detail.summary.is_workspace_linked ? "Edit in Mod Engine" : "Open in Mod Engine"}
+      {detail.summary.is_workspace_linked ? t("mods.overview_tab.edit_engine") : t("mods.overview_tab.open_engine")}
     </Button>
   </div>
   </div>
@@ -96,14 +97,14 @@
       <div class="markdown" {@attach guardLinks} {@attach localImages}>{@html readme}</div>
     {/key}
   {:else if !assetsOnly}
-    <p class="qm-muted">This mod has no readme.</p>
+    <p class="qm-muted">{t("mods.overview_tab.this_mod_has_no_readme")}</p>
   {/if}
   {#if detail.asset_files.length > 0 && !assetsOnly}
     <AssetFiles files={detail.asset_files} modId={detail.summary.id} modName={detail.summary.name} />
   {/if}
   {#if changelog}
     <details class="changelog">
-      <summary>Changelog</summary>
+      <summary>{t("mods.overview_tab.changelog")}</summary>
       <div class="markdown" {@attach guardLinks}>{@html changelog}</div>
     </details>
   {/if}

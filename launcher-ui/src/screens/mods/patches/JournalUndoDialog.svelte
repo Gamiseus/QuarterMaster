@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { ConfirmDialog, RadioGroup, Skeleton } from "../../../components/ui";
-  import { QmCommandError } from "../../../lib/api";
+  import { errorText, QmCommandError } from "../../../lib/api";
   import type { JournalUndoChoice, JournalUndoPreview } from "../../../lib/bindings";
-  import { canUndo, choiceImpact, impactSummary, JOURNAL_CHOICES, journalBody, journalDone, journalTitle } from "../../../lib/patches/journal";
+  import { canUndo, choiceImpact, impactSummary, journalChoices, journalBody, journalDone, journalTitle } from "../../../lib/patches/journal";
   import { fixes } from "../../../lib/stores/fixes.svelte";
   import { mods } from "../../../lib/stores/mods.svelte";
   import { toasts } from "../../../lib/stores/toasts.svelte";
@@ -18,7 +19,7 @@
   let choice = $state<JournalUndoChoice | null>(null);
   let token = 0;
 
-  const modNames = $derived({ qm_glue: "Your adjustments", ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
+  const modNames = $derived({ qm_glue: t("common.your_adjustments"), ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
   /** A mod by its name, as FactionNote names it. */
   const modName = (id: string) => modNames[id] ?? modNames[id.toLowerCase()] ?? id;
   const name = (patchId: string) => {
@@ -43,14 +44,14 @@
         if (mine === token) preview = p;
       })
       .catch((e: unknown) => {
-        if (mine === token) error = e instanceof Error ? e.message : String(e);
+        if (mine === token) error = errorText(e);
       });
   });
 
   const clashes = $derived(preview?.clashes ?? []);
   const items = $derived(
     preview
-      ? JOURNAL_CHOICES.map((c) => {
+      ? journalChoices().map((c) => {
           const impact = c.value === "pause_newer" ? preview!.impact_pause : preview!.impact_keep;
           // The notes under the option show it; screen readers get the summary.
           return { ...c, description: impactSummary(impact, modName, name), descriptionHidden: impact !== null };
@@ -65,7 +66,7 @@
     try {
       if (await fixes.journalUndo(step.at, clashes.length > 0 ? choice : null)) toasts.info(journalDone(step.op));
     } catch (e) {
-      if (e instanceof QmCommandError && e.kind === "conflict") refused = e.message;
+      if (e instanceof QmCommandError && e.kind === "conflict") refused = qm(e.message);
       throw e;
     }
   }
@@ -73,9 +74,9 @@
 
 <ConfirmDialog
   bind:open={fixes.journalOpen}
-  title={step ? journalTitle(step.label) : "Undo this step?"}
+  title={step ? journalTitle(step.label) : t("mods.journal_undo_dialog.title")}
   body={journalBody(step?.op ?? "")}
-  confirmLabel="Undo"
+  confirmLabel={t("common.undo")}
   danger={false}
   confirmDisabled={!canUndo(preview, error !== null, choice)}
   onconfirm={confirm}
@@ -85,27 +86,27 @@
       <p class="error" role="alert">{refused}</p>
     {/if}
     {#if error}
-      <p class="error" role="alert">Could not check what undo changes: {error}</p>
+      <p class="error" role="alert">{t("mods.undo_fix_dialog.check_failed", { error })}</p>
     {:else if !preview}
-      <div aria-busy="true" aria-label="Checking what undo changes"><Skeleton lines={2} /></div>
+      <div aria-busy="true" aria-label={t("mods.journal_undo_dialog.checking_what_undo_changes")}><Skeleton lines={2} /></div>
     {:else}
       {#if preview.restores.length > 0}
-        <p>Brings back:</p>
-        <ul aria-label="Brought back">
-          {#each preview.restores as label, i (i)}<li>{label}</li>{/each}
+        <p>{t("mods.journal_undo_dialog.brings_back")}</p>
+        <ul aria-label={t("mods.journal_undo_dialog.brought_back")}>
+          {#each preview.restores as label, i (i)}<li>{qm(label)}</li>{/each}
         </ul>
       {/if}
       {#if preview.turns_off_mods.length > 0}
-        <p>Turns off: {preview.turns_off_mods.join(", ")}.</p>
+        <p>{t("mods.journal_undo_dialog.turns_off", { mods: preview.turns_off_mods.join(", ") })}</p>
       {/if}
       {#if clashes.length > 0}
-        <p>Fixes made since change the same patches:</p>
-        <ul aria-label="Made since">
+        <p>{t("mods.journal_undo_dialog.fixes_made_since_change_the")}</p>
+        <ul aria-label={t("mods.journal_undo_dialog.made_since")}>
           {#each clashes as c (`${c.restored_fix_id}:${c.newer_fix_id}`)}
-            <li>{c.newer_label} <span class="qm-muted">(yours: {c.restored_label})</span></li>
+            <li>{qm(c.newer_label)} <span class="qm-muted">{t("mods.journal_undo_dialog.yours", { name: qm(c.restored_label) })}</span></li>
           {/each}
         </ul>
-        <RadioGroup label="How to undo" bind:value={choice} {items}>
+        <RadioGroup label={t("mods.journal_undo_dialog.how_to_undo")} bind:value={choice} {items}>
           {#snippet extra(value)}
             {@const impact = value === "pause_newer" ? preview?.impact_pause : preview?.impact_keep}
             {#if impact}<ImpactNotes {impact} {modNames} {name} />{/if}

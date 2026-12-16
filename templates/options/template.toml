@@ -26,3 +26,7 @@ file = "options.lua"
 section = "Acting when an option changes"
 block = 2
 file = "config.toml"
+[[examples]]
+section = "Reading an option in Lua"
+block = 2
+file = "options.lua"

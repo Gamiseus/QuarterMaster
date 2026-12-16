@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Screen } from "../../components/ui";
   import { diagnostics } from "../../lib/stores/diagnostics.svelte";
@@ -29,21 +30,21 @@
 </script>
 
 <Screen
-  title="Diagnostics"
-  intro="Checks the game folder, lists crashes with the mod that likely caused them, and shows the live log. If something is wrong, you can report it from here."
+  title={t("diagnostics.diagnostics_screen.diagnostics")}
+  intro={t("diagnostics.diagnostics_screen.intro")}
   scroll={false}
 >
   {#snippet actions()}
-    <Button title="For mod makers: starts the game once and records which mod sets each global name." onclick={() => (traceOpen = true)}>Trace globals...</Button>
+    <Button title={t("diagnostics.diagnostics_screen.for_mod_makers_starts_the")} onclick={() => (traceOpen = true)}>{t("diagnostics.diagnostics_screen.trace_globals")}</Button>
     <Button
       disabled={bundleRunning}
-      title="Saves a zip of your mod list, settings, logs and crash reports, and opens its folder. Nothing is sent."
-      onclick={bugReport}>Create bug report</Button
+      title={t("diagnostics.diagnostics_screen.saves_a_zip_of_your")}
+      onclick={bugReport}>{t("diagnostics.diagnostics_screen.bug_report")}</Button
     >
     <Button
       variant="primary"
-      title="Opens a new issue on GitHub with your description filled in. Nothing is sent until you press Create there."
-      onclick={() => (setup.reportOpen = true)}>Report a problem...</Button
+      title={t("diagnostics.diagnostics_screen.opens_a_new_issue_on")}
+      onclick={() => (setup.reportOpen = true)}>{t("settings.about_card.report")}</Button
     >
   {/snippet}
   <div class="diag">

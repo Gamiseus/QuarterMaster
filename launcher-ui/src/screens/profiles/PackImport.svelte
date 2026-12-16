@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import type { ModpackPreview } from "../../lib/bindings";
   import { Badge, Select, TextField } from "../../components/ui";
   import { saves } from "../../lib/stores/saves.svelte";
@@ -20,7 +21,7 @@
 
   // A fresh slot by default; the Vanilla slot belongs to the Vanilla profile and is never offered.
   const slotItems = $derived([
-    { value: NEW_SLOT, label: "New slot on first launch" },
+    { value: NEW_SLOT, label: t("common.new_slot") },
     ...(saves.list ?? []).filter((s) => !s.profile.builtin && s.profile.id !== "vanilla").map((s) => ({ value: s.profile.id, label: s.profile.name })),
   ]);
   const missing = $derived(preview.mods.filter((m) => m.source === "missing").length);
@@ -29,8 +30,8 @@
 
 <div class="form">
   {#if preview.description}<p class="qm-muted desc">{preview.description}</p>{/if}
-  <TextField label="Profile name" bind:value={name} />
-  <Select label="Save slot" items={slotItems} bind:value={slot} />
+  <TextField label={t("profiles.pack_import.profile_name")} bind:value={name} />
+  <Select label={t("profiles.pack_import.save_slot")} items={slotItems} bind:value={slot} />
 </div>
 <ul class="mods" aria-label={listLabel}>
   {#each preview.mods as m (m.id)}
@@ -38,34 +39,33 @@
       <span class="name">{m.name || m.id}</span>
       <span class="qm-muted version">{m.other_version ?? m.version}</span>
       {#if m.source === "installed"}
-        <Badge tone="ok">Installed</Badge>
+        <Badge tone="ok">{t("profiles.pack_import.installed")}</Badge>
       {:else if m.source === "bundled"}
-        <Badge tone="info">In the pack</Badge>
+        <Badge tone="info">{t("profiles.pack_import.in_the_pack")}</Badge>
       {:else if m.source === "download"}
-        <Badge tone="info">Download</Badge>
+        <Badge tone="info">{t("profiles.pack_import.download")}</Badge>
       {:else}
-        <Badge tone="warn">Missing</Badge>
+        <Badge tone="warn">{t("profiles.pack_import.missing")}</Badge>
       {/if}
     </li>
   {/each}
 </ul>
 {#each preview.mods.filter((m) => m.other_version) as m (m.id)}
   <p class="qm-muted note">
-    {m.name || m.id} gets {m.other_version} in place of {m.version}, which is not installed and can no longer be downloaded.
+    {t("profiles.pack_import.other_version", { name: m.name || m.id, other: m.other_version, version: m.version })}
   </p>
 {/each}
 {#each preview.mods.filter((m) => m.skipped) as m (m.id)}
-  <p class="note skipped">{m.name || m.id} {m.skipped}, so the game would skip it. It is imported all the same.</p>
+  <p class="note skipped">{t("profiles.pack_import.skipped", { name: m.name || m.id, reason: qm(m.skipped) })}</p>
 {/each}
 {#if downloads > 0}
   <p class="qm-muted note">
-    {downloads === 1 ? "One mod is" : `${downloads} mods are`} downloaded from Browse, checked against the published files.
+    {t("profiles.pack_import.downloads", { count: downloads })}
   </p>
 {/if}
 {#if missing > 0}
   <p class="qm-muted note">
-    {missing === 1 ? "One mod is" : `${missing} mods are`} not installed, not in Browse and not carried along. The profile lists
-    {missing === 1 ? "it" : "them"}; ask whoever shared it for a modpack.
+    {t("profiles.pack_import.missing_mods", { count: missing })}
   </p>
 {/if}
 

@@ -1,9 +1,11 @@
 import type { LeftoverFields } from "../bindings";
+import { t } from "../i18n.svelte";
 
 /** The line under a slot's name when its save holds values of mods no profile on it loads. */
 export function leftoverNote(l: LeftoverFields): string {
   const n = l.fields.length;
-  return `This save has ${n === 1 ? "1 value" : `${n} values`} from ${l.mods.length === 1 ? "a mod" : "mods"} no profile on this slot loads: ${l.mods.join(", ")}.`;
+  const values = t("leftover.values", { count: n });
+  return l.mods.length === 1 ? t("leftover.note_one", { values, mods: l.mods.join(", ") }) : t("leftover.note_many", { values, mods: l.mods.join(", ") });
 }
 
 export interface LeftoverRow {
@@ -26,5 +28,5 @@ export function leftoverRows(l: LeftoverFields): LeftoverRow[] {
 
 /** The toast after a clean up. */
 export function cleanedText(removed: number, slotName: string): string {
-  return `Removed ${removed === 1 ? "1 value" : `${removed} values`} from ${slotName}. A backup was made first.`;
+  return t("leftover.cleaned", { values: t("leftover.values", { count: removed }), slot: slotName });
 }

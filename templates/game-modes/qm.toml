@@ -1,0 +1,38 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: one game mode.
+# [[waves]] is the one table with a key per mode: wave for Classic, where for the Campaign.
+# modes.lua keeps other changes to one mode with Lua: a QM.Events handler that checks the mode
+# as a battle starts, and a wrapper around a game function.
+# mod.json lists "events", "weapon_kinds", "weapon_traits", "wave_tables" and "campaign_where"
+# in qm_features.
+# Change first: the entries' units, and the mode each change is kept to.
+# Wiki: https://gamiseus.github.io/wiki/game-modes/#changing-one-mode-only
+
+[manifest]
+version = "1.0.0"
+
+# Classic only: SS from wave 10 (an entry with wave and no where is Classic's).
+[[waves]]
+wave = [10, 999]
+units = [{ unit = "ss", count = [2, 3] }]
+
+# The Campaign only: two snipers in every Hurtgen Forest battle.
+[[waves]]
+where = { sectors = ["hurtgen_forest"] }
+units = [{ unit = "base", count = 2, class = "sniper" }]
+
+[[patches]]
+[patches.module]
+id = "example_mod:modes_module"
+source = "modes.lua"
+name = "includes/example_mod_modes"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[patches]]
+[patches.pattern]
+id = "example_mod:modes_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'ExampleMod = require "includes/example_mod_modes"'

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { call } from "../../lib/api";
   import { loadOrder } from "../../lib/stores/loadorder.svelte";
   import { commands, type SwitchPreview } from "../../lib/bindings";
@@ -64,24 +65,24 @@
 
 <Dialog
   bind:open
-  title="Switch profile"
-  description={target ? `Switch to ${target.name}. Review what changes first.` : "Review what changes first."}
+  title={t("profiles.switch_preview_dialog.switch_profile")}
+  description={target ? t("profiles.switch_preview_dialog.intro_named", { name: target.name }) : t("profiles.switch_preview_dialog.intro")}
 >
   {#if failed}
-    <p class="muted">The preview could not be loaded.</p>
+    <p class="muted">{t("profiles.switch_preview_dialog.the_preview_could_not_be")}</p>
   {:else if !preview}
-    <p class="muted">Loading preview...</p>
+    <p class="muted">{t("profiles.switch_preview_dialog.loading_preview")}</p>
   {:else}
     <div class="sections">
       {#if warning}
-        <p class="warning" role="alert">{warning}</p>
+        <p class="warning" role="alert">{qm(warning)}</p>
       {/if}
       {#if unchanged}
-        <p class="muted">The enabled mods are the same in both profiles.</p>
+        <p class="muted">{t("profiles.switch_preview_dialog.the_enabled_mods_are_the")}</p>
       {/if}
       {#if preview.added_mods.length > 0}
-        <section aria-label="Mods added">
-          <StencilHeading level={3}>Added ({preview.added_mods.length})</StencilHeading>
+        <section aria-label={t("profiles.switch_preview_dialog.mods_added")}>
+          <StencilHeading level={3}>{t("profiles.switch_preview_dialog.added", { count: preview.added_mods.length })}</StencilHeading>
           <ul>
             {#each preview.added_mods as id (id)}
               <li>{modName(id)}</li>
@@ -90,8 +91,8 @@
         </section>
       {/if}
       {#if preview.removed_mods.length > 0}
-        <section aria-label="Mods removed">
-          <StencilHeading level={3}>Removed ({preview.removed_mods.length})</StencilHeading>
+        <section aria-label={t("profiles.switch_preview_dialog.mods_removed")}>
+          <StencilHeading level={3}>{t("profiles.switch_preview_dialog.removed", { count: preview.removed_mods.length })}</StencilHeading>
           <ul>
             {#each preview.removed_mods as id (id)}
               <li>{modName(id)}</li>
@@ -102,8 +103,8 @@
     </div>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-    <Button variant="primary" disabled={!preview || !app.startupDone || switching} onclick={confirm}>Switch profile</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{t("common.cancel")}</Button>
+    <Button variant="primary" disabled={!preview || !app.startupDone || switching} onclick={confirm}>{t("profiles.switch_preview_dialog.switch_profile")}</Button>
   {/snippet}
 </Dialog>
 

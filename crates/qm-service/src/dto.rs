@@ -57,6 +57,8 @@ pub struct SettingsView {
     pub color_vision: String,
     pub high_contrast: bool,
     pub text_scale: f32,
+    /// The launcher's language code; empty follows Windows.
+    pub language: String,
     /// Mod id -> the colour (1 to 8) picked for it.
     pub mod_colors: HashMap<String, u8>,
     pub window: qm_manager::storage::WindowSettings,
@@ -92,6 +94,7 @@ impl From<&LauncherSettings> for SettingsView {
             color_vision: s.color_vision.clone(),
             high_contrast: s.high_contrast,
             text_scale: s.text_scale,
+            language: s.language.clone(),
             mod_colors: s.mod_colors.clone(),
             window: s.window.clone(),
             mods_source: s.mods_source,
@@ -122,6 +125,8 @@ pub struct SettingsPatch {
     pub color_vision: Option<String>,
     pub high_contrast: Option<bool>,
     pub text_scale: Option<f32>,
+    /// A language code ("de", "pt-BR"), or empty to follow Windows.
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

@@ -1,4 +1,5 @@
 import type { SaveProfile } from "../bindings";
+import { t } from "../i18n.svelte";
 
 export interface SlotTag {
   label: "Built in" | "Vanilla" | "Modded" | "Edited" | "Locked";
@@ -9,6 +10,22 @@ export interface SlotTag {
  * The badges for a slot (docs/specs/save-tags.md): Vanilla until it has been played with mods,
  * then Modded for good; Edited (save editor, later); Locked when locked as vanilla.
  */
+/** A tag as shown. */
+export function tagText(label: SlotTag["label"]): string {
+  switch (label) {
+    case "Built in":
+      return t("tags.builtin");
+    case "Vanilla":
+      return t("common.vanilla");
+    case "Modded":
+      return t("tags.modded");
+    case "Edited":
+      return t("tags.edited");
+    case "Locked":
+      return t("tags.locked");
+  }
+}
+
 export function slotTags(p: SaveProfile): SlotTag[] {
   const tags = p.tags ?? { modded: false, edited: false };
   const out: SlotTag[] = [];

@@ -6314,11 +6314,12 @@ impl<'a> Checker<'a> {
             .map(|n| n.as_str())
             .collect();
         if !ruled.is_empty() {
-            self.warn(format!(
-                "units: {} {} a [sprites] rule, which is used in place of own_size.",
-                ruled.join(", "),
-                if ruled.len() == 1 { "has" } else { "have" }
-            ));
+            let units = ruled.join(", ");
+            self.warn(if ruled.len() == 1 {
+                format!("units: {units} has a [sprites] rule, which is used in place of own_size.")
+            } else {
+                format!("units: {units} have a [sprites] rule, which is used in place of own_size.")
+            });
         }
         let grenade_reskins = self.shared(|c| c.ordnance_reskins(f, &mut sprites, &mut text));
         let ranks = self.ranks(f.ranks.as_ref(), side);
@@ -6504,12 +6505,12 @@ impl<'a> Checker<'a> {
             .map(|(k, _)| *k)
             .collect();
             if !ignored.is_empty() {
-                self.warn(format!(
-                    "{label}: a reskin changes how {} looks and reads; {} {} left out (the game shows no grenade name, so put it in the description).",
-                    game.what,
-                    ignored.join(", "),
-                    if ignored.len() == 1 { "is" } else { "are" }
-                ));
+                let (what, keys) = (game.what, ignored.join(", "));
+                self.warn(if ignored.len() == 1 {
+                    format!("{label}: a reskin changes how {what} looks and reads; {keys} is left out (the game shows no grenade name, so put it in the description).")
+                } else {
+                    format!("{label}: a reskin changes how {what} looks and reads; {keys} are left out (the game shows no grenade name, so put it in the description).")
+                });
             }
             if g.sprite.is_none()
                 && g.pack_sprite.is_none()
@@ -7643,11 +7644,12 @@ impl<'a> Checker<'a> {
             }
         }
         if !dressed.is_empty() {
-            let verb = if dressed.len() == 1 { "wears" } else { "wear" };
-            self.info(format!(
-                "units: {} {verb} your base art where base has the frame; keep_game = true in [units.<unit>] keeps the game's.",
-                dressed.join(", ")
-            ));
+            let units = dressed.join(", ");
+            self.info(if dressed.len() == 1 {
+                format!("units: {units} wears your base art where base has the frame; keep_game = true in [units.<unit>] keeps the game's.")
+            } else {
+                format!("units: {units} wear your base art where base has the frame; keep_game = true in [units.<unit>] keeps the game's.")
+            });
         }
 
         let mut out = BTreeMap::new();

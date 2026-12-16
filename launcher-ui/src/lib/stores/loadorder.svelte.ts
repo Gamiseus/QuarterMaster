@@ -1,5 +1,5 @@
 import { untrack } from "svelte";
-import { call } from "../api";
+import { call, errorText } from "../api";
 import {
   commands,
   type Loadable,
@@ -13,7 +13,7 @@ import { profiles } from "./profiles.svelte";
 /** A backend answer, or the error that stopped it (the call already showed a toast). */
 export type Checked<T> = Loadable<T> | { status: "error"; message: string };
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) => (errorText(e));
 
 class LoadOrderStore {
   resolution = $state<Checked<LoadOrderResolution>>({ status: "loading" });

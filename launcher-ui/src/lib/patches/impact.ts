@@ -1,7 +1,8 @@
 import type { FactionPick, PreviewImpact } from "../bindings";
+import { t } from "../i18n.svelte";
 
 /** Side names as the game shows them. */
-const SIDE: Record<string, string> = { allied: "Allies", axis: "Germans" };
+const SIDE: Record<string, () => string> = { allied: () => t("impact.allies"), axis: () => t("impact.germans") };
 
 /**
  * Sides whose faction the change switches (D73), in words. Starting with another faction resets
@@ -9,27 +10,27 @@ const SIDE: Record<string, string> = { allied: "Allies", axis: "Germans" };
  */
 export function factionChanges(impact: PreviewImpact | null, modName: (modId: string) => string): string[] {
   return (impact?.faction_changes ?? []).map((c) => {
-    const side = SIDE[c.side] ?? c.side;
-    const what = (p: FactionPick | null) => (p ? `${p.name} (from ${modName(p.mod_id)})` : `the game's own ${side}`);
-    return `The ${side} would play as ${what(c.after)} instead of ${what(c.before)}`;
+    const side = SIDE[c.side]?.() ?? c.side;
+    const what = (p: FactionPick | null) => (p ? t("impact.from_mod", { name: p.name, mod: modName(p.mod_id) }) : t("impact.game_own", { side }));
+    return t("impact.would_play", { side, after: what(c.after), before: what(c.before) });
   });
 }
 
 /** A patch outcome after a previewed change, as a verb phrase. */
-export const OUTCOME: Record<string, string> = {
-  applied: "applies",
-  zero_matches: "no longer finds its line",
-  count_mismatch: "matches a different number of lines",
-  skipped_disabled: "is turned off",
-  skipped_by_policy: "is skipped",
-  aborted: "aborts",
+const OUTCOME: Record<string, () => string> = {
+  applied: () => t("impact.applies"),
+  zero_matches: () => t("impact.no_line"),
+  count_mismatch: () => t("impact.count_differs"),
+  skipped_disabled: () => t("explain.why_off"),
+  skipped_by_policy: () => t("impact.skipped"),
+  aborted: () => t("impact.aborts"),
 };
 
 /** Patches whose outcome the change alters, in words; `skip` lists patches the change itself names. */
 export function outcomeChanges(impact: PreviewImpact | null, name: (patchId: string) => string, skip: string[] = []): string[] {
   return (impact?.patch_changes ?? [])
     .filter((p) => p.after !== p.before && !skip.includes(p.patch_id))
-    .map((p) => `${name(p.patch_id)} ${p.after ? (OUTCOME[p.after] ?? p.after) : "no longer runs on " + p.target_file}`);
+    .map((p) => `${name(p.patch_id)} ${p.after ? (OUTCOME[p.after]?.() ?? p.after) : t("impact.no_longer_runs", { file: p.target_file })}`);
 }
 
 /** How many blocks of code at shared lines run in a different place after the change. */
