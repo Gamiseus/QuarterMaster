@@ -1,6 +1,7 @@
 -- Example Mod: values kept in the save with QM.Save. Loaded by qm.toml.
 -- A count of the Axis soldiers the squad has killed, over every battle on this save slot, and a
--- record of the battles won and how, with the count shown after each battle. The values go with
+-- record of the battles won and how, with the count shown after each battle, and a ribbon at 500
+-- kills. The values go with
 -- the slot's save: another slot keeps its own, and the launcher's Saves screen lists them under
 -- Mod data.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
@@ -32,6 +33,19 @@ QM.Debrief.add("example_mod", function(result)
   end
   return { "THE SQUAD IS LOST.", "AXIS SOLDIERS IT KILLED: " .. kills }
 end)
+
+-- A ribbon of the mod's own, given once the squad on this slot has killed 500 Axis soldiers.
+QM.Ribbons.define("example_mod:five_hundred", {
+  name = "Five Hundred",
+  text = "500 Axis soldiers killed on one save slot.",
+  image = "example_mod_five_hundred",   -- assets/sprites/example_mod_five_hundred.png, 75 by 28
+})
+
+QM.Events.on("battle_end", function()
+  if (QM.Save.get("example_mod", "kills") or 0) >= 500 then
+    QM.Ribbons.give("example_mod:five_hundred")   -- false, and nothing shown, once it's had
+  end
+end, "example_mod")
 
 -- Start the count again, from a keybind of your own for example (template keybind).
 function ExampleMod.resetCount()

@@ -2,6 +2,7 @@
 //! (`player.gainz`, one per battle won) and the sector that step is in. Shared by every table
 //! that takes it (battle conditions first).
 
+use super::maps::Snow;
 use super::vanilla;
 use crate::manifest::ManifestDiagnostic;
 use serde::{Deserialize, Serialize};
@@ -244,9 +245,9 @@ pub fn check_always<'a>(
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CampaignDef {
-    /// `false`: no map snows; `true`: every map does. Unset: the game's chance (some Hurtgen
-    /// Forest maps, half the Ardennes').
-    pub snow: Option<bool>,
+    /// Every map's snow ([`Snow`]). Unset: the game's chance (some Hurtgen Forest maps, half
+    /// the Ardennes').
+    pub snow: Option<Snow>,
     /// The maps of the Campaign's steps.
     #[serde(default)]
     pub maps: Vec<MapDef>,
@@ -262,7 +263,7 @@ pub struct MapDef {
     pub builder: Option<String>,
     /// Its chance against other entries that hold at the same step (1 unless set).
     pub weight: Option<f64>,
-    pub snow: Option<bool>,
+    pub snow: Option<Snow>,
     /// Game image -> an image shown while the map holds.
     #[serde(default)]
     pub sprites: BTreeMap<String, super::SpriteEntry>,
@@ -272,7 +273,7 @@ pub struct MapDef {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ResolvedCampaign {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub snow: Option<bool>,
+    pub snow: Option<Snow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<ResolvedMap>,
 }
@@ -286,7 +287,7 @@ pub struct ResolvedMap {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weight: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub snow: Option<bool>,
+    pub snow: Option<Snow>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sprites: BTreeMap<String, super::ResolvedConditionSprite>,
 }

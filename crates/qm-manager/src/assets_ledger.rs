@@ -370,9 +370,9 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
 
     for lf in input.factions {
         let source = faction_source(&lf.faction.id);
-        // An image set on the game global `name`.
-        let mut image = |name: &str, file: &str| {
-            let (keys, by_name) = slots_for(listing, "sprites", name, AssetKind::Image);
+        // An image set on the game global `name`, whose file in the game is named `stem`.
+        let mut image = |stem: &str, name: &str, file: &str| {
+            let (keys, by_name) = slots_for(listing, "sprites", stem, AssetKind::Image);
             let size = png_size_of_file(&lf.root.join(file));
             add(
                 keys,
@@ -387,37 +387,37 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
         };
         for (tag, frames) in &lf.faction.frames {
             for (frame, file) in frames {
-                image(&format!("{tag}_{frame}"), file);
+                let name = format!("{tag}_{frame}");
+                image(&name, &name, file);
             }
         }
         for w in &lf.faction.weapons {
             if let Some(file) = &w.top {
-                image(&format!("top_{}", w.tag), file);
+                let name = format!("top_{}", w.tag);
+                image(&name, &name, file);
             }
             if let Some(file) = &w.side {
-                image(&format!("side_{}", w.tag), file);
+                let name = format!("side_{}", w.tag);
+                image(&name, &name, file);
             }
         }
         for (global, file) in &lf.faction.sprites {
-            image(global, file);
+            image(global, global, file);
         }
         for v in &lf.faction.vehicles {
             for (global, file) in &v.parts {
-                image(global, file);
+                image(global, global, file);
             }
-            // The runtime spreads the debris images over the game's debris frames, in order.
+            // The runtime spreads the debris images over the game's debris frames, in order, by
+            // their image names (the m5's files are named m5_debris_1.png ...).
             if v.debris.is_empty() {
                 continue;
             }
-            let game_frames = listing.map_or(0, |l| {
-                (1usize..)
-                    .take_while(|i| {
-                        l.with_stem(&format!("{}_debris{i}", v.tag).to_ascii_lowercase())
-                            .next()
-                            .is_some()
-                    })
-                    .count()
-            });
+            let game_frames = (1usize..)
+                .take_while(|i| {
+                    qm_schema::faction::vanilla::is_image(&format!("{}_debris{i}", v.tag))
+                })
+                .count();
             let frames = if game_frames == 0 {
                 v.debris.len()
             } else {
@@ -425,7 +425,20 @@ pub fn build(input: &LedgerInput<'_>) -> AssetLedger {
             };
             for i in 1..=frames {
                 if let Some(file) = v.debris.get((i - 1) % v.debris.len()) {
-                    image(&format!("{}_debris{i}", v.tag), file);
+                    let name = format!("{}_debris{i}", v.tag);
+                    // The game's file: m5_debris_1.png, churchillDebris1.png, r35Debris1.png.
+                    let stem = [
+                        name.clone(),
+                        format!("{}_debris_{i}", v.tag),
+                        format!("{}Debris{i}", v.tag),
+                    ]
+                    .into_iter()
+                    .find(|s| {
+                        listing
+                            .is_some_and(|l| l.with_stem(&s.to_ascii_lowercase()).next().is_some())
+                    })
+                    .unwrap_or_else(|| name.clone());
+                    image(&stem, &name, file);
                 }
             }
         }

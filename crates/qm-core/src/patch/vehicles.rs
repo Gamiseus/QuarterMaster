@@ -629,6 +629,11 @@ do
   check(V.settle(a) == false and a.x == 300 and a.y == 300, "alone: it stays")
   player.deployedVehicles = {{ a, b }}
   check(V.settle(b) == true and b.x == 310 and b.y == 410 and b.targety == 410, "on another: the nearest clear spot: " .. b.x .. "," .. b.y)
+  -- A gun the game spawns at a spot it gives (a turret on its Tobruk) stays there.
+  spawnR35(305, 305)
+  local r = player.deployedVehicles[#player.deployedVehicles]
+  check(r.tag == "r35" and r.x == 305 and r.y == 305 and V.fixed(r), "a turret stays on its spot: " .. r.x .. "," .. r.y)
+  table.remove(seen)
   QM.Maps = QM.Maps or {{}}
   player.qmMapType, player.qmRoadsAlong = "x:street", {{ {{ 0, 5000, 360 }} }}
   local c = {{ x = 900, y = 600, faction = "axis" }}

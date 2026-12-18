@@ -4,7 +4,7 @@
  * plain functions (tested); the drawing is on a canvas.
  */
 
-import { finishPiece, seeded, type Finish, type Pixels } from "./debris";
+import { finishPiece, ownFolder, seeded, type Finish, type Pixels } from "./debris";
 
 export interface Size {
   width: number;
@@ -158,9 +158,13 @@ export function drawWreck(
   return c.toDataURL("image/png");
 }
 
-/** The body's folder and "wreck.png", the file the wreck is saved as. */
-export function defaultWreckPath(path: string | null | undefined, tag: string): string {
-  const p = path ? path.replace(/\\/g, "/") : "";
-  const slash = p.lastIndexOf("/");
-  return `${slash >= 0 ? p.slice(0, slash) : `vehicles/${tag}`}/wreck.png`;
+/**
+ * The file the wreck is saved as. A body that replaces the game's image from assets/ (target
+ * "qm") gets the game's file for the vehicle's own wreck (`husk`, `sprites/sherman_husk.png`),
+ * which replaces it; any other body, or a vehicle that leaves another's wreck (no `husk`), its
+ * folder and "wreck.png", as `ownFolder` picks it.
+ */
+export function defaultWreckPath(path: string | null | undefined, tag: string, target?: string | null, husk?: string | null): string {
+  if (target === "qm" && husk) return `assets/${husk}`;
+  return `${ownFolder(path, tag)}/wreck.png`;
 }

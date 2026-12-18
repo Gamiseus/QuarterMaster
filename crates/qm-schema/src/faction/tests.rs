@@ -2697,6 +2697,19 @@ buff_targets = \"friends\"
     assert!(e.iter().any(|m| m.contains("buffs.x.wings")), "{e:?}");
     assert!(e.iter().any(|m| m.contains("buff_targets")), "{e:?}");
     assert!(wn.iter().any(|m| m.contains("from_lua")), "{wn:?}");
+
+    let squad = format!(
+        "{HEADER}
+[[skills]]
+class = \"medic\"
+slot = 4
+buff = \"from_lua\"
+buff_radius = 150
+buff_targets = \"squad\"
+"
+    );
+    let e = errors(&check_faction(&squad, dir.path()));
+    assert!(!e.iter().any(|m| m.contains("buff_targets")), "{e:?}");
 }
 
 #[test]
@@ -3432,18 +3445,25 @@ weight = 2
 where = {{ sectors = [\"hurtgen_forest\"] }}
 snow = true
 sprites = {{ bg1 = \"art/sand1.png\" }}
+
+[[campaign.maps]]
+where = {{ sectors = [\"ardenne\"] }}
+snow = \"patchy\"
 "
     );
     let r = check_faction(&ok, dir.path());
     assert!(errors(&r).is_empty(), "{:?}", errors(&r));
     assert!(warnings(&r).is_empty(), "{:?}", warnings(&r));
     let c = r.faction.unwrap().campaign.unwrap();
-    assert_eq!(c.snow, Some(false));
-    assert_eq!(c.maps.len(), 3);
+    assert_eq!(c.snow, Some(maps::Snow::Off));
+    assert_eq!(c.maps.len(), 4);
+    assert_eq!(c.maps[3].snow, Some(maps::Snow::Patchy));
     assert_eq!(c.maps[0].builder.as_deref(), Some("ruined"));
     assert_eq!(c.maps[1].weight, Some(2.0));
-    assert_eq!(c.maps[2].snow, Some(true));
+    assert_eq!(c.maps[2].snow, Some(maps::Snow::On));
     let json = serde_json::to_value(&c).unwrap();
+    assert_eq!(json["snow"], false);
+    assert_eq!(json["maps"][3]["snow"], "patchy");
     assert!(
         json["maps"][2]["sprites"]["bg1"]["file"]
             .as_str()
@@ -5056,6 +5076,24 @@ mode = "replace"
         "{w}"
     );
     assert!(w.contains("waves[2]: has no units and no vehicles"), "{w}");
+    let vehicles_only = check(
+        r#"[[waves]]
+where = { sectors = ["hurtgen_forest"] }
+mode = "replace"
+vehicles = [{ tag = "tiger" }]
+[[waves]]
+wave = 40
+mode = "replace"
+vehicles = [{ tag = "tiger" }]
+"#,
+    );
+    let w = warns(&vehicles_only);
+    assert!(errs(&vehicles_only).is_empty(), "{vehicles_only:?}");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].starts_with("waves[0]: replace with only vehicles"),
+        "{w:?}"
+    );
     assert!(resolve_waves_ok(
         "[[waves]]\nunits = [{ unit = \"luft\", count = 150 }]\n"
     ));

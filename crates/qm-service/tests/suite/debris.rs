@@ -58,6 +58,8 @@ fn ctx() -> (support::Fixture, Service, std::path::PathBuf) {
         asset("sprites/sherman_debris1.png", 77, 64),
         asset("sprites/sherman_debris2.png", 95, 21),
         asset("sprites/panzer4_debris1.png", 55, 25),
+        asset("sprites/m5_debris_1.png", 30, 20),
+        asset("sprites/m5_debris_2.png", 31, 21),
         asset("sprites/greyHound_husk.png", 90, 160),
         asset("sprites/m20_husk.png", 80, 150),
         asset("sprites/m20Body.png", 70, 140),
@@ -66,6 +68,13 @@ fn ctx() -> (support::Fixture, Service, std::path::PathBuf) {
         asset("sprites/crater.png", 201, 192),
     ]);
     let main = "-- game
+shermanBody = love.graphics.newImage(\"sprites/shermanBody.png\")
+sherman_debris1 = love.graphics.newImage(\"sprites/sherman_debris1.png\")
+sherman_debris2 = love.graphics.newImage(\"sprites/sherman_debris2.png\")
+panzer4_debris1 = love.graphics.newImage(\"sprites/panzer4_debris1.png\")
+for z=1, 2, 1 do
+  _G[\"m5_debris\"..z] = love.graphics.newImage(\"sprites/m5_debris_\"..z..\".png\")
+end
 greyHound_husk = love.graphics.newImage(\"sprites/greyHound_husk.png\")
 m20_husk = love.graphics.newImage(\"sprites/m20_husk.png\")
 m20Body = love.graphics.newImage(\"sprites/m20Body.png\")
@@ -117,10 +126,12 @@ fn the_games_debris_sizes_and_the_pieces_saved() {
             height: 400
         })
     );
-    assert_eq!(
-        info.vehicles,
-        vec!["sherman".to_string(), "panzer4".to_string()]
-    );
+    assert_eq!(info.vehicles, vec!["sherman", "m5", "panzer4"]);
+    assert_eq!(info.files, "sprites/sherman_debris");
+    // Found by the game's names: the m5's pieces are sprites/m5_debris_1.png ...
+    let m5 = svc.engine_debris_info("m5").unwrap();
+    assert_eq!(m5.pieces.len(), 2);
+    assert_eq!(m5.files, "sprites/m5_debris_");
     let none = svc.engine_debris_info("jeep").unwrap_err();
     assert_eq!(none.kind, ErrorKind::NotFound);
 
@@ -130,6 +141,7 @@ fn the_games_debris_sizes_and_the_pieces_saved() {
             DebrisSaveRequest {
                 prefix: "vehicles/t34/debris".into(),
                 pieces: vec![png_b64(10, 10), png_b64(12, 8)],
+                tag: "sherman".into(),
             },
         )
         .unwrap();
@@ -138,9 +150,65 @@ fn the_games_debris_sizes_and_the_pieces_saved() {
         vec!["vehicles/t34/debris1.png", "vehicles/t34/debris2.png"]
     );
     assert!(saved.message.contains("debris = \"vehicles/t34/debris\""));
+    assert!(
+        saved
+            .message
+            .contains("name them assets/sprites/sherman_debris1.png"),
+        "{}",
+        saved.message
+    );
+    assert!(!saved.message.contains("older"), "{}", saved.message);
     assert!(fs::read(ws.join("Art/vehicles/t34/debris2.png"))
         .unwrap()
         .starts_with(b"\x89PNG"));
+
+    // Fewer pieces over an earlier save: the older ones stay and are named.
+    let fewer = svc
+        .engine_debris_save(
+            "Art",
+            DebrisSaveRequest {
+                prefix: "vehicles/t34/debris".into(),
+                pieces: vec![png_b64(10, 10)],
+                tag: "sherman".into(),
+            },
+        )
+        .unwrap();
+    assert!(
+        fewer
+            .message
+            .contains("1 older files of this name stay (vehicles/t34/debris2.png)"),
+        "{}",
+        fewer.message
+    );
+    // Under assets/: the game's names replace its pieces, any other name is a new image.
+    let save_as = |prefix: &str, tag: &str| {
+        svc.engine_debris_save(
+            "Art",
+            DebrisSaveRequest {
+                prefix: prefix.into(),
+                pieces: vec![png_b64(10, 10)],
+                tag: tag.into(),
+            },
+        )
+        .unwrap()
+        .message
+    };
+    let game = save_as("assets/sprites/sherman_debris", "sherman");
+    assert!(
+        game.contains("They replace the game's sherman pieces"),
+        "{game}"
+    );
+    let m5_game = save_as("assets/sprites/m5_debris_", "m5");
+    assert!(
+        m5_game.contains("replace the game's m5 pieces"),
+        "{m5_game}"
+    );
+    let new = save_as("assets/sprites/debris", "m5");
+    assert!(
+        new.contains("also loaded as a new image")
+            && new.contains("name them assets/sprites/m5_debris_1.png"),
+        "{new}"
+    );
 
     for (prefix, pieces) in [
         ("../outside/debris", vec![png_b64(4, 4)]),
@@ -154,6 +222,7 @@ fn the_games_debris_sizes_and_the_pieces_saved() {
                 DebrisSaveRequest {
                     prefix: prefix.into(),
                     pieces,
+                    tag: String::new(),
                 },
             )
             .unwrap_err();
@@ -204,6 +273,28 @@ fn the_games_wreck_and_the_wreck_saved() {
     assert!(fs::read(ws.join("Art/vehicles/m20/wreck.png"))
         .unwrap()
         .starts_with(b"\x89PNG"));
+    // Under assets/: the game's wreck file replaces it, any other name is a new image.
+    let wreck_as = |path: &str, tag: &str| {
+        svc.engine_wreck_save(
+            "Art",
+            WreckSaveRequest {
+                path: path.into(),
+                image: png_b64(80, 150),
+                tag: tag.into(),
+            },
+        )
+        .unwrap()
+        .message
+    };
+    let game = wreck_as("assets/sprites/tiger_husk.png", "tiger");
+    assert!(game.contains("It replaces the game's tiger_husk"), "{game}");
+    let shared = wreck_as("assets/sprites/greyHound_husk.png", "m20");
+    assert!(
+        shared.contains("It replaces the game's greyHound_husk"),
+        "{shared}"
+    );
+    let new = wreck_as("assets/sprites/wreck.png", "tiger");
+    assert!(new.contains("also loaded as a new image"), "{new}");
     for (path, image) in [
         ("../outside/wreck.png", png_b64(4, 4)),
         ("vehicles/", png_b64(4, 4)),

@@ -9,6 +9,54 @@ use crate::manifest::{DiagnosticSeverity, ManifestDiagnostic};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// A map's snow (`QM.Maps.snow`): `true` (snowy ground, snow falling, no grass or mud
+/// patches), `"patchy"` (the same with the map's patches and mud left on) or `false` (no snow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snow {
+    On,
+    Patchy,
+    Off,
+}
+
+impl Snow {
+    /// Whether snow falls (`true` or `"patchy"`).
+    pub fn falls(self) -> bool {
+        self != Snow::Off
+    }
+}
+
+impl<'de> Deserialize<'de> for Snow {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = Snow;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("true, false or \"patchy\"")
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Snow, E> {
+                Ok(if v { Snow::On } else { Snow::Off })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Snow, E> {
+                match v {
+                    "patchy" => Ok(Snow::Patchy),
+                    _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
+                }
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl Serialize for Snow {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Snow::On => s.serialize_bool(true),
+            Snow::Off => s.serialize_bool(false),
+            Snow::Patchy => s.serialize_str("patchy"),
+        }
+    }
+}
+
 /// The buildings a map type lays out: width and length of their floors (the box the layout
 /// keeps clear) and whether they have a roof (rooftops go only on those), measured in the game.
 /// A building the game turns at random keeps the square either way fits in. The same table is
@@ -100,8 +148,8 @@ pub struct MapTypeDef {
     pub start: Option<String>,
     /// One of the game's backgrounds ([`MAP_BACKGROUNDS`]); the step's own unless set.
     pub background: Option<String>,
-    /// Snow on the ground (and the game's snow footsteps) or not; the battle's own unless set.
-    pub snow: Option<bool>,
+    /// The map's snow ([`Snow`]); the battle's own unless set.
+    pub snow: Option<Snow>,
     /// Images held while this is the map: a game image's name, and a file or a table.
     #[serde(default)]
     pub sprites: BTreeMap<String, SpriteEntry>,

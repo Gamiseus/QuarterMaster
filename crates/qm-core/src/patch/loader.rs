@@ -157,6 +157,7 @@ end
 
 local orig_newSource = love and love.audio and love.audio.newSource or nil
 local orig_newImage = love and love.graphics and love.graphics.newImage or nil
+local orig_newFont = love and love.graphics and love.graphics.newFont or nil
 
 -- Sprite sizes. The game draws an image at its pixel size. An image listed here is drawn at
 -- another size: `w`, `h` is the size it is shown at, `kx`, `ky` that size over its pixels.
@@ -613,6 +614,39 @@ if orig_newImage then
   end
 end
 
+-- The game makes each of its fonts from a path and a size before any mod's assets load: a
+-- font is known by its path and the arguments after it, so a replacement keeps its size.
+if orig_newFont then
+  love.graphics.newFont = function(a, ...)
+    if type(a) ~= "string" then return orig_newFont(a, ...) end
+    local norm = a:gsub("\\", "/"):gsub("^/+", "")
+    local cat_stem = (norm:match("^(.+)%.[^%.]+$") or norm):lower()
+    local ov_fd = __qm_load_ov_fd(__qm_path_overrides[norm:lower()] or __qm_path_overrides[cat_stem])
+    local fnt = nil
+    if ov_fd then
+      local ok, f = pcall(orig_newFont, ov_fd, ...)
+      if ok and f then fnt = f end
+    end
+    fnt = fnt or orig_newFont(a, ...)
+    if fnt then
+      __qm_obj_info[fnt] = {
+        kind = "font",
+        path = norm:lower(),
+        cat_stem = cat_stem,
+        stem = (norm:match("([^/]+)%.[^%.]+$") or norm):lower(),
+        args = { n = select('#', ...), ... },
+      }
+    end
+    return fnt
+  end
+  -- LOVE's own setNewFont does not go through love.graphics.newFont.
+  love.graphics.setNewFont = function(...)
+    local fnt = love.graphics.newFont(...)
+    love.graphics.setFont(fnt)
+    return fnt
+  end
+end
+
 -- The pixel size of the game's own image `base` (its path without the extension, as the game
 -- spells it: "sprites/bgBrest"), from the PNG header, and its path; nil when the game has no
 -- such file. For images the game loads only later, such as the battle's ground.
@@ -725,6 +759,8 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
       if type(val) == "table" and val.type == "image" then return true end
       return false
     elseif is_font then
+      local info = __qm_obj_info[val]
+      if info then return info.kind == "font" end
       if type(val) == "userdata" or (type(val) == "table" and val.type == "font") then return true end
       return false
     end
@@ -767,6 +803,7 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
   end
 
   -- 4. Direct global stem or case-insensitive matching if compatible
+  local refused = nil
   if #targets == 0 then
     local candidate = nil
     if rawget(_G, stem) ~= nil or __qm_pool_key_map[stem] ~= nil then
@@ -782,6 +819,8 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
       -- Loose stem matching must not clobber it!
       if not old_info or old_info.stem == stem_l then
         add_target(candidate)
+      else
+        refused = { var = candidate, path = old_info.path }
       end
     end
   end
@@ -796,6 +835,11 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
       seen[s_name] = true
       table.insert(targets, s_name)
     end
+  end
+
+  if #targets == 0 and refused then
+    print(string.format("[QM] [WARN] %s replaces nothing: the game's %s is loaded from %s. Name the file assets/%s to replace it.",
+      tostring(rel_path), tostring(refused.var), tostring(refused.path), tostring(refused.path)))
   end
 
   __qm_path_overrides[cat_l .. "/" .. stem_l .. "." .. ext_l] = { full_path = full_path, fname = fname, mode = default_mode }
@@ -882,10 +926,25 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
     end
     return true
   elseif ext_l == "ttf" or ext_l == "otf" then
-    if not (love and love.graphics and love.graphics.newFont) then return false end
-    local ok_fnt, fnt = pcall(love.graphics.newFont, fd, 16)
-    if not ok_fnt or not fnt then return false end
+    local make = orig_newFont or (love and love.graphics and love.graphics.newFont)
+    if not make then return false end
     for _, var_name in ipairs(targets) do
+      -- Each of the game's fonts again, at its own size.
+      local old = rawget(_G, var_name)
+      local old_info = old and __qm_obj_info[old] or nil
+      local args = old_info and old_info.args or { n = 1, 16 }
+      local ok_fnt, fnt = pcall(make, fd, (table.unpack or unpack)(args, 1, args.n))
+      if not ok_fnt or not fnt then return false end
+      __qm_obj_info[fnt] = old_info or {
+        kind = "font",
+        path = cat_l .. "/" .. stem_l .. "." .. ext_l,
+        cat_stem = cat_l .. "/" .. stem_l,
+        stem = stem_l,
+        args = args,
+      }
+      if old ~= nil and love.graphics.getFont and love.graphics.getFont() == old then
+        love.graphics.setFont(fnt)
+      end
       rawset(_G, var_name, fnt)
       __qm_var_lower[var_name:lower()] = var_name
     end
@@ -1698,6 +1757,8 @@ end
     "\n",
     include_str!("save_runtime.lua"),
     "\n",
+    include_str!("ribbons_runtime.lua"),
+    "\n",
     include_str!("skill_blank.lua"),
     "\n",
     include_str!("skills_runtime.lua"),
@@ -1814,6 +1875,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     (
         "save_runtime.lua",
         newlines(include_str!("save_runtime.lua")),
+    ),
+    (
+        "ribbons_runtime.lua",
+        newlines(include_str!("ribbons_runtime.lua")),
     ),
     ("skill_blank.lua", newlines(include_str!("skill_blank.lua"))),
     (
@@ -5014,7 +5079,8 @@ fn load_mod(
             data_files += 1;
         }
 
-        // Base priority: load-order.json override > mod.json load_priority > qm.toml [manifest].priority
+        // Base priority: the profile's > mod.json load_priority (50 when unset) > this file's
+        // [manifest] priority (read only without mod.json; 0 when unset)
         let mut base_priority = ctx
             .manifest_meta
             .map(|m| m.load_priority)
@@ -5209,55 +5275,23 @@ fn load_mod_config(
                 config: cfg,
             });
         }
-    } else if base_path.extension().is_some_and(|e| e == "zip") {
-        if let Ok(file) = std::fs::File::open(base_path) {
-            if let Ok(mut zip) = zip::ZipArchive::new(file) {
-                let names: Vec<String> = zip.file_names().map(str::to_string).collect();
-                let config_name = zip_root_entry(&names, "config.toml");
-                let patch_name = zip_root_entry(&names, "qm.toml");
-                // Try config.toml first
-                for i in 0..zip.len() {
-                    if let Ok(entry) = zip.by_index(i) {
-                        if config_name
-                            .is_some_and(|c| names.get(c).is_some_and(|n| n == entry.name()))
-                        {
-                            if let Ok(buf) = read_zip_text(entry) {
-                                if let Ok(cfg) = qm_schema::ModConfigSchema::from_toml_str(&buf) {
-                                    return Some(crate::patch::menu::LoadedModConfig {
-                                        mod_id: mod_id.to_string(),
-                                        priority,
-                                        config: cfg,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-                // Try qm.toml next
-                for i in 0..zip.len() {
-                    if let Ok(entry) = zip.by_index(i) {
-                        if patch_name
-                            .is_some_and(|c| names.get(c).is_some_and(|n| n == entry.name()))
-                        {
-                            if let Ok(buf) = read_zip_text(entry) {
-                                if let Ok(cfg) = qm_schema::ModConfigSchema::from_toml_str(&buf) {
-                                    if !cfg.options.is_empty()
-                                        || !cfg.modes.is_empty()
-                                        || !cfg.pages.is_empty()
-                                    {
-                                        return Some(crate::patch::menu::LoadedModConfig {
-                                            mod_id: mod_id.to_string(),
-                                            priority,
-                                            config: cfg,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    } else {
+        // A zip: the files and order a folder uses, at the zip's root.
+        let cfg = read_mod_root_file(base_path, "config.toml")
+            .and_then(|t| qm_schema::ModConfigSchema::from_toml_str(&t).ok())
+            .or_else(|| {
+                read_mod_root_file(base_path, "qm.toml")
+                    .and_then(|t| qm_schema::ModConfigSchema::from_qm_toml_str(&t))
+            })
+            .or_else(|| {
+                read_mod_root_file(base_path, "config.lua")
+                    .and_then(|t| qm_schema::ModConfigSchema::from_lua_str(&t).ok())
+            })?;
+        return Some(crate::patch::menu::LoadedModConfig {
+            mod_id: mod_id.to_string(),
+            priority,
+            config: cfg,
+        });
     }
     None
 }

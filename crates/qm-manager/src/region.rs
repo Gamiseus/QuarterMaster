@@ -346,14 +346,15 @@ pub fn plan(
     let a_mod = find_record(report, target, patch_id, None).map(|(_, r)| r.mod_id.clone());
     let a = patch_of(table, patch_id, a_mod.as_deref())?;
     // A regex takes rungs (D52), and "Move to another line" makes an adjusted copy of it
-    // (D25), unless it reads its match: a copy would lose the match, so a rung moves it
-    // (D59). An edge places a regex only when it inserts and reads no capture.
+    // (D25) only when it inserts whole lines and reads no capture: a copy of any other would
+    // replace or add whole lines, so a rung moves it (D59). An edge places a regex only when
+    // it inserts and reads no capture.
     let (a_is_at, move_by_copy, rungs_ok, edges_ok) = match a {
         Patch::Pattern(p) => {
             let at = p.position == InsertPosition::At;
             (at, at, !at, true)
         }
-        Patch::Regex(r) => (false, !r.reads_capture(), true, r.takes_edge_rungs()),
+        Patch::Regex(r) => (false, r.copies_as_lines(), true, r.takes_edge_rungs()),
         _ => (false, true, false, false),
     };
     let names = Names { report, table };

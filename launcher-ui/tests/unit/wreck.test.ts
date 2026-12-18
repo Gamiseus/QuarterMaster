@@ -94,5 +94,9 @@ describe("wreck file", () => {
     expect(defaultWreckPath("vehicles/t34/body.png", "sherman")).toBe("vehicles/t34/wreck.png");
     expect(defaultWreckPath("vehicles\\t34\\body.png", "sherman")).toBe("vehicles/t34/wreck.png");
     expect(defaultWreckPath(null, "m20")).toBe("vehicles/m20/wreck.png");
+    expect(defaultWreckPath("assets/sprites/shermanBody.png", "sherman", "qm", "sprites/sherman_husk.png")).toBe("assets/sprites/sherman_husk.png");
+    // The m20 leaves the greyHound's wreck: no own husk to replace.
+    expect(defaultWreckPath("assets/sprites/m20Body.png", "m20", "qm", null)).toBe("vehicles/m20/wreck.png");
+    expect(defaultWreckPath("assets/sprites/shermanBody.png", "sherman", "faction", "sprites/sherman_husk.png")).toBe("vehicles/sherman/wreck.png");
   });
 });

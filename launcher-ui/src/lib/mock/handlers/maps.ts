@@ -21,7 +21,7 @@ function generators(folder: string): MapGenerators {
     game: [
       ...SECTORS.map(([key, name, a, b]) => ({ generator: { kind: "sector", name: key }, label: a === b ? `${name} (Campaign, step ${a})` : `${name} (Campaign, steps ${a} to ${b})` })),
       { generator: { kind: "classic", name: "battle" }, label: "Classic battle" },
-      { generator: { kind: "event", name: "Halloween" }, label: "Moongrave (event)" },
+      { generator: { kind: "event", name: "Halloween" }, label: "Moongrave (special event)" },
     ],
     types: mapTypeKeys(folder).map((k) => ({ generator: { kind: "type", name: `${folder.toLowerCase()}:${k}` }, label: k.replace(/_/g, " ") })),
     why_not: null,

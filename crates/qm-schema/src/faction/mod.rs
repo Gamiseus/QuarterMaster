@@ -393,7 +393,7 @@ pub struct SkillDef {
     /// The skill gives this buff: to the soldier, or with `buff_radius` to the soldiers near him.
     pub buff: Option<BuffRef>,
     pub buff_radius: Option<f64>,
-    /// With `buff_radius`: "allies" (the default), "enemies" or "all".
+    /// With `buff_radius`: "allies" (the default), "enemies", "squad" (the player's soldiers) or "all".
     pub buff_targets: Option<String>,
     /// What using it costs: `{ <resource> = n }`, from the soldier's resources.
     pub cost: Option<BTreeMap<String, f64>>,
@@ -7331,9 +7331,10 @@ impl<'a> Checker<'a> {
                 continue;
             }
             if let Some(t) = &s.buff_targets {
-                if !["allies", "enemies", "all"].contains(&t.as_str()) {
+                if !AURA_TARGETS.contains(&t.as_str()) {
                     self.error(format!(
-                        "{label}.buff_targets is \"allies\", \"enemies\" or \"all\"."
+                        "{label}.buff_targets: \"{t}\" is not one of {}.",
+                        AURA_TARGETS.join(", ")
                     ));
                     continue;
                 }

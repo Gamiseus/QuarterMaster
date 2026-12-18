@@ -263,8 +263,8 @@ if RUN.gen.kind == "type" then
     if built then berr = nil end
   end
 elseif RUN.gen.kind == "classic" or RUN.gen.kind == "event" then
-  -- As a battle of the Classic mode starts: preMNB2Admin builds the map (mapReset, through its
-  -- sub-game or the event) and sets its ground.
+  -- As a Classic battle starts: preMNB2Admin builds the map (mapReset, through its mode,
+  -- mnb2SubGame, or the special event) and sets its ground.
   player.mnb2SubGame = RUN.gen.kind == "event" and 99 or (RUN.gen.name == "trench" and 8 or 0)
   specialEvent = RUN.gen.kind == "event" and RUN.gen.name or nil
   player.ui_gameStarted = 0

@@ -22,6 +22,12 @@ export type FieldModel = {
   parent?: string;
   /** Shown only while the field `key` holds one of `equals`. */
   showIf?: { key: string; equals: ConfigValue[] };
+  /** Shown but not changed: always, or while `lockedIf` holds. */
+  locked?: boolean;
+  lockedIf?: { key: string; equals: ConfigValue[] };
+  /** For a text field: the most characters it takes, and its grey text while empty. */
+  maxLength?: number;
+  placeholder?: string;
 };
 
 function kindOf(def: ConfigOptionDef, value: ConfigValue): FieldKind {
@@ -30,6 +36,8 @@ function kindOf(def: ConfigOptionDef, value: ConfigValue): FieldKind {
       return typeof value === "boolean" ? "bool" : "readonly";
     case "slider":
       return typeof value === "number" ? "number" : "readonly";
+    case "text":
+      return typeof value === "string" ? "string" : "readonly";
     case "cycle":
       if (def.options.length > 0) return def.options.some((o) => o === value) ? "select" : "readonly";
       if (typeof value === "string") return "string";
@@ -53,6 +61,12 @@ export function buildForm(schema: ModConfigSchema, saved: Partial<Record<string,
     if (def.description) field.description = def.description;
     if (def.submenu) field.parent = def.submenu;
     if (def.show_if) field.showIf = { key: def.show_if.option_id, equals: [...def.show_if.equals] };
+    if (def.locked) field.locked = true;
+    if (def.locked_if) field.lockedIf = { key: def.locked_if.option_id, equals: [...def.locked_if.equals] };
+    if (def.option_type === "text") {
+      field.maxLength = def.max_length ?? 32;
+      if (def.placeholder) field.placeholder = def.placeholder;
+    }
     if (field.kind === "select") {
       field.options = def.options.map(String);
       field.choices = [...def.options];
@@ -102,12 +116,22 @@ export function sameValue(a: ConfigValue | null, b: ConfigValue | null): boolean
   return false;
 }
 
+function ruleHolds(rule: { key: string; equals: ConfigValue[] }, fields: FieldModel[]): boolean {
+  const target = fields.find((f) => f.key === rule.key);
+  const value = target ? target.value : null;
+  return rule.equals.some((v) => sameValue(value, v));
+}
+
 /** Whether a field's `showIf` lets it show, from the current values of `fields`. */
 export function isShown(field: FieldModel, fields: FieldModel[]): boolean {
   if (!field.showIf || field.showIf.equals.length === 0) return true;
-  const target = fields.find((f) => f.key === field.showIf!.key);
-  const value = target ? target.value : null;
-  return field.showIf.equals.some((v) => sameValue(value, v));
+  return ruleHolds(field.showIf, fields);
+}
+
+/** Whether a field is locked: always, or while its `lockedIf` holds. */
+export function isLocked(field: FieldModel, fields: FieldModel[]): boolean {
+  if (field.locked) return true;
+  return !!field.lockedIf && field.lockedIf.equals.length > 0 && ruleHolds(field.lockedIf, fields);
 }
 
 /** The shown fields directly under a group, or at the top level for `null`. A `parent` that

@@ -1408,10 +1408,12 @@ pub fn inspect_mod_directory(
 
     let mut patch_count = 0usize;
     let mut targets_set = BTreeSet::new();
-    let qm_toml_path = mod_dir.join(&manifest.entry_patch);
-    if let Ok(raw_toml) = fs::read_to_string(&qm_toml_path) {
+    for path in qm_core::patch::loader::dir_patch_files(mod_dir) {
+        let Ok(raw_toml) = fs::read_to_string(&path) else {
+            continue;
+        };
         if let Ok(pf) = toml::from_str::<PatchFile>(&raw_toml) {
-            patch_count = pf.patches.len();
+            patch_count += pf.patches.len();
             for p in &pf.patches {
                 let t = p.primary_target().trim_start_matches('@');
                 if !t.is_empty() {
@@ -1825,5 +1827,30 @@ default = true
         assert_eq!(cfg.name, "Test TOML Mod");
         assert_eq!(cfg.options.len(), 1);
         assert_eq!(cfg.options[0].id, "test_opt");
+    }
+
+    /// The patch count reads every file the loader reads: the root qm.toml and qm/*.toml.
+    #[test]
+    fn the_patch_count_includes_the_qm_folder() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mod_dir = temp.path().join("example_mod");
+        fs::create_dir_all(mod_dir.join("qm")).unwrap();
+        fs::write(
+            mod_dir.join("mod.json"),
+            r#"{"id": "example_mod", "name": "Example", "version": "1.0.0"}"#,
+        )
+        .unwrap();
+        let patch = "[[patches]]\n[patches.pattern]\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"after\"\npayload = \"y\"\n";
+        let manifest = "[manifest]\nversion = \"1.0.0\"\n";
+        fs::write(mod_dir.join("qm.toml"), format!("{manifest}{patch}")).unwrap();
+        fs::write(
+            mod_dir.join("qm/extra.toml"),
+            format!("{manifest}{}", patch.repeat(2)),
+        )
+        .unwrap();
+
+        let installed = inspect_mod_directory(&mod_dir, false).unwrap();
+        assert_eq!(installed.patch_count, 3);
+        assert_eq!(installed.target_files, ["main.lua"]);
     }
 }

@@ -1588,7 +1588,7 @@ fn layer_patches_with(
         ));
     }
 
-    // Buff numbers: a plate stops a bullet in soldierHit.
+    // Buffs: move and burst hooks for a mod with buffs; a plate stops a bullet in soldierHit.
     for p in crate::patch::buffs::build_buff_patches(&raw.mods, &active) {
         out.push((
             p,
@@ -1674,6 +1674,16 @@ fn layer_patches_with(
             p,
             crate::patch::faction::FACTION_PATCH_PRIORITY,
             PathBuf::from("qm/campaign"),
+            HashMap::new(),
+        ));
+    }
+
+    // Snow: a map's snow falls at any step, and goes with the map.
+    for p in crate::patch::campaign::build_snow_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/maps"),
             HashMap::new(),
         ));
     }

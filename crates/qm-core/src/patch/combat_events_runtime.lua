@@ -270,8 +270,10 @@ do
         local won, how
         if type(p) == "table" then
           if (tonumber(p.ui_squadLostFade) or 0) > 255 then
-            if p.mnb2SubGame == 8 and (tonumber(p.mnb2Miss) or 0) < 10 then won, how = true, "held"
-            elseif p.mnb2SubGame == 8 then won, how = false, "overrun"
+            local miss = tonumber(p.mnb2Miss) or 0
+            if p.mnb2SubGame == 8 and miss < 10 then won, how = true, "held"
+            -- 10 enemies over the line end any Classic battle (the Campaign keeps an old count).
+            elseif miss >= 10 and (p.mnb2SubGame == 8 or p.gameType == 1) then won, how = false, "overrun"
             else won, how = false, "squad_lost" end
           elseif p.ui_sack == 1 then won, how = false, "retreated"
           elseif p.ui_mapReset == 1 then won, how = true, "advanced"

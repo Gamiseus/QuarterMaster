@@ -17,9 +17,41 @@ Versions are `Major.Minor.Patch`.
 - launcher: its text can be translated, one file per language, with English for anything a file lacks. It follows the language Windows uses, or the one picked under Settings > Appearance > Language (shown once a second language is in). Crash hints follow it too, and so do QuarterMaster's own messages: errors, mod and load order checks, and the warnings from a game run. TRANSLATING.md tells translators how; logs and crash reports stay in English
 - `[publish]` `summary` may be up to 200 characters (was 140); a mod without one is listed with its description's first line cut at a word, where it was cut mid-word at 140
 - `[map]` `place`: an entry with a `where` block is put down in the Campaign only; a Classic battle put it down too when Classic's own step count fell inside the block
-- templates: `game-modes`, changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in advanced trench mode only, and tactical points doubled in one of Classic's start modes
+- buffs: with `buffs` in `qm_features`, `move_bonus` works in every game mode (it worked in Trench mode only), and `move_bonus` and `burst_bonus` below 0 slow the soldier and shorten his bursts (they did nothing); lint asks for `buffs` where either is written. The game's own buffs are unchanged
+- `[[waves]]`: lint warns when a `replace` entry with only `vehicles` can come in the Campaign, where it leaves nothing out
+- faction lint: a skill's `buff_targets = "squad"` (the player's soldiers) passes; it was refused though QuarterMaster gives it
+- events: `battle_lost` says `"overrun"` when 10 enemies cross your line in any Classic mode; outside Trench mode it said `"squad_lost"`
+- launcher: Make debris offers the m5's and the churchill's debris (their files are named otherwise; the churchill's pieces were sized like the Sherman's), and the asset list counts and finds their pieces
+- launcher: Make debris and Make wreck no longer save a qm.toml reskin's pieces as `assets/sprites/debris1.png` ... and its wreck as `wreck.png` (loaded as new images, and overwritten by the next vehicle's): they get the game's names and replace its pieces and wreck, any other body's go outside `assets/`, and the save says how each name is used
+- launcher: Make debris says when older pieces of the same name are left, which a faction's `debris` takes too
+- factions: a vehicle's debris image that stands for several of the game's pieces is shown at the size of the first, as documented (it took the last one's, stretched), and a piece the size of the game's keeps it; the first explosion that threw another vehicle's piece in its place resized it to that piece
+- factions: a vehicle variant's `debris` also stands in for the other vehicles' pieces its wreck throws, as a reskin's does
+- launcher: the Sprites view knows the images of a faction's second half and of its vehicle variants (it said the game does not load them)
+- launcher: the Mod Engine's map preview names Classic's trench mode as the game does, Trench mode, and the game's events as special events
+- templates: `drones` says to draw a drone nose at the bottom, as it is turned in flight (it said nose up), and its winged placeholder faces that way; comments in `events`, `faction-hooks` and `faction-art` corrected (which ordnance sends `ordnance_blast`, which vehicles `on_vehicle_created` gets, the French Resistance)
+- mod.json: `entry_patch` is no longer written or offered (the game never read it); the check warns when it names a file other than qm.toml, and the launcher counts the patches in qm/ too
+- `qm lint` and the Mod Engine's check warn when `priority` under `[manifest]` is set in a mod with mod.json, where `load_priority` decides
+- launcher: the update check uses a mod's first GitHub key, where it took the first key and skipped the mod when that was not a GitHub one; the check warns about keys it can't use, such as Nexus ones
+- launcher: a regex patch that replaces text, or inserts inside a line, is moved with an anchor instead of an adjusted copy; the copy replaced or added whole lines
+- `assets/fonts/impact.ttf` replaces the game's font at every size it uses; the file was loaded as a new font the game never drew with
+- assets: a file named after a game variable that the game loads from a file of another name (`assets/sprites/m5_debris1.png`, the game's `m5_debris_1.png`) replaces nothing, as before, and the log now names the file to use
+- `QM.Input.onTrigger` called before a Lua `registerAction` of the same id is kept; only `config.toml` keybinds got it
+- an option registered from Lua at the top of a module gets its saved value: its `set` got only the default, and `modSettings` and `player` kept the default under some of its names
+- `QM.Menu.registerOption`: `show_if` takes `values = {...}` as `config.toml` does; the option was always shown
+- a zip mod's `[config]` in `qm.toml` is read when it has only keybinds or a name, and its `config.lua` is read, as a folder mod's are
+- `config.lua` options take `aliases`, as `config.toml` options do
+- templates: `game-modes`, changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in Trench mode only, and tactical points doubled in Special operation
 - templates: `code-recipes`, code for the battle: a number changed in a game line (shorter waits between Classic's waves), a message on a timer, a box and a button drawn on the battle screen, sandbags for tactical points where you click after the button, reinforcements as the waves go on, and the wounded patched up at each wave
 - templates: `options` makes Double XP work through the game's `giveXp`; `keybind` has a second key that sends the selected soldiers to the cursor; `mod-operations`' own screen counts battles, with a button to start again; `events` answers ordnance going off and a civilian killed
+- camouflage nets stay where they are hung, inside a building too, as in the game. 2.4.0 moved them off buildings, which left the soldiers who hung them uncovered, and in Classic counted by the Germans
+- vehicles: the guns the game puts on a spot of their own stay there: the naval gun on its bunker (it was pushed out beside it), the R35 turret on its Tobruk, the armoured train's cannon, and the Bofors and .50 you put down
+- `snow` in `[campaign]`, its maps and `[map_types]` makes a snowy map: snowy ground and snow falling at any step and in any mode, with no grass patches or mud. `true` only let snow fall at the Ardennes steps before, on whatever ground the step had. `"patchy"` keeps the patches and mud on the snow, and `false` gives the plain ground where the step's would be snowy. `QM.Maps.snow` in Lua
+- events: `soldier_spawned` (feature `soldier_events`) comes once for each new soldier of either side, after the code that made him has finished, with his kind: soldier, crew or corpse
+- options: `locked = true` and `locked_if` show a row's value and keep the player from changing it, in the game and the launcher; `type = "text"` (feature `config_text`) takes typed text, with `max_length` and `placeholder`
+- options: an option in `config.toml` keeps the `set` function its mod registered for it from Lua (the file's copy replaced it)
+- `QM.Ribbons` (feature `ribbons`): a mod's own ribbons on the profile, announced as the game's are; the save keeps them apart from the game's ribbons, so it loads without the mod
+- `qm lint` no longer asks a mod whose Lua says "fires" in a comment to list `vehicle_shots`; it looks for the `fires` key
+- events: `QM.Events.after` set between battles counts its seconds from the next battle's start; it counted from the last battle's clock, so it could run minutes late or partway into the next battle
 
 ## 2.4.2
 

@@ -605,12 +605,25 @@ fn a_regex_gets_region_rungs() {
         InsertPosition::After,
         "  a($0)\n",
     );
-    let t = table(vec![(b, 10), (a, 20)]);
+    let t = table(vec![(b.clone(), 10), (a, 20)]);
     let r = run(&t, SRC);
     let p = plan_of(&t, &r, "a:1");
     assert_eq!(p.offers.len(), 1, "{:?}", p.offers);
     assert!(p.offers[0].pick);
     assert!(!p.move_by_copy);
+
+    // A regex that replaces its match, or inserts inside a line, reads no capture but a
+    // copy would replace or add whole lines: a move is a rung too.
+    for (position, payload) in [
+        (InsertPosition::At, "  a()\n"),
+        (InsertPosition::After, " a()"),
+    ] {
+        let a = regex_at("a", "a:1", r"(?m)^  y\(\)\n", position, payload);
+        let t = table(vec![(b.clone(), 10), (a, 20)]);
+        let r = run(&t, SRC);
+        let p = plan_of(&t, &r, "a:1");
+        assert!(!p.move_by_copy, "{payload:?}");
+    }
 }
 
 /// A regex's places are its matches, numbered as the engine numbers them (D42, D52).

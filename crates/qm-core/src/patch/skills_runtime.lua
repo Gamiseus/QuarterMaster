@@ -114,7 +114,7 @@ do
         end
       end
       -- buff: the skill gives a buff (QM.Buffs) to the soldier, or with buff_radius to every
-      -- soldier near him (buff_targets: "allies", the default, "enemies" or "all").
+      -- soldier near him (buff_targets: "allies", the default, "enemies", "squad" or "all").
       if def.buff ~= nil then
         if def.use ~= nil then
           warn("the " .. def.class .. " skill " .. n .. ": use and buff are one or the other; use holds")

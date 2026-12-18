@@ -302,7 +302,7 @@ function debrisInfo(tag: string): DebrisInfo {
   const pieces = DEBRIS[tag];
   const vehicles = Object.keys(DEBRIS);
   if (!pieces) fail("not_found", `The game has no debris for '${tag}'. Vehicles with debris: ${vehicles.join(", ")}.`);
-  return { tag, pieces: pieces.map(([width, height]) => ({ width, height })), body: { width: 200, height: 400 }, vehicles };
+  return { tag, pieces: pieces.map(([width, height]) => ({ width, height })), body: { width: 200, height: 400 }, vehicles, files: `sprites/${tag}_debris` };
 }
 
 function debrisSave(folder: string, req: DebrisSaveRequest): DebrisSaved {

@@ -51,6 +51,10 @@ fn ctx(server: &Server) -> Ctx {
 
 impl Ctx {
     fn add_mod(&self, id: &str, version: &str, key: &str) {
+        self.add_mod_keys(id, version, &[key]);
+    }
+
+    fn add_mod_keys(&self, id: &str, version: &str, keys: &[&str]) {
         let dir = self
             .fx
             .tmp
@@ -59,7 +63,7 @@ impl Ctx {
             .join(format!("{id}-{version}"));
         std::fs::create_dir_all(&dir).unwrap();
         let manifest =
-            serde_json::json!({ "id": id, "name": id, "version": version, "update_keys": [key] });
+            serde_json::json!({ "id": id, "name": id, "version": version, "update_keys": keys });
         std::fs::write(dir.join("mod.json"), manifest.to_string()).unwrap();
         std::fs::write(
             dir.join("qm.toml"),
@@ -140,6 +144,20 @@ fn non_indexed_mod_reads_latest_tag_from_redirect() {
     );
     assert_eq!(c.report().rate_limit_mode, "normal");
     assert!(api_requests(&server).is_empty());
+}
+
+#[test]
+fn the_first_github_key_is_checked_after_a_nexus_key() {
+    let server = Server::start(|base, r| match r.path.as_str() {
+        "/o/both/releases/latest" => Some(redirect(&format!("{base}/o/both/releases/tag/v1.1.0"))),
+        _ => Some(status("404 Not Found")),
+    });
+    let c = ctx(&server);
+    c.add_mod_keys("both", "1.0.0", &["Nexus:1234", "GitHub:o/both#Both.zip"]);
+    c.pass();
+    let both = c.info("both");
+    assert!(both.update_available);
+    assert_eq!(both.latest_version, "v1.1.0");
 }
 
 #[test]

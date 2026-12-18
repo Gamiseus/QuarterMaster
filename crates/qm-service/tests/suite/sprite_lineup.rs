@@ -337,6 +337,56 @@ fn a_new_image_and_a_file_the_game_does_not_load() {
         .contains("does not load this file"));
 }
 
+/// The second `[[faction]]` block's images and a vehicle variant's are the faction's too;
+/// a variant's debris gets the debris note, not "the game does not load this file".
+#[test]
+fn a_second_half_and_a_variants_images_are_the_factions() {
+    let (_fx, svc, ws) = ctx();
+    let write = |rel: &str, bytes: &[u8]| {
+        let p = ws.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    };
+    write(
+        "Both/mod.json",
+        br#"{"id": "both", "name": "Both", "version": "1.0.0"}"#,
+    );
+    write(
+        "Both/faction.toml",
+        b"schema = 1\n\n[[faction]]\nid = \"example_war\"\nname = \"Example War\"\nreplaces = \"allied\"\n\n[[faction.vehicle_variants]]\nof = \"sherman\"\nid = \"late_tank\"\nbody = \"art/late_body.png\"\ndebris = \"art/late_debris\"\n\n[[faction]]\nid = \"example_war_axis\"\nname = \"Example War Axis\"\nreplaces = \"axis\"\n\n[[faction.vehicles]]\nreskin = \"panzer4\"\nbody = \"art/axis_body.png\"\n",
+    );
+    write("Both/art/late_body.png", &png(80, 160));
+    write("Both/art/late_debris1.png", &png(10, 10));
+    write("Both/art/axis_body.png", &png(90, 170));
+
+    let axis = svc.engine_sprite_uses("Both", "art/axis_body.png").unwrap();
+    assert_eq!(
+        axis.uses
+            .iter()
+            .map(|u| u.global.as_str())
+            .collect::<Vec<_>>(),
+        ["panzer4Body"],
+        "{axis:?}"
+    );
+    let body = svc.engine_sprite_uses("Both", "art/late_body.png").unwrap();
+    assert_eq!(
+        body.uses
+            .iter()
+            .map(|u| u.global.as_str())
+            .collect::<Vec<_>>(),
+        ["shermanBody"],
+        "{body:?}"
+    );
+    let debris = svc
+        .engine_sprite_uses("Both", "art/late_debris1.png")
+        .unwrap();
+    let note = debris.note.unwrap_or_default();
+    assert!(
+        note.contains("vehicle debris") && !note.contains("does not load"),
+        "{note}"
+    );
+}
+
 #[test]
 fn a_faction_image_is_saved_into_its_sprites_entry() {
     let (_fx, svc, ws) = ctx();

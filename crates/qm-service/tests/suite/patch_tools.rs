@@ -885,7 +885,27 @@ fn a_regex_that_reads_its_match_is_not_copied() {
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidInput);
     assert!(
-        err.message.contains("uses parts of the text it matches"),
+        err.message.contains("uses parts of what it matches"),
+        "{}",
+        err.message
+    );
+    assert_eq!(profile_files(&c), before, "nothing written");
+}
+
+/// A regex that replaces text reads no capture but is not copied either: a copy would
+/// replace the whole new line.
+#[test]
+fn a_regex_that_replaces_text_is_not_copied() {
+    let c = warmed_copies(&[("rx", 10, CAPTURE.replace("$1_hook()", "hook()").as_str())]);
+    let base = patches(&c.svc, "rx")[0].patch_id.clone();
+    let before = profile_files(&c);
+    let err = c
+        .svc
+        .glue_patch_create(&base, "local a = x + y", InsertPosition::After)
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::InvalidInput);
+    assert!(
+        err.message.contains("changes text inside a line"),
         "{}",
         err.message
     );

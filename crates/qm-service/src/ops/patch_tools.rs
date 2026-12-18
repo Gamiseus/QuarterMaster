@@ -1261,9 +1261,9 @@ fn apply_preview_changes(
 }
 
 /// `base` with a new pattern anchor and position, applied at most `times` times (D59). A
-/// regex patch becomes a pattern patch with the text it inserts; a regex that reads its match
-/// cannot be copied (a rung places it instead), and copy and module patches have no anchor to
-/// move.
+/// regex patch that inserts whole lines becomes a pattern patch with the text it inserts; a
+/// regex that replaces, inserts inside a line or reads its match cannot be copied (a rung
+/// places it instead), and copy and module patches have no anchor to move.
 fn retargeted(
     base: &Patch,
     pattern: &str,
@@ -1283,12 +1283,15 @@ fn retargeted(
             return Ok(Patch::Pattern(p));
         }
         Patch::Regex(r) => {
-            let payload = r.plain_payload().ok_or_else(|| {
-                QmError::new(
-                    ErrorKind::InvalidInput,
-                    "This regex patch uses parts of the text it matches, so a copy on another line would not work. Place it inside the other mod's change instead.",
-                )
-            })?;
+            let payload = r
+                .plain_payload()
+                .filter(|_| r.copies_as_lines())
+                .ok_or_else(|| {
+                    QmError::new(
+                        ErrorKind::InvalidInput,
+                        "This regex patch changes text inside a line or uses parts of what it matches, so a copy on another line would not do the same. Place it inside the other mod's change instead.",
+                    )
+                })?;
             (
                 r.target.clone(),
                 payload,

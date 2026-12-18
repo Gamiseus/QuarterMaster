@@ -83,6 +83,8 @@ pub enum ConfigOptionType {
     Button,
     /// One row that opens a sub-page holding the options whose `submenu` names it. Holds no value.
     Submenu,
+    /// A line of text the player types (`max_length`, `placeholder`).
+    Text,
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -109,6 +111,20 @@ pub struct ConfigOptionDef {
     /// The id of the `submenu` option this option is shown under. None: the mod's top page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submenu: Option<String>,
+    /// Shown but not changed by the player: always, or while `locked_if` holds.
+    // `default` last: specta reads the serde list in order and takes it as optional.
+    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub locked: bool,
+    /// Locked while another option holds one of the values, as `show_if`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_if: Option<ShowIfRule>,
+    /// For a `text` option: the most characters it takes (32 unless set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u32>,
+    /// For a `text` option: grey text shown while it is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -200,6 +216,14 @@ struct TomlOptionDef {
     on_click: Option<String>,
     #[serde(default)]
     submenu: Option<String>,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    locked_if: Option<ShowIfRule>,
+    #[serde(default)]
+    max_length: Option<u32>,
+    #[serde(default)]
+    placeholder: Option<String>,
 }
 
 impl From<TomlOptionDef> for ConfigOptionDef {
@@ -220,6 +244,10 @@ impl From<TomlOptionDef> for ConfigOptionDef {
             aliases: t.aliases,
             on_click: t.on_click,
             submenu: t.submenu,
+            locked: t.locked,
+            locked_if: t.locked_if,
+            max_length: t.max_length,
+            placeholder: t.placeholder,
         }
     }
 }
@@ -342,6 +370,13 @@ impl ModConfigSchema {
             .map_err(|e| format!("Failed to parse config TOML: {e}"))
     }
 
+    /// The `[config]` table of a `qm.toml`, or None when it has none.
+    pub fn from_qm_toml_str(raw: &str) -> Option<Self> {
+        toml::from_str::<ConfigEnvelope>(raw)
+            .ok()
+            .map(|env| env.config.into())
+    }
+
     pub fn from_mod_dir(dir: &Path) -> Result<Option<Self>, String> {
         let config_toml = dir.join("config.toml");
         if config_toml.is_file() {
@@ -352,10 +387,11 @@ impl ModConfigSchema {
 
         let qm_toml = dir.join("qm.toml");
         if qm_toml.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&qm_toml) {
-                if let Ok(env) = toml::from_str::<ConfigEnvelope>(&content) {
-                    return Ok(Some(env.config.into()));
-                }
+            if let Some(cfg) = std::fs::read_to_string(&qm_toml)
+                .ok()
+                .and_then(|t| Self::from_qm_toml_str(&t))
+            {
+                return Ok(Some(cfg));
             }
         }
 
@@ -388,10 +424,11 @@ impl ModConfigSchema {
                 }
                 let sub_qm = sub.join("qm.toml");
                 if sub_qm.is_file() {
-                    if let Ok(content) = std::fs::read_to_string(&sub_qm) {
-                        if let Ok(env) = toml::from_str::<ConfigEnvelope>(&content) {
-                            return Ok(Some(env.config.into()));
-                        }
+                    if let Some(cfg) = std::fs::read_to_string(&sub_qm)
+                        .ok()
+                        .and_then(|t| Self::from_qm_toml_str(&t))
+                    {
+                        return Ok(Some(cfg));
                     }
                 }
                 let sub_lua = sub.join("config.lua");
@@ -643,6 +680,7 @@ fn parse_option_entry(
         "separator" | "header" => ConfigOptionType::Separator,
         "button" | "action" => ConfigOptionType::Button,
         "submenu" => ConfigOptionType::Submenu,
+        "text" => ConfigOptionType::Text,
         _ => ConfigOptionType::Checkbox,
     };
 
@@ -707,10 +745,34 @@ fn parse_option_entry(
         show_if,
         button_text: extract_string_field(&clean, "button_text")
             .or_else(|| extract_string_field(&clean, "buttonText")),
-        aliases: Vec::new(),
+        aliases: extract_table_field(&clean, "aliases")
+            .map(|s| {
+                parse_scalar_array(&s)
+                    .into_iter()
+                    .map(|v| v.as_display_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
         on_click: extract_string_field(&clean, "on_click")
             .or_else(|| extract_string_field(&clean, "onClick")),
         submenu: extract_string_field(&clean, "submenu"),
+        locked: regex::Regex::new(r"\blocked\s*=\s*true\b")
+            .ok()?
+            .is_match(&clean),
+        locked_if: extract_table_field(&clean, "locked_if").and_then(|t| {
+            let id = extract_string_field(&t, "id")?;
+            let mut equals: Vec<ConfigValue> =
+                extract_scalar_field(&t, "value").into_iter().collect();
+            if let Some(vals) = extract_table_field(&t, "values") {
+                equals.extend(parse_scalar_array(&vals));
+            }
+            Some(ShowIfRule {
+                option_id: id,
+                equals,
+            })
+        }),
+        max_length: extract_number_field(&clean, "max_length").map(|n| n.max(1.0) as u32),
+        placeholder: extract_string_field(&clean, "placeholder"),
     })
 }
 

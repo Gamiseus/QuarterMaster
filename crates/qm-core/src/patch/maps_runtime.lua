@@ -14,6 +14,7 @@
 --   QM.Maps.rooftops()               the rooftops of the map now: { x, y, object }
 --   QM.Maps.crossings()              where its roads cross: { x, y }
 --   QM.Maps.lots()                   its empty lots: { x, y, w, l }
+--   QM.Maps.snow(player, value)      a map's snow: true, "patchy" or false (nil: the game's)
 -- The plan uses a random generator of its own (the Park-Miller one: exact in Lua's numbers and
 -- in Rust's), seeded from the battle's seed, so the Mod Engine's preview (qm-schema maps.rs)
 -- draws the same streets; the rest is the game's dice, from the game's random state seeded the
@@ -770,13 +771,74 @@ do
       if dropped > 0 then warn(t.id .. ": " .. dropped .. " objects found no room") end
       -- Deco to the end, so the game's check for an empty far end keeps the length.
       p.deco[#p.deco + 1] = { name = "dirt1", x = L + 300, y = 360, size = 2, rotation = 0 }
-      if t.snow ~= nil then p.snowDay = t.snow and 1 or 0 end
+      M.snow(p, t.snow)
       p.qmMapType, p.qmMapSeed = t.id, seed
       if saved then love.math.setRandomState(saved) end
       hold(t)
       local E = _G.QM.Events
       if E and E.emit then E.emit("map_type_built", t.id, seed) end
       return true
+    end
+
+    -- Snow. The game's snowDay only makes snow fall, and only at the Ardennes steps or on a cold
+    -- morning (ai.lua); its ground goes by the step (preGameAdmin). A map's snow sets both:
+    -- true is snowy ground, snow falling at any step and in any mode, and no grass or mud
+    -- patches; "patchy" keeps the builder's patches and mud on the snow; false is the plain
+    -- ground where the step's would be snowy, and no snow falling. A map's own background wins.
+    -- player.qmSnow keeps it for the map (the game's mapReset clears it, a QuarterMaster hook);
+    -- the ground is held under the maps' layer while a battle runs.
+    local grounds = {}
+    local function ground(name)
+      if grounds[name] == nil then
+        local ok, img = pcall(function() return love.graphics.newImage("sprites/" .. name .. ".png") end)
+        grounds[name] = ok and img or false
+      end
+      return grounds[name] or nil
+    end
+    -- The steps whose ground the game draws as snow (preGameAdmin).
+    local function snowy_step(p)
+      local g = tonumber(p.gainz) or 0
+      return p.gameType == 0 and ((g > 186 and g < 216) or (g > 67 and g < 85))
+    end
+    local function snow_ground()
+      local I = _G.QM.Images
+      if not I then return end
+      I.release("snow")
+      local p = rawget(_G, "player")
+      local s = type(p) == "table" and p.qmSnow
+      local img
+      if s == "full" or s == "patchy" then img = ground("bgSnow")
+      elseif s == "none" and snowy_step(p) then img = ground("bg") end
+      if img then I.hold("snow", I.LAYERS.maps - 1, "bg", img) end
+    end
+    function M.snow(p, value)
+      if value == nil or type(p) ~= "table" then return end
+      if value == false then
+        p.snowDay, p.qmSnow = 0, "none"
+      elseif value == true or value == "patchy" then
+        p.snowDay, p.qmSnow = 1, value == true and "full" or "patchy"
+        if value == true then
+          for i = #(p.bgPatch or {}), 1, -1 do
+            local n = p.bgPatch[i].name
+            if type(n) == "string" and n:match("^bg%d$") then table.remove(p.bgPatch, i) end
+          end
+          for i = #(p.deco or {}), 1, -1 do
+            local d = p.deco[i]
+            if type(d) == "table" and type(d.name) == "string" and d.name:match("^mudSpot%d$") then
+              if d.cheeseID and type(rawget(_G, "deleteRelatedCover")) == "function" then pcall(deleteRelatedCover, d.cheeseID) end
+              table.remove(p.deco, i)
+            end
+          end
+        end
+      else
+        warn("snow is true, \"patchy\" or false, not " .. tostring(value))
+        return
+      end
+      snow_ground()
+    end
+    _G.__qm_snowing = function()
+      local p = rawget(_G, "player")
+      return type(p) == "table" and (p.qmSnow == "full" or p.qmSnow == "patchy")
     end
 
     -- Classic: one of [map] types by weight; "game" is the game's own field.
@@ -839,6 +901,12 @@ do
       E.on("game_loaded", function()
         local p = rawget(_G, "player")
         hold(type(p) == "table" and p.qmMapType and M.types[p.qmMapType] or nil)
+        snow_ground()
+      end, "qm:maps")
+      E.on("battle_start", function() snow_ground() end, "qm:maps")
+      E.on("battle_end", function()
+        local I = _G.QM.Images
+        if I then I.release("snow") end
       end, "qm:maps")
     end
   end

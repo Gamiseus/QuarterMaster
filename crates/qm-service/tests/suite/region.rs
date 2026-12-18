@@ -635,7 +635,8 @@ fn a_regex_patch_takes_anchor_fixes() {
         ],
     );
     let r = options(&c, A);
-    assert!(!r.a_is_at && r.move_by_copy);
+    // It inserts inside its line, so a move is a rung, not an adjusted copy.
+    assert!(!r.a_is_at && !r.move_by_copy);
     assert_eq!(r.a_sites.iter().map(|s| s.line).collect::<Vec<_>>(), [2, 4]);
     let line = Rung {
         pattern: Some("mark() -- here".into()),

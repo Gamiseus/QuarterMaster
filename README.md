@@ -74,7 +74,7 @@ A mod is a folder with any of: `mod.json` (its name and version), `qm.toml` (cha
 
 The launcher's **Mod Engine** (the switch at the bottom of the sidebar) is a workshop for the mods in your workspace folder:
 
-- 31 templates, each a small working mod for one area of the kit, to start a mod from or add to one;
+- 50 templates, each a small working mod for one area of the kit, to start a mod from or add to one;
 - an editor that knows QuarterMaster's files, with suggestions and the checks `qm lint` runs as you type, and Lua checked with the game's own Lua;
 - the Patch Studio: pick the game's lines to change, write the code, and see the file as the game would load it before saving;
 - the Sprites view: line your image up over the game's, by dragging or in one click, and save where it sits into the mod, whatever the file's resolution;

@@ -99,7 +99,7 @@
           "type": "number"
         },
         "burst_bonus": {
-          "description": "Percent more rounds in an automatic weapon's burst.",
+          "description": "Percent more rounds in an automatic weapon's burst; below 0, fewer (never none). With \"buffs\" in qm_features; otherwise above 0 only.",
           "type": "number"
         },
         "damage_bonus": {
@@ -255,7 +255,7 @@
           "type": "number"
         },
         "move_bonus": {
-          "description": "Percent faster movement.",
+          "description": "Percent faster movement; below 0, slower. With \"buffs\" in qm_features, in every mode; otherwise Trench mode only and above 0 only.",
           "type": "number"
         },
         "name": {
@@ -361,8 +361,15 @@
                 ]
               },
               "snow": {
-                "description": "Snow on this map: true or false, over [campaign] snow.",
-                "type": "boolean"
+                "description": "This map's snow, over [campaign] snow. true: snowy ground and snow falling at any step, with no grass or mud patches. \"patchy\": the same, with the map's patches and mud left on. false: no snow, and plain ground where the game's would be snowy. A map's own background wins.",
+                "oneOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "const": "patchy"
+                  }
+                ]
               },
               "sprites": {
                 "additionalProperties": {
@@ -562,8 +569,15 @@
           "type": "array"
         },
         "snow": {
-          "description": "false: no map snows. true: every map may snow as the game's forest and Ardennes maps do. Unset: the game's chance.",
-          "type": "boolean"
+          "description": "Every map's snow. true: snowy ground and snow falling at any step, with no grass or mud patches. \"patchy\": the same, with the map's patches and mud left on. false: no snow, and plain ground where the game's would be snowy. A map's own background wins. Unset: the game's chance (some forest maps, half the Ardennes').",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "patchy"
+            }
+          ]
         }
       },
       "type": "object"
@@ -2226,10 +2240,11 @@
           "type": "number"
         },
         "buff_targets": {
-          "description": "With buff_radius: his side's soldiers (the default, him too), the other side's, or everyone's.",
+          "description": "With buff_radius: his side's soldiers (the default, him too), the player's soldiers (squad), the other side's, or everyone's.",
           "enum": [
             "allies",
             "enemies",
+            "squad",
             "all"
           ]
         },
@@ -3126,7 +3141,7 @@
         },
         "debris": {
           "$ref": "#/definitions/path",
-          "description": "Name prefix: vehicles/t34/debris loads debris1.png, ..."
+          "description": "Name prefix: vehicles/t34/debris loads debris1.png, ... They also stand in for the other vehicles' pieces the game throws with this one's (the landMattress throws the m5's)."
         },
         "deflect": {
           "maximum": 100,
@@ -3225,7 +3240,7 @@
     },
     "wave": {
       "additionalProperties": false,
-      "description": "Soldiers and vehicles of the enemy's, in Classic waves (wave) and Campaign battles (where), with the game's own or in their place. Needs \"wave_tables\" in qm_features.",
+      "description": "Soldiers and vehicles of the enemy's, in Classic waves (wave) and Campaign battles (where), with the game's own or, for its main soldiers and vehicles, in their place. Needs \"wave_tables\" in qm_features.",
       "properties": {
         "chance": {
           "description": "The chance in 100 that it comes, each wave or battle it may (100 unless set).",
@@ -3234,7 +3249,7 @@
           "type": "number"
         },
         "mode": {
-          "description": "add (unless set): with the game's own. replace: the game's soldiers are left out when the entry has units, its vehicles when it has vehicles.",
+          "description": "add (unless set): with the game's own. replace: in Classic, the wave's regular soldiers are left out when the entry has units and its main vehicle roll when it has vehicles (the rarer extras still come); in the Campaign, the battle's 30 (or 45) soldiers when it has units, and nothing for vehicles.",
           "enum": [
             "add",
             "replace"
@@ -4413,7 +4428,7 @@
     },
     "campaign": {
       "$ref": "#/definitions/campaign",
-      "description": "The Campaign's maps, for any mod: snow (false: no map snows; true: every map may), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/"
+      "description": "The Campaign's maps, for any mod: snow (true, \"patchy\" or false), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/"
     },
     "civilians": {
       "description": "People of neither side on the battle map, for any mod: groups by count and Campaign battle (where), starting in and around the map's buildings, each drawn with one of its looks (a folder of frames). They wander, run from gunfire and blasts, and can be hit by stray shots and explosions; killing one can cost the shooter experience (penalty), and some can be enemy fighters in hiding (hidden). Files are relative to the mod folder. Needs \"civilians\" in qm_features. See the modding wiki's Civilians page: https://gamiseus.github.io/wiki/civilians/",
@@ -6560,8 +6575,15 @@
             "type": "object"
           },
           "snow": {
-            "description": "Snow on the ground or not; the battle's own unless set.",
-            "type": "boolean"
+            "description": "The map's snow; the battle's own unless set. true: snowy ground and snow falling at any step, with no grass or mud patches. \"patchy\": the same, with the map's patches and mud left on. false: no snow, and plain ground where the game's would be snowy. A map's own background wins.",
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "const": "patchy"
+              }
+            ]
           },
           "sprites": {
             "description": "Images held while this is the map: a game image's name = a file in the mod, or { file, size, scale, like, offset, rotate, flip, draw_size }.",
@@ -8171,7 +8193,7 @@
       "type": "object"
     },
     "waves": {
-      "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in their place (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
+      "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in place of its regular soldiers and vehicles (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
       "items": {
         "$ref": "#/definitions/wave"
       },

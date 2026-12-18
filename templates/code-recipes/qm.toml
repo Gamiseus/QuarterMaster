@@ -12,7 +12,7 @@
 [manifest]
 version = "1.0.0"
 
-# Each of Classic's waits between waves 5 seconds shorter; advanced trench mode's clock,
+# Each of Classic's waits between waves 5 seconds shorter; Trench mode's clock,
 # timed by the same line, stays.
 [[patches]]
 [patches.pattern]

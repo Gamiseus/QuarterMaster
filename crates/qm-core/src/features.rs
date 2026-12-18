@@ -98,6 +98,9 @@ pub const QM_FEATURES: &[&str] = &[
     "debrief_lines",
     "structures",
     "sound_lines",
+    "soldier_events",
+    "config_text",
+    "ribbons",
 ];
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the

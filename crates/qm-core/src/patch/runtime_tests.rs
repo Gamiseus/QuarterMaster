@@ -882,8 +882,67 @@ done()
     );
 }
 
-/// QM.Events.after: once, by the battle's clock (not while it stands still), protected, and
-/// dropped when the battle ends.
+/// soldier_spawned: once per soldier, after the code that made him, with his kind; soldiers
+/// read from a save are not new.
+#[test]
+fn soldier_spawned() {
+    run(
+        &["events_runtime.lua"],
+        r#"
+player = { gameState = 1, deployedTroops = { { faction = "allied", name = "already here" } } }
+function spawnAxisTroops(x, y, spec)
+  local d = { faction = "axis", x = x, y = y, health = 50, spec = "" }
+  if spec == "dead" then d.state = "dead" end
+  player.deployedTroops[#player.deployedTroops + 1] = d
+end
+function createAxisCrew(x, y) spawnAxisTroops(x, y, "") player.deployedTroops[#player.deployedTroops].tag = "crew" end
+function createGrunt(x, y) player.deployedTroops[#player.deployedTroops + 1] = { faction = "allied", tag = "grunt" } end
+function abandonDecision(v) createGrunt(v.x, v.y) createGrunt(v.x, v.y) return "left" end
+--RUNTIMES--
+local E = QM.Events
+local seen = {}
+E.on("soldier_spawned", function(d, kind)
+  seen[#seen + 1] = { d = d, kind = kind, health = d.health, tag = d.tag }
+  if d.tag == "officer" then table.remove(player.deployedTroops, 1) end
+  if d.copyMe then spawnAxisTroops(d.x + 10, d.y, "") end
+end, "t")
+E.tick()
+check(#seen == 0, "a soldier there before anyone listened is not new")
+
+spawnAxisTroops(100, 200, "")
+player.deployedTroops[#player.deployedTroops].tag = "officer"   -- the caller fills him in
+spawnAxisTroops(0, 0, "dead")
+createAxisCrew(5, 5)
+check(#seen == 0, "nothing while the game is still making them")
+E.tick()
+check(#seen == 3 and seen[1].kind == "soldier" and seen[1].tag == "officer", "after the caller: " .. #seen)
+check(seen[2].kind == "corpse" and seen[3].kind == "crew", "a corpse and a crewman")
+check(#player.deployedTroops == 3 and player.deployedTroops[1].tag == "officer", "a handler removed one safely")
+E.tick()
+check(#seen == 3, "once each")
+
+check(abandonDecision({ x = 1, y = 1 }) == "left", "the game's bail-out returns as before")
+E.tick()
+check(#seen == 5 and seen[4].kind == "crew" and seen[5].kind == "crew" and seen[4].tag == "grunt", "an Allied tank's crew")
+
+spawnAxisTroops(300, 300, "")
+player.deployedTroops[#player.deployedTroops].copyMe = true
+E.tick()
+check(#seen == 6, "a copy made in a handler waits for the next frame")
+E.tick()
+check(#seen == 7 and seen[7].d.x == 310, "and comes then")
+
+player.deployedTroops[#player.deployedTroops + 1] = { faction = "axis", fromSave = true }
+E.loading("saveMNB3.lua")
+E.tick()
+check(#seen == 7, "a save read in: its soldiers are not new")
+done()
+"#,
+    );
+}
+
+/// QM.Events.after: once, by the battle's clock (not while it stands still), protected, dropped
+/// when the battle ends, and counted from the next battle's start when set between battles.
 #[test]
 fn events_after() {
     run(
@@ -918,6 +977,19 @@ player.gameState = 0
 player.missionTime = 100
 E.tick()
 check(#ran == 2 and #E.timers == 0, "dropped with the battle")
+-- Set between battles: counted from the next battle's start, not from the last one's clock.
+player.gameState = 1
+E.tick()
+E.after(5, function() ran[#ran + 1] = "between" end, "t")
+player.missionTime = 0   -- the game resets it as the battle starts
+player.gameState = 0
+E.tick()
+player.missionTime = 4
+E.tick()
+check(#ran == 2, "not before its seconds: " .. table.concat(ran, ","))
+player.missionTime = 5
+E.tick()
+check(#ran == 3 and ran[3] == "between", "five seconds into the next battle")
 check(E.after(5, "x") == nil, "needs a function")
 done()
 "#,
@@ -1000,7 +1072,8 @@ done()
 /// reinforcements at waves 5 and 10.
 #[test]
 fn code_recipes_template() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/code-recipes/recipes.lua");
+    let file =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/code-recipes/recipes.lua");
     let body = r#"
 player = { gameState = 1, missionTime = 0, gameType = 1, mnb2SubGame = 0, screenx = 300, screeny = 20, currentWave = 1 }
 --RUNTIMES--
@@ -1089,8 +1162,8 @@ done()
 }
 
 /// The game-modes template's Lua, as the wiki's "Game modes" page shows it: each mode by name,
-/// a weapon changed in advanced trench mode only and put back after the battle, and tactical
-/// points doubled in the commandos start mode only.
+/// a weapon changed in Trench mode only and put back after the battle, and tactical points
+/// doubled in Special operation only.
 #[test]
 fn game_modes_template() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/game-modes/modes.lua");
@@ -1116,19 +1189,19 @@ battle(1, 0)
 check(M.mode() == "classic" and set.m1Carbine == nil, "Classic: as it was")
 stop()
 battle(1, 8)
-check(M.mode() == "trench", "advanced trench mode")
-check(set.m1Carbine and set.m1Carbine.suppressed == true, "quiet in advanced trench mode")
+check(M.mode() == "trench", "Trench mode")
+check(set.m1Carbine and set.m1Carbine.suppressed == true, "quiet in Trench mode")
 stop()
 check(set.m1Carbine == nil, "and as it was after it")
 battle(1, 9) check(M.mode() == "rush", "rush") stop()
 specialEvent = "Aachen"
 battle(1, 99) local m, ev = M.mode() check(m == "event" and ev == "Aachen", "a special event, with its name") stop()
-battle(1, 3) check(M.mode() == "classic", "a Classic start mode")
+battle(1, 3) check(M.mode() == "classic", "another Classic mode")
 giveTp(1)
-check(player.tp == 1, "one point in another start mode")
+check(player.tp == 1, "one point in another Classic mode")
 player.mnb2SubGame = 4
 giveTp(1)
-check(player.tp == 3, "two in the commandos start mode: " .. player.tp)
+check(player.tp == 3, "two in Special operation: " .. player.tp)
 player.gameType = 0
 giveTp(1)
 check(player.tp == 4, "one in the Campaign")
@@ -1965,6 +2038,7 @@ function randNbr(n) return 1 end
 local seq = {}
 love = { math = { random = function() return table.remove(seq, 1) or 0.5 end } }
 shermanBody, shermanTurret, shermanDriver, sherman_husk, sherman_debris1, sherman_debris2 = {"b"}, {"t"}, {"d"}, {"h"}, {"d1"}, {"d2"}
+opel_debris1 = {"opel 1"}
 t34Body, t34Husk, t34Debris = {"T34 body"}, {"T34 husk"}, {"T34 debris"}
 local placed = { [shermanBody] = { draw_size = { 320, 320 }, offset = { -35, -35 } } }
 QM = { Sprites = {
@@ -1983,6 +2057,7 @@ function shermanExplo(veh)
   player.deco[#player.deco + 1] = { name = "sherman_husk" }
   player.particles[#player.particles + 1] = { sprite = "sherman_debris2" }
   player.particles[#player.particles + 1] = { sprite = "smoke1" }
+  player.particles[#player.particles + 1] = { sprite = "opel_debris1" }
 end
 --RUNTIMES--
 local V = QM.Vehicles
@@ -2010,8 +2085,12 @@ check(V.label(t) == "T-34/76" and V.label(s) == nil, "label")
 shermanExplo(t)
 check(player.deco[1].name == "qmv_t34_76_husk" and player.deco[1].qmBase == "sherman_husk", "its wreck")
 check(player.particles[1].sprite == "qmv_t34_76_debris2" and player.particles[2].sprite == "smoke1", "its debris")
+check(player.particles[3].sprite == "qmdebris:qmv_t34_76:1" and rawget(_G, "qmdebris:qmv_t34_76:1") == t34Debris,
+  "its pieces stand in for another vehicle's: " .. tostring(player.particles[3].sprite))
+check(t34Debris.like == sherman_debris1, "still at its own first piece's size")
 shermanExplo(s)
 check(player.deco[2].name == "sherman_husk", "the base's wreck stays")
+check(player.particles[6].sprite == "opel_debris1", "the base throws the game's")
 local sized = { "sized body", k = 0.5 }
 V.variant("sherman", "t34_85", { weight = 0, images = { Body = sized } })
 V.build_art(V.byVariant.t34_85)
@@ -2418,6 +2497,82 @@ done()
     );
 }
 
+/// A faction's debris image that stands for several of the game's pieces is shown at the
+/// size of the first; one at the game's size keeps it when its wreck throws another vehicle's
+/// piece in its place.
+#[test]
+fn faction_debris_sizes() {
+    run(
+        &[
+            "events_runtime.lua",
+            "vehicles_runtime.lua",
+            "faction_runtime.lua",
+        ],
+        r#"
+-- Sizes kept per image object, as the loader keeps them; a file's own size is in its name.
+local shown = setmetatable({}, { __mode = "k" })
+local function img(name, w, h)
+  local o = { name = name, rw = w, rh = h }
+  function o:getWidth() return shown[self] and shown[self][1] or self.rw end
+  function o:getHeight() return shown[self] and shown[self][2] or self.rh end
+  return o
+end
+local function set(i, w, h)
+  if w == i.rw and h == i.rh then shown[i] = nil else shown[i] = { w, h } end
+  return true
+end
+__qm_asset_override = function(name, new)
+  local old = rawget(_G, name)
+  if type(old) ~= "table" or old == new then return end
+  if old:getWidth() ~= new.rw or old:getHeight() ~= new.rh then set(new, old:getWidth(), old:getHeight()) end
+end
+QM = { Sprites = {
+  matchSize = function(i, other) return set(i, other:getWidth(), other:getHeight()) end,
+  scaleOf = function(i) local s = shown[i] return s and s[1] / i.rw or 1, s and s[2] / i.rh or 1 end,
+  transformOf = function() return nil end,
+  setTransform = function() return true end } }
+love = { filesystem = { newFileData = function(bytes, name) return { name = name } end },
+  graphics = { newImage = function(fd)
+    local w, h = fd.name:match("_(%d+)x(%d+)%.png$")
+    return img(fd.name, tonumber(w), tonumber(h))
+  end } }
+function randNbr(n) return 1 end
+player = { deployedVehicles = {}, deco = {}, particles = {} }
+for i = 1, 3 do rawset(_G, "sherman_debris" .. i, img("sherman_debris" .. i, 10 + i, 8 + i)) end
+panzer4_debris8 = img("panzer4_debris8", 30, 5)
+function shermanExplo(veh)
+  for _ = 1, 2 do player.particles[#player.particles + 1] = { sprite = "panzer4_debris8" } end
+end
+--RUNTIMES--
+local base = os.tmpname()
+local dir, stem = base:match("^(.*)[/\\]([^/\\]+)$")
+local function file(name)
+  local p = dir .. "/" .. stem .. name
+  local h = io.open(p, "wb") h:write("png") h:close()
+  return stem .. name, p
+end
+-- Two images over three pieces: the first cut at twice piece 1's size, the second at piece 2's.
+local r1, p1 = file("_a_22x18.png")
+local r2, p2 = file("_b_12x10.png")
+__qm_factions_runtime.load_vehicles({ id = "red", root = dir, vehicles = {
+  { tag = "sherman", debris = { r1, r2 } } } })
+os.remove(p1) os.remove(p2) os.remove(base)
+local one, two = sherman_debris1, sherman_debris2
+check(sherman_debris3 == one, "piece 3 is the first image again")
+check(one:getWidth() == 11 and one:getHeight() == 9,
+  "at the first piece's size, not the third's: " .. one:getWidth() .. "x" .. one:getHeight())
+check(two:getWidth() == 12 and two:getHeight() == 10, "the second at its own piece's")
+QM.Vehicles.wrap()
+shermanExplo({ tag = "sherman" })
+check(player.particles[2].sprite == "qmdebris:sherman:2", "the panzer4's pieces are its own in turn")
+check(two:getWidth() == 12 and two:getHeight() == 10,
+  "a piece at the game's size keeps it: " .. two:getWidth() .. "x" .. two:getHeight())
+check(one:getWidth() == 11, "and the first keeps its own")
+done()
+"#,
+    );
+}
+
 /// Unit art: variants by weight over 1000 soldiers, kept once picked; a frame a variant lacks
 /// is the unit's; a class look ahead of the variant that follows the class; where blocks; the
 /// corpse; a save without the mod; a vehicle's parts.
@@ -2788,6 +2943,12 @@ check(results[#results] == "lost retreated", "retreated")
 player.ui_sack, player.ui_squadLostFade = 0, 300
 postMissionAdmin()
 check(results[#results] == "lost squad_lost", "squad lost")
+player.gameType, player.mnb2Miss = 1, 10
+postMissionAdmin()
+check(results[#results] == "lost overrun", "10 over the line in another Classic mode")
+player.gameType = 0
+postMissionAdmin()
+check(results[#results] == "lost squad_lost", "the Campaign, with a count left from Classic")
 player.mnb2SubGame, player.mnb2Miss = 8, 3
 postMissionAdmin()
 check(results[#results] == "won held", "trench held")
@@ -2884,6 +3045,77 @@ done()
     .replace("SER", &ser.display().to_string())
     .replace("STAMP", stamp);
     run(&["save_runtime.lua"], &body);
+}
+
+/// QM.Ribbons: given with the game's announcement, kept out of player.ribs in every write through
+/// the game's own save writer and back when the save is read, a placeholder when the mod is gone,
+/// kept through a reset, taken away.
+#[test]
+fn ribbons() {
+    let ser = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/ser.lua");
+    if !ser.is_file() {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    }
+    let body = r#"
+package.loaded["includes/ser"] = dofile([[SER]])
+love = { graphics = { newImage = function(x) return { file = type(x) == "string" and x or "made" } end },
+  image = { newImageData = function() return { mapPixel = function() end } end } }
+player = { ribs = { 1, 18 } }
+ribName_1 = "Combat"
+local told = {}
+function announceRibbon(n) told[#told + 1] = n end
+--RUNTIMES--
+local R = QM.Ribbons
+local serialize = require "includes/ser"
+local loadstring = loadstring or load
+R.define("example_mod:medal", { name = "Example Medal", text = "Won it.", image = "medal.png" })
+check(R.give("example_mod:medal") == true and R.has("example_mod:medal"), "given")
+local n = player.ribs[3]
+check(n == 5001 and rib5001.file == "medal.png" and ribName_5001 == "Example Medal" and ribDesc_5001 == "Won it.", "the game's globals")
+check(told[1] == 5001, "announced as the game announces its own")
+check(R.give("example_mod:medal") == false and #player.ribs == 3, "once")
+check(R.give("example_mod:nothing") == false, "an unknown ribbon is refused")
+R.define("example_mod:star", { name = "Star", image = "example_mod_star" })   -- before the image is in
+example_mod_star = { file = "assets/sprites/example_mod_star.png", getWidth = function() return 75 end }
+check(R.give("example_mod:star") and _G["rib" .. R.idToNum["example_mod:star"]] == example_mod_star,
+  "an image by its game name, looked up when shown")
+R.take("example_mod:star")
+local logged, realPrint = {}, print
+print = function(s) logged[#logged + 1] = tostring(s) end
+R.define("example_mod:typo", { name = "Typo", image = "example_mod_no_such" })
+R.give("example_mod:typo")
+local waited = #logged
+QM.Events.emit("game_loaded", "saveMNB3.lua")
+print = realPrint
+check(waited == 0, "a name not in yet: no warning while it may still come")
+check(logged[1] and logged[1]:find("no game image named example_mod_no_such", 1, true), "still missing once a save is in: one line")
+R.take("example_mod:typo")
+
+local text = serialize(player)
+check(not text:find("5001") and text:find("example_mod:medal"), "the save has the id, not the number")
+check(#player.ribs == 3 and player.ribs[3] == 5001, "and the game still has it after the write")
+player = loadstring(text)()
+check(#player.ribs == 2 and player.ribs[2] == 18, "read back: the game's ribbons only")
+QM.Events.emit("game_loaded", "saveMNB3.lua")
+check(player.ribs[3] == 5001 and R.has("example_mod:medal"), "and the mod's back once the save is in play")
+
+player.qm_ribbons[#player.qm_ribbons + 1] = { id = "other_mod:star", name = "Old Star", text = "From a removed mod." }
+R.restore(player)
+local old = R.idToNum["other_mod:star"]
+check(player.ribs[4] == old and _G["rib" .. old].file == "made" and _G["ribName_" .. old] == "Old Star", "a removed mod's ribbon: a placeholder under its saved name")
+
+player.ribs = { 61 }
+player = loadstring(serialize(player))()
+R.restore(player)
+check(#player.ribs == 3 and R.has("example_mod:medal"), "kept through a reset that cleared the game's list")
+check(R.take("example_mod:medal") and not R.has("example_mod:medal") and #player.qm_ribbons == 1, "taken away")
+check(not serialize(player):find("example_mod:medal"), "and gone from the save")
+check(serialize({ ribs = { 5002 } }):find("5002"), "another table is written as it is")
+done()
+"#
+    .replace("SER", &ser.display().to_string());
+    run(&["events_runtime.lua", "ribbons_runtime.lua"], &body);
 }
 
 /// QM.Map variants: [sprites] variants from qm.toml (through QM.Data, files loaded, a missing one
@@ -4827,8 +5059,8 @@ for _, e in ipairs(player.placeables) do
 end
 check(roofs == 2 and inside, "rooftops turned and kept on their roofs: " .. roofs)
 
--- Camouflage nets: none hung inside a building; one over a wall moved off it while it still
--- covers its spot; one dropped in a building moved right out.
+-- Camouflage nets stay where the game hangs them, inside a building too: a net is what keeps
+-- soldiers off Classic's troop count, and a building doesn't.
 camNet_roof = img(300, 180)
 function createMNB2CamNet(x, y)
   player.buildings[#player.buildings + 1] = { name = "camNet", x = x, y = y, rotation = math.pi / 2, radius = 100, cheeseID = 5 }
@@ -4840,18 +5072,10 @@ Map.place("smallHouse", 2000, 400)
 local nets = function() local n = {} for _, b in ipairs(player.buildings) do if b.name == "camNet" then n[#n + 1] = b end end return n end
 local inner = { x = 2000, y = 400, lootNet = 1, playerControlled = 0 }
 deployFieldCamNet(inner)
-check(inner.lootNet == 1 and #nets() == 0, "no net inside the house")
+check(inner.lootNet == 0 and #nets() == 1 and nets()[1].x == 2000 and nets()[1].y == 400, "hung inside the house, where he stands")
 deployFieldCamNet({ x = 2200, y = 400, lootNet = 1 })
-check(#nets() == 1 and nets()[1].x == 2220 and nets()[1].y == 400, "off the wall: " .. nets()[1].x)
-createMNB2CamNet(2000, 400)
-check(#nets() == 2 and nets()[2].x == 1780 and nets()[2].y == 400, "out of the house: " .. nets()[2].x)
--- Houses close on both sides: the net goes where it lies over them least, across the street.
-fresh(1)
-Map.place("smallHouse", 2000, 400)
-Map.place("smallHouse", 2300, 400)
-createMNB2CamNet(2150, 400)
-local n = nets()[1]
-check(n.x == 2150 and n.y == 280, "it stays over the street between them, slid to lie over them less: " .. n.x .. "," .. n.y)
+check(#nets() == 2 and nets()[2].x == 2200 and nets()[2].y == 400, "over the wall, left there: " .. nets()[2].x)
+check(Map.in_building(2000, 400) and not Map.in_building(2600, 400), "in_building")
 
 -- Fortified floors: the game draws one about its plain floor's middle, so the box car's bigger
 -- picture is moved to be centred on the wagon; one of the same size is left alone, and so is a
@@ -4872,6 +5096,36 @@ check(tf[fortified_boxCar_floor].offset[1] == -61.5, "centred again, not moved t
 tf[fortified_boxCar_floor] = { offset = { 5, 5 }, rotate = 0 }
 QM.Events.emit("game_loaded")
 check(tf[fortified_boxCar_floor].offset[1] == 5, "a mod's place is kept")
+
+-- Snow: true is snowy ground, snow falling anywhere and no grass or mud patches; "patchy"
+-- keeps the patches and mud; false is the plain ground where the step's would be snowy.
+QM.Sprites.matchSize = function() end
+QM.Images.release("map_type")
+fresh(1)
+player.bgPatch = { { name = "bg3" }, { name = "brestRoad" } }
+player.deco = { { name = "mudSpot2", cheeseID = 7 }, { name = "chair" } }
+player.groundType = { { name = "mud", cheeseID = 7 } }
+Mt.snow(player, "patchy")
+check(player.snowDay == 1 and __qm_snowing() and #player.bgPatch == 2 and #player.deco == 2, "patchy: snowing, patches and mud kept")
+check(bg.file == "sprites/bgSnow.png", "patchy: snowy ground")
+Mt.snow(player, true)
+check(#player.bgPatch == 1 and player.bgPatch[1].name == "brestRoad" and #player.deco == 1 and #player.groundType == 0,
+  "snow: grass and mud gone, the mud's ground too")
+QM.Events.emit("battle_end")
+check(bg.file == "sprites/bg.png", "the game's ground after the battle")
+QM.Events.emit("battle_start")
+check(bg.file == "sprites/bgSnow.png", "held again on a field kept for the next battle")
+Mt.snow(player, false)
+check(player.snowDay == 0 and not __qm_snowing() and bg.file == "sprites/bg.png", "no snow")
+QM.Events.emit("battle_end")
+bg = { file = "sprites/bgSnow.png" }
+player.gameType, player.gainz = 0, 200
+Mt.snow(player, false)
+check(bg.file == "sprites/bg.png", "no snow at an Ardennes step: the plain ground")
+player.qmSnow = nil
+QM.Events.emit("battle_end")
+QM.Events.emit("battle_start")
+check(bg.file == "sprites/bgSnow.png", "a new map without snow: the game's ground")
 done()
 "##,
     );

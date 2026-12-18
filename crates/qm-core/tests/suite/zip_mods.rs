@@ -103,6 +103,42 @@ fn a_nested_zip_reads_its_mod_json() {
     assert_eq!(p.patch.id(), Some("mod_a:main_lua:1"));
 }
 
+/// A zip's config is found as a folder's is: a `[config]` in qm.toml with only keybinds, or a
+/// config.lua.
+#[test]
+fn a_zip_reads_its_config_as_a_folder_does() {
+    let json = r#"{"id": "example_mod", "name": "Example Mod", "version": "1.0.0"}"#;
+    let keybinds = format!(
+        "{PATCH}\n[config]\nname = \"Example Mod\"\n[[config.keybinds]]\nid = \"example_mod_ping\"\nname = \"Ping\"\ndefault = \"t\"\n"
+    );
+    let lua = r#"return { name = "Example Mod", options = { { id = "on", label = "On", type = "checkbox", default = true } } }"#;
+    for (extra, keybinds_n, options_n) in [
+        (("qm.toml", keybinds.as_str()), 1, 0),
+        (("config.lua", lua), 0, 1),
+    ] {
+        let temp = mods_dir();
+        let mut files = vec![("mod.json", json), extra];
+        if extra.0 != "qm.toml" {
+            files.push(("qm.toml", PATCH));
+        }
+        make_zip(temp.path(), "ExampleMod.zip", &files);
+        let raw = load_raw(temp.path(), None).unwrap();
+        assert_eq!(raw.configs.len(), 1, "{}", extra.0);
+        assert_eq!(
+            raw.configs[0].config.keybinds.len(),
+            keybinds_n,
+            "{}",
+            extra.0
+        );
+        assert_eq!(
+            raw.configs[0].config.options.len(),
+            options_n,
+            "{}",
+            extra.0
+        );
+    }
+}
+
 #[test]
 fn a_zip_with_mod_json_at_its_root() {
     let temp = mods_dir();

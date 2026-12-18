@@ -15,9 +15,11 @@
     path: string | null;
     /** The game image it replaces (`shermanBody`), to guess the vehicle. */
     global: string | null;
+    /** Where that is written: "qm" for an image under assets/ in place of the game's. */
+    target: string | null;
   }
 
-  let { open = $bindable(false), folder, url, name, path, global }: Props = $props();
+  let { open = $bindable(false), folder, url, name, path, global, target }: Props = $props();
 
   let info = $state<WreckInfo | null>(null);
   let vehicles = $state<string[]>([]);
@@ -53,10 +55,11 @@
       const first = await call(commands.engineWreckInfo("sherman"), { expect: ["not_found"] });
       vehicles = first.vehicles;
       const guess = vehicleOf(global, first.vehicles) ?? first.vehicles[0] ?? "sherman";
-      file = defaultWreckPath(path, guess);
       const cat = await call(commands.engineSpriteCatalog("workspace", folder), { expect: ["not_found"] });
       mine = cat.items.filter((i) => i.sprite.path !== path);
       await pick(guess);
+      // Its own wreck only: replacing one other vehicles leave changes theirs too.
+      file = defaultWreckPath(path, guess, target, info?.left === `${guess}_husk` ? info.husk.sprite.path : null);
     } catch (e) {
       error = errorText(e);
     }

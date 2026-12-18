@@ -14,6 +14,7 @@
     "events",
     "combat_events",
     "mod_save",
-    "debrief_lines"
+    "debrief_lines",
+    "ribbons"
   ]
 }

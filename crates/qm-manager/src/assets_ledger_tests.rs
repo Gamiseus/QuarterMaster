@@ -341,6 +341,44 @@ fn the_last_source_wins_until_a_choice_names_another() {
     assert!(l.has_key("sounds/garand#") && l.has_key("sounds/garand2") && !l.has_key("sounds"));
 }
 
+/// The m5's pieces are loaded from sprites/m5_debris_1.png ...: counted by the game's image
+/// names, as the runtime walks them.
+#[test]
+fn a_factions_debris_covers_every_game_piece_by_image_name() {
+    let files: Vec<String> = (1..=8)
+        .map(|i| format!("sprites/m5_debris_{i}.png"))
+        .collect();
+    let listing = game(&files.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut f = faction("example_army", Path::new("D:/Mods/ExampleArmy"));
+    f.faction.vehicles.push(ResolvedVehicle {
+        tag: "m5".into(),
+        name: None,
+        parts: BTreeMap::new(),
+        debris: vec!["m5/d1.png".to_string()],
+        call_signs: Vec::new(),
+        spawner: None,
+        tweak: Default::default(),
+        weight: None,
+        overlays: None,
+        fires: None,
+        muzzle: None,
+        turrets: None,
+        dismounts: None,
+    });
+    let l = ledger(&[], &[f], Some(&listing), &[]);
+    let targets: Vec<String> = l
+        .groups
+        .iter()
+        .flat_map(|g| &g.slots)
+        .flat_map(|s| s.claims.iter().filter_map(|c| c.target.clone()))
+        .filter(|t| t.starts_with("m5_debris"))
+        .collect();
+    assert_eq!(targets.len(), 8, "{targets:?}");
+    let last = l.slot("sprites/m5_debris_8").unwrap();
+    assert_eq!(last.claims[0].target.as_deref(), Some("m5_debris8"));
+    assert_eq!(last.claims[0].file, "m5/d1.png");
+}
+
 #[test]
 fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
     let d = Path::new("D:/Mods");

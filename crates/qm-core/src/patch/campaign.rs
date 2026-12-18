@@ -134,11 +134,54 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
     ),
 ];
 
+/// The snow hooks (`QM.Maps.snow`): snow falls wherever a map's snow is on, not only at the
+/// Ardennes steps or on a cold morning, and the game's `mapReset` (and a new profile) clears
+/// the map's snow with its own `snowDay`.
+pub const SNOW_SITES: &[(&str, &str, &str, &str, usize)] = &[
+    (
+        "qm_snow_falls",
+        "includes/ai.lua",
+        r#"if\(\(player\.gainz > 186 and player\.gainz < 216\) or checkBc\(12\)\) then"#,
+        r#"if((player.gainz > 186 and player.gainz < 216) or checkBc(12) or (__qm_snowing and __qm_snowing())) then"#,
+        1,
+    ),
+    (
+        "qm_snow_reset",
+        "includes/urb_engine.lua",
+        r#"(?m)^([ \t]*)player\.snowDay = 0[ \t]*$"#,
+        r#"${1}player.snowDay = 0 player.qmSnow = nil"#,
+        3,
+    ),
+];
+
+fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
+    mods.iter().any(|m| m.features.contains(FEATURE))
+        || active.iter().any(|lf| lf.faction.campaign.is_some())
+}
+
+/// The snow hooks, wherever a map's snow can be set: `[campaign]` or map types.
+pub fn build_snow_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
+    if !wanted(mods, active) && !crate::patch::map::wanted(mods, active) {
+        return Vec::new();
+    }
+    SNOW_SITES
+        .iter()
+        .map(|(id, target, pattern, payload, times)| {
+            regex_patch_times(
+                id,
+                "QuarterMaster Maps: a map's snow",
+                target,
+                pattern,
+                payload,
+                *times,
+            )
+        })
+        .collect()
+}
+
 /// The hooks, for a mod that lists `campaign_maps` or an active faction with `[campaign]`.
 pub fn build_campaign_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
-    let asked = mods.iter().any(|m| m.features.contains(FEATURE));
-    let faction = active.iter().any(|lf| lf.faction.campaign.is_some());
-    if !asked && !faction {
+    if !wanted(mods, active) {
         return Vec::new();
     }
     SITES
@@ -212,5 +255,33 @@ mod tests {
     #[test]
     fn no_hooks_unless_asked() {
         assert!(build_campaign_patches(&[ModMeta::default()], &[]).is_empty());
+        assert!(build_snow_patches(&[ModMeta::default()], &[]).is_empty());
+    }
+
+    /// The snow hooks match the game's code as often as they say.
+    #[test]
+    fn snow_hooks_fit_the_games_code() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        let meta = ModMeta {
+            id: "example_mod".into(),
+            features: [FEATURE.to_string()].into_iter().collect(),
+            ..ModMeta::default()
+        };
+        let patches = build_snow_patches(&[meta], &[]);
+        assert_eq!(patches.len(), SNOW_SITES.len());
+        for (patch, (id, target, _, _, times)) in patches.iter().zip(SNOW_SITES) {
+            let text =
+                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+            let mut rope = crop::Rope::from(text.as_str());
+            let Patch::Regex(p) = patch else {
+                panic!("a regex patch")
+            };
+            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
+            assert_eq!(entry.matched_count, *times, "{id}: {:?}", entry.warnings);
+        }
     }
 }

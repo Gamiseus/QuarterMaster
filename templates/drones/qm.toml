@@ -4,7 +4,7 @@
 # the nearest enemy vehicle. The radio operators' fourth skill sends a drone that drops
 # three grenades on the spot and flies home. A battle condition sends the enemy's diving drones
 # over your squad all through the battle: they dive on soldiers or vehicles, and your soldiers
-# shoot at them. The images in drones/ are placeholders, drawn from above with the nose up.
+# shoot at them. The images in drones/ are placeholders, drawn from above with the nose at the bottom.
 # mod.json lists "ordnance_tables" for [[ordnance]], "loiter_ordnance" for the drones,
 # "ordnance" for the ability, skill and condition that call them in, and "condition_call_ins"
 # for call-ins through the battle.
@@ -18,7 +18,7 @@ version = "1.0.0"
 [[ordnance]]
 id = "example_loiter"
 kind = "loiter"
-sprite = "drones/example_loiter.png"    # seen from above, its nose up
+sprite = "drones/example_loiter.png"    # seen from above, its nose at the bottom
 explosion = "rifle_grenade"
 speed = 200
 loiter = 15                             # seconds round the spot, then it dives

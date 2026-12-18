@@ -1,8 +1,8 @@
 //! `[[waves]]`: the enemy's soldiers and vehicles, by Classic wave number and by where in the
-//! Campaign. Each entry adds to the game's own, or takes their place (`mode = "replace"`), with
-//! the enemy's units made as the game makes them (SS, Fallschirmjäger, Volkssturm and the rest)
-//! and its vehicles spawned by the game's own functions. Shared by `qm.toml` and an Axis-side
-//! faction.
+//! Campaign. Each entry adds to the game's own, or takes the place of its regular soldiers and
+//! vehicles (`mode = "replace"`), with the enemy's units made as the game makes them (SS,
+//! Fallschirmjäger, Volkssturm and the rest) and its vehicles spawned by the game's own
+//! functions. Shared by `qm.toml` and an Axis-side faction.
 
 use super::campaign::{resolve_where, ResolvedWhere, Where};
 use super::{vanilla, Side};
@@ -219,7 +219,7 @@ pub fn resolve_waves(
         let mode = w.mode.clone().unwrap_or_else(|| "add".into());
         if !WAVE_MODES.contains(&mode.as_str()) {
             diags.push(ManifestDiagnostic::error(format!(
-                "{at}.mode: add (to the game's own) or replace (in their place)."
+                "{at}.mode: add (to the game's own) or replace (in place of its regular soldiers and vehicles)."
             )));
         }
         if w.chance
@@ -232,6 +232,15 @@ pub fn resolve_waves(
         if w.units.is_empty() && w.vehicles.is_empty() {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{at}: has no units and no vehicles, so it does nothing."
+            )));
+        }
+        if mode == "replace"
+            && w.units.is_empty()
+            && !w.vehicles.is_empty()
+            && (w.r#where.is_some() || w.wave.is_none())
+        {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}: replace with only vehicles leaves nothing of the game's out in the Campaign, where its vehicles come from the map and the battle's conditions; there its vehicles are added."
             )));
         }
         if diags[before..]

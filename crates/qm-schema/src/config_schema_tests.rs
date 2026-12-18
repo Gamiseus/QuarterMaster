@@ -338,6 +338,32 @@ return {
 }
 
 #[test]
+fn a_config_lua_option_takes_aliases() {
+    let lua = r#"
+return {
+  name = "Example Mod",
+  options = {
+    { id = "smart_move", label = "Smart Move", type = "checkbox", default = true, aliases = { "smartMoveEnabled" } },
+  }
+}"#;
+    let schema = ModConfigSchema::from_lua_str(lua).unwrap();
+    assert_eq!(
+        schema.options[0].aliases,
+        vec!["smartMoveEnabled".to_string()]
+    );
+}
+
+#[test]
+fn a_qm_toml_config_is_its_config_table() {
+    let patch = "[manifest]\nversion = \"1.0.0\"\n";
+    assert!(ModConfigSchema::from_qm_toml_str(patch).is_none());
+    let cfg =
+        ModConfigSchema::from_qm_toml_str(&format!("{patch}[config]\nname = \"Example Mod\"\n"))
+            .unwrap();
+    assert_eq!(cfg.name, "Example Mod");
+}
+
+#[test]
 fn safe_reset_drops_a_value_saved_under_a_submenu() {
     let toml = r#"
 [[options]]
@@ -365,4 +391,65 @@ submenu = "advanced"
     let saved = &store.mods["example_mod"];
     assert!(!saved.contains_key("advanced"));
     assert_eq!(saved["advanced_flag"], ConfigValue::Bool(false));
+}
+
+#[test]
+fn text_options_and_locked_rows_reach_the_game_and_the_launcher() {
+    let toml = r#"
+[[options]]
+id = "mode"
+label = "Mode"
+type = "cycle"
+options = ["Easy", "Custom"]
+default = "Easy"
+
+[[options]]
+id = "count"
+label = "Count"
+type = "cycle"
+options = [1, 2]
+default = 1
+locked_if = { id = "mode", value = "Easy" }
+
+[[options]]
+id = "shown"
+label = "Shown"
+type = "checkbox"
+locked = true
+
+[[options]]
+id = "name"
+label = "Name"
+type = "text"
+default = ""
+max_length = 20
+placeholder = "A name"
+"#;
+    let schema = ModConfigSchema::from_toml_str(toml).unwrap();
+    let rule = schema.options[1].locked_if.as_ref().unwrap();
+    assert_eq!(rule.option_id, "mode");
+    assert_eq!(rule.equals, vec![ConfigValue::String("Easy".into())]);
+    assert!(schema.options[2].locked && !schema.options[0].locked);
+    assert_eq!(schema.options[3].option_type, ConfigOptionType::Text);
+    assert_eq!(schema.options[3].max_length, Some(20));
+    let json = serde_json::to_value(&schema).unwrap();
+    assert_eq!(json["options"][3]["option_type"], "text");
+    assert_eq!(json["options"][3]["placeholder"], "A name");
+    assert_eq!(json["options"][1]["locked_if"]["option_id"], "mode");
+    assert_eq!(json["options"][2]["locked"], true);
+    assert!(json["options"][0].get("locked").is_none());
+
+    let lua = r#"return { name = "Example", options = {
+  { id = "name", label = "Name", type = "text", max_length = 8 },
+  { id = "n", label = "N", type = "cycle", options = { 1, 2 }, locked = true,
+    locked_if = { id = "name", value = "x" } },
+} }"#;
+    let schema = ModConfigSchema::from_lua_str(lua).unwrap();
+    assert_eq!(schema.options[0].option_type, ConfigOptionType::Text);
+    assert_eq!(schema.options[0].max_length, Some(8));
+    assert!(schema.options[1].locked);
+    assert_eq!(
+        schema.options[1].locked_if.as_ref().unwrap().option_id,
+        "name"
+    );
 }
