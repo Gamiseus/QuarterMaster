@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type CraterInfo, type CraterSaved } from "../../../lib/bindings";
   import { DEFAULT_CRATER, craterPath, drawCrater, planCrater } from "../../../lib/engine/crater";
 
@@ -34,7 +35,7 @@
     if (!info) {
       call(commands.engineCraterInfo(), { expect: ["not_found"] })
         .then((i) => (info = i))
-        .catch((e) => (error = e instanceof Error ? e.message : String(e)));
+        .catch((e) => (error = errorText(e)));
     }
   });
 
@@ -80,80 +81,80 @@
     try {
       saved = await call(commands.engineCraterSave(folder, { path: file, image: crater, global }), { expect: ["invalid_input", "not_found"] });
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
     } finally {
       saving = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Make crater" description="A crater in the game's look: a dark splash thrown out in spikes, a lighter floor and scattered stones." size="lg">
+<Dialog bind:open title={t("modengine.crater_maker.make_crater")} description={t("modengine.crater_maker.a_crater_in_the_game")} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label="Crater" items={(info?.craters ?? []).map((c) => ({ value: c.global, label: c.global }))} bind:value={global} />
+      <Select label={t("modengine.crater_maker.crater")} items={(info?.craters ?? []).map((c) => ({ value: c.global, label: c.global }))} bind:value={global} />
       {#if target}
         <span class="qm-muted small" role="note">
-          The game's {target.global}, {target.what}, is {target.item.width} x {target.item.height}. Yours is drawn at twice that and shown at the game's size.
+          {t("modengine.crater_maker.size_note", { name: target.global, what: target.what, w: target.item.width, h: target.item.height })}
         </span>
       {/if}
       <label class="field">
-        <span>{spikes} spikes</span>
-        <input type="range" min="4" max="40" bind:value={spikes} aria-label="How many spikes" />
+        <span>{t("modengine.crater_maker.spikes", { count: spikes })}</span>
+        <input type="range" min="4" max="40" bind:value={spikes} aria-label={t("modengine.crater_maker.how_many_spikes")} />
       </label>
       <label class="field">
-        <span>Spike reach</span>
-        <input type="range" min="0" max="100" bind:value={reach} aria-label="How far the spikes reach" />
+        <span>{t("modengine.crater_maker.spike_reach")}</span>
+        <input type="range" min="0" max="100" bind:value={reach} aria-label={t("modengine.crater_maker.how_far_the_spikes_reach")} />
       </label>
       <label class="field">
-        <span>Floor</span>
-        <input type="range" min="0" max="100" bind:value={floor} aria-label="The size of the crater's floor" />
+        <span>{t("modengine.crater_maker.floor")}</span>
+        <input type="range" min="0" max="100" bind:value={floor} aria-label={t("modengine.crater_maker.the_size_of_the_crater")} />
       </label>
       <label class="field">
-        <span>{stones} stones</span>
-        <input type="range" min="0" max="60" bind:value={stones} aria-label="How many stones" />
+        <span>{t("modengine.crater_maker.stones", { count: stones })}</span>
+        <input type="range" min="0" max="60" bind:value={stones} aria-label={t("modengine.crater_maker.how_many_stones")} />
       </label>
       <label class="field">
-        <span>Darkness</span>
-        <input type="range" min="20" max="100" bind:value={darkness} aria-label="How dark the splash is" />
+        <span>{t("modengine.crater_maker.darkness")}</span>
+        <input type="range" min="20" max="100" bind:value={darkness} aria-label={t("modengine.crater_maker.how_dark_the_splash_is")} />
       </label>
       <Select
-        label="Ink"
+        label={t("modengine.crater_maker.ink")}
         items={[
-          { value: 0, label: "None" },
+          { value: 0, label: t("common.none") },
           { value: 1, label: "1 pixel" },
           { value: 2, label: "2 pixels" },
         ]}
         bind:value={ink}
       />
       <div class="row">
-        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title="Other spikes and stones with the same settings.">Again</Button>
-        <span class="qm-muted small">Try {seed}</span>
+        <Button size="sm" variant="ghost" onclick={() => (seed = seed + 1)} title={t("modengine.crater_maker.other_spikes_and_stones_with")}>{t("modengine.crater_maker.again")}</Button>
+        <span class="qm-muted small">{t("modengine.common.try", { n: seed })}</span>
       </div>
       <label class="field">
-        <span>Save as</span>
-        <input type="text" bind:value={file} aria-label="Crater file" spellcheck="false" />
-        <span class="qm-muted small">In assets/sprites with the game's name, it replaces the game's. A file of that name is replaced.</span>
+        <span>{t("modengine.crater_maker.save_as")}</span>
+        <input type="text" bind:value={file} aria-label={t("modengine.crater_maker.crater_file")} spellcheck="false" />
+        <span class="qm-muted small">{t("modengine.crater_maker.in_assets_sprites_with_the")}</span>
       </label>
     </div>
     <div class="previews">
-      <figure class="preview" aria-label="Your crater">
-        {#if crater}<img src={crater} alt="Your crater" />{/if}
-        <figcaption class="small">Yours</figcaption>
+      <figure class="preview" aria-label={t("modengine.crater_maker.your_crater")}>
+        {#if crater}<img src={crater} alt={t("modengine.crater_maker.your_crater")} />{/if}
+        <figcaption class="small">{t("modengine.crater_maker.yours")}</figcaption>
       </figure>
-      <figure class="preview" aria-label="The game's crater">
-        {#if game}<img src={game} alt={`The game's ${global}`} />{/if}
-        <figcaption class="small">The game's</figcaption>
+      <figure class="preview" aria-label={t("modengine.crater_maker.the_game_s_crater")}>
+        {#if game}<img src={game} alt={t("modengine.common.games_image", { name: global })} />{/if}
+        <figcaption class="small">{t("modengine.crater_maker.the_game_s")}</figcaption>
       </figure>
     </div>
   </div>
   {#if error}<Callout tone="danger">{error}</Callout>{/if}
   {#if saved}
-    <p class="small" role="status">{saved.message}</p>
+    <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? "Done" : "Cancel"}</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
     <Button variant="primary" disabled={!crater || saving || !file.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? "Saving..." : "Save crater"}
+      {saving ? t("common.saving") : t("modengine.crater_maker.save")}
     </Button>
   {/snippet}
 </Dialog>

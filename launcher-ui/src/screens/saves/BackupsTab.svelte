@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { Button, ConfirmDialog, EmptyState } from "../../components/ui";
   import type { SaveBackupEntry, SaveProfile } from "../../lib/bindings";
   import { formatBytes, formatTimestamp } from "../../lib/saves/format";
@@ -28,19 +29,19 @@
 
   async function backUp(label: string) {
     await saves.backup(profile.id, label);
-    toasts.info(`Backed up ${profile.name}.`);
+    toasts.info(t("saves.common.backed_up", { name: profile.name }));
   }
 
   async function restore() {
     if (!target) return;
     await saves.restore(profile.id, target.id);
-    toasts.info(`Restored ${target.label}.`);
+    toasts.info(t("saves.backups_tab.restored", { name: target.label }));
   }
 
   async function remove() {
     if (!target) return;
     await saves.deleteBackup(profile.id, target.id);
-    toasts.info(`Deleted ${target.label}.`);
+    toasts.info(t("saves.backups_tab.deleted", { name: target.label }));
   }
 
   function ask(entry: SaveBackupEntry, which: "restore" | "delete") {
@@ -52,27 +53,27 @@
 
 <div class="backups">
   {#if backups.length === 0}
-    <EmptyState title="No backups yet." body="A backup keeps a copy of this slot that you can restore later.">
+    <EmptyState title={t("saves.backups_tab.no_backups_yet")} body={t("saves.backups_tab.empty_text")}>
       {#snippet action()}
-        <Button variant="primary" disabled={backupBlocked !== null} onclick={() => (backupOpen = true)}>Back up now</Button>
+        <Button variant="primary" disabled={backupBlocked !== null} onclick={() => (backupOpen = true)}>{t("saves.backups_tab.back_up_now")}</Button>
       {/snippet}
     </EmptyState>
   {:else}
     <div class="bar">
-      <Button variant="primary" disabled={backupBlocked !== null} onclick={() => (backupOpen = true)}>Back up now</Button>
+      <Button variant="primary" disabled={backupBlocked !== null} onclick={() => (backupOpen = true)}>{t("saves.backups_tab.back_up_now")}</Button>
       {#if backupBlocked}<span class="qm-muted reason">{backupBlocked}</span>{/if}
     </div>
-    <ul class="list" aria-label="Backups">
+    <ul class="list" aria-label={t("saves.backups_tab.backups")}>
       {#each backups as b (b.id)}
         <li class="row">
           <div class="info">
-            <span class="label">{b.label}</span>
+            <span class="label">{qm(b.label)}</span>
             <span class="qm-muted meta">{formatTimestamp(b.timestamp)}, {formatBytes(b.size_bytes)}</span>
           </div>
           <Button size="sm" disabled={restoreBlocked !== null} onclick={() => ask(b, "restore")}>
-            Restore
+            {t("saves.backups_tab.restore")}
           </Button>
-          <Button size="sm" variant="ghost" disabled={deleteBlocked !== null} onclick={() => ask(b, "delete")}>Delete</Button>
+          <Button size="sm" variant="ghost" disabled={deleteBlocked !== null} onclick={() => ask(b, "delete")}>{t("common.delete")}</Button>
         </li>
       {/each}
     </ul>
@@ -82,25 +83,25 @@
 
 <NameDialog
   bind:open={backupOpen}
-  title="Back up {profile.name}"
-  label="Label"
-  submitLabel="Back up"
-  initial="Manual backup"
+  title={t("saves.backups_tab.back_up_title", { name: profile.name })}
+  label={t("saves.backups_tab.label")}
+  submitLabel={t("saves.backups_tab.back_up")}
+  initial={t("saves.common.manual_backup")}
   disabled={backupBlocked !== null}
   onsubmit={backUp}
 />
 <ConfirmDialog
   bind:open={restoreOpen}
-  title="Restore this backup?"
-  body={target ? `The current save in ${profile.name} is replaced by "${target.label}".` : ""}
-  confirmLabel="Restore"
+  title={t("saves.backups_tab.restore_this_backup")}
+  body={target ? t("saves.backups_tab.restore_body", { slot: profile.name, name: target.label }) : ""}
+  confirmLabel={t("saves.backups_tab.restore")}
   onconfirm={restore}
 />
 <ConfirmDialog
   bind:open={deleteOpen}
-  title="Delete this backup?"
-  body={target ? `"${target.label}" is removed for good.` : ""}
-  confirmLabel="Delete"
+  title={t("saves.backups_tab.delete_this_backup")}
+  body={target ? t("saves.backups_tab.delete_body", { name: target.label }) : ""}
+  confirmLabel={t("common.delete")}
   onconfirm={remove}
 />
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { IconClose } from "../../../components/icons";
   import { Button, Callout, EmptyState, IconButton, ScrollRegion, Select, Skeleton } from "../../../components/ui";
@@ -6,7 +7,7 @@
   import { waitingNotes } from "../../../lib/diagnostics/health";
   import { modOfName } from "../../../lib/patches/compat";
   import { orderNotes, stackSentences, unlistedConflicts } from "../../../lib/patches/explain";
-  import { STACK_MODES } from "../../../lib/patches/stacks";
+  import { stackModes } from "../../../lib/patches/stacks";
   import { app } from "../../../lib/stores/app.svelte";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
   import { mods } from "../../../lib/stores/mods.svelte";
@@ -30,12 +31,12 @@
   import StackView from "./StackView.svelte";
 
   /** One line under the view switcher saying what the picked view is for. */
-  const VIEW_NOTES = {
-    changes: "Every game file your enabled mods change. Pick a file to see its changed lines and which mod made each change.",
-    order: "The order patches run in. A later patch works on the result of the earlier ones.",
-    fixes: "Your own changes that settle conflicts between mods. Review or undo any of them here.",
-    assets: "Images, sounds and other files that more than one mod replaces, and which mod's copy the game uses.",
-  } as const;
+  const VIEW_NOTES = $derived({
+    changes: t("mods.patches_view.note_changes"),
+    order: t("mods.patches_view.note_order"),
+    fixes: t("mods.patches_view.note_fixes"),
+    assets: t("mods.patches_view.note_assets"),
+  });
 
   let modFilter = $state("");
   /** The stacking mode being previewed before Apply. */
@@ -61,7 +62,7 @@
       const entry = patches.get(m);
       if (entry.status !== "ready") continue;
       const found = entry.data.find((p) => p.patch_id === id || `${m}:${p.patch_id}` === id);
-      if (found?.name) return found.name;
+      if (found?.name) return qm(found.name);
     }
     return id;
   }
@@ -81,7 +82,7 @@
   const unlisted = $derived(sim.status === "ready" ? unlistedConflicts(sim.data.conflicts, stats) : []);
   const dismissed = $derived(sim.status === "ready" ? (sim.data.dismissed_conflicts ?? []) : []);
   const modNames = $derived(
-    { qm_glue: "Your adjustments", ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>,
+    { qm_glue: t("common.your_adjustments"), ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>,
   );
   const canMutate = $derived(app.startupDone);
   /** Views that use the patch inspector; the narrow layout hides it for the others. */
@@ -127,7 +128,7 @@
   function summary(records: PatchExecutionRecord[]): string {
     const applied = records.filter((r) => r.status === "applied").length;
     const broken = records.filter((r) => ["zero_matches", "count_mismatch", "aborted"].includes(r.status)).length;
-    return `${applied} applied${broken > 0 ? `, ${broken} broken` : ""} in this file.`;
+    return broken > 0 ? t("mods.patches_view.summary_broken", { applied, broken }) : t("mods.patches_view.summary", { applied });
   }
 
   // Show the first file when nothing is picked yet, or when the picked file is no longer changed.
@@ -144,16 +145,16 @@
 {/snippet}
 
 {#snippet views(scopes: boolean)}
-  <div class="views" role="group" aria-label="View">
-    <Button size="sm" variant={patchView.view === "changes" ? "secondary" : "ghost"} aria-pressed={patchView.view === "changes"} onclick={() => (patchView.view = "changes")}>Changes</Button>
-    <Button size="sm" variant={patchView.view === "order" ? "secondary" : "ghost"} aria-pressed={patchView.view === "order"} onclick={() => (patchView.view = "order")}>Order</Button>
-    <Button size="sm" variant={patchView.view === "fixes" ? "secondary" : "ghost"} aria-pressed={patchView.view === "fixes"} onclick={() => (patchView.view = "fixes")}>Fixes</Button>
-    <Button size="sm" variant={patchView.view === "assets" ? "secondary" : "ghost"} aria-pressed={patchView.view === "assets"} onclick={() => (patchView.view = "assets")}>Assets</Button>
+  <div class="views" role="group" aria-label={t("mods.patches_tab.view")}>
+    <Button size="sm" variant={patchView.view === "changes" ? "secondary" : "ghost"} aria-pressed={patchView.view === "changes"} onclick={() => (patchView.view = "changes")}>{t("mods.patches_tab.changes")}</Button>
+    <Button size="sm" variant={patchView.view === "order" ? "secondary" : "ghost"} aria-pressed={patchView.view === "order"} onclick={() => (patchView.view = "order")}>{t("mods.patches_tab.order")}</Button>
+    <Button size="sm" variant={patchView.view === "fixes" ? "secondary" : "ghost"} aria-pressed={patchView.view === "fixes"} onclick={() => (patchView.view = "fixes")}>{t("mods.patches_tab.fixes")}</Button>
+    <Button size="sm" variant={patchView.view === "assets" ? "secondary" : "ghost"} aria-pressed={patchView.view === "assets"} onclick={() => (patchView.view = "assets")}>{t("mods.patches_tab.assets")}</Button>
     {#if scopes && patchView.view === "order"}
       <span class="sep" aria-hidden="true"></span>
-      <Button size="sm" variant={patchView.orderScope === "file" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "file"} onclick={() => (patchView.orderScope = "file")}>This file</Button>
-      <Button size="sm" variant={patchView.orderScope === "all" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "all"} onclick={() => (patchView.orderScope = "all")}>All patches</Button>
-      <Button size="sm" variant={patchView.orderScope === "stacks" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "stacks"} onclick={() => (patchView.orderScope = "stacks")}>Shared lines</Button>
+      <Button size="sm" variant={patchView.orderScope === "file" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "file"} onclick={() => (patchView.orderScope = "file")}>{t("mods.patches_tab.this_file")}</Button>
+      <Button size="sm" variant={patchView.orderScope === "all" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "all"} onclick={() => (patchView.orderScope = "all")}>{t("mods.patches_tab.all_patches")}</Button>
+      <Button size="sm" variant={patchView.orderScope === "stacks" ? "secondary" : "ghost"} aria-pressed={patchView.orderScope === "stacks"} onclick={() => (patchView.orderScope = "stacks")}>{t("mods.patches_tab.shared_lines")}</Button>
     {/if}
   </div>
 {/snippet}
@@ -162,7 +163,7 @@
   <p class="qm-muted view-note">{VIEW_NOTES[patchView.view]}</p>
 {/snippet}
 {#if vanilla}
-  <EmptyState title="No patches" body="The Vanilla profile runs the game without mods, so nothing is patched. Switch to a profile with mods to see their changes." />
+  <EmptyState title={t("mods.patches_tab.no_patches")} body={t("mods.patches_view.vanilla_text")} />
 {:else if sim.status !== "ready" || stats.length === 0}
   <!-- No file to show yet, but the fixes (Waiting ones too) stay reachable. -->
   <div class="patches-wrap bare">
@@ -170,19 +171,19 @@
     {@render viewNote()}
     {#if patchView.view === "fixes"}
       {@render waitingList()}
-      <ScrollRegion label="Fixes"><FixesView {modNames} {canMutate} /></ScrollRegion>
+      <ScrollRegion label={t("mods.patches_tab.fixes")}><FixesView {modNames} {canMutate} /></ScrollRegion>
     {:else if patchView.view === "assets"}
-      <ScrollRegion label="Assets"><AssetsView {modNames} {canMutate} /></ScrollRegion>
+      <ScrollRegion label={t("mods.patches_tab.assets")}><AssetsView {modNames} {canMutate} /></ScrollRegion>
     {:else if sim.status === "loading"}
-      <div aria-busy="true" aria-label="Loading patches"><Skeleton lines={6} /></div>
+      <div aria-busy="true" aria-label={t("mods.patches_tab.loading_patches")}><Skeleton lines={6} /></div>
     {:else if sim.status === "error"}
-      <Callout tone="danger" title="Could not load the patch simulation.">
-        {sim.message}
-        {#snippet action()}<Button size="sm" onclick={() => loadOrder.load().catch(() => {})}>Retry</Button>{/snippet}
+      <Callout tone="danger" title={t("mods.patches_tab.could_not_load_the_patch")}>
+        {qm(sim.message)}
+        {#snippet action()}<Button size="sm" onclick={() => loadOrder.load().catch(() => {})}>{t("common.retry")}</Button>{/snippet}
       </Callout>
     {:else}
       {@render waitingList()}
-      <EmptyState title="No changed files" body="A patch is a change a mod makes to the game's code. None of your enabled mods change any, so there is nothing to show." />
+      <EmptyState title={t("mods.patches_tab.no_changed_files")} body={t("mods.patches_view.no_files_text")} />
     {/if}
   </div>
 {:else}
@@ -192,9 +193,9 @@
     {@render views(true)}
     {#key modeKey}
       <Select
-        label="Code at shared lines"
-        title="When several mods add code at the same line, this sets whose code goes first."
-        items={STACK_MODES}
+        label={t("mods.patches_tab.code_at_shared_lines")}
+        title={t("mods.patches_tab.when_several_mods_add_code")}
+        items={stackModes()}
         bind:value={() => stacking.mode, (v) => pickMode(v)}
         disabled={!canMutate}
         class="stack-mode"
@@ -210,30 +211,30 @@
   {/if}
   <PatchNotes {unlisted} {orderList} {waiting} {compileNote} {modNames} {dismissed} {canMutate} />
   <div class={["patches-tab", { "no-inspector": !inspectorShown, "inspector-empty": inspectorEmpty, "whole-profile": wholeProfile }]}>
-    <ScrollRegion label="Changed files" class="pt-files">
+    <ScrollRegion label={t("mods.patches_tab.changed_files")} class="pt-files">
       <FileList {stats} selected={patchView.file} {modNames} bind:modFilter onselect={(f) => patchView.selectFile(f)} />
     </ScrollRegion>
 
-    <section class="center" aria-label="File changes">
+    <section class="center" aria-label={t("mods.patches_tab.file_changes")}>
       {#if patchView.view === "fixes"}
-        <ScrollRegion label="Fixes"><FixesView {modNames} {canMutate} /></ScrollRegion>
+        <ScrollRegion label={t("mods.patches_tab.fixes")}><FixesView {modNames} {canMutate} /></ScrollRegion>
       {:else if patchView.view === "assets"}
-        <ScrollRegion label="Assets"><AssetsView {modNames} {canMutate} /></ScrollRegion>
+        <ScrollRegion label={t("mods.patches_tab.assets")}><AssetsView {modNames} {canMutate} /></ScrollRegion>
       {:else if patchView.view === "order" && patchView.orderScope === "all"}
-        <ScrollRegion label="All patches in order"><AllOrder {stats} {modNames} /></ScrollRegion>
+        <ScrollRegion label={t("mods.patches_tab.all_patches_in_order")}><AllOrder {stats} {modNames} /></ScrollRegion>
       {:else if patchView.view === "order" && patchView.orderScope === "stacks"}
-        <ScrollRegion label="Shared lines"><StackView {modNames} {canMutate} /></ScrollRegion>
+        <ScrollRegion label={t("mods.patches_tab.shared_lines")}><StackView {modNames} {canMutate} /></ScrollRegion>
       {:else if patchView.diff.status === "loading"}
-        <div aria-busy="true" aria-label="Loading the file"><Skeleton lines={8} /></div>
+        <div aria-busy="true" aria-label={t("mods.patches_tab.loading_the_file")}><Skeleton lines={8} /></div>
       {:else if patchView.diff.status === "error"}
-        <Callout tone="danger" title="Could not load this file.">
-          {patchView.diff.message}
-          {#snippet action()}<Button size="sm" onclick={() => patchView.refresh()}>Retry</Button>{/snippet}
+        <Callout tone="danger" title={t("mods.patches_tab.could_not_load_this_file")}>
+          {qm(patchView.diff.message)}
+          {#snippet action()}<Button size="sm" onclick={() => patchView.refresh()}>{t("common.retry")}</Button>{/snippet}
         </Callout>
       {:else}
         {@const diff = patchView.diff.data}
         {#if patchView.view === "order"}
-          <ScrollRegion label="Patch order">
+          <ScrollRegion label={t("mods.patches_tab.patch_order")}>
             <OrderView
               file={diff.result.target_file}
               patchIds={diff.result.records.map((r) => r.patch_id)}
@@ -259,20 +260,20 @@
       {/if}
     </section>
 
-    <ScrollRegion label="Patch details" class="pt-inspector">
+    <ScrollRegion label={t("mods.patches_tab.patch_details")} class="pt-inspector">
       {#if patchView.detail}
         <div class="inspector-close">
-          <IconButton icon={IconClose} label="Close patch details" onclick={() => patchView.selectPatch(null)} />
+          <IconButton icon={IconClose} label={t("mods.patches_tab.close_patch_details")} onclick={() => patchView.selectPatch(null)} />
         </div>
       {/if}
       {#if !patchView.detail}
-        <p class="qm-muted">Pick a patch above the file to see what it does.</p>
+        <p class="qm-muted">{t("mods.patches_tab.pick_a_patch_above_the")}</p>
       {:else if patchView.detail.status === "loading"}
-        <div aria-busy="true" aria-label="Loading the patch"><Skeleton lines={5} /></div>
+        <div aria-busy="true" aria-label={t("mods.patches_tab.loading_the_patch")}><Skeleton lines={5} /></div>
       {:else if patchView.detail.status === "error"}
-        <Callout tone="danger" title="Could not load this patch.">
-          {patchView.detail.message}
-          {#snippet action()}<Button size="sm" onclick={() => patchView.refresh()}>Retry</Button>{/snippet}
+        <Callout tone="danger" title={t("mods.patches_tab.could_not_load_this_patch")}>
+          {qm(patchView.detail.message)}
+          {#snippet action()}<Button size="sm" onclick={() => patchView.refresh()}>{t("common.retry")}</Button>{/snippet}
         </Callout>
       {:else}
         <PatchInspector

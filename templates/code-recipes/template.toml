@@ -1,0 +1,43 @@
+name = "Code recipes"
+page = "Adding your own Lua files"
+order = 2
+section = "Code recipes"
+summary = "Code for the battle: a number changed in a game line (shorter waits between Classic's waves), a message on a timer, a box drawn on the battle screen with a button on it that costs tactical points, sandbags where you click after the button, reinforcements as the waves go on, and the wounded patched up at each wave."
+open = "recipes.lua"
+try_next = ["Charge for the button: take tactical points with player.tp in Classic.", "Show the box only while the button can be used, and draw it greyed out otherwise.", "Keep the count of sandbags in the save with QM.Save (template mod-save)."]
+[[examples]]
+section = "Change a number in a game line"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Code on a timer"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "Draw on the battle screen"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "A button in the battle"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "Charge for a button"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "A click on the map after a button"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "A click on the map after a button"
+block = 2
+file = "qm.toml"
+[[examples]]
+section = "Spawn soldiers and vehicles"
+block = 1
+file = "recipes.lua"
+[[examples]]
+section = "Go through the soldiers"
+block = 1
+file = "recipes.lua"

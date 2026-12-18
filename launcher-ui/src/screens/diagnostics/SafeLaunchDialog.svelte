@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Callout, Dialog, Skeleton } from "../../components/ui";
-  import { call } from "../../lib/api";
+  import { call, errorText } from "../../lib/api";
   import {
     commands,
     type BisectView,
@@ -13,14 +14,14 @@
     type UndoPreview,
   } from "../../lib/bindings";
   import {
-    SEARCH_STEPS,
+    searchSteps,
     finishedTest,
     foundCandidate,
     keepOffLabel,
     openSearch,
     readTest,
     remainingLabels,
-    MODS_NEXT_NOTE,
+    modsNextNote,
     searchEndText,
     searchModsNext,
     searchSources,
@@ -50,7 +51,7 @@
   type Phase = "intro" | "running" | "ask" | "result" | "search";
   type Verdict = "fine" | "crashed" | "stopped" | "failed";
 
-  const SAVE_NOTE = "Your save is backed up before each test; a test without a mod can save a game without that mod's data.";
+  const SAVE_NOTE = $derived(t("diagnostics.safe_launch_dialog.save_note"));
   /** Suspects named in the search before the rest are counted. */
   const SHOWN_SUSPECTS = 6;
 
@@ -93,14 +94,15 @@
   const crashMessage = $derived(run?.message ?? null);
   /** A load error is not a crash: Health says the game did not load everything. */
   const heading = $derived.by(() => {
-    const lead = run?.outcome === "load_error" ? "The last run did not load everything" : "The last run crashed";
-    return crashMessage ? `${lead}: ${crashMessage}` : `${lead}.`;
+    const loadError = run?.outcome === "load_error";
+    if (crashMessage) return t(loadError ? "diagnostics.safe_launch_dialog.lead_load_error_msg" : "diagnostics.safe_launch_dialog.lead_crash_msg", { message: qm(crashMessage) });
+    return t(loadError ? "diagnostics.safe_launch_dialog.lead_load_error" : "diagnostics.safe_launch_dialog.lead_crash");
   });
   /** Why nothing is named: a native crash (or a load error) leaves no crash report. */
   const nothingNamed = $derived(
     run && run.crashes.length === 0
-      ? "The game left no crash report naming a fix, patch or mod."
-      : "The crash report does not name a fix, patch or mod.",
+      ? t("diagnostics.safe_launch_dialog.no_report")
+      : t("diagnostics.safe_launch_dialog.report_names_nothing"),
   );
   const canLaunch = $derived(
     app.startupDone && !game.isBusy && !launching && suspect != null && preview !== null && !preview.impact.breaks_file,
@@ -146,8 +148,7 @@
 
   const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   /** A fix by its label, as the undo lists name them. */
-  const fixLabel = (id: string) => fixes.list.find((f) => f.id === id)?.label ?? id;
-  const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const fixLabel = (id: string) => qm(fixes.list.find((f) => f.id === id)?.label) ?? id;
 
   // Each opening picks up a running search, or reads the suspect and previews the test again.
   $effect(() => {
@@ -407,7 +408,7 @@
       else if (s.kind === "patch") await loadOrder.whileChanging(() => call(commands.patchSetEnabled(s.id, false)));
       else await loadOrder.whileChanging(() => call(commands.modSetEnabled(s.id, false)));
       applied = true;
-      toasts.info(`Kept ${s.label} off in ${profiles.active?.name ?? "the profile"}.`);
+      toasts.info(t("diagnostics.safe_launch_dialog.kept_off", { name: s.label, profile: profiles.active?.name ?? t("diagnostics.safe_launch_dialog.the_profile") }));
     } catch {
       // call() already showed the error.
     } finally {
@@ -435,7 +436,7 @@
       await fixes.undo(s.id, undo.also_undoes.length > 0 || undo.asks.length > 0);
       applied = true;
       undo = null;
-      toasts.info(`Undid ${s.label}.`);
+      toasts.info(t("diagnostics.safe_launch_dialog.undid", { name: s.label }));
     } catch {
       // The store showed the error.
     } finally {
@@ -450,7 +451,7 @@
       await saves.restore(backup.slot, backup.id);
       restored = true;
       restoreAsked = false;
-      toasts.info(phase === "search" ? "The save is back to how it was before the tests." : "The save is back to how it was before the test.");
+      toasts.info(phase === "search" ? t("diagnostics.safe_launch_dialog.restored_tests") : t("diagnostics.safe_launch_dialog.restored_test"));
     } catch {
       // call() already showed the error.
     } finally {
@@ -464,32 +465,32 @@
     {#if impact}
       <ImpactNotes impact={impact.impact} {modNames} {name} />
     {:else}
-      <div aria-busy="true" aria-label="Checking the change"><Skeleton lines={2} /></div>
+      <div aria-busy="true" aria-label={t("diagnostics.safe_launch_dialog.checking_the_change")}><Skeleton lines={2} /></div>
     {/if}
     {#if undo}
-      <p>Undoing the fix does this:</p>
+      <p>{t("diagnostics.safe_launch_dialog.undoing_the_fix_does_this")}</p>
       <ImpactNotes impact={undo.impact} {modNames} {name} />
       {#if undo.also_undoes.length > 0}
-        <p>Also undoes, because it was made later on the same patch:</p>
-        <ul class="list" aria-label="Also undone">
+        <p>{t("diagnostics.safe_launch_dialog.also_undoes_because_it_was")}</p>
+        <ul class="list" aria-label={t("diagnostics.safe_launch_dialog.also_undone")}>
           {#each undo.also_undoes as id (id)}<li>{fixLabel(id)}</li>{/each}
         </ul>
       {/if}
       {#if undo.asks.length > 0}
-        <p>You changed this since; undo leaves it as it is:</p>
-        <ul class="list" aria-label="Left as it is">
-          {#each undo.asks as ask (ask)}<li>{ask}</li>{/each}
+        <p>{t("diagnostics.safe_launch_dialog.you_changed_this_since_undo")}</p>
+        <ul class="list" aria-label={t("diagnostics.safe_launch_dialog.left_as_it_is")}>
+          {#each undo.asks as ask (ask)}<li>{qm(ask)}</li>{/each}
         </ul>
       {/if}
     {/if}
     <div class="row">
       {#if undo}
-        <Button variant="primary" disabled={applying} onclick={confirmUndo}>Undo the fix</Button>
-        <Button disabled={applying} onclick={() => (undo = null)}>Back</Button>
+        <Button variant="primary" disabled={applying} onclick={confirmUndo}>{t("diagnostics.safe_launch_dialog.undo_the_fix_2")}</Button>
+        <Button disabled={applying} onclick={() => (undo = null)}>{t("common.back")}</Button>
       {:else}
         <Button variant="primary" disabled={applying || !impact || impact.impact.breaks_file} onclick={keepOff}>{keepOffLabel(s)}</Button>
         {#if s.kind === "fix"}
-          <Button disabled={applying} onclick={askUndo}>Undo the fix...</Button>
+          <Button disabled={applying} onclick={askUndo}>{t("diagnostics.safe_launch_dialog.undo_the_fix")}</Button>
         {/if}
       {/if}
     </div>
@@ -499,10 +500,10 @@
 {#snippet restoreOffer(label: string)}
   {#if backup && !restored}
     {#if restoreAsked}
-      <p>The save goes back to how it was before {phase === "search" ? "the first test" : "the test"}. Progress made since is lost.</p>
+      <p>{phase === "search" ? t("diagnostics.safe_launch_dialog.restore_ask_tests") : t("diagnostics.safe_launch_dialog.restore_ask_test")}</p>
       <div class="row">
-        <Button variant="danger" disabled={applying} onclick={restore}>Restore save</Button>
-        <Button disabled={applying} onclick={() => (restoreAsked = false)}>Keep the save</Button>
+        <Button variant="danger" disabled={applying} onclick={restore}>{t("diagnostics.safe_launch_dialog.restore_save")}</Button>
+        <Button disabled={applying} onclick={() => (restoreAsked = false)}>{t("diagnostics.safe_launch_dialog.keep_the_save")}</Button>
       </div>
     {:else}
       <div class="row">
@@ -513,150 +514,150 @@
 {/snippet}
 
 <!-- A single test's result lives only here, so the dialog stays open while the test runs. -->
-<Dialog bind:open title="Find the cause" size="lg" dismissible={!launching && !applying && phase !== "running"}>
+<Dialog bind:open title={t("diagnostics.safe_launch_dialog.find_the_cause")} size="lg" dismissible={!launching && !applying && phase !== "running"}>
   <div class="safe" aria-live="polite">
     <p>{heading}</p>
-    {#if searchNote && phase !== "search"}<Callout tone="info">{searchNote}</Callout>{/if}
+    {#if searchNote && phase !== "search"}<Callout tone="info">{qm(searchNote)}</Callout>{/if}
     {#if cleanupNote && (phase === "ask" || phase === "result")}
-      <Callout tone="warn">The test ran, but putting the game folder back afterwards failed: {cleanupNote}</Callout>
+      <Callout tone="warn">{t("diagnostics.safe_launch_dialog.cleanup_failed", { note: cleanupNote })}</Callout>
     {/if}
 
     {#if phase === "intro"}
       {#if suspect === undefined}
-        <div aria-busy="true" aria-label="Reading the crash report"><Skeleton lines={3} /></div>
+        <div aria-busy="true" aria-label={t("diagnostics.safe_launch_dialog.reading_the_crash_report")}><Skeleton lines={3} /></div>
       {:else if suspect === null}
-        <p>{nothingNamed} Search the recent changes to find the cause.</p>
+        <p>{nothingNamed} {t("diagnostics.safe_launch_dialog.search_hint")}</p>
         {#if previewError}<p class="error" role="alert">{previewError}</p>{/if}
         {#if launchError}<p class="error" role="alert">{launchError}</p>{/if}
       {:else}
-        <p>The crash report names {suspect.label}.</p>
-        <ol class="steps" aria-label="Test steps">
+        <p>{t("diagnostics.safe_launch_dialog.report_names", { name: qm(suspect.label) })}</p>
+        <ol class="steps" aria-label={t("diagnostics.safe_launch_dialog.test_steps")}>
           {#each testSteps(suspect) as step (step)}<li>{step}</li>{/each}
         </ol>
         <Callout tone="info">{SAVE_NOTE}</Callout>
-        <section class="preview" aria-label="What the test runs">
+        <section class="preview" aria-label={t("diagnostics.safe_launch_dialog.what_the_test_runs")}>
           {#if previewError}
-            <p class="error" role="alert">Could not check the test: {previewError}</p>
-            <div class="row"><Button onclick={retryPreview}>Check again</Button></div>
+            <p class="error" role="alert">{t("diagnostics.safe_launch_dialog.check_failed", { error: previewError })}</p>
+            <div class="row"><Button onclick={retryPreview}>{t("diagnostics.safe_launch_dialog.check_again")}</Button></div>
           {:else if !preview}
-            <div aria-busy="true" aria-label="Checking the test"><Skeleton lines={2} /></div>
+            <div aria-busy="true" aria-label={t("diagnostics.safe_launch_dialog.checking_the_test")}><Skeleton lines={2} /></div>
           {:else}
             <ImpactNotes impact={preview.impact} {modNames} {name} />
           {/if}
         </section>
         {#if launchError}<p class="error" role="alert">{launchError}</p>{/if}
-        {#if game.isBusy}<p class="qm-muted">Close the game to start the test.</p>{/if}
+        {#if game.isBusy}<p class="qm-muted">{t("diagnostics.safe_launch_dialog.close_the_game_to_start")}</p>{/if}
       {/if}
     {:else if phase === "running"}
-      <p>Test running without {suspect?.label}. Play until the problem would show, then quit the game.</p>
-      <p class="qm-muted">This window stays open and shows what the test found when the game closes.</p>
+      <p>{t("diagnostics.safe_launch_dialog.running", { name: suspect?.label })}</p>
+      <p class="qm-muted">{t("diagnostics.safe_launch_dialog.this_window_stays_open_and")}</p>
     {:else if phase === "ask"}
-      <p>QuarterMaster could not tell how the game closed.</p>
-      <p id="safe-ask">Did the problem happen?</p>
+      <p>{t("diagnostics.safe_launch_dialog.quartermaster_could_not_tell_how")}</p>
+      <p id="safe-ask">{t("diagnostics.safe_launch_dialog.did_the_problem_happen")}</p>
       <div class="row" role="group" aria-labelledby="safe-ask">
-        <Button onclick={() => answer("crashed")}>Yes</Button>
-        <Button onclick={() => answer("fine")}>No</Button>
-        <Button variant="ghost" onclick={() => answer("stopped")}>Stop</Button>
+        <Button onclick={() => answer("crashed")}>{t("common.yes")}</Button>
+        <Button onclick={() => answer("fine")}>{t("common.no")}</Button>
+        <Button variant="ghost" onclick={() => answer("stopped")}>{t("diagnostics.safe_launch_dialog.stop")}</Button>
       </div>
     {:else if phase === "result" && suspect}
-      <section class="result" aria-label="Test result">
+      <section class="result" aria-label={t("diagnostics.safe_launch_dialog.test_result")}>
         {#if verdict === "fine"}
-          <p class="verdict">{capitalize(suspect.label)} causes the crash: the game ran without problems without it.</p>
+          <p class="verdict">{t("diagnostics.safe_launch_dialog.cause_found", { name: capitalize(qm(suspect.label)) })}</p>
           {@render fixPath(suspect, preview)}
         {:else if verdict === "crashed"}
-          <p class="verdict">The problem came back without {suspect.label}, so it is not the cause.</p>
-          <p>Search the recent changes next: each test leaves out about half of what is left.</p>
+          <p class="verdict">{t("diagnostics.safe_launch_dialog.not_the_cause", { name: qm(suspect.label) })}</p>
+          <p>{t("diagnostics.safe_launch_dialog.search_the_recent_changes_next")}</p>
           {#if launchError}<p class="error" role="alert">{launchError}</p>{/if}
         {:else if verdict === "failed"}
-          <p class="verdict">The test did not run: {failReason}</p>
+          <p class="verdict">{t("diagnostics.safe_launch_dialog.did_not_run", { reason: qm(failReason) })}</p>
         {:else}
-          <p class="verdict">Stopped. Nothing in your profile changed.</p>
+          <p class="verdict">{t("diagnostics.safe_launch_dialog.stopped_nothing_in_your_profile")}</p>
         {/if}
-        {@render restoreOffer("Restore the save from before the test")}
+        {@render restoreOffer(t("diagnostics.safe_launch_dialog.restore_test"))}
       </section>
     {:else if phase === "search" && search}
-      <section class="result" aria-label="Search for the cause">
+      <section class="result" aria-label={t("diagnostics.safe_launch_dialog.search_for_the_cause")}>
         {#if search.end === null}
           <p>{searchSources(search)}</p>
           {#if search.trials.length === 0 && !search.running}
-            <ol class="steps" aria-label="Search steps">
-              {#each SEARCH_STEPS as step (step)}<li>{step}</li>{/each}
+            <ol class="steps" aria-label={t("diagnostics.safe_launch_dialog.search_steps")}>
+              {#each searchSteps() as step (step)}<li>{step}</li>{/each}
             </ol>
             <Callout tone="info">{SAVE_NOTE}</Callout>
           {/if}
           <div>
-            <p id="safe-left">{shownSuspects.length === 1 ? "1 suspect left:" : `${shownSuspects.length} suspects left:`}</p>
+            <p id="safe-left">{t("diagnostics.safe_launch_dialog.suspects_left", { count: shownSuspects.length })}</p>
             <ul class="suspects" aria-labelledby="safe-left">
               {#each shownSuspects.slice(0, SHOWN_SUSPECTS) as label, i (i)}<li>{label}</li>{/each}
-              {#if shownSuspects.length > SHOWN_SUSPECTS}<li class="qm-muted">and {shownSuspects.length - SHOWN_SUSPECTS} more</li>{/if}
+              {#if shownSuspects.length > SHOWN_SUSPECTS}<li class="qm-muted">{t("common.and_more", { count: shownSuspects.length - SHOWN_SUSPECTS })}</li>{/if}
             </ul>
           </div>
           {#if search.running}
-            <p>{capitalize(testCount(search))} is running without {search.next?.label}. Play until the problem would show, then quit the game.</p>
+            <p>{t("diagnostics.safe_launch_dialog.search_running", { test: capitalize(testCount(search)), name: qm(search.next?.label) })}</p>
           {:else if search.ask}
-            <p>QuarterMaster could not tell how the game closed.</p>
-            <p id="search-ask">Did the problem happen?</p>
+            <p>{t("diagnostics.safe_launch_dialog.quartermaster_could_not_tell_how")}</p>
+            <p id="search-ask">{t("diagnostics.safe_launch_dialog.did_the_problem_happen")}</p>
             <div class="row" role="group" aria-labelledby="search-ask">
-              <Button disabled={searchBusy} onclick={() => answerSearch("crashed")}>Yes</Button>
-              <Button disabled={searchBusy} onclick={() => answerSearch("fine")}>No</Button>
-              <Button disabled={searchBusy} onclick={() => answerSearch("unknown")}>Not sure</Button>
-              <Button variant="ghost" disabled={searchBusy} onclick={stopSearch}>Stop</Button>
+              <Button disabled={searchBusy} onclick={() => answerSearch("crashed")}>{t("common.yes")}</Button>
+              <Button disabled={searchBusy} onclick={() => answerSearch("fine")}>{t("common.no")}</Button>
+              <Button disabled={searchBusy} onclick={() => answerSearch("unknown")}>{t("diagnostics.safe_launch_dialog.not_sure")}</Button>
+              <Button variant="ghost" disabled={searchBusy} onclick={stopSearch}>{t("diagnostics.safe_launch_dialog.stop")}</Button>
             </div>
           {:else}
-            {#if search.next}<p>{capitalize(testCount(search))} leaves out {search.next.label}.</p>{/if}
+            {#if search.next}<p>{t("diagnostics.safe_launch_dialog.leaves_out", { test: capitalize(testCount(search)), name: qm(search.next.label) })}</p>{/if}
             {#if search.skipped > 0}
-              <p class="qm-muted">{search.skipped === 1 ? "1 test was skipped" : `${search.skipped} tests were skipped`} because it would stop a file from compiling.</p>
+              <p class="qm-muted">{t("diagnostics.safe_launch_dialog.skipped", { count: search.skipped })}</p>
             {/if}
-            <section class="preview" aria-label="What the test runs">
+            <section class="preview" aria-label={t("diagnostics.safe_launch_dialog.what_the_test_runs")}>
               {#if searchError}
                 <p class="error" role="alert">{searchError}</p>
-                <div class="row"><Button disabled={searchBusy} onclick={checkNext}>Check again</Button></div>
+                <div class="row"><Button disabled={searchBusy} onclick={checkNext}>{t("diagnostics.safe_launch_dialog.check_again")}</Button></div>
               {:else if !searchPreview}
-                <div aria-busy="true" aria-label="Checking the test"><Skeleton lines={2} /></div>
+                <div aria-busy="true" aria-label={t("diagnostics.safe_launch_dialog.checking_the_test")}><Skeleton lines={2} /></div>
               {:else}
                 <ImpactNotes impact={searchPreview.impact} {modNames} {name} />
               {/if}
             </section>
-            {#if game.isBusy}<p class="qm-muted">Close the game to start the test.</p>{/if}
+            {#if game.isBusy}<p class="qm-muted">{t("diagnostics.safe_launch_dialog.close_the_game_to_start")}</p>{/if}
           {/if}
         {:else if found}
-          <p class="verdict">{capitalize(found.suspect.label)} causes the crash: the game ran without problems without it.</p>
+          <p class="verdict">{t("diagnostics.safe_launch_dialog.cause_found", { name: capitalize(qm(found.suspect.label)) })}</p>
           {#if searchError}
             <p class="error" role="alert">{searchError}</p>
-            {#if !culpritPreview}<div class="row"><Button onclick={previewCulprit}>Check again</Button></div>{/if}
+            {#if !culpritPreview}<div class="row"><Button onclick={previewCulprit}>{t("diagnostics.safe_launch_dialog.check_again")}</Button></div>{/if}
           {/if}
           {@render fixPath(found.suspect, culpritPreview)}
-          {@render restoreOffer("Restore the save from before the tests")}
+          {@render restoreOffer(t("diagnostics.safe_launch_dialog.restore_tests"))}
         {:else}
           <p class="verdict">{searchEndText(search)}</p>
-          {#if searchModsNext(search)}<p>{MODS_NEXT_NOTE}</p>{/if}
+          {#if searchModsNext(search)}<p>{modsNextNote()}</p>{/if}
           {#if launchError}<p class="error" role="alert">{launchError}</p>{/if}
-          {@render restoreOffer("Restore the save from before the tests")}
+          {@render restoreOffer(t("diagnostics.safe_launch_dialog.restore_tests"))}
         {/if}
       </section>
     {/if}
   </div>
   {#snippet footer()}
     {#if phase === "intro" && suspect}
-      <Button onclick={() => (open = false)}>Cancel</Button>
-      <Button disabled={!canSearch} onclick={startSearch}>Search recent changes</Button>
-      <Button variant="primary" disabled={!canLaunch} aria-busy={launching} onclick={launch}>Test without {suspect.label}</Button>
+      <Button onclick={() => (open = false)}>{t("common.cancel")}</Button>
+      <Button disabled={!canSearch} onclick={startSearch}>{t("diagnostics.safe_launch_dialog.search_recent_changes")}</Button>
+      <Button variant="primary" disabled={!canLaunch} aria-busy={launching} onclick={launch}>{t("diagnostics.safe_launch_dialog.test_without", { name: qm(suspect.label) })}</Button>
     {:else if phase === "intro" && suspect === null}
-      <Button onclick={() => (open = false)}>Cancel</Button>
-      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>Search recent changes</Button>
+      <Button onclick={() => (open = false)}>{t("common.cancel")}</Button>
+      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>{t("diagnostics.safe_launch_dialog.search_recent_changes")}</Button>
     {:else if phase === "result" && verdict === "crashed"}
-      <Button onclick={() => (open = false)}>Close</Button>
-      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>Search recent changes</Button>
+      <Button onclick={() => (open = false)}>{t("common.close")}</Button>
+      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>{t("diagnostics.safe_launch_dialog.search_recent_changes")}</Button>
     {:else if phase === "search" && search && search.end === null && !search.running && !search.ask}
-      <Button disabled={searchBusy || launching} onclick={stopSearch}>Stop</Button>
-      <Button variant="primary" disabled={!canLaunchSearch} aria-busy={launching} onclick={launchSearchTest}>Launch {testCount(search)}</Button>
+      <Button disabled={searchBusy || launching} onclick={stopSearch}>{t("diagnostics.safe_launch_dialog.stop")}</Button>
+      <Button variant="primary" disabled={!canLaunchSearch} aria-busy={launching} onclick={launchSearchTest}>{t("diagnostics.safe_launch_dialog.launch_test", { test: testCount(search) })}</Button>
     {:else if phase === "search" && search && searchModsNext(search)}
-      <Button onclick={() => (open = false)}>Close</Button>
-      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>Search the mods</Button>
+      <Button onclick={() => (open = false)}>{t("common.close")}</Button>
+      <Button variant="primary" disabled={!canSearch} aria-busy={searchBusy} onclick={startSearch}>{t("diagnostics.safe_launch_dialog.search_the_mods")}</Button>
     {:else if phase === "running"}
-      <Button disabled>Close</Button>
+      <Button disabled>{t("common.close")}</Button>
     {:else}
-      <Button onclick={() => (open = false)}>Close</Button>
+      <Button onclick={() => (open = false)}>{t("common.close")}</Button>
     {/if}
   {/snippet}
 </Dialog>

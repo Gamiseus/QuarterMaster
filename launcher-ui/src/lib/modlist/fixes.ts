@@ -1,4 +1,5 @@
 import type { ModSummary, SolverDiagnostic, UpdatesReport } from "../bindings";
+import { t } from "../i18n.svelte";
 
 export type FixAction =
   | { kind: "enable" | "disable"; ids: string[] }
@@ -20,18 +21,18 @@ export function fixFor(d: SolverDiagnostic, mods: ModSummary[], updates: Updates
     case "missing_dependency":
       if (!related) return null;
       // `related` is the `requires` key: an installed mod id, or a name no installed mod provides.
-      if (byId.has(related)) return { label: `Enable ${name(related)}`, action: { kind: "enable", ids: [related] } };
-      return { label: `Find ${related} in catalog`, action: { kind: "browse", text: related } };
+      if (byId.has(related)) return { label: t("mods.mod_row.enable", { name: name(related) }), action: { kind: "enable", ids: [related] } };
+      return { label: t("modfix.find", { name: related }), action: { kind: "browse", text: related } };
     case "version_mismatch": {
       const update = related ? updates?.mods.find((u) => u.mod_id === related && u.update_available && u.download_url) : undefined;
-      if (related && update) return { label: `Update ${name(related)}`, action: { kind: "update", modId: related } };
-      return { label: `Disable ${name(d.mod_id)}`, action: { kind: "disable", ids: [d.mod_id] } };
+      if (related && update) return { label: t("modfix.update", { name: name(related) }), action: { kind: "update", modId: related } };
+      return { label: t("patchfix.disable", { name: name(d.mod_id) }), action: { kind: "disable", ids: [d.mod_id] } };
     }
     case "conflict":
       if (!related) return null;
-      return { label: `Disable ${name(related)}`, action: { kind: "disable", ids: [related] } };
+      return { label: t("patchfix.disable", { name: name(related) }), action: { kind: "disable", ids: [related] } };
     case "cycle":
-      return { label: "Open load order", action: { kind: "open", modId: d.mod_id, tab: "load-order" } };
+      return { label: t("modfix.open_order"), action: { kind: "open", modId: d.mod_id, tab: "load-order" } };
     default:
       return null;
   }

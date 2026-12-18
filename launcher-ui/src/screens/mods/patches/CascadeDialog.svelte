@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Dialog } from "../../../components/ui";
 
   interface Props {
@@ -51,10 +52,10 @@
   </ul>
   {#snippet footer()}
     {#if danger}
-      <Button variant="primary" disabled={busy} onclick={() => (open = false)}>Cancel</Button>
+      <Button variant="primary" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
       <Button variant="danger" disabled={busy} onclick={() => run(onconfirm)}>{confirmLabel}</Button>
     {:else}
-      <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>Cancel</Button>
+      <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
       {#if alternateLabel}
         <Button variant="secondary" disabled={busy} onclick={() => run(onalternate)}>{alternateLabel}</Button>
       {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge, Skeleton, StencilHeading } from "../../../components/ui";
   import type { DiagnosticSeverity, ModManifest } from "../../../lib/bindings";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
@@ -19,7 +20,7 @@
     warning: "warn",
     info: "neutral",
   };
-  const SEVERITY: Record<DiagnosticSeverity, string> = { error: "Error", warning: "Warning", info: "Info" };
+  const SEVERITY: Record<DiagnosticSeverity, string> = $derived({ error: t("modengine.common.error"), warning: t("common.warning"), info: t("settings.appearance_card.sample_info") });
 
   const patchEntry = $derived(patches.get(modId));
   const touched = $derived(
@@ -38,7 +39,7 @@
   /** ">=1.0.0" reads as "1.0.0 or newer"; any other range is shown as written. */
   const rangeText = (range: string) => {
     const m = /^>=\s*(\d[\w.+-]*)$/.exec(range.trim());
-    return m ? `${m[1]} or newer` : range;
+    return m ? t("mods.load_order_tab.or_newer", { version: m[1] }) : range;
   };
   const ranged = (map: Partial<Record<string, string>> | undefined) =>
     Object.entries(map ?? {}).map(([id, range]) => (range && range !== "*" ? `${named(id)} (${rangeText(range)})` : named(id)));
@@ -46,43 +47,43 @@
   const relationships = $derived.by(() => {
     const r = manifest.relationships ?? {};
     return [
-      { label: "Requires", items: ranged(r.requires) },
-      { label: "Recommends", items: ranged(r.recommends) },
-      { label: "Suggests", items: ranged(r.suggests) },
-      { label: "Conflicts with", items: ranged(r.conflicts) },
-      { label: "Loads after", items: (r.load_after ?? []).map(named) },
-      { label: "Loads before", items: (r.load_before ?? []).map(named) },
-      { label: "Provides", items: r.provides ?? [] },
+      { label: t("mods.load_order_tab.requires"), items: ranged(r.requires) },
+      { label: t("mods.load_order_tab.recommends"), items: ranged(r.recommends) },
+      { label: t("mods.load_order_tab.suggests"), items: ranged(r.suggests) },
+      { label: t("mods.load_order_tab.conflicts"), items: ranged(r.conflicts) },
+      { label: t("mods.load_order_tab.after"), items: (r.load_after ?? []).map(named) },
+      { label: t("mods.load_order_tab.before"), items: (r.load_before ?? []).map(named) },
+      { label: t("mods.load_order_tab.provides"), items: r.provides ?? [] },
     ].filter((g) => g.items.length > 0);
   });
 </script>
 
 <div class="load-order">
   <section>
-    <StencilHeading level={3}>Position</StencilHeading>
+    <StencilHeading level={3}>{t("mods.load_order_tab.position")}</StencilHeading>
     {#if !resolution}
       <Skeleton lines={2} />
     {:else if entry}
-      <p class="position">Loads at position {entry.order_index}</p>
+      <p class="position">{t("mods.load_order_tab.at_position", { position: entry.order_index })}</p>
       {#if entry.reasons.length === 1}
-        <p class="qm-muted">{entry.reasons[0]}</p>
+        <p class="qm-muted">{qm(entry.reasons[0])}</p>
       {:else if entry.reasons.length > 1}
         <ul class="list">
           {#each entry.reasons as reason, i (i)}
-            <li>{reason}</li>
+            <li>{qm(reason)}</li>
           {/each}
         </ul>
       {/if}
     {:else}
-      <p class="qm-muted">{enabled ? "Not in the resolved load order." : "Disabled mods are not loaded."}</p>
+      <p class="qm-muted">{enabled ? t("mods.load_order_tab.not_resolved") : t("mods.load_order_tab.disabled")}</p>
     {/if}
   </section>
 
   <section>
-    <StencilHeading level={3}>Relationships</StencilHeading>
-    <p class="qm-muted">What the mod's author says it needs, works with or must load after.</p>
+    <StencilHeading level={3}>{t("mods.load_order_tab.relationships")}</StencilHeading>
+    <p class="qm-muted">{t("mods.load_order_tab.what_the_mod_s_author")}</p>
     {#if relationships.length === 0}
-      <p class="qm-muted">No relationships declared.</p>
+      <p class="qm-muted">{t("mods.load_order_tab.no_relationships_declared")}</p>
     {:else}
       <dl class="relations">
         {#each relationships as group (group.label)}
@@ -95,8 +96,8 @@
 
   {#if touched.length > 0}
     <section>
-      <StencilHeading level={3}>Patch order</StencilHeading>
-      <p class="qm-muted">Where this mod's patches run in each file it changes.</p>
+      <StencilHeading level={3}>{t("mods.load_order_tab.patch_order")}</StencilHeading>
+      <p class="qm-muted">{t("mods.load_order_tab.where_this_mod_s_patches")}</p>
       <ul class="list">
         {#each touched as f (f)}
           <li><button type="button" class="file-link" onclick={() => openPatchOrder(f)}>{f}</button></li>
@@ -107,12 +108,12 @@
 
   {#if diagnostics.length > 0}
     <section>
-      <StencilHeading level={3}>Diagnostics</StencilHeading>
+      <StencilHeading level={3}>{t("mods.load_order_tab.diagnostics")}</StencilHeading>
       <ul class="list diagnostics">
         {#each diagnostics as d, i (i)}
           <li>
             <Badge tone={TONE[d.severity]}>{SEVERITY[d.severity]}</Badge>
-            <span>{d.message}</span>
+            <span>{qm(d.message)}</span>
           </li>
         {/each}
       </ul>

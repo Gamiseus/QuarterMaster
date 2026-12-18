@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, EmptyState, ScrollRegion, Skeleton, Splitter } from "../../components/ui";
   import { cssVars } from "../../lib/actions/cssVars";
@@ -211,38 +212,38 @@
     <UpdatesNote />
     {#if ready && modItems.length > 0 && selectedMods.length <= 1}
       <p class="qm-muted hint">
-        Tick a mod to turn it on. Mods load from top to bottom: drag the grip to reorder them. A locked mod keeps its place when others move.
+        {t("mods.installed_tab.tick_a_mod_to_turn")}
       </p>
     {/if}
     {#if selectedMods.length > 1}
-      <div class="selection-bar" role="toolbar" aria-label="Selected mods">
-        <span class="count">{selectedMods.length} mods selected</span>
-        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), true)}>Enable</Button>
-        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), false)}>Disable</Button>
+      <div class="selection-bar" role="toolbar" aria-label={t("mods.installed_tab.selected_mods")}>
+        <span class="count">{t("mods.installed_tab.selected", { count: selectedMods.length })}</span>
+        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), true)}>{t("common.enable")}</Button>
+        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), false)}>{t("common.disable")}</Button>
         <Button
           size="sm"
           variant="danger"
           disabled={!canMutate || uninstallBlocked !== null}
           title={uninstallBlocked ?? undefined}
-          onclick={() => askUninstall(selectedMods)}>Uninstall...</Button
+          onclick={() => askUninstall(selectedMods)}>{t("mods.common.uninstall_more")}</Button
         >
-        <Button size="sm" variant="ghost" onclick={() => (selection.selected = new Set(selection.focused ? [selection.focused] : []))}>Clear</Button>
+        <Button size="sm" variant="ghost" onclick={() => (selection.selected = new Set(selection.focused ? [selection.focused] : []))}>{t("common.clear")}</Button>
       </div>
     {/if}
     <ScrollRegion class="list-scroll">
       {#if !ready}
-        <div class="skeleton" aria-busy="true" aria-label="Loading mods">
+        <div class="skeleton" aria-busy="true" aria-label={t("mods.installed_tab.loading_mods")}>
           {#each [1, 2, 3, 4, 5] as n (n)}
             <Skeleton />
           {/each}
         </div>
       {:else if modItems.length === 0}
         <EmptyState
-          title="No mods installed"
-          body="Find mods on the Browse tab, or drop a .zip file or a folder anywhere on this window. Installed mods are listed here in the order the game loads them."
+          title={t("mods.installed_tab.no_mods_installed")}
+          body={t("mods.installed_tab.empty_text")}
         >
           {#snippet action()}
-            <Button variant="primary" disabled={!canMutate} onclick={onaddmod}>Add a mod from a file</Button>
+            <Button variant="primary" disabled={!canMutate} onclick={onaddmod}>{t("mods.installed_tab.add_a_mod_from_a")}</Button>
           {/snippet}
         </EmptyState>
       {:else}
@@ -261,7 +262,7 @@
           {uninstallBlocked}
         />
         {#if filtering && !visible.some((r) => r.kind === "mod")}
-          <p class="qm-muted none">No mods match the filter.</p>
+          <p class="qm-muted none">{t("mods.installed_tab.no_mods_match_the_filter")}</p>
         {/if}
       {/if}
     </ScrollRegion>
@@ -271,10 +272,10 @@
       bind:value={() => listWidth, setWidth}
       min={LIST_MIN}
       max={listMax}
-      label="Resize the mod list"
+      label={t("mods.installed_tab.resize_the_mod_list")}
       onreset={resetWidth}
     />
-    <aside class="detail" aria-label="Mod details">
+    <aside class="detail" aria-label={t("mods.installed_tab.mod_details")}>
       <DetailPanel
         mod={focusedMod}
         {canMutate}
@@ -282,7 +283,7 @@
       />
     </aside>
   {:else if overlayOpen && focusedMod}
-    <div class="overlay" role="dialog" aria-modal="false" aria-label="Mod details">
+    <div class="overlay" role="dialog" aria-modal="false" aria-label={t("mods.installed_tab.mod_details")}>
       <DetailPanel
         mod={focusedMod}
         {canMutate}

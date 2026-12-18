@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { ConfirmDialog, Inset } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ModSummary } from "../../../lib/bindings";
@@ -20,7 +21,7 @@
 
   const list = $derived(targets ?? (target ? [target] : []));
   const title = $derived(
-    list.length === 0 ? "Uninstall" : list.length === 1 ? `Uninstall ${list[0].name}?` : `Uninstall ${list.length} mods?`,
+    list.length === 0 ? t("mods.uninstall_dialog.uninstall") : list.length === 1 ? t("mods.uninstall_dialog.title_one", { name: list[0].name }) : t("mods.uninstall_dialog.title_many", { count: list.length }),
   );
 
   /** Drops the mod from the selection and focus first, so the detail panel never reloads a removed mod. */
@@ -52,7 +53,7 @@
         // The mods invalidation can land before the list reload: stop refetching the removed mods now.
         const gone = new Set(removed.map((m) => m.id));
         if (mods.list.status === "ready") patches.retain(mods.list.data.map((m) => m.id).filter((m) => !gone.has(m)));
-        toasts.info(removed.length === 1 ? `Uninstalled ${removed[0].name}.` : `Uninstalled ${removed.length} mods.`);
+        toasts.info(removed.length === 1 ? t("mods.uninstall_dialog.done_one", { name: removed[0].name }) : t("mods.uninstall_dialog.done_many", { count: removed.length }));
       }
     }
   }
@@ -62,14 +63,14 @@
   bind:open
   {title}
   body={list.length > 1
-    ? "This removes every installed version of these mods and their settings from all profiles."
-    : "This removes every installed version and its settings from all profiles."}
-  confirmLabel="Uninstall"
+    ? t("mods.uninstall_dialog.body_many")
+    : t("mods.uninstall_dialog.body_one")}
+  confirmLabel={t("mods.uninstall_dialog.uninstall")}
   onconfirm={uninstall}
 >
   {#if list.length > 1}
     <Inset>
-      <ul class="names" aria-label="Mods to uninstall">
+      <ul class="names" aria-label={t("mods.uninstall_dialog.mods_to_uninstall")}>
         {#each list as m (m.id)}<li>{m.name}</li>{/each}
       </ul>
     </Inset>

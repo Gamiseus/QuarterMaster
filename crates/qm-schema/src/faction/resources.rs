@@ -208,13 +208,11 @@ pub fn check_cost(
         }
         match own.get(name) {
             Some(d) if d.scope() != on.scope() => {
-                diags.push(ManifestDiagnostic::error(format!(
-                    "{at}.{name}: the resource is the {}'s (scope = \"{}\"); this is paid from the {}'s, so it needs a resource with scope = \"{}\".",
-                    d.scope(),
-                    d.scope(),
-                    on.scope(),
-                    on.scope()
-                )));
+                diags.push(ManifestDiagnostic::error(if on.scope() == "commander" {
+                    format!("{at}.{name}: the resource is the soldier's (scope = \"soldier\"); this is paid from the commander's, so it needs a resource with scope = \"commander\".")
+                } else {
+                    format!("{at}.{name}: the resource is the commander's (scope = \"commander\"); this is paid from the soldier's, so it needs a resource with scope = \"soldier\".")
+                }));
             }
             Some(_) => {
                 let full = match owner {

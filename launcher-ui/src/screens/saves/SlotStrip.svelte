@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { tick } from "svelte";
   import { IconChevronLeft, IconChevronRight, IconLock, IconPlus } from "../../components/icons";
   import { Badge, IconButton, Skeleton } from "../../components/ui";
   import { formatTimestamp } from "../../lib/saves/format";
-  import { slotTags } from "../../lib/saves/tags";
+  import { slotTags, tagText } from "../../lib/saves/tags";
   import { app } from "../../lib/stores/app.svelte";
   import { saves } from "../../lib/stores/saves.svelte";
   import { toasts } from "../../lib/stores/toasts.svelte";
@@ -73,20 +74,20 @@
 
   async function create(name: string) {
     await saves.create(name);
-    toasts.info(`Created ${name}.`);
+    toasts.info(t("profiles.profile_picker.created", { name }));
   }
 </script>
 
 <div class="wrap">
   {#if canBack}
-    <IconButton class="nav back" icon={IconChevronLeft} label="Scroll the slots left" onclick={() => page(-1)} />
+    <IconButton class="nav back" icon={IconChevronLeft} label={t("saves.slot_strip.scroll_the_slots_left")} onclick={() => page(-1)} />
   {/if}
   {#if saves.list === null}
-    <div class="strip" aria-busy="true" aria-label="Loading save slots"><Skeleton lines={2} /></div>
+    <div class="strip" aria-busy="true" aria-label={t("saves.slot_strip.loading_save_slots")}><Skeleton lines={2} /></div>
   {:else}
     <div class="strip" bind:this={strip} onscroll={measure} {onwheel}>
       <!-- svelte-ignore a11y_interactive_supports_focus (the options carry the roving tab stop) -->
-      <div class="cards" role="listbox" aria-label="Save slots" aria-orientation="horizontal" tabindex="-1" {onkeydown}>
+      <div class="cards" role="listbox" aria-label={t("saves.slot_strip.save_slots")} aria-orientation="horizontal" tabindex="-1" {onkeydown}>
         {#each list as slot (slot.profile.id)}
           {@const id = slot.profile.id}
           {@const selected = current === id}
@@ -101,38 +102,38 @@
           >
             <span class="name">{slot.profile.name}</span>
             <span class="tags">
-              {#if slot.is_active}<Badge tone="accent">Active</Badge>{/if}
+              {#if slot.is_active}<Badge tone="accent">{t("saves.slot_strip.active")}</Badge>{/if}
               {#each slotTags(slot.profile) as tag (tag.label)}
                 <Badge tone={tag.tone} icon={false}
-                  >{#if tag.label === "Locked"}<IconLock class="lock" />{/if}{tag.label}</Badge
+                  >{#if tag.label === "Locked"}<IconLock class="lock" />{/if}{tagText(tag.label)}</Badge
                 >
               {/each}
             </span>
             <span class="qm-muted when">
               {slot.profile.last_played_at
-                ? `Played ${formatTimestamp(slot.profile.last_played_at)}`
-                : `Created ${formatTimestamp(slot.profile.created_at)}`}
+                ? t("saves.slot_strip.played", { when: formatTimestamp(slot.profile.last_played_at) })
+                : t("saves.slot_strip.created", { when: formatTimestamp(slot.profile.created_at) })}
             </span>
           </div>
         {/each}
       </div>
       <button type="button" class="card new" disabled={!app.startupDone} onclick={() => (newOpen = true)}>
         <IconPlus />
-        <span>New slot</span>
+        <span>{t("saves.slot_strip.new_slot")}</span>
       </button>
     </div>
   {/if}
   {#if canForward}
-    <IconButton class="nav forward" icon={IconChevronRight} label="Scroll the slots right" onclick={() => page(1)} />
+    <IconButton class="nav forward" icon={IconChevronRight} label={t("saves.slot_strip.scroll_the_slots_right")} onclick={() => page(1)} />
   {/if}
 </div>
 
 <NameDialog
   bind:open={newOpen}
-  title="New save slot"
-  label="Slot name"
-  submitLabel="Create"
-  description="An empty slot: the game starts fresh in it."
+  title={t("saves.slot_strip.new_save_slot")}
+  label={t("saves.slot_strip.slot_name")}
+  submitLabel={t("common.create")}
+  description={t("saves.slot_strip.an_empty_slot_the_game")}
   disabled={!app.startupDone}
   onsubmit={create}
 />

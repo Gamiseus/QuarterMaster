@@ -1,4 +1,6 @@
+import { errorText } from "../api";
 import type { FixDraft, FixView, PatchLabel, PatchSnapshot, RunAs } from "../bindings";
+import { i18n, qm, t, tEn, type Args } from "../i18n.svelte";
 
 export type Tone = "ok" | "warn" | "danger" | "info" | "neutral";
 
@@ -15,12 +17,8 @@ export function attentionCounts(list: FixView[]): AttentionCounts {
 
 /** "1 fix needs review", "2 fixes are suspended", ... for the non-zero counts. */
 export function attentionLines(c: AttentionCounts): string[] {
-  const line = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
-  return [
-    ...line(c.needsReview, "fix needs review", "fixes need review"),
-    ...line(c.suspended, "fix is suspended", "fixes are suspended"),
-    ...line(c.fellBack, "fix uses its own line", "fixes use their own line"),
-  ];
+  const line = (count: number, key: string) => (count === 0 ? [] : [t(key, { count })]);
+  return [...line(c.needsReview, "fixes.needs_review_n"), ...line(c.suspended, "fixes.suspended_n"), ...line(c.fellBack, "fixes.fell_back_n")];
 }
 
 /** Where the Fixes view lists a fix (§11.4). */
@@ -33,34 +31,40 @@ const EDITS_KINDS = new Set(["apply_as", "skip_hunk"]);
 
 /** The status badge of a row (§11.4). */
 export function badgeOf(f: FixView): { tone: Tone; text: string } {
+  const b = badgeKey(f);
+  return { tone: b.tone, text: t(b.key, b.args) };
+}
+
+/** The badge's message key, so the status sentence (English, from the service) can be compared with its English text. */
+function badgeKey(f: FixView): { tone: Tone; key: string; args?: Args } {
   const s = f.status;
   switch (s.state) {
     case "active":
-      return { tone: "ok", text: "Working" };
+      return { tone: "ok", key: "fixes.badge_working" };
     case "rebound":
-      return { tone: "info", text: "Re-bound" };
+      return { tone: "info", key: "fixes.badge_rebound" };
     case "followed": {
       const mod = f.related[0]?.mod_name ?? f.related[0]?.mod_id;
-      return { tone: "info", text: mod ? `Updated to follow ${mod}` : "Updated" };
+      return mod ? { tone: "info", key: "fixes.badge_followed", args: { mod } } : { tone: "info", key: "fixes.badge_updated" };
     }
     case "waiting":
-      return { tone: "neutral", text: "Waiting" };
+      return { tone: "neutral", key: "fixes.badge_waiting" };
     case "paused":
-      return { tone: "neutral", text: "Paused" };
+      return { tone: "neutral", key: "fixes.badge_paused" };
     case "needs_review":
-      return { tone: "warn", text: "Needs review" };
+      return { tone: "warn", key: "fixes.badge_review" };
     case "fell_back":
       // Separate edits fall back to one replacement, not to a line (D47).
-      return { tone: "warn", text: EDITS_KINDS.has(f.kind) ? "Runs as one replacement" : "Uses its own line" };
+      return { tone: "warn", key: EDITS_KINDS.has(f.kind) ? "fixes.badge_one_replacement" : "fixes.badge_own_line" };
     case "suspended":
-      return { tone: "danger", text: "Suspended" };
+      return { tone: "danger", key: "fixes.badge_suspended" };
   }
 }
 
 export function patchText(l: PatchLabel): string {
-  const name = l.name ?? l.patch_id;
+  const name = qm(l.name) ?? l.patch_id;
   const mod = l.mod_name ?? l.mod_id;
-  return mod ? `${name} (${mod})` : name;
+  return mod ? t("fixes.patch_of", { name, mod }) : name;
 }
 
 /** "<file> · <patch name> (<mod>)". */
@@ -72,38 +76,39 @@ export function whereText(f: FixView): string {
 export function dateText(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  return d.toLocaleDateString(i18n.formatLocale("en-GB"), { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 /** Where a fix came from (§11.4). */
 export function provenanceText(f: FixView): string {
   const p = f.provenance;
-  if (p.source === "migrated") return "Carried over from an earlier version";
+  if (p.source === "migrated") return t("fixes.from_migrated");
   const date = dateText(p.created_at);
   const when = date ? `, ${date}` : "";
-  if (p.conflict_id) return `From the conflict in ${f.target_file ?? "a game file"}${when}`;
+  if (p.conflict_id) return `${t("fixes.from_conflict", { file: f.target_file ?? t("fixes.a_game_file") })}${when}`;
   const where: Record<string, string> = {
-    resolver: "Made in the conflict resolver",
-    order_view: "Made in patch order",
-    patch_toggle: "Made when you turned a patch off",
-    suggestion: "Made from a suggestion",
-    auto_follow: "Made by QuarterMaster",
-    compat_export: "Made by you",
+    resolver: t("fixes.from_resolver"),
+    order_view: t("fixes.from_order"),
+    patch_toggle: t("fixes.from_toggle"),
+    suggestion: t("fixes.from_suggestion"),
+    auto_follow: t("fixes.from_auto"),
+    compat_export: t("fixes.from_you"),
   };
-  return `${where[p.source] ?? "Made by you"}${when}`;
+  return `${where[p.source] ?? t("fixes.from_you")}${when}`;
 }
 
 /** The status sentence, when it says more than the badge. */
 export function statusNote(f: FixView): string | null {
-  const t = f.status_text.trim();
-  if (!t || t === "Working" || t === "Paused" || t === badgeOf(f).text) return null;
-  return t;
+  const text = f.status_text.trim();
+  const b = badgeKey(f);
+  if (!text || text === tEn("fixes.badge_working") || text === tEn("fixes.badge_paused") || text === tEn(b.key, b.args)) return null;
+  return qm(text);
 }
 
 /** A failed fix preview, said inline next to the button that runs it again. */
 export function couldNotCheck(e: unknown): string {
-  const why = (e instanceof Error ? e.message : String(e)).trim().replace(/[.\s]+$/, "");
-  return why ? `Could not check this fix: ${why}. Try again.` : "Could not check this fix. Try again.";
+  const why = (errorText(e)).trim().replace(/[.\s]+$/, "");
+  return why ? t("fixes.check_failed_why", { why }) : t("fixes.check_failed");
 }
 
 /** Whether Review... has something to show: changed patch text, or a status to settle. */
@@ -118,11 +123,11 @@ export function canReview(f: FixView): boolean {
  * fix that uses its patch's own line.
  */
 export function reviewActions(f: FixView): { keep: string; undo: string; then: "accept" | "rebind" | "repick" } {
-  const undo = f.kind === "disable" ? "Turn it back on" : "Remove fix";
-  if ((f.candidates?.length ?? 0) > 0) return { keep: "Use this patch", undo, then: "rebind" };
-  if (f.kind === "anchor" && f.status.state === "fell_back" && f.target_file && f.patch) return { keep: "Pick a new line...", undo, then: "repick" };
-  if (f.kind === "disable") return { keep: "Keep it off", undo, then: "accept" };
-  return { keep: "Keep this fix", undo, then: "accept" };
+  const undo = f.kind === "disable" ? t("fixes.turn_back_on") : t("mods.fixes.remove_fix");
+  if ((f.candidates?.length ?? 0) > 0) return { keep: t("fixes.use_this_patch"), undo, then: "rebind" };
+  if (f.kind === "anchor" && f.status.state === "fell_back" && f.target_file && f.patch) return { keep: t("fixes.pick_new_line"), undo, then: "repick" };
+  if (f.kind === "disable") return { keep: t("fixes.keep_off"), undo, then: "accept" };
+  return { keep: t("mods.fixes.keep_fix"), undo, then: "accept" };
 }
 
 /**
@@ -132,7 +137,7 @@ export function reviewActions(f: FixView): { keep: string; undo: string; then: "
 export function runLikeText(f: FixView, modNames: Record<string, string>): string | null {
   const mod = f.run_like_mod;
   if (f.legacy || f.paused || f.kind !== "adjusted_copy" || !f.glue_id || !mod) return null;
-  return `Run it like ${modNames[mod] ?? mod}`;
+  return t("mods.run_like_dialog.confirm_like", { mod: modNames[mod] ?? mod });
 }
 
 /**
@@ -141,7 +146,7 @@ export function runLikeText(f: FixView, modNames: Record<string, string>): strin
  */
 export function runLastText(f: FixView): string | null {
   if (f.legacy || f.paused || f.kind !== "adjusted_copy" || !f.glue_id || !f.can_run_last) return null;
-  return "Run it last again";
+  return t("mods.run_like_dialog.confirm_last");
 }
 
 /**
@@ -194,14 +199,14 @@ export function lineDiff(before: string, after: string): LineDiffRow[] {
 /** The parts of a snapshot pair that differ, for the drift diff. */
 export function snapshotParts(before: PatchSnapshot, after: PatchSnapshot): { label: string; rows: LineDiffRow[] }[] {
   const parts: { label: string; rows: LineDiffRow[] }[] = [];
-  if (before.pattern !== after.pattern) parts.push({ label: "The line it looks for", rows: lineDiff(before.pattern, after.pattern) });
-  if (before.payload !== after.payload) parts.push({ label: "The code it adds", rows: lineDiff(before.payload, after.payload) });
+  if (before.pattern !== after.pattern) parts.push({ label: t("fixes.part_pattern"), rows: lineDiff(before.pattern, after.pattern) });
+  if (before.payload !== after.payload) parts.push({ label: t("fixes.part_payload"), rows: lineDiff(before.payload, after.payload) });
   if (before.position !== after.position) {
-    parts.push({ label: "Where it goes", rows: lineDiff(before.position ?? "", after.position ?? "") });
+    parts.push({ label: t("fixes.part_position"), rows: lineDiff(before.position ?? "", after.position ?? "") });
   }
   if (before.times !== after.times) {
-    const t = (n: number | null) => (n == null ? "every match" : String(n));
-    parts.push({ label: "How many times", rows: lineDiff(t(before.times), t(after.times)) });
+    const times = (n: number | null) => (n == null ? t("fixes.every_match") : String(n));
+    parts.push({ label: t("fixes.part_times"), rows: lineDiff(times(before.times), times(after.times)) });
   }
   return parts;
 }

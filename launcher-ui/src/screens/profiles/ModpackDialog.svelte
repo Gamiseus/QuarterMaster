@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { call } from "../../lib/api";
+  import { t } from "../../lib/i18n.svelte";
+  import { call, errorText } from "../../lib/api";
   import { commands, type ModpackPreview } from "../../lib/bindings";
   import { Button, Dialog, Skeleton } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
@@ -39,7 +40,7 @@
         name = r.name;
       })
       .catch((e) => {
-        if (mine === seq) error = e instanceof Error ? e.message : String(e);
+        if (mine === seq) error = errorText(e);
       });
   });
 
@@ -50,7 +51,7 @@
     try {
       const id = await call(commands.modpackImport(path, label, slot === NEW_SLOT ? null : slot));
       open = false;
-      await jobs.track(id, { label: `Importing ${label}`, success: () => `Imported the modpack "${label}".` });
+      await jobs.track(id, { label: t("profiles.modpack_dialog.importing", { name: label }), success: () => t("profiles.modpack_dialog.imported", { name: label }) });
     } catch {
       // call() or jobs.track already reported it.
     } finally {
@@ -59,23 +60,23 @@
   }
 </script>
 
-<Dialog bind:open title="Import modpack" size="lg" dismissible={!busy}>
+<Dialog bind:open title={t("profiles.modpack_dialog.import_modpack")} size="lg" dismissible={!busy}>
   {#if error}
     <p role="alert" class="error">{error}</p>
   {:else if !preview}
-    <div aria-busy="true" aria-label="Reading the modpack"><Skeleton lines={5} /></div>
+    <div aria-busy="true" aria-label={t("profiles.modpack_dialog.reading_the_modpack")}><Skeleton lines={5} /></div>
   {:else}
-    <PackImport {preview} bind:name bind:slot listLabel="Mods in this modpack" />
+    <PackImport {preview} bind:name bind:slot listLabel={t("profiles.modpack_dialog.list")} />
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>Cancel</Button>
+    <Button variant="ghost" disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
     <Button
       variant="primary"
       disabled={!preview || !name.trim() || busy || blocked !== null || !app.startupDone}
       title={blocked ?? undefined}
       onclick={importPack}
     >
-      Import
+      {t("profiles.modpack_dialog.import")}
     </Button>
   {/snippet}
 </Dialog>

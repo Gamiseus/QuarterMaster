@@ -1,4 +1,5 @@
 import type { DiagnosticRunPreview, DiagnosticRunResult, GlobalChange, HookCaller, HookCalls } from "../bindings";
+import { t } from "../i18n.svelte";
 
 /** Names typed into a field, split at commas and spaces, each once. */
 export function parseNames(text: string): string[] {
@@ -23,15 +24,15 @@ export function sourceFile(source: string): string {
 
 /** Who wrote a line: a mod's patch, or the game. */
 function writer(modId: string | null | undefined, patchId: string | null | undefined, modName: (id: string) => string): string {
-  if (!modId && !patchId) return "the game's own code";
-  if (!modId) return `the patch ${patchId}`;
-  return patchId ? `${modName(modId)} (patch ${patchId})` : modName(modId);
+  if (!modId && !patchId) return t("trace.game_code");
+  if (!modId) return t("trace.the_patch", { id: patchId });
+  return patchId ? t("trace.mod_patch", { mod: modName(modId), id: patchId }) : modName(modId);
 }
 
 /** One change of a watched global, as a sentence. */
 export function changeLine(c: GlobalChange, modName: (id: string) => string): string {
-  const what = c.value_type === "nil" ? "Removed" : `Set to a ${c.value_type}`;
-  return `${what} by ${writer(c.mod_id, c.patch_id, modName)}, ${sourceFile(c.source ?? "")} line ${c.line ?? 0}.`;
+  const args = { who: writer(c.mod_id, c.patch_id, modName), file: sourceFile(c.source ?? ""), line: c.line ?? 0 };
+  return c.value_type === "nil" ? t("trace.removed_by", args) : t("trace.set_by", { ...args, type: c.value_type });
 }
 
 export interface GlobalTrace {
@@ -51,32 +52,31 @@ export function globalTraces(r: DiagnosticRunResult): GlobalTrace[] {
 }
 
 /** "Never changed while the game loaded." or "Changed 3 times, by 2 mods." */
-export function traceSummary(t: GlobalTrace): string {
-  const n = t.changes.length;
-  if (n === 0) return "Never set while the game loaded.";
-  const times = n === 1 ? "Set once" : `Set ${n} times`;
-  if (t.mods === 0) return `${times}, by the game's own code only.`;
-  return `${times}, by ${t.mods === 1 ? "1 mod" : `${t.mods} mods`}.`;
+export function traceSummary(g: GlobalTrace): string {
+  const n = g.changes.length;
+  if (n === 0) return t("trace.never_set");
+  const times = t("trace.set_times", { count: n });
+  if (g.mods === 0) return t("trace.by_game", { times });
+  return t("trace.by_mods", { times, count: g.mods });
 }
 
 /** One place that calls a watched function. */
 export function callerLine(c: HookCaller, modName: (id: string) => string): string {
-  const calls = c.calls === 1 ? "1 call" : `${c.calls ?? 0} calls`;
-  return `${sourceFile(c.source)} line ${c.line}: ${calls}, in ${writer(c.mod_id, c.patch_id, modName)}.`;
+  return t("trace.caller", { file: sourceFile(c.source), line: c.line, count: c.calls ?? 0, who: writer(c.mod_id, c.patch_id, modName) });
 }
 
 /** "Called 3 times from 2 places." */
 export function hookSummary(h: HookCalls): string {
-  if (h.missing) return "No function of this name existed after the game loaded.";
+  if (h.missing) return t("trace.missing");
   const total = h.total ?? 0;
-  if (total === 0) return "Never called during the run.";
+  if (total === 0) return t("trace.never_called");
   const places = (h.callers ?? []).length;
-  return `Called ${total === 1 ? "once" : `${total} times`} from ${places === 1 ? "1 place" : `${places} places`}.`;
+  return t("trace.called", { times: t("trace.call_times", { count: total }), places: t("trace.places", { count: places }) });
 }
 
 /** What the result view says before the lists. */
 export function resultStatus(r: DiagnosticRunResult): string {
-  if (r.running) return "The game is running. Close it to see the full result.";
-  if (!r.reported) return "The game wrote no report for this run, so there is nothing to show.";
-  return "The game has closed. This is what it reported.";
+  if (r.running) return t("trace.running");
+  if (!r.reported) return t("trace.no_report");
+  return t("trace.closed");
 }

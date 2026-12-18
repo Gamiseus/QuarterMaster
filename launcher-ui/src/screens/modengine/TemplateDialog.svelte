@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { Badge, Button, Callout, Dialog, Skeleton, TextField } from "../../components/ui";
   import { QmCommandError, call } from "../../lib/api";
   import { commands, type TemplateAddPreview, type TemplateChangeKind, type TemplateFileView, type TemplateInfo } from "../../lib/bindings";
@@ -7,11 +8,11 @@
 
   /** Templates that are a whole mod: they make a new mod but add nothing to one. */
   const MOD_ONLY = new Set(["empty", "compat-patch"]);
-  const CHANGE: Record<TemplateChangeKind, { tone: "ok" | "info" | "neutral"; text: string }> = {
-    add: { tone: "ok", text: "New" },
-    merge: { tone: "info", text: "Added to" },
-    skip: { tone: "neutral", text: "Kept" },
-  };
+  const CHANGE: Record<TemplateChangeKind, { tone: "ok" | "info" | "neutral"; text: string }> = $derived({
+    add: { tone: "ok", text: t("modengine.template_dialog.change_new") },
+    merge: { tone: "info", text: t("modengine.template_dialog.change_merge") },
+    skip: { tone: "neutral", text: t("modengine.template_dialog.change_kept") },
+  });
 
   const mode = $derived(engine.templateDialog ?? "new");
   const modName = $derived(engine.projects?.projects.find((p) => p.folder === engine.folder)?.name ?? engine.folder ?? "");
@@ -53,7 +54,7 @@
   const folder = $derived([...name.trim()].filter((c) => /[A-Za-z0-9_-]/.test(c)).join(""));
   const taken = $derived(folder !== "" && (engine.projects?.projects.some((p) => p.folder.toLowerCase() === folder.toLowerCase()) ?? false));
   const idProblem = $derived(
-    modId === "" ? null : /^[a-z][a-z0-9_-]*$/.test(modId) ? null : "An id starts with a lower-case letter and has only a to z, 0 to 9, _ and -.",
+    modId === "" ? null : /^[a-z][a-z0-9_-]*$/.test(modId) ? null : t("modengine.template_dialog.id_rule"),
   );
   const canCreate = $derived(picked !== null && folder !== "" && modId !== "" && !taken && !idProblem && !busy);
   const canAdd = $derived(picked !== null && addPreview !== null && addPreview.blocked.length === 0 && !busy);
@@ -138,7 +139,7 @@
       const done = mode === "new" ? await engine.createFromTemplate(picked, name.trim(), modId) : await engine.addExample(picked);
       if (done) engine.templateDialog = null;
     } catch (e) {
-      if (e instanceof QmCommandError) error = e.message;
+      if (e instanceof QmCommandError) error = qm(e.message);
     } finally {
       busy = false;
     }
@@ -149,43 +150,43 @@
   }
 
   function size(bytes: number): string {
-    return bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 1024)} KB`;
+    return bytes < 1024 ? t("modengine.template_dialog.bytes", { count: bytes }) : t("modengine.template_dialog.kb", { count: Math.round(bytes / 1024) });
   }
 </script>
 
 <Dialog
   bind:open={() => engine.templateDialog !== null, (v) => !v && (engine.templateDialog = null)}
-  title={mode === "new" ? "New mod from a template" : `Add an example to ${modName}`}
+  title={mode === "new" ? t("modengine.template_dialog.title_new") : t("modengine.template_dialog.title_add", { name: modName })}
   description={mode === "new"
-    ? "Each template is a small working mod for one part of the modding kit, with comments that explain it."
-    : "The example's files go into the mod; its patches, settings, keybinds and faction sections join the mod's own. Nothing of the mod's is overwritten."}
+    ? t("modengine.template_dialog.intro_new")
+    : t("modengine.template_dialog.intro_add")}
   size="xl"
   explicitClose
   dismissible={!busy}
 >
   <div class="gallery">
     <div class="pick">
-      <TextField label="Search the templates" hideLabel placeholder="Search: sound, keybind, faction..." bind:value={query} />
+      <TextField label={t("modengine.template_dialog.search_the_templates")} hideLabel placeholder={t("modengine.template_dialog.search_sound_keybind_faction")} bind:value={query} />
       {#if engine.templates.length === 0}
         <Skeleton lines={8} />
       {:else if shown.length === 0}
-        <p class="qm-muted none">No template matches "{query}".</p>
+        <p class="qm-muted none">{t("modengine.template_dialog.no_match", { query })}</p>
       {:else}
-        <div class="list" aria-label="Templates">
+        <div class="list" aria-label={t("modengine.template_dialog.templates")}>
           {#each groups as g (g.title)}
             {@const label = g.title}
             <p class="qm-stencil part" aria-hidden="true">{label}</p>
             <ul aria-label={label}>
-              {#each g.items as t (t.id)}
+              {#each g.items as tpl (tpl.id)}
                 <li>
                   <button
                     type="button"
-                    class={["item", { current: t.id === pickedId }]}
-                    aria-current={t.id === pickedId ? "true" : undefined}
-                    onclick={() => (pickedId = t.id)}
+                    class={["item", { current: tpl.id === pickedId }]}
+                    aria-current={tpl.id === pickedId ? "true" : undefined}
+                    onclick={() => (pickedId = tpl.id)}
                   >
-                    <span class="name">{t.name}</span>
-                    <span class="summary qm-muted">{t.summary}</span>
+                    <span class="name">{tpl.name}</span>
+                    <span class="summary qm-muted">{qm(tpl.summary)}</span>
                   </button>
                 </li>
               {/each}
@@ -199,23 +200,23 @@
       {#if picked}
         <div class="about">
           <h3 class="title">{picked.name}</h3>
-          <p class="summary-full">{picked.summary}</p>
+          <p class="summary-full">{qm(picked.summary)}</p>
           <p class="wiki qm-muted">
-            The wiki explains it under "{picked.section}".
-            <button type="button" class="link" onclick={() => openExternal(picked.wiki_url)}>Read it</button>
+            {t("modengine.template_dialog.wiki_under", { section: picked.section })}
+            <button type="button" class="link" onclick={() => openExternal(picked.wiki_url)}>{t("modengine.template_dialog.read_it")}</button>
           </p>
           {#if picked.try_next.length > 0}
             <div class="next">
-              <p class="label qm-muted">Then try</p>
+              <p class="label qm-muted">{t("modengine.template_dialog.then_try")}</p>
               <ul>
-                {#each picked.try_next as n (n)}<li>{n}</li>{/each}
+                {#each picked.try_next as n (n)}<li>{qm(n)}</li>{/each}
               </ul>
             </div>
           {/if}
         </div>
 
         <div class="files">
-          <div class="file-tabs" role="group" aria-label="Files of the template">
+          <div class="file-tabs" role="group" aria-label={t("modengine.template_dialog.files_of_the_template")}>
             {#each files ?? [] as f (f.path)}
               <button type="button" aria-pressed={f.path === shownFile} onclick={() => (shownFile = f.path)}>{f.path}</button>
             {/each}
@@ -225,11 +226,12 @@
           {:else if file}
             {#if file.text === null}
               <p class="qm-muted binary">
-                {file.path} is a placeholder {isImage(file.path) ? "image" : "sound"} ({size(file.size_bytes)}): swap
-                it for your own.
+                {isImage(file.path)
+                  ? t("modengine.template_dialog.placeholder_image", { path: file.path, size: size(file.size_bytes) })
+                  : t("modengine.template_dialog.placeholder_sound", { path: file.path, size: size(file.size_bytes) })}
               </p>
             {:else}
-              <pre class="code" aria-label={`${file.path}, as the template has it`}>{file.text}</pre>
+              <pre class="code" aria-label={t("modengine.template_dialog.as_template", { path: file.path })}>{file.text}</pre>
             {/if}
           {/if}
         </div>
@@ -240,18 +242,18 @@
   <div class="form">
     {#if mode === "new"}
       <div class="fields">
-        <TextField label="Mod name" placeholder="Field Radio" bind:value={name} oninput={onName} data-autofocus="" />
-        <TextField label="Mod id" placeholder="field_radio" bind:value={modId} oninput={onId} spellcheck="false" />
+        <TextField label={t("modengine.template_dialog.mod_name")} placeholder={t("modengine.template_dialog.field_radio")} bind:value={name} oninput={onName} data-autofocus="" />
+        <TextField label={t("modengine.template_dialog.mod_id")} placeholder="field_radio" bind:value={modId} oninput={onId} spellcheck="false" />
       </div>
       <p class={["hint", { "qm-muted": !taken && !idProblem, problem: taken || idProblem }]}>
         {#if taken}
-          The workspace already has a folder named {folder}.
+          {t("modengine.template_dialog.taken", { folder })}
         {:else if idProblem}
           {idProblem}
         {:else if folder}
-          The mod goes in the workspace folder {folder}. The template's example names become its own.
+          {t("modengine.template_dialog.goes_in", { folder })}
         {:else}
-          The name is what players see; the id is what other mods and the launcher use, and does not change later.
+          {t("modengine.template_dialog.name_id")}
         {/if}
       </p>
     {:else if picked}
@@ -259,19 +261,19 @@
         <Skeleton lines={2} />
       {:else}
         {#if addPreview.blocked.length > 0}
-          <Callout tone="warn" title="This example cannot be added to {modName}">
+          <Callout tone="warn" title={t("modengine.template_dialog.cannot_add", { name: modName })}>
             <ul class="blocked">
-              {#each addPreview.blocked as b (b)}<li>{b}</li>{/each}
+              {#each addPreview.blocked as b (b)}<li>{qm(b)}</li>{/each}
             </ul>
           </Callout>
         {/if}
         {#if addPreview.changes.length > 0}
-          <ul class="changes" aria-label="What adding it changes">
+          <ul class="changes" aria-label={t("modengine.template_dialog.what_adding_it_changes")}>
             {#each addPreview.changes as c (c.path)}
               <li>
                 <Badge tone={CHANGE[c.kind].tone} icon={false}>{CHANGE[c.kind].text}</Badge>
                 <span class="path">{c.path}</span>
-                <span class="qm-muted">{c.detail}</span>
+                <span class="qm-muted">{qm(c.detail)}</span>
               </li>
             {/each}
           </ul>
@@ -282,11 +284,11 @@
   </div>
 
   {#snippet footer()}
-    <Button variant="ghost" disabled={busy} onclick={() => (engine.templateDialog = null)}>Cancel</Button>
+    <Button variant="ghost" disabled={busy} onclick={() => (engine.templateDialog = null)}>{t("common.cancel")}</Button>
     {#if mode === "new"}
-      <Button variant="primary" disabled={!canCreate} aria-busy={busy} onclick={submit}>Create mod</Button>
+      <Button variant="primary" disabled={!canCreate} aria-busy={busy} onclick={submit}>{t("modengine.template_dialog.create_mod")}</Button>
     {:else}
-      <Button variant="primary" disabled={!canAdd} aria-busy={busy} onclick={submit}>Add to {modName}</Button>
+      <Button variant="primary" disabled={!canAdd} aria-busy={busy} onclick={submit}>{t("modengine.template_dialog.add_to", { name: modName })}</Button>
     {/if}
   {/snippet}
 </Dialog>

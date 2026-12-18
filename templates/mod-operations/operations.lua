@@ -7,18 +7,28 @@ function exampleStartOperation()        -- a plain global function
 end
 
 -- A screen of its own: one function draws it, the other makes its buttons.
+local battles = 0                        -- battles fought since the game started
+QM.Events.on("battle_end", function() battles = battles + 1 end, "example_mod")
+
 local function draw()
   love.graphics.printf("Example Mod statistics", 50, 200, 800, "left")
-  love.graphics.printf("Back", 35, 690, 100, "left")   -- the label of the Back button below
+  love.graphics.printf("Battles fought: " .. battles, 50, 240, 800, "left")
+  love.graphics.printf("Back", 35, 690, 100, "left")     -- the labels of the buttons below
+  love.graphics.printf("Reset", 135, 690, 100, "left")
 end
 
 local function registerButtons()
   -- Button.new(x, y, width, height, label, status, hoverable, tooltip)
   buttons[#buttons + 1] = Button.new(32, 686, 60, 30, "example_mod_back", "active", true, "Back")
+  buttons[#buttons + 1] = Button.new(132, 686, 70, 30, "example_mod_reset", "active", true, "Start the count again")
 end
 
 function example_mod_backButton()  -- clicking a button calls the global <label>Button
   menuPage = 1                     -- 1 is the main menu
+end
+
+function example_mod_resetButton()
+  battles = 0
 end
 
 local pageNumber = QM.Menu.allocatePage("example_mod", "stats", draw, registerButtons)

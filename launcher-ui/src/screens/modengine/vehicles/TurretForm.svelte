@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Checkbox, Select } from "../../../components/ui";
   import type { TurretDef, TurretGunDef, VehicleTurret } from "../../../lib/bindings";
   import { cleanDef, numOf, pairOf, show } from "../../../lib/engine/vehicle";
@@ -23,73 +24,73 @@
   }
 
   const UNSET = "";
-  const parentItems = $derived(parents.filter((p) => p !== def.id).map((p) => ({ value: p, label: p === "body" ? "body (the hull)" : p === "turret" ? "turret (the game's)" : p })));
-  const inherited = (v: string | undefined) => ({ value: UNSET, label: `as its parent${v ? ` (${v.replace("_", " ")})` : ""}` });
+  const parentItems = $derived(parents.filter((p) => p !== def.id).map((p) => ({ value: p, label: p === "body" ? t("modengine.turret_form.parent_body") : p === "turret" ? t("modengine.turret_form.parent_turret") : p })));
+  const inherited = (v: string | undefined) => ({ value: UNSET, label: v ? t("modengine.turret_form.as_parent_value", { value: v.replace("_", " ") }) : t("modengine.turret_form.as_parent") });
   const targetItems = $derived([inherited(shown?.targets), ...["any", "soldiers", "vehicles"].map((v) => ({ value: v, label: v }))]);
   const layerItems = $derived([inherited(shown?.layer), ...["above_body", "above_turret", "top"].map((v) => ({ value: v, label: v.replace("_", " ") }))]);
-  const whenItems = [
-    { value: UNSET, label: "always" },
-    { value: "manned", label: "while the gunner is in" },
-    { value: "unmanned", label: "while the gunner is out" },
-  ];
-  const aimItems = [
-    { value: UNSET, label: "with its parent" },
-    { value: "target", label: "at its own target" },
-  ];
+  const whenItems = $derived([
+    { value: UNSET, label: t("modengine.common.always") },
+    { value: "manned", label: t("modengine.turret_form.manned") },
+    { value: "unmanned", label: t("modengine.turret_form.unmanned") },
+  ]);
+  const aimItems = $derived([
+    { value: UNSET, label: t("modengine.turret_form.aim_parent") },
+    { value: "target", label: t("modengine.turret_form.aim_target") },
+  ]);
   const aims = $derived(def.aims === "target");
 </script>
 
-<div class="form" role="group" aria-label={`Turret ${def.id}`}>
+<div class="form" role="group" aria-label={t("modengine.turret_form.label", { id: def.id })}>
   <div class="nums">
-    <label title="Its name among the vehicle's turrets; a turret on it names it as its parent."><span>Id</span><input value={def.id} onchange={(e) => set("id", e.currentTarget.value.trim())} aria-label="Id" /></label>
-    <label class="wide" title="An image in the mod, drawn as the game draws vehicles: seen from above, the front at the bottom. Empty: a bare mount with no picture."><span>Image</span><input value={def.file ?? ""} placeholder="none" onchange={(e) => set("file", e.currentTarget.value.trim() || null)} aria-label="Image" /></label>
+    <label title={t("modengine.turret_form.its_name_among_the_vehicle")}><span>{t("modengine.turret_form.id")}</span><input value={def.id} onchange={(e) => set("id", e.currentTarget.value.trim())} aria-label={t("modengine.turret_form.id")} /></label>
+    <label class="wide" title={t("modengine.turret_form.an_image_in_the_mod")}><span>{t("modengine.turret_form.image")}</span><input value={def.file ?? ""} placeholder={t("modengine.zone_card.none")} onchange={(e) => set("file", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.image")} /></label>
   </div>
   <div class="selects">
-    <Select label="Sits on" items={parentItems} bind:value={() => def.parent ?? "body", (v) => set("parent", v === "body" ? null : v)} />
-    <Select label="Points" items={aimItems} bind:value={() => def.aims ?? UNSET, (v) => set("aims", v || null)} />
+    <Select label={t("modengine.turret_form.sits_on")} items={parentItems} bind:value={() => def.parent ?? "body", (v) => set("parent", v === "body" ? null : v)} />
+    <Select label={t("modengine.turret_form.points")} items={aimItems} bind:value={() => def.aims ?? UNSET, (v) => set("aims", v || null)} />
   </div>
   <div class="nums">
-    {@render pair("Offset", "Where its pivot sits, from its parent's pivot, in game pixels: right and down as its parent's picture lies.", def.offset, [0, 0], (v) => set("offset", v))}
-    {@render pair("Pivot", "The point it turns about, from the middle of its picture.", def.pivot, [0, 0], (v) => set("pivot", v))}
-    {@render pair("Size", "The size it is drawn at, in game pixels. Empty: its picture's own.", def.size, shown?.image ? [shown.image.width, shown.image.height] : null, (v) => set("size", v))}
-    {@render one("Rests at", "Degrees from its parent's front where it rests, clockwise.", def.facing, 0, (v) => set("facing", v))}
+    {@render pair(t("modengine.turret_form.f_offset"), t("modengine.turret_form.f_offset_help"), def.offset, [0, 0], (v) => set("offset", v))}
+    {@render pair(t("modengine.turret_form.f_pivot"), t("modengine.turret_form.f_pivot_help"), def.pivot, [0, 0], (v) => set("pivot", v))}
+    {@render pair(t("modengine.turret_form.f_size"), t("modengine.turret_form.f_size_help"), def.size, shown?.image ? [shown.image.width, shown.image.height] : null, (v) => set("size", v))}
+    {@render one(t("modengine.turret_form.f_rests_at"), t("modengine.turret_form.f_rests_at_help"), def.facing, 0, (v) => set("facing", v))}
   </div>
   {#if aims}
     <div class="arc">
-      <Checkbox label="All the way round" checked={!def.arc} onCheckedChange={(c) => set("arc", c ? null : [-90, 90])} />
+      <Checkbox label={t("modengine.turret_form.all_the_way_round")} checked={!def.arc} onCheckedChange={(c) => set("arc", c ? null : [-90, 90])} />
       {#if def.arc}
         {@const arc = def.arc}
         <div class="nums">
-          {@render one("From", "How far it turns counterclockwise of where it rests, in degrees (a negative number). Drag the arc's ends on the drawing.", arc[0], null, (v) => set("arc", [v ?? 0, arc[1]]))}
-          {@render one("To", "How far it turns clockwise of where it rests, in degrees.", arc[1], null, (v) => set("arc", [arc[0], v ?? 0]))}
+          {@render one(t("modengine.turret_form.f_from"), t("modengine.turret_form.f_from_help"), arc[0], null, (v) => set("arc", [v ?? 0, arc[1]]))}
+          {@render one(t("modengine.turret_form.f_to"), t("modengine.turret_form.f_to_help"), arc[1], null, (v) => set("arc", [arc[0], v ?? 0]))}
         </div>
       {/if}
     </div>
     <div class="nums">
-      {@render one("Turn", "Degrees a second it turns.", def.turn_rate, 120, (v) => set("turn_rate", v))}
+      {@render one(t("modengine.turret_form.f_turn"), t("modengine.turret_form.f_turn_help"), def.turn_rate, 120, (v) => set("turn_rate", v))}
     </div>
   {/if}
   <div class="nums">
-    {@render one("Range", "How near an enemy it takes as a target, in game pixels. Empty: its parent's.", def.range, shown?.range ?? 600, (v) => set("range", v))}
+    {@render one(t("modengine.turret_form.f_range"), t("modengine.turret_form.f_range_help"), def.range, shown?.range ?? 600, (v) => set("range", v))}
   </div>
   <div class="selects">
-    <Select label="Takes" items={targetItems} bind:value={() => def.targets ?? UNSET, (v) => set("targets", v || null)} />
-    <Select label="Drawn" items={layerItems} bind:value={() => def.layer ?? UNSET, (v) => set("layer", v || null)} />
-    <Select label="Shows" items={whenItems} bind:value={() => (def.when === "always" ? UNSET : (def.when ?? UNSET)), (v) => set("when", v || null)} />
+    <Select label={t("modengine.turret_form.takes")} items={targetItems} bind:value={() => def.targets ?? UNSET, (v) => set("targets", v || null)} />
+    <Select label={t("modengine.turret_form.drawn")} items={layerItems} bind:value={() => def.layer ?? UNSET, (v) => set("layer", v || null)} />
+    <Select label={t("modengine.turret_form.shows")} items={whenItems} bind:value={() => (def.when === "always" ? UNSET : (def.when ?? UNSET)), (v) => set("when", v || null)} />
   </div>
-  <Checkbox label="A gun on it" checked={!!def.gun} onCheckedChange={(c) => set("gun", c ? {} : null)} />
+  <Checkbox label={t("modengine.turret_form.a_gun_on_it")} checked={!!def.gun} onCheckedChange={(c) => set("gun", c ? {} : null)} />
   {#if def.gun}
     {@const g = def.gun}
     <div class="nums gun">
-      <label class="wide" title="The ordnance each shot leaves as (an id from the mod's [[ordnance]] or the game's). Empty: a machine gun."><span>Fires</span><input value={g.fires ?? ""} placeholder="machine gun" onchange={(e) => setGun("fires", e.currentTarget.value.trim() || null)} aria-label="Fires" /></label>
-      {@render pair("Muzzle", "Where the rounds leave, from its pivot, as its picture lies. Drag the red dot on the drawing.", g.muzzle, [0, 0], (v) => setGun("muzzle", v))}
-      {@render one("Cone", "Degrees off its target it still fires at.", g.cone, 10, (v) => setGun("cone", v))}
-      {@render pair("Burst", "Rounds a burst, at least and at most.", g.burst, null, (v) => setGun("burst", v ? [Math.max(1, Math.round(v[0])), Math.max(1, Math.round(v[1]))] : null))}
-      {@render one("Between", "Seconds between rounds in a burst.", g.interval, null, (v) => setGun("interval", v))}
-      {@render one("Reload", "Seconds between bursts.", g.reload, null, (v) => setGun("reload", v))}
-      {@render one("Rounds", "Rounds it carries. Empty: no limit.", g.ammo, null, (v) => setGun("ammo", v === null ? null : Math.max(0, Math.round(v))))}
-      {@render one("Damage", "A machine gun's hit, in percent of the game's.", g.damage, 100, (v) => setGun("damage", v))}
-      <label class="wide" title="The game sound it plays, by its name (fifty, mg42Sound). Empty: the game's machine gun."><span>Sound</span><input value={g.sound ?? ""} placeholder="the game's" onchange={(e) => setGun("sound", e.currentTarget.value.trim() || null)} aria-label="Sound" /></label>
+      <label class="wide" title={t("modengine.turret_form.the_ordnance_each_shot_leaves")}><span>{t("modengine.turret_form.fires")}</span><input value={g.fires ?? ""} placeholder={t("modengine.turret_form.machine_gun")} onchange={(e) => setGun("fires", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.fires")} /></label>
+      {@render pair(t("modengine.turret_form.f_muzzle"), t("modengine.turret_form.f_muzzle_help"), g.muzzle, [0, 0], (v) => setGun("muzzle", v))}
+      {@render one(t("modengine.turret_form.f_cone"), t("modengine.turret_form.f_cone_help"), g.cone, 10, (v) => setGun("cone", v))}
+      {@render pair(t("modengine.turret_form.f_burst"), t("modengine.turret_form.f_burst_help"), g.burst, null, (v) => setGun("burst", v ? [Math.max(1, Math.round(v[0])), Math.max(1, Math.round(v[1]))] : null))}
+      {@render one(t("modengine.turret_form.f_between"), t("modengine.turret_form.f_between_help"), g.interval, null, (v) => setGun("interval", v))}
+      {@render one(t("modengine.turret_form.f_reload"), t("modengine.turret_form.f_reload_help"), g.reload, null, (v) => setGun("reload", v))}
+      {@render one(t("modengine.turret_form.f_rounds"), t("modengine.turret_form.f_rounds_help"), g.ammo, null, (v) => setGun("ammo", v === null ? null : Math.max(0, Math.round(v))))}
+      {@render one(t("modengine.turret_form.f_damage"), t("modengine.turret_form.f_damage_help"), g.damage, 100, (v) => setGun("damage", v))}
+      <label class="wide" title={t("modengine.turret_form.the_game_sound_it_plays")}><span>{t("modengine.turret_form.sound")}</span><input value={g.sound ?? ""} placeholder={t("modengine.turret_form.the_game_s")} onchange={(e) => setGun("sound", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.sound")} /></label>
     </div>
   {/if}
 </div>

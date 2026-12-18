@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge, Button, Callout, Skeleton, StencilHeading, Switch } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type CompatChangesView, type DetectedConflict, type ModPatchStatus, type PatchState } from "../../../lib/bindings";
@@ -23,13 +24,13 @@
 
   let { modId, canMutate, workspaceMod = null }: Props = $props();
 
-  const STATE: Record<PatchState, { label: string; tone: "ok" | "warn" | "danger" | "neutral" }> = {
-    applied: { label: "Applied", tone: "ok" },
-    broken: { label: "Broken", tone: "danger" },
-    disabled: { label: "Disabled", tone: "neutral" },
-    skipped: { label: "Skipped", tone: "neutral" },
-    not_run: { label: "Does not run in the game", tone: "warn" },
-  };
+  const STATE: Record<PatchState, { label: string; tone: "ok" | "warn" | "danger" | "neutral" }> = $derived({
+    applied: { label: t("mods.common.state_applied"), tone: "ok" },
+    broken: { label: t("mods.common.state_broken"), tone: "danger" },
+    disabled: { label: t("mods.common.state_disabled"), tone: "neutral" },
+    skipped: { label: t("mods.common.state_skipped"), tone: "neutral" },
+    not_run: { label: t("mods.common.state_not_run"), tone: "warn" },
+  });
 
   const entry = $derived(patches.get(modId));
   const list = $derived(entry.status === "ready" ? entry.data : []);
@@ -83,7 +84,7 @@
     void loadCompat(modId);
   });
 
-  const modNames = $derived({ qm_glue: "Your adjustments", ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
+  const modNames = $derived({ qm_glue: t("common.your_adjustments"), ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
   const modName = (id: string) => modNames[id] ?? id;
   const simOverrides = $derived(loadOrder.simulation.status === "ready" ? (loadOrder.simulation.data.overrides ?? []) : []);
   const changes = $derived(compat ? changedMods(compat) : []);
@@ -131,28 +132,28 @@
 
 <div class="patches">
   {#if ignored.length > 0}
-    <Callout tone="warn" title="QuarterMaster ignores some of this mod's changes.">
-      <ul class="lines" aria-label="Ignored changes">
+    <Callout tone="warn" title={t("mods.patches_tab.quartermaster_ignores_some_of_this")}>
+      <ul class="lines" aria-label={t("mods.patches_tab.ignored_changes")}>
         {#each ignored as line, i (`${line}:${i}`)}<li>{line}</li>{/each}
       </ul>
     </Callout>
   {/if}
   {#if entry.status === "loading"}
-    <div aria-busy="true" aria-label="Loading patches"><Skeleton lines={3} /></div>
+    <div aria-busy="true" aria-label={t("mods.patches_tab.loading_patches")}><Skeleton lines={3} /></div>
   {:else if entry.status === "error"}
     <div class="error" role="alert">
-      <p>{entry.message}</p>
-      <Button size="sm" onclick={() => patches.load(modId).catch(() => {})}>Retry</Button>
+      <p>{qm(entry.message)}</p>
+      <Button size="sm" onclick={() => patches.load(modId).catch(() => {})}>{t("common.retry")}</Button>
     </div>
   {:else if list.length === 0}
-    <p class="qm-muted">This mod has no patches.</p>
+    <p class="qm-muted">{t("mods.patches_tab.this_mod_has_no_patches")}</p>
   {:else}
-    <p class="qm-muted">The changes this mod makes to the game's code. Switch one off to stop it applying.</p>
+    <p class="qm-muted">{t("mods.patches_tab.the_changes_this_mod_makes")}</p>
     <ul class="rows">
       <!-- A patch with several target files has a row per file: the file is part of the key. -->
       {#each sections as sec (sec.group ?? "")}
       {#if grouped}
-        <li class="group-label qm-stencil" data-testid="patch-group">{sec.group ?? "Other patches"}</li>
+        <li class="group-label qm-stencil" data-testid="patch-group">{sec.group ?? t("mods.patches_tab.other_patches")}</li>
       {/if}
       {#each sec.items as p (`${p.patch_id}|${p.target_file}`)}
         <li class="row">
@@ -161,24 +162,24 @@
             <code class="file">{p.target_file}</code>
           </div>
           <Badge tone={STATE[p.state].tone}>{STATE[p.state].label}</Badge>
-          {#if fixes.forPatch(p.patch_id, modId).length > 0}<Badge tone="accent">Fixed by you</Badge>{/if}
-          {#each changedBy(simOverrides, modId, p.patch_id, p) as m (m)}<Badge tone="info">Changed by {modName(m)}</Badge>{/each}
+          {#if fixes.forPatch(p.patch_id, modId).length > 0}<Badge tone="accent">{t("mods.patches_tab.fixed_by_you")}</Badge>{/if}
+          {#each changedBy(simOverrides, modId, p.patch_id, p) as m (m)}<Badge tone="info">{t("mods.patches_tab.changed_by", { name: modName(m) })}</Badge>{/each}
           {#if p.target_file}
-            <Button size="sm" variant="ghost" aria-label={`Show ${nameOf(p)} in patch view`} onclick={() => openPatch(p.patch_id)}>Show</Button>
+            <Button size="sm" variant="ghost" aria-label={t("mods.patches_tab.show_label", { name: nameOf(p) })} onclick={() => openPatch(p.patch_id)}>{t("common.show")}</Button>
           {/if}
           {#if workspaceMod}
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Edit ${nameOf(p)} in the Mod Engine`}
+              aria-label={t("mods.patches_tab.edit_label", { name: nameOf(p) })}
               onclick={() => workspaceMod && engine.openPatch(workspaceMod, p.patch_id).catch(() => {})}
             >
-              Edit
+              {t("common.edit")}
             </Button>
           {/if}
           <Switch
             checked={overrides[p.patch_id] ?? p.state !== "disabled"}
-            label={`Enable ${nameOf(p)}`}
+            label={t("mods.mod_row.enable", { name: nameOf(p) })}
             hideLabel
             disabled={!canMutate || pending.has(p.patch_id)}
             onCheckedChange={(v: boolean) => toggle(p, v)}
@@ -190,15 +191,15 @@
   {/if}
 
   {#if changes.length > 0 || idle.length > 0}
-    <section class="compat" aria-label="Changes to other mods">
-      <StencilHeading level={3}>{changes.length > 0 ? `Changes patches of: ${changes.map(modName).join(", ")}` : "Changes patches of other mods"}</StencilHeading>
+    <section class="compat" aria-label={t("mods.patches_tab.changes_to_other_mods")}>
+      <StencilHeading level={3}>{changes.length > 0 ? t("mods.patches_tab.changes_of", { mods: changes.map(modName).join(", ") }) : t("mods.patches_tab.changes_other")}</StencilHeading>
       {#if compat && compat.applied.length > 0}
-        <ul class="lines" aria-label="Changes it makes">
-          {#each compat.applied as o, i (`${o.target}:${i}`)}<li>{o.detail}.</li>{/each}
+        <ul class="lines" aria-label={t("mods.patches_tab.changes_it_makes")}>
+          {#each compat.applied as o, i (`${o.target}:${i}`)}<li>{qm(o.detail)}.</li>{/each}
         </ul>
       {/if}
       {#if idle.length > 0}
-        <ul class="lines qm-muted" aria-label="Changes not in use now">
+        <ul class="lines qm-muted" aria-label={t("mods.patches_tab.changes_not_in_use_now")}>
           {#each idle as line, i (`${line}:${i}`)}<li>{line}</li>{/each}
         </ul>
       {/if}
@@ -207,7 +208,7 @@
 
   {#if conflicts.length > 0 || modConflicts.length > 0}
     <section class="conflicts">
-      <StencilHeading level={3}>Conflicts</StencilHeading>
+      <StencilHeading level={3}>{t("mods.patches_tab.conflicts")}</StencilHeading>
       {#each rows as r (r.kind === "one" ? r.conflict.id : `group:${r.group.target_file}:${r.group.root}`)}
         {#if r.kind === "one"}
           {@const c = r.conflict}
@@ -217,7 +218,7 @@
             <code class="file">{c.target_file}</code>
             <!-- Every fix goes through the resolver, which previews its impact before Apply. -->
             <div class="actions">
-              <Button size="sm" variant="primary" onclick={() => resolver.show(c.id)}>Resolve...</Button>
+              <Button size="sm" variant="primary" onclick={() => resolver.show(c.id)}>{t("common.resolve")}</Button>
             </div>
           </div>
         {:else}
@@ -237,11 +238,11 @@
   {/if}
 
   {#if notes.length > 0}
-    <section class="conflicts" aria-label="Notes">
-      <StencilHeading level={3}>Notes</StencilHeading>
+    <section class="conflicts" aria-label={t("mods.patches_tab.notes")}>
+      <StencilHeading level={3}>{t("mods.patches_tab.notes")}</StencilHeading>
       {#each notes as c (c.id)}
         <div class="conflict">
-          <p>{c.description}</p>
+          <p>{qm(c.description)}</p>
           <code class="file">{c.target_file}</code>
         </div>
       {/each}

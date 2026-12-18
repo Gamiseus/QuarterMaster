@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Callout } from "../../../components/ui";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
   import { stacking } from "../../../lib/stores/stacking.svelte";
@@ -24,10 +25,10 @@
   const count = $derived(stacking.count);
   const countText = $derived(
     count !== null
-      ? `This changes ${count === 1 ? "1 place" : `${count} places`} in this profile.`
+      ? t("mods.stacking_notice.changes", { count })
       : changes?.status === "error" || (changes === null && loadOrder.simulation.status === "error")
-        ? "QuarterMaster could not check which places this changes."
-        : "Checking which places this changes...",
+        ? t("mods.stacking_notice.check_failed")
+        : t("mods.stacking_notice.checking"),
   );
 
   async function run(write: () => Promise<void>) {
@@ -42,12 +43,12 @@
   }
 </script>
 
-<Callout tone="info" title="Code at shared lines" class="stacking-notice">
+<Callout tone="info" title={t("mods.stacking_notice.code_at_shared_lines")} class="stacking-notice">
   <p>
-    QuarterMaster can put code from mods that depend on other mods below theirs at shared lines. {countText}
+    {t("mods.stacking_notice.text")} {countText}
   </p>
   <div class="actions">
-    <Button size="sm" variant="primary" disabled={!canMutate || busy} onclick={() => run(() => stacking.set("dependencies"))}>Use dependency order</Button>
+    <Button size="sm" variant="primary" disabled={!canMutate || busy} onclick={() => run(() => stacking.set("dependencies"))}>{t("mods.stacking_notice.use_dependency_order")}</Button>
     <Button
       size="sm"
       disabled={count === null || count === 0}
@@ -55,9 +56,9 @@
       aria-controls={`${uid}-review`}
       onclick={() => (reviewing = !reviewing)}
     >
-      Review
+      {t("common.review")}
     </Button>
-    <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => run(() => stacking.set("legacy"))}>Keep the older order</Button>
+    <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => run(() => stacking.set("legacy"))}>{t("mods.stacking_notice.keep_the_older_order")}</Button>
   </div>
   {#if reviewing && changes?.status === "ready"}
     <div id={`${uid}-review`} class="review"><StackChangeList changes={changes.data} {modNames} /></div>

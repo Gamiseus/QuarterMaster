@@ -1,4 +1,4 @@
-import { call } from "../api";
+import { call, errorText } from "../api";
 import {
   commands,
   type QmEvent,
@@ -11,6 +11,7 @@ import {
   type SpriteSource,
   type SpriteUses,
 } from "../bindings";
+import { t } from "../i18n.svelte";
 import { comparisonRect, drawnBounds, guessFileScale, matchDrawn, samePlace, setOf, wholeBox, type Drawn, type Size } from "../engine/sprites";
 
 export type Ground = "checker" | "dark" | "light";
@@ -179,7 +180,7 @@ class SpriteStore {
       const natural = await naturalSize(layer.url);
       if (natural) layer.size = natural;
     } catch (e) {
-      layer.error = e instanceof Error ? e.message : String(e);
+      layer.error = errorText(e);
     }
     return layer;
   }
@@ -281,13 +282,13 @@ class SpriteStore {
     const other = this.other;
     const rect = this.otherRect;
     const place = this.place;
-    if (!mine || !other || !rect || !place) return "Pick an image to compare with first.";
+    if (!mine || !other || !rect || !place) return t("sprites.compare_first");
     const [a, b] = await Promise.all([this.drawn(mine), this.drawn(other)]);
-    if (!a) return "Your sprite has no drawn pixels: it is all see-through.";
-    if (!b) return "The image you compare with has no drawn pixels.";
+    if (!a) return t("sprites.mine_empty");
+    if (!b) return t("sprites.other_empty");
     if (this.mine !== mine || this.other !== other || !this.place) return null;
     const next = matchDrawn(this.place, a, b, rect, this.keepShape);
-    if (samePlace(next, this.place)) return "Already lined up: the drawn parts cover each other.";
+    if (samePlace(next, this.place)) return t("sprites.lined_up");
     this.setPlace(next);
     return null;
   }

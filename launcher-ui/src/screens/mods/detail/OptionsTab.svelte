@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Select, Switch, TextField } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ConfigResetMode, type ConfigValue, type ModConfigSchema } from "../../../lib/bindings";
@@ -79,7 +80,7 @@
         </summary>
         <div class="options nested">
           {#if fieldsUnder(fields, f.key).length === 0}
-            <p class="hint qm-muted">No options to show here with the current settings.</p>
+            <p class="hint qm-muted">{t("mods.options_tab.no_options_to_show_here")}</p>
           {/if}
           {@render level(f.key)}
         </div>
@@ -122,7 +123,7 @@
           <div class="readonly">
             <span class="qm-muted">{f.label}</span>
             {#if f.value === null}
-              <span class="qm-muted">Not set</span>
+              <span class="qm-muted">{t("mods.options_tab.not_set")}</span>
             {:else}
               <span>{String(f.value)}</span>
             {/if}
@@ -138,14 +139,14 @@
 
 <div class="options">
   {#if fields.length === 0}
-    <p class="qm-muted">This mod has no options.</p>
+    <p class="qm-muted">{t("mods.options_tab.this_mod_has_no_options")}</p>
   {/if}
   {@render level(null)}
   {#if fields.length > 0}
     <div class="actions">
-      <Button variant="primary" size="sm" disabled={!canMutate || busy || !dirty} onclick={save}>Save</Button>
-      <Button size="sm" disabled={!canMutate || busy} onclick={() => reset("defaults")}>Reset to defaults</Button>
-      <Button variant="ghost" size="sm" disabled={!canMutate || busy} onclick={() => reset("safe")}>Safe reset</Button>
+      <Button variant="primary" size="sm" disabled={!canMutate || busy || !dirty} onclick={save}>{t("common.save")}</Button>
+      <Button size="sm" disabled={!canMutate || busy} onclick={() => reset("defaults")}>{t("mods.options_tab.reset_to_defaults")}</Button>
+      <Button variant="ghost" size="sm" disabled={!canMutate || busy} onclick={() => reset("safe")}>{t("mods.options_tab.safe_reset")}</Button>
     </div>
   {/if}
 </div>

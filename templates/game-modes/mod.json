@@ -1,0 +1,20 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in advanced trench mode, and more tactical points in one of Classic's start modes.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "events",
+    "weapon_kinds",
+    "weapon_traits",
+    "wave_tables",
+    "campaign_where"
+  ]
+}

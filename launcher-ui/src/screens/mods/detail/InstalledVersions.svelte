@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, ConfirmDialog } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ModSummary } from "../../../lib/bindings";
@@ -24,34 +25,34 @@
   async function remove() {
     const version = target;
     await call(commands.modVersionRemove(summary.id, version));
-    toasts.info(`Removed version ${version} of ${summary.name}.`);
+    toasts.info(t("mods.installed_versions.removed", { version, name: summary.name }));
     await modsStore.load();
   }
 </script>
 
 <div class="versions" data-testid="installed-versions">
-  <span class="label">Installed versions</span>
-  <ul aria-label={`Installed versions of ${summary.name}`}>
+  <span class="label">{t("mods.installed_versions.installed_versions")}</span>
+  <ul aria-label={t("mods.installed_versions.of", { name: summary.name })}>
     {#each summary.installed_versions as v (v)}
       <li>
         <span class="version">{v}</span>
         {#if v === summary.version}
-          <span class="qm-muted note">Used by this profile</span>
+          <span class="qm-muted note">{t("mods.installed_versions.used_by_this_profile")}</span>
         {/if}
-        <Button size="sm" variant="ghost" disabled={blocked !== null} title={blocked ?? undefined} aria-label={`Remove version ${v}`} onclick={() => ask(v)}>
-          Remove
+        <Button size="sm" variant="ghost" disabled={blocked !== null} title={blocked ?? undefined} aria-label={t("mods.installed_versions.remove_label", { version: v })} onclick={() => ask(v)}>
+          {t("common.remove")}
         </Button>
       </li>
     {/each}
   </ul>
-  <span class="qm-muted help">Pick the version a profile uses in the mod list. Remove the ones you no longer need.</span>
+  <span class="qm-muted help">{t("mods.installed_versions.pick_the_version_a_profile")}</span>
 </div>
 
 <ConfirmDialog
   bind:open={confirmOpen}
-  title={`Remove version ${target}?`}
-  body={`Version ${target} of ${summary.name} is deleted from the launcher's library. A profile set to use it goes back to the newest installed version. The other versions stay.`}
-  confirmLabel="Remove version"
+  title={t("mods.installed_versions.confirm_title", { version: target })}
+  body={t("mods.installed_versions.confirm_body", { version: target, name: summary.name })}
+  confirmLabel={t("mods.installed_versions.remove_version")}
   onconfirm={remove}
 />
 

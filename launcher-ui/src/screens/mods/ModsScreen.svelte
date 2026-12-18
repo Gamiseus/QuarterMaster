@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Screen, ScrollRegion, Tabs } from "../../components/ui";
   import { onFileDrop } from "../../lib/dragdrop";
   import BrowseTab from "./browse/BrowseTab.svelte";
@@ -8,11 +9,11 @@
   import PatchesTab from "./patches/PatchesTab.svelte";
   import { modsView } from "./mods-view.svelte";
 
-  const TABS = [
-    { value: "installed", label: "Installed" },
-    { value: "browse", label: "Browse" },
-    { value: "patches", label: "Patches" },
-  ];
+  const TABS = $derived([
+    { value: "installed", label: t("mods.mods_screen.installed") },
+    { value: "browse", label: t("common.browse") },
+    { value: "patches", label: t("mods.detail_panel.patches") },
+  ]);
 
   let addOpen = $state(false);
   let dropped = $state<{ paths: string[] } | null>(null);
@@ -47,8 +48,8 @@
 
 <!-- Each tab lays out its own scroll regions, so the screen body does not scroll. -->
 <Screen
-  title="Mods"
-  intro="Switch mods on or off, set the order they load in, and see what they change in the game."
+  title={t("mods.mods_screen.mods")}
+  intro={t("mods.mods_screen.intro")}
   scroll={false}
 >
   <Tabs

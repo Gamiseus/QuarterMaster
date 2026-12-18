@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { IconClose, IconMore } from "../../../components/icons";
   import { Button, Checkbox, EmptyState, IconButton, Menu, Panel, ScrollRegion, Skeleton, StencilHeading, Tabs } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type ConfigValue, type ModDetail, type ModSummary } from "../../../lib/bindings";
   import { onEvent } from "../../../lib/events";
   import { stableJson } from "../../../lib/json";
@@ -38,7 +39,7 @@
   const uninstallReason = $derived(installs.blockReason("uninstall") ?? undefined);
   const actions = $derived([
     {
-      label: "Uninstall...",
+      label: t("mods.common.uninstall_more"),
       danger: true,
       disabled: uninstallReason !== undefined,
       disabledReason: uninstallReason,
@@ -51,11 +52,11 @@
 
   const modId = $derived(mod?.id ?? null);
   const tabs = $derived([
-    { value: "overview", label: "Overview" },
-    ...(mod?.has_config ? [{ value: "options", label: "Options" }] : []),
-    { value: "load-order", label: "Load order" },
-    { value: "patches", label: "Patches" },
-    { value: "security", label: "Security" },
+    { value: "overview", label: t("mods.detail_panel.overview") },
+    ...(mod?.has_config ? [{ value: "options", label: t("mods.detail_panel.options") }] : []),
+    { value: "load-order", label: t("mods.detail_panel.load_order") },
+    { value: "patches", label: t("mods.detail_panel.patches") },
+    { value: "security", label: t("mods.detail_panel.security") },
   ]);
 
   /** `quiet` keeps the current detail on screen until the new one lands (a refresh, not a new mod). */
@@ -77,7 +78,7 @@
       if (mine !== seq) return;
       // A failed refresh keeps what is shown; the toast from call() reports it.
       if (quiet && detail.status === "ready" && detail.data.summary.id === id) return;
-      detail = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      detail = { status: "error", message: errorText(e) };
     }
   }
 
@@ -95,7 +96,7 @@
   });
 
   $effect(() => {
-    if (!tabs.some((t) => t.value === modsView.detailTab)) modsView.detailTab = "overview";
+    if (!tabs.some((x) => x.value === modsView.detailTab)) modsView.detailTab = "overview";
   });
 
   function configSaved(values: Partial<Record<string, ConfigValue>>) {
@@ -105,48 +106,48 @@
 
 {#if !mod}
   <Panel>
-    <EmptyState title="Select a mod" body="Pick a mod in the list to read about it, change its options, see where it loads and what it changes." />
+    <EmptyState title={t("mods.detail_panel.select")} body={t("mods.detail_panel.select_text")} />
   </Panel>
 {:else}
   <Panel corners class="detail-panel">
     <header class="head">
       <div class="title">
         <StencilHeading level={2}>{mod.name}</StencilHeading>
-        <span class="qm-muted version">{mod.kind === "assets" ? "Assets only" : `Version ${mod.version}`}</span>
+        <span class="qm-muted version">{mod.kind === "assets" ? t("mods.common.assets_only") : t("mods.detail_panel.version", { version: mod.version })}</span>
       </div>
       <div class="head-actions">
         <Checkbox
           checked={mod.enabled}
-          label="Enabled"
+          label={t("mods.detail_panel.enabled")}
           disabled={!canMutate}
           onCheckedChange={(v: boolean) => onenabledchange?.(v)}
         />
         <Menu items={actions} align="end">
           {#snippet trigger({ props })}
-            <IconButton icon={IconMore} label="More actions" {...props} />
+            <IconButton icon={IconMore} label={t("mods.detail_panel.more_actions")} {...props} />
           {/snippet}
         </Menu>
         {#if onclose}
-          <IconButton icon={IconClose} label="Close details" onclick={onclose} />
+          <IconButton icon={IconClose} label={t("mods.detail_panel.close")} onclick={onclose} />
         {/if}
       </div>
     </header>
     <UpdateAction {mod} />
     {#if detail.status === "loading"}
-      <div aria-busy="true" aria-label="Loading mod details">
+      <div aria-busy="true" aria-label={t("mods.detail_panel.loading")}>
         <Skeleton lines={6} />
       </div>
     {:else if detail.status === "error"}
       <div class="error" role="alert">
-        <p>{detail.message}</p>
-        <Button size="sm" onclick={() => load(mod.id)}>Retry</Button>
+        <p>{qm(detail.message)}</p>
+        <Button size="sm" onclick={() => load(mod.id)}>{t("common.retry")}</Button>
       </div>
     {:else}
       {@const data = detail.data}
       <Tabs bind:value={modsView.detailTab} {tabs} class="detail-tabs" fill>
         {#snippet content(value)}
           <!-- The header and tabs stay put; only this body scrolls. -->
-          <ScrollRegion class="body" label={tabs.find((t) => t.value === value)?.label}>
+          <ScrollRegion class="body" label={tabs.find((x) => x.value === value)?.label}>
             {#if value === "overview"}
               <OverviewTab detail={data} />
             {:else if value === "options" && data.config_schema}
@@ -158,7 +159,7 @@
                 onsaved={configSaved}
               />
             {:else if value === "options"}
-              <p class="qm-muted">This mod has no options.</p>
+              <p class="qm-muted">{t("mods.detail_panel.no_options")}</p>
             {:else if value === "load-order"}
               <LoadOrderTab modId={mod.id} enabled={mod.enabled} manifest={data.manifest} />
             {:else if value === "patches"}

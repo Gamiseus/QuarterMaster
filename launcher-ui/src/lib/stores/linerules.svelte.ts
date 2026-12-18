@@ -2,6 +2,7 @@ import { call } from "../api";
 import { commands, type LineRulesDiff } from "../bindings";
 import { loadOrder } from "./loadorder.svelte";
 import { profiles } from "./profiles.svelte";
+import { t } from "../i18n.svelte";
 
 /** The line rules notice's key in `ModProfile.notices_seen` (D51). */
 export const NOTICE_LINE_RULES = "stacking_v2";
@@ -34,8 +35,8 @@ class LineRulesStore {
     const c = this.change;
     if (!c) return "";
     const places = c.stacks.length + c.rungs.length;
-    if (places > 0) return places === 1 ? "1 place" : `${places} places`;
-    return c.files.length === 1 ? "1 file" : `${c.files.length} files`;
+    if (places > 0) return t("linerules.places", { count: places });
+    return t("mods.file_list.files", { count: c.files.length });
   }
 
   /** The answer: true uses the newer rules, false keeps the older ones. The notice counts as seen. */

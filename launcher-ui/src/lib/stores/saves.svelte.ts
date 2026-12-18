@@ -1,5 +1,5 @@
 import { SvelteMap } from "svelte/reactivity";
-import { call } from "../api";
+import { call, errorText } from "../api";
 import {
   commands,
   type QmEvent,
@@ -54,7 +54,7 @@ class SavesStore {
       const data = await call(commands.saveDetail(id));
       if (this.#detailSeq.get(id) === seq) this.detail.set(id, { status: "ready", data });
     } catch (e) {
-      if (this.#detailSeq.get(id) === seq) this.detail.set(id, { status: "error", message: e instanceof Error ? e.message : String(e) });
+      if (this.#detailSeq.get(id) === seq) this.detail.set(id, { status: "error", message: errorText(e) });
     }
   }
 

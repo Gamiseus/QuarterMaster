@@ -27,6 +27,7 @@ export const settings: SettingsView = {
   color_vision: "standard",
   high_contrast: false,
   text_scale: 1,
+  language: "",
   mod_colors: {},
   window: { vsync: null, resizable: null, width: null, height: null, borderless: null, display: null, fullscreen: null, fullscreen_type: null },
   mods_source: "library",

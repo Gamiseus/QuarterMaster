@@ -1,0 +1,23 @@
+name = "One game mode"
+page = "Game modes"
+order = 1
+section = "Changing one mode only"
+summary = "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in advanced trench mode only, and more tactical points in one of Classic's start modes."
+open = "modes.lua"
+try_next = ["Keep a change to the Campaign with a where block instead of Lua, where the table takes one.", "Answer battle_won and battle_lost: they say held or overrun in advanced trench mode.", "Wrap another game function the same way, calling the original outside the mode."]
+[[examples]]
+section = "Telling the modes apart"
+block = 1
+file = "modes.lua"
+[[examples]]
+section = "Changing one mode only"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Changing one mode only"
+block = 2
+file = "modes.lua"
+[[examples]]
+section = "Changing one mode only"
+block = 3
+file = "modes.lua"

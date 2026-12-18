@@ -90,10 +90,11 @@ impl Service {
         if updated == 0 {
             return Ok(None);
         }
-        let mut notice = format!(
-            "Launch settings were simplified: {updated} {} updated.",
-            if updated == 1 { "profile" } else { "profiles" }
-        );
+        let mut notice = if updated == 1 {
+            "Launch settings were simplified: 1 profile updated.".to_string()
+        } else {
+            format!("Launch settings were simplified: {updated} profiles updated.")
+        };
         if !kept_modded.is_empty() {
             notice.push_str(&format!(
                 " {} now {} the default launch method; play vanilla with the Vanilla profile.",

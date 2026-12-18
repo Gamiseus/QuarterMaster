@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button } from "../../../components/ui";
   import FileViewDialog from "../../../components/FileViewDialog.svelte";
   import StatusIcon from "../../../components/StatusIcon.svelte";
@@ -77,34 +78,32 @@
   /** The installed mods a conflict names, to open from its row. */
   const modsOf = (c: DetectedConflict) => [...new Set([c.mod_a_id, c.mod_b_id].filter((m): m is string => !!m && m in modNames && m !== "qm_glue"))];
 
-  const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
   const parts = $derived(
     [
-      openList.length > 0 ? count(openList.length, "conflict outside the files", "conflicts outside the files") : "",
-      dismissedList.length > 0 ? count(dismissedList.length, "dismissed conflict", "dismissed conflicts") : "",
-      orderList.length > 0 ? count(orderList.length, "order rule or place not used", "order rules or places not used") : "",
-      waiting.length > 0 ? count(waiting.length, "adjusted copy waiting", "adjusted copies waiting") : "",
-      compileNote ? "a note on the compile check" : "",
+      openList.length > 0 ? t("mods.patch_notes.part_open", { count: openList.length }) : "",
+      dismissedList.length > 0 ? t("mods.patch_notes.part_dismissed", { count: dismissedList.length }) : "",
+      orderList.length > 0 ? t("mods.patch_notes.part_order", { count: orderList.length }) : "",
+      waiting.length > 0 ? t("mods.patch_notes.part_waiting", { count: waiting.length }) : "",
+      compileNote ? t("mods.patch_notes.part_compile") : "",
     ].filter((p) => p !== ""),
   );
   const total = $derived(unlisted.length + orderList.length + waiting.length + (compileNote ? 1 : 0));
 </script>
 
 {#if total > 0}
-  <section class={["notes", { open }]} aria-label="Notes on this profile's patches" data-testid="patch-notes">
+  <section class={["notes", { open }]} aria-label={t("mods.patch_notes.notes_on_this_profile_s")} data-testid="patch-notes">
     <div class="bar">
       <StatusIcon tone={openList.length > 0 ? "warn" : "info"} />
       <span class="summary">{parts.join(", ")}</span>
-      <Button size="sm" variant="ghost" aria-expanded={open} onclick={toggle}>{open ? "Hide" : "Show"}</Button>
+      <Button size="sm" variant="ghost" aria-expanded={open} onclick={toggle}>{open ? t("common.hide") : t("common.show")}</Button>
     </div>
     {#if open}
       <div class="body">
         {#if openList.length > 0}
-          <div class="group" aria-label="Conflicts not in a file" data-testid="unlisted-conflicts">
-            <p class="title">{openList.length === 1 ? "1 conflict is" : `${openList.length} conflicts are`} not tied to a line in a file:</p>
+          <div class="group" aria-label={t("mods.patch_notes.conflicts_not_in_a_file")} data-testid="unlisted-conflicts">
+            <p class="title">{t("mods.patch_notes.open_title", { count: openList.length })}</p>
             <p class="qm-muted hint">
-              They come from whole modules or shared names, so no file view shows them. Each one names the mods involved.
-              Dismiss one you have looked at: it stays listed below and stops counting in this profile.
+              {t("mods.patch_notes.they_come_from_whole_modules")}
             </p>
             <ul>
               {#each openList as c (c.id)}
@@ -112,16 +111,16 @@
                   <span class="text">{explainConflict(c, { records: [], modName })}</span>
                   <span class="acts">
                     {#if (c.suggestions?.length ?? 0) > 0}
-                      <Button size="sm" onclick={() => resolver.show(c.id)}>Resolve...</Button>
+                      <Button size="sm" onclick={() => resolver.show(c.id)}>{t("common.resolve")}</Button>
                     {/if}
                     {#if isFile(c)}
-                      <Button size="sm" variant="ghost" onclick={() => view(c)}>View {c.target_file}</Button>
+                      <Button size="sm" variant="ghost" onclick={() => view(c)}>{t("mods.patch_notes.view_file", { file: c.target_file })}</Button>
                     {/if}
                     {#each modsOf(c) as m (m)}
-                      <Button size="sm" variant="ghost" onclick={() => openMod(m, "patches")}>Open {modName(m)}</Button>
+                      <Button size="sm" variant="ghost" onclick={() => openMod(m, "patches")}>{t("mods.patch_notes.open_mod", { name: modName(m) })}</Button>
                     {/each}
                     {#if c.severity !== "error"}
-                      <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => dismiss(c, true)}>Dismiss</Button>
+                      <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => dismiss(c, true)}>{t("common.dismiss")}</Button>
                     {/if}
                   </span>
                 </li>
@@ -130,11 +129,11 @@
           </div>
         {/if}
         {#if dismissedList.length > 0}
-          <div class="group" aria-label="Dismissed conflicts" data-testid="dismissed-conflicts">
+          <div class="group" aria-label={t("mods.patch_notes.dismissed_conflicts")} data-testid="dismissed-conflicts">
             <p class="title">
-              {dismissedList.length === 1 ? "1 dismissed conflict" : `${dismissedList.length} dismissed conflicts`}
+              {t("mods.patch_notes.part_dismissed", { count: dismissedList.length })}
               <Button size="sm" variant="ghost" aria-expanded={showDismissed} onclick={() => (showDismissed = !showDismissed)}>
-                {showDismissed ? "Hide" : "Show"}
+                {showDismissed ? t("common.hide") : t("common.show")}
               </Button>
             </p>
             {#if showDismissed}
@@ -144,9 +143,9 @@
                     <span class="text qm-muted">{explainConflict(c, { records: [], modName })}</span>
                     <span class="acts">
                       {#if isFile(c)}
-                        <Button size="sm" variant="ghost" onclick={() => view(c)}>View {c.target_file}</Button>
+                        <Button size="sm" variant="ghost" onclick={() => view(c)}>{t("mods.patch_notes.view_file", { file: c.target_file })}</Button>
                       {/if}
-                      <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => dismiss(c, false)}>Show again</Button>
+                      <Button size="sm" variant="ghost" disabled={!canMutate || busy} onclick={() => dismiss(c, false)}>{t("mods.patch_notes.show_again")}</Button>
                     </span>
                   </li>
                 {/each}
@@ -155,8 +154,8 @@
           </div>
         {/if}
         {#if orderList.length > 0}
-          <div class="group" aria-label="Order notes" data-testid="order-notes">
-            <p class="title">{orderList.length === 1 ? "1 order rule or place is" : `${orderList.length} order rules or places are`} not used:</p>
+          <div class="group" aria-label={t("mods.patch_notes.order_notes")} data-testid="order-notes">
+            <p class="title">{t("mods.patch_notes.order_title", { count: orderList.length })}</p>
             <ul>
               {#each orderList as note, i (`${note}:${i}`)}<li><span class="text">{note}</span></li>{/each}
             </ul>
@@ -166,14 +165,14 @@
           <p class="line" role="note" data-testid="waiting-note">{note}</p>
         {/each}
         {#if compileNote}
-          <p class="line" role="note" data-testid="compile-note">{compileNote}</p>
+          <p class="line" role="note" data-testid="compile-note">{qm(compileNote)}</p>
         {/if}
       </div>
     {/if}
   </section>
 {/if}
 
-<FileViewDialog bind:open={viewOpen} title={viewFile} files={[{ source: "vanilla", path: viewFile, label: "The game's file" }]} />
+<FileViewDialog bind:open={viewOpen} title={viewFile} files={[{ source: "vanilla", path: viewFile, label: t("mods.common.game_file") }]} />
 
 <style>
   .notes {

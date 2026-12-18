@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge, Button, Callout, Checkbox } from "../../../components/ui";
   import type { FileDiff, PreviewResult } from "../../../lib/bindings";
   import { fallbackLine } from "../../../lib/patches/explain";
@@ -35,7 +36,7 @@
   const fallbacks = $derived(impact?.fallbacks_new ?? []);
   const fixedFallbacks = $derived(impact?.fallbacks_fixed ?? []);
   /** The user's fixes this one takes the place of. */
-  const replaced = $derived(replacedFixes(impact, (id) => fixes.list.find((f) => f.id === id)?.label ?? null));
+  const replaced = $derived(replacedFixes(impact, (id) => qm(fixes.list.find((f) => f.id === id)?.label) ?? null));
   /** An order that runs a mod before one it depends on: Apply needs "I understand" (D39). */
   const warnings = $derived(option.action.type === "order" ? (impact?.relation_warnings ?? []) : []);
   const diff = $derived<FileDiff | null>(preview?.file ? { original_lines: original, result: preview.file } : null);
@@ -45,90 +46,90 @@
 <div class={["fix", { unavailable }]}>
   <div class="head">
     <button type="button" class="toggle" aria-expanded={expanded} aria-controls={`${uid}-body`} onclick={() => (expanded = !expanded)}>
-      {option.label}
+      {qm(option.label)}
     </button>
     {#if unavailable}
-      <Badge>Cannot be used</Badge>
+      <Badge>{t("mods.fix_option.cannot_be_used")}</Badge>
     {:else if resolves === null}
-      <Badge>Checking...</Badge>
+      <Badge>{t("common.checking")}</Badge>
     {:else if breaks}
-      <Badge tone="danger">Breaks {impact?.compile_errors_new.join(", ")}</Badge>
+      <Badge tone="danger">{t("mods.common.breaks", { files: impact?.compile_errors_new.join(", ") })}</Badge>
     {:else if resolves}
-      <Badge tone="ok">Resolves this conflict</Badge>
+      <Badge tone="ok">{t("mods.fix_option.resolves_this_conflict")}</Badge>
     {:else}
-      <Badge tone="warn">Does not resolve it</Badge>
+      <Badge tone="warn">{t("mods.fix_option.does_not_resolve_it")}</Badge>
     {/if}
     {#if preview && preview.new_conflicts.length > 0}
-      <Badge tone="warn">{preview.new_conflicts.length} new {preview.new_conflicts.length === 1 ? "conflict" : "conflicts"}</Badge>
+      <Badge tone="warn">{t("mods.fix_option.new_conflicts", { count: preview.new_conflicts.length })}</Badge>
     {/if}
     {#if moved > 0}
-      <Badge tone="info">Moves {moved} shared-line {moved === 1 ? "block" : "blocks"}</Badge>
+      <Badge tone="info">{t("mods.fix_option.moves_blocks", { count: moved })}</Badge>
     {/if}
     {#if fallbacks.length > 0}
-      <Badge tone="warn">Uses its own line elsewhere</Badge>
+      <Badge tone="warn">{t("mods.fix_option.uses_its_own_line_elsewhere")}</Badge>
     {/if}
     <Button
       size="sm"
       disabled={!canMutate || unavailable !== null || preview === null || breaks || (warnings.length > 0 && !understood)}
-      title={breaks ? "This fix would stop a game file from compiling." : undefined}
-      onclick={onapply}>Apply</Button
+      title={breaks ? t("mods.fix_option.breaks_title") : undefined}
+      onclick={onapply}>{t("common.apply")}</Button
     >
   </div>
   {#if unavailable}
-    <p class="qm-muted why">Cannot be used: {unavailable}.</p>
+    <p class="qm-muted why">{t("mods.fix_option.unavailable", { reason: unavailable })}</p>
   {/if}
-  {#if option.note}<p class="qm-muted">{option.note}.</p>{/if}
+  {#if option.note}<p class="qm-muted">{qm(option.note)}.</p>{/if}
   {#if option.oldText && option.newText}
     <dl class="lines">
-      <dt>Was</dt><dd><code>{option.oldText.trim()}</code></dd>
-      <dt>Now</dt><dd><code>{option.newText.trim()}</code></dd>
+      <dt>{t("mods.fix_option.was")}</dt><dd><code>{option.oldText.trim()}</code></dd>
+      <dt>{t("mods.fix_option.now")}</dt><dd><code>{option.newText.trim()}</code></dd>
     </dl>
   {/if}
   {#if option.nextTo && !unavailable}<p class="qm-muted">{fallbackLine(option.nextTo)}</p>{/if}
   {#if warnings.length > 0}
-    <Callout tone="warn" title="This order may break a mod.">
+    <Callout tone="warn" title={t("mods.fix_option.this_order_may_break_a")}>
       <ul class="warnings">
-        {#each warnings as w (w.rule + w.text)}<li>{w.text}.</li>{/each}
+        {#each warnings as w (w.rule + w.text)}<li>{qm(w.text)}.</li>{/each}
       </ul>
-      {#snippet action()}<Checkbox label="I understand" bind:checked={understood} />{/snippet}
+      {#snippet action()}<Checkbox label={t("mods.fix_option.i_understand")} bind:checked={understood} />{/snippet}
     </Callout>
   {/if}
   <FactionNote {impact} {modNames} />
   {#if expanded}
     <div class="body" id={`${uid}-body`}>
       {#if option.disables.length > 0}
-        <p>Turns off for this profile: {option.disables.map(name).join(", ")}.</p>
+        <p>{t("mods.fix_option.turns_off", { patches: option.disables.map(name).join(", ") })}</p>
       {/if}
       {#if preview && preview.new_conflicts.length > 0}
-        <p>Causes: {preview.conflicts.filter((c) => preview.new_conflicts.includes(c.id)).map((c) => c.description).join(" ")}</p>
+        <p>{t("mods.fix_option.causes", { conflicts: preview.conflicts.filter((c) => preview.new_conflicts.includes(c.id)).map((c) => c.description).join(" ") })}</p>
       {/if}
       {#if sideEffects.length > 0}
-        <p>Also: {sideEffects.join("; ")}.</p>
+        <p>{t("mods.fix_option.also", { effects: sideEffects.join("; ") })}</p>
       {/if}
       {#each fallbacks as f (f.file + f.patch_id + f.site_line)}
-        <p>{name(f.patch_id)} would use its own line in {f.file}: {f.reason}.</p>
+        <p>{t("mods.fix_option.own_line", { name: name(f.patch_id), file: f.file, reason: f.reason })}</p>
       {/each}
       {#each replaced as label (label)}
-        <p>Replaces your fix "{label}".</p>
+        <p>{t("mods.common.replaces_fix", { name: label })}</p>
       {/each}
       {#each fixedFallbacks as f (f.file + f.patch_id + f.site_line)}
-        <p>{name(f.patch_id)} goes back to the line its fix puts it on in {f.file}.</p>
+        <p>{t("mods.fix_option.back_to_fix", { name: name(f.patch_id), file: f.file })}</p>
       {/each}
       {#if impact && impact.compile_errors_fixed.length > 0}
-        <p>Makes {impact.compile_errors_fixed.join(", ")} compile again.</p>
+        <p>{t("mods.fix_option.compiles_again", { files: impact.compile_errors_fixed.join(", ") })}</p>
       {/if}
       {#if impact && impact.compile_errors_existing.length > 0}
-        <p class="qm-muted">{impact.compile_errors_existing.join(", ")} still does not compile.</p>
+        <p class="qm-muted">{t("mods.fix_option.still_broken", { files: impact.compile_errors_existing.join(", ") })}</p>
       {/if}
       {#if impact && impact.files_changed.length > 1}
-        <p class="qm-muted">Changes {impact.files_changed.length} files: {impact.files_changed.join(", ")}.</p>
+        <p class="qm-muted">{t("mods.fix_option.changes_files", { count: impact.files_changed.length, files: impact.files_changed.join(", ") })}</p>
       {/if}
       {#if diff}
         <div class="preview"><DiffView {diff} {modNames} /></div>
       {:else if preview}
-        <p class="qm-muted">The file has no patches left after this fix.</p>
+        <p class="qm-muted">{t("mods.fix_option.the_file_has_no_patches")}</p>
       {:else if unavailable}
-        <p class="qm-muted">No preview: this option cannot be used here.</p>
+        <p class="qm-muted">{t("mods.fix_option.no_preview_this_option_cannot")}</p>
       {/if}
     </div>
   {/if}

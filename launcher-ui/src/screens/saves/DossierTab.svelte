@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { EmptyState, KeyValueList, Section } from "../../components/ui";
   import type { SaveProfile, SaveSummary } from "../../lib/bindings";
   import { isEmptySave, modeSections, squadRows } from "../../lib/saves/dossier";
@@ -25,24 +26,24 @@
 
 <div class="dossier">
   {#if isEmptySave(summary)}
-    <EmptyState title="No progress yet." body="Play a game in this slot and its dossier fills in." />
+    <EmptyState title={t("saves.dossier_tab.no_progress_yet")} body={t("saves.dossier_tab.empty_text")} />
   {:else}
     <!-- One section per game mode the save has progress in; the save keeps them apart. -->
     {#each sections as sec (sec.mode)}
       <Section title={sec.title}>
-        <KeyValueList label="{sec.title} figures" items={sec.rows} />
+        <KeyValueList label={t("saves.dossier_tab.figures", { title: sec.title })} items={sec.rows} />
       </Section>
     {/each}
-    <Section title="Squad">
-      <KeyValueList label="Squad figures" items={squad} />
+    <Section title={t("saves.dossier_tab.squad")}>
+      <KeyValueList label={t("saves.dossier_tab.squad_figures")} items={squad} />
     </Section>
   {/if}
 
-  <Section title="Mods last used">
+  <Section title={t("saves.dossier_tab.mods_last_used")}>
     {#if mods.length > 0}
-      <KeyValueList label="Mods last used with this slot" items={mods} />
+      <KeyValueList label={t("saves.dossier_tab.mods_last_used_with_this")} items={mods} />
     {:else}
-      <p class="qm-muted none">No mods recorded for this slot.</p>
+      <p class="qm-muted none">{t("saves.dossier_tab.no_mods_recorded_for_this")}</p>
     {/if}
   </Section>
 

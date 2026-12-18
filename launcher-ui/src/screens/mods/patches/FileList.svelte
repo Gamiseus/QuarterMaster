@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Badge, Select } from "../../../components/ui";
   import type { FileStat } from "../../../lib/bindings";
 
@@ -13,21 +14,20 @@
 
   let { stats, selected, modNames, onselect, modFilter = $bindable("") }: Props = $props();
 
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const name = (m: string) => modNames[m] ?? m;
   const modItems = $derived([
-    { value: "", label: "All mods" },
+    { value: "", label: t("mods.file_list.all_mods") },
     ...[...new Set(stats.flatMap((s) => s.mods))].sort((a, b) => name(a).localeCompare(name(b))).map((m) => ({ value: m, label: name(m) })),
   ]);
   const shown = $derived(modFilter ? stats.filter((s) => s.mods.includes(modFilter)) : stats);
 </script>
 
 <div class="file-list">
-  <Select label="Show files changed by" items={modItems} bind:value={modFilter} />
+  <Select label={t("mods.file_list.show_files_changed_by")} items={modItems} bind:value={modFilter} />
   {#if shown.length === 0}
-    <p class="qm-muted">No files match.</p>
+    <p class="qm-muted">{t("mods.file_list.no_files_match")}</p>
   {:else}
-    <ul aria-label="Changed files">
+    <ul aria-label={t("mods.file_list.changed_files")}>
       {#each shown as s (s.target_file)}
         <li>
           <button
@@ -38,12 +38,12 @@
           >
             <span class="path">{s.target_file}</span>
             <span class="meta qm-muted">
-              {s.original_lines} → {s.patched_lines} lines · {plural(s.patches, "patch", "patches")} · {plural(s.mods.length, "mod", "mods")}
+              {t("mods.file_list.lines", { from: s.original_lines, to: s.patched_lines })} · {t("mods.file_list.patches", { count: s.patches })} · {t("mods.file_list.mods", { count: s.mods.length })}
             </span>
             {#if s.conflicts > 0 || s.broken > 0}
               <span class="badges">
-                {#if s.conflicts > 0}<Badge tone="warn">{plural(s.conflicts, "conflict", "conflicts")}</Badge>{/if}
-                {#if s.broken > 0}<Badge tone="danger">{s.broken} broken</Badge>{/if}
+                {#if s.conflicts > 0}<Badge tone="warn">{t("components.health_summary.conflicts", { count: s.conflicts })}</Badge>{/if}
+                {#if s.broken > 0}<Badge tone="danger">{t("mods.file_list.broken", { count: s.broken })}</Badge>{/if}
               </span>
             {/if}
           </button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { languages, t } from "../../lib/i18n.svelte";
   import { Badge, FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
   import type { ColourVision } from "../../lib/settings/cvd";
   import { normalizeTheme, THEMES, type Theme } from "../../lib/settings/form";
@@ -6,15 +7,29 @@
   import { cssVars } from "../../lib/actions/cssVars";
   import { app } from "../../lib/stores/app.svelte";
 
-  const THEME_ITEMS = THEMES.map((t) => ({ value: t.value as Theme, label: t.label }));
+  const THEME_LABELS: Record<Theme, () => string> = {
+    system: () => t("settings.appearance_card.theme_system"),
+    dark: () => t("settings.appearance_card.theme_dark"),
+    light: () => t("settings.appearance_card.theme_light"),
+    graphite: () => t("settings.appearance_card.theme_graphite"),
+    black: () => t("settings.appearance_card.theme_black"),
+    midnight: () => t("settings.appearance_card.theme_midnight"),
+    paper: () => t("settings.appearance_card.theme_paper"),
+    desert: () => t("settings.appearance_card.theme_desert"),
+  };
+  const THEME_ITEMS = $derived(THEMES.map((th) => ({ value: th.value as Theme, label: THEME_LABELS[th.value]() })));
 
-  const VISIONS: { value: ColourVision; label: string; description: string }[] = [
-    { value: "standard", label: "Standard", description: "The default colours." },
-    { value: "deutan", label: "Deuteranopia", description: "Red-green, green weak. The most common; blue, yellow and orange replace green and red." },
-    { value: "protan", label: "Protanopia", description: "Red-green, red weak. Like deuteranopia, with a brighter danger colour, as reds look dark." },
-    { value: "tritan", label: "Tritanopia", description: "Blue-yellow. Rare; teal, pink and red replace blue and yellow." },
-    { value: "mono", label: "Monochrome", description: "Greys in clear steps, for greyscale filters. Status icons do the rest." },
-  ];
+  const VISIONS: { value: ColourVision; label: string; description: string }[] = $derived([
+    { value: "standard", label: t("settings.appearance_card.vision_standard"), description: t("settings.appearance_card.vision_standard_text") },
+    { value: "deutan", label: t("settings.appearance_card.vision_deutan"), description: t("settings.appearance_card.vision_deutan_text") },
+    { value: "protan", label: t("settings.appearance_card.vision_protan"), description: t("settings.appearance_card.vision_protan_text") },
+    { value: "tritan", label: t("settings.appearance_card.vision_tritan"), description: t("settings.appearance_card.vision_tritan_text") },
+    { value: "mono", label: t("settings.appearance_card.vision_mono"), description: t("settings.appearance_card.vision_mono_text") },
+  ]);
+
+  /** Shown once a second language ships: "" follows Windows. */
+  const LANGUAGES = languages();
+  const languageItems = $derived([{ value: "", label: t("settings.appearance_card.language_system") }, ...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))]);
 
   const s = $derived(app.settings);
   const disabled = $derived(!app.startupDone || !s);
@@ -35,6 +50,10 @@
     if (v && v !== s?.theme) save({ theme: v });
   }
 
+  function pickLanguage(v: string | undefined) {
+    if (v !== undefined && v !== (s?.language ?? "")) save({ language: v });
+  }
+
   function pickVision(v: ColourVision | undefined) {
     if (v && v !== vision) save({ color_vision: v });
   }
@@ -48,15 +67,20 @@
 </script>
 
 <Panel class="settings-card">
-  <StencilHeading level={2}>Appearance</StencilHeading>
+  <StencilHeading level={2}>{t("settings.appearance_card.title")}</StencilHeading>
   <div class="settings-fields">
     <div>
-    <FieldRow label="Theme" help="System follows Windows. Graphite and Black are neutral dark themes.">
-      <Select class="control-select" label="Theme" hideLabel items={THEME_ITEMS} {disabled} bind:value={() => theme, pickTheme} />
+    {#if LANGUAGES.length > 1}
+      <FieldRow label={t("settings.appearance_card.language")} help={t("settings.appearance_card.language_help")}>
+        <Select class="control-select" label={t("settings.appearance_card.language")} hideLabel items={languageItems} {disabled} bind:value={() => s?.language ?? "", pickLanguage} />
+      </FieldRow>
+    {/if}
+    <FieldRow label={t("settings.appearance_card.theme")} help={t("settings.appearance_card.theme_help")}>
+      <Select class="control-select" label={t("settings.appearance_card.theme")} hideLabel items={THEME_ITEMS} {disabled} bind:value={() => theme, pickTheme} />
     </FieldRow>
-    <FieldRow label="High contrast" help="Stronger text and borders. Works with any colour mode.">
+    <FieldRow label={t("settings.appearance_card.high_contrast")} help={t("settings.appearance_card.high_contrast_help")}>
       <Switch
-        label="High contrast"
+        label={t("settings.appearance_card.high_contrast")}
         hideLabel
         {disabled}
         bind:checked={() => s?.high_contrast ?? false, (v) => save({ high_contrast: v })}
@@ -64,23 +88,23 @@
     </FieldRow>
     <!-- One row, like the other settings: the list of modes is in the select, and the
          samples show the mode in use, since a pick applies at once. -->
-    <FieldRow class="vision-row" label="Colour vision" help={visionHelp}>
-      <Select class="control-select" label="Colour vision" hideLabel items={VISIONS} {disabled} bind:value={() => vision, pickVision} />
+    <FieldRow class="vision-row" label={t("settings.appearance_card.colour_vision")} help={visionHelp}>
+      <Select class="control-select" label={t("settings.appearance_card.colour_vision")} hideLabel items={VISIONS} {disabled} bind:value={() => vision, pickVision} />
     </FieldRow>
-    <div class="samples" data-cvd-preview={vision} aria-label="Status colours in this mode">
-      <Badge tone="ok">OK</Badge>
-      <Badge tone="warn">Check</Badge>
-      <Badge tone="danger">Problem</Badge>
-      <Badge tone="info">Info</Badge>
+    <div class="samples" data-cvd-preview={vision} aria-label={t("settings.appearance_card.samples")}>
+      <Badge tone="ok">{t("settings.appearance_card.sample_ok")}</Badge>
+      <Badge tone="warn">{t("settings.appearance_card.sample_check")}</Badge>
+      <Badge tone="danger">{t("settings.appearance_card.sample_problem")}</Badge>
+      <Badge tone="info">{t("settings.appearance_card.sample_info")}</Badge>
     </div>
     </div>
     <div>
-    <FieldRow label="Text size" help="Small text grows most and headings least, so the layout keeps its shape.">
+    <FieldRow label={t("settings.appearance_card.text_size")} help={t("settings.appearance_card.text_size_help")}>
       <div class="scale">
         <input
           id="qm-text-scale"
           type="range"
-          aria-label="Text size"
+          aria-label={t("settings.appearance_card.text_size")}
           min={TEXT_SCALE_MIN}
           max={TEXT_SCALE_MAX}
           step={TEXT_SCALE_STEP}
@@ -103,9 +127,9 @@
         "--sample-12": `${scaledSize(12, scale)}px`,
       }}
     >
-      <span class="qm-stencil sample-heading">Field report</span>
-      <span class="sample-body">Body text at this size.</span>
-      <span class="qm-muted sample-small">Captions and badges.</span>
+      <span class="qm-stencil sample-heading">{t("settings.appearance_card.sample_heading")}</span>
+      <span class="sample-body">{t("settings.appearance_card.sample_body")}</span>
+      <span class="qm-muted sample-small">{t("settings.appearance_card.sample_small")}</span>
     </div>
     </div>
   </div>

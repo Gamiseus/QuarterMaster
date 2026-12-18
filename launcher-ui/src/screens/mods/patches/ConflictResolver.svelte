@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Callout, Dialog, Section, Skeleton, Switch } from "../../../components/ui";
-  import { call, QmCommandError } from "../../../lib/api";
+  import { call, errorText, QmCommandError } from "../../../lib/api";
   import {
     commands, type AnchorCandidate, type FileDiff, type PatchDetail, type PreviewChanges, type PreviewResult, type RegionOptions, type SiteKey,
   } from "../../../lib/bindings";
@@ -39,7 +40,7 @@
   );
   const applied = $derived(resolver.conflictId ? resolver.resolvedFor(resolver.conflictId) : undefined);
   const modNames = $derived({
-    qm_glue: "Your adjustments",
+    qm_glue: t("common.your_adjustments"),
     ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])),
   });
   const modName = (id: string) => modNames[id as keyof typeof modNames] ?? id;
@@ -128,7 +129,7 @@
       if (o.unavailable) continue;
       const r = await previewFix(o.action, o.changes, c.id, c.target_file).catch((e) => {
         // A picker preview replaced it: not a failure.
-        if (!cancelled(e)) error = e instanceof Error ? e.message : String(e);
+        if (!cancelled(e)) error = errorText(e);
         return null;
       });
       if (mine !== token) return;
@@ -162,7 +163,7 @@
   /** The patch replaces its line: it gets no place inside the other change (D6). */
   const atNote = $derived(
     loaded?.region?.a_is_at && loaded.region.consumer
-      ? `"${name(loaded.region.patch_id)}" replaces its line, so it cannot go inside ${regionMod}'s change. Move to another line... makes an adjusted copy instead.`
+      ? t("mods.conflict_resolver.at_note", { name: name(loaded.region.patch_id), mod: regionMod })
       : null,
   );
 
@@ -240,18 +241,18 @@
         if (!glue) return null;
         return {
           action: { type: "glue", base: a, pattern: pick.text.trim(), position: pick.position },
-          label: "Adjusted copy",
+          label: t("mods.conflict_resolver.adjusted_copy"),
           legacy: { disable: [a], enable: [], order_rules: [], glue_patches: [glue], focus_file: c.target_file },
         };
       }
-      return { action: { type: "anchor", change: moveChange(a, pick.text, rungPosition(l.a, pick.position), sites) }, label: `Move ${nameA} to another line`, legacy: null };
+      return { action: { type: "anchor", change: moveChange(a, pick.text, rungPosition(l.a, pick.position), sites) }, label: t("mods.conflict_resolver.move_label", { name: nameA }), legacy: null };
     }
     const b = r?.b_patch_id;
     if (!b) return null;
     if (pick.kind === "region") {
       return {
         action: { type: "anchor", change: withinChange(a, b, pick.site, pick.text, pick.nth, rungPosition(l.a, pick.position), sites) },
-        label: `Put ${nameA} inside ${regionMod}'s change`,
+        label: t("mods.conflict_resolver.inside_label", { name: nameA, mod: regionMod }),
         legacy: null,
       };
     }
@@ -263,7 +264,7 @@
     const change = same?.draft?.change.kind === "anchor" ? same.draft.change : edgeChange(a, b, pick.site, pick.edge, await lineCheck(pick.boundary), sites);
     return {
       action: { type: "anchor", change },
-      label: same?.label ?? `Put it ${pick.edge === "start" ? "before" : "after"} ${regionMod}'s change`,
+      label: same?.label ?? (pick.edge === "start" ? t("mods.conflict_resolver.before_label", { mod: regionMod }) : t("mods.conflict_resolver.after_label", { mod: regionMod })),
       legacy: null,
     };
   }
@@ -277,7 +278,7 @@
     const r = await previewFix(made.action, made.legacy, c.id, c.target_file).catch((e) => {
       // A newer pick replaced this preview: the picker drops it.
       if (cancelled(e)) throw e;
-      error = e instanceof Error ? e.message : String(e);
+      error = errorText(e);
       return null;
     });
     pickShown = r;
@@ -297,35 +298,35 @@
 </script>
 
 
-<Dialog bind:open={resolver.open} title="Resolve conflict" size="lg" initialFocus="content" dismissible={!busy}>
+<Dialog bind:open={resolver.open} title={t("mods.conflict_resolver.resolve_conflict")} size="lg" initialFocus="content" dismissible={!busy}>
   {#if applied}
     <div class="applied" role="status">
-      <p>Resolved by: {applied.label}</p>
-      <Button size="sm" onclick={seeInFixes}>See in Fixes</Button>
-      <Button size="sm" disabled={busy || !app.startupDone || undoAsk !== null} onclick={() => startUndo(applied.conflictId)}>Undo</Button>
+      <p>{t("mods.conflict_resolver.resolved_by", { name: applied.label })}</p>
+      <Button size="sm" onclick={seeInFixes}>{t("mods.conflict_resolver.see_in_fixes")}</Button>
+      <Button size="sm" disabled={busy || !app.startupDone || undoAsk !== null} onclick={() => startUndo(applied.conflictId)}>{t("common.undo")}</Button>
     </div>
     {#if undoAsk}
-      <Callout tone="warn" title="Undo changes more than this fix.">
-        <ul class="asks" aria-label="What undo also does">
-          {#each undoAsk.also as label (label)}<li>Also undoes: {label}</li>{/each}
-          {#each undoAsk.asks as ask (ask)}<li>{ask}</li>{/each}
+      <Callout tone="warn" title={t("mods.conflict_resolver.undo_changes_more_than_this")}>
+        <ul class="asks" aria-label={t("mods.conflict_resolver.what_undo_also_does")}>
+          {#each undoAsk.also as label (label)}<li>{t("mods.conflict_resolver.also_undoes", { name: label })}</li>{/each}
+          {#each undoAsk.asks as ask (ask)}<li>{qm(ask)}</li>{/each}
         </ul>
         {#snippet action()}
           <div class="ask-actions">
-            <Button size="sm" disabled={busy} onclick={() => (undoAsk = null)}>Cancel</Button>
-            <Button size="sm" variant="danger" disabled={busy || !app.startupDone} onclick={confirmUndo}>Undo anyway</Button>
+            <Button size="sm" disabled={busy} onclick={() => (undoAsk = null)}>{t("common.cancel")}</Button>
+            <Button size="sm" variant="danger" disabled={busy || !app.startupDone} onclick={confirmUndo}>{t("mods.conflict_resolver.undo_anyway")}</Button>
           </div>
         {/snippet}
       </Callout>
     {/if}
   {:else if settling}
-    <div aria-busy="true" aria-label="Checking the conflict"><Skeleton lines={3} /></div>
+    <div aria-busy="true" aria-label={t("mods.conflict_resolver.checking_the_conflict")}><Skeleton lines={3} /></div>
   {:else if !conflict && sim.status === "error"}
-    <p class="qm-muted">Could not check this conflict: the patch simulation did not load.</p>
+    <p class="qm-muted">{t("mods.conflict_resolver.could_not_check_this_conflict")}</p>
   {:else if !conflict}
-    <p class="qm-muted">This conflict is gone. The simulation no longer reports it.</p>
+    <p class="qm-muted">{t("mods.conflict_resolver.this_conflict_is_gone_the")}</p>
   {:else if !loaded}
-    <div aria-busy="true" aria-label="Loading the conflict"><Skeleton lines={6} /></div>
+    <div aria-busy="true" aria-label={t("mods.conflict_resolver.loading_the_conflict")}><Skeleton lines={6} /></div>
   {:else}
     <div class="body">
       <ConflictExplain
@@ -340,10 +341,10 @@
         {modNames}
         {only}
       />
-      {#if error}<Callout tone="warn">Some fixes could not be checked: {error}</Callout>{/if}
+      {#if error}<Callout tone="warn">{t("mods.conflict_resolver.check_failed", { error })}</Callout>{/if}
       {#if atNote}<p class="qm-muted">{atNote}</p>{/if}
-      <Section title="Fixes">
-        {#snippet actions()}<Switch label="Show all options" bind:checked={showAll} />{/snippet}
+      <Section title={t("mods.conflict_resolver.fixes")}>
+        {#snippet actions()}<Switch label={t("mods.conflict_resolver.show_all_options")} bind:checked={showAll} />{/snippet}
         {#each visible as o (o.key)}
           <FixOption
             option={o}
@@ -357,7 +358,7 @@
           />
         {/each}
         {#if hidden > 0 && !showAll}
-          <p class="qm-muted">{hidden} {hidden === 1 ? "option does" : "options do"} not resolve this conflict and {hidden === 1 ? "is" : "are"} hidden.</p>
+          <p class="qm-muted">{t("mods.conflict_resolver.hidden", { count: hidden })}</p>
         {/if}
         {#if pickInside || canPickTarget(conflict, loaded.a)}
           <div class="pick">
@@ -366,7 +367,7 @@
                 <Button size="sm" aria-expanded={picking === "region"} onclick={() => (picking = picking === "region" ? null : "region")}>{pickInside.label}</Button>
               {/if}
               {#if canPickTarget(conflict, loaded.a)}
-                <Button size="sm" aria-expanded={picking === "move"} onclick={() => (picking = picking === "move" ? null : "move")}>Move to another line...</Button>
+                <Button size="sm" aria-expanded={picking === "move"} onclick={() => (picking = picking === "move" ? null : "move")}>{t("mods.conflict_resolver.move_to_another_line")}</Button>
               {/if}
             </div>
             {#if picking === "region" && loaded.region?.b_patch_id}
@@ -399,7 +400,7 @@
     </div>
   {/if}
   {#snippet footer()}
-    <Button variant="primary" disabled={busy} onclick={() => (resolver.open = false)}>Close</Button>
+    <Button variant="primary" disabled={busy} onclick={() => (resolver.open = false)}>{t("common.close")}</Button>
   {/snippet}
 </Dialog>
 

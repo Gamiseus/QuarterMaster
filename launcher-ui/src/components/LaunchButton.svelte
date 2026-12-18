@@ -1,17 +1,18 @@
 <script lang="ts">
+  import { qm, t } from "../lib/i18n.svelte";
   import type { GameStage } from "../lib/bindings";
   import { game } from "../lib/stores/game.svelte";
   import { loadOrder } from "../lib/stores/loadorder.svelte";
   import { prelaunch } from "../lib/stores/prelaunch.svelte";
   import { Button, Tooltip } from "./ui";
 
-  const LABELS: Record<GameStage["stage"], string> = {
-    idle: "Launch",
-    deploying: "Preparing...",
-    waiting_for_steam: "Waiting for Steam...",
-    running: "Running",
-    cleaning_up: "Cleaning up...",
-    failed: "Launch",
+  const LABELS: Record<GameStage["stage"], () => string> = {
+    idle: () => t("components.launch_button.launch"),
+    deploying: () => t("common.preparing"),
+    waiting_for_steam: () => t("components.launch_button.waiting_for_steam"),
+    running: () => t("components.launch_button.running"),
+    cleaning_up: () => t("components.launch_button.cleaning_up"),
+    failed: () => t("components.launch_button.launch"),
   };
 
   const stage = $derived(game.status.stage);
@@ -19,7 +20,7 @@
   const checkFailed = $derived(
     !prelaunch.vanillaActive && (loadOrder.resolution.status === "error" || loadOrder.simulation.status === "error"),
   );
-  const label = $derived(prelaunch.checking ? "Checking..." : LABELS[stage.stage]);
+  const label = $derived(prelaunch.checking ? t("common.checking") : LABELS[stage.stage]());
 </script>
 
 <div class="launch">
@@ -27,22 +28,22 @@
     {label}
   </Button>
   {#if checkFailed}
-    <Tooltip text="Could not check the load order. Retry before launching.">
+    <Tooltip text={t("components.launch_button.check_failed")}>
       {#snippet children({ props })}
         <Button
           {...props}
           size="sm"
           variant="ghost"
-          aria-label="Retry checking the load order"
+          aria-label={t("components.launch_button.retry_checking_the_load_order")}
           onclick={() => loadOrder.load().catch(() => {})}
         >
-          Retry
+          {t("common.retry")}
         </Button>
       {/snippet}
     </Tooltip>
   {/if}
   {#if stage.stage === "failed"}
-    <span class="reason" role="alert" title={stage.reason}>{stage.reason}</span>
+    <span class="reason" role="alert" title={qm(stage.reason)}>{qm(stage.reason)}</span>
   {/if}
 </div>
 

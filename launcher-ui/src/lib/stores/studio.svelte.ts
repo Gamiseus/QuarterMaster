@@ -14,6 +14,7 @@ import {
 } from "../bindings";
 import { dedent, slugId } from "../engine/studio";
 import { toasts } from "./toasts.svelte";
+import { qm, t } from "../i18n.svelte";
 
 /** How long the form rests before the engine works out the result again. */
 export const PREVIEW_DELAY_MS = 300;
@@ -304,12 +305,12 @@ class StudioStore {
       this.editing = saved.at;
       this.#editingHash = saved.hash;
       this.#saved = JSON.stringify(d);
-      if (saved.feature_added) toasts.info("Added short_patches to the qm_features in mod.json, since the patch uses the short form.");
+      if (saved.feature_added) toasts.info(t("studio.short_added"));
       await this.reloadPatches();
       return true;
     } catch (e) {
       if (e instanceof QmCommandError && e.kind === "conflict") {
-        toasts.error(`${e.message} The list was read again; check the patch and save again.`);
+        toasts.error(`${qm(e.message)} ${t("studio.reread")}`);
         await this.reloadPatches().catch(() => {});
       }
       return false;

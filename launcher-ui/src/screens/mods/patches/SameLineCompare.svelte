@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import type { SameLineDetail } from "../../../lib/bindings";
   import { versionText } from "../../../lib/patches/explain";
 
@@ -12,14 +13,14 @@
   let { detail, modA, modB }: Props = $props();
 
   const cells = $derived([
-    { label: "In the game", text: detail.vanilla, code: true },
+    { label: t("mods.same_line_compare.in_game"), text: detail.vanilla, code: true },
     { label: `${modA}'s version`, ...versionText(detail.a_text) },
     { label: `${modB}'s version`, ...versionText(detail.b_text) },
   ]);
 </script>
 
 <!-- The line two patches both change, side by side (D49). Keep A or Keep B is in the fixes below. -->
-<dl class="compare" aria-label={`Line ${detail.line}, as the game and each mod have it`}>
+<dl class="compare" aria-label={t("mods.same_line_compare.label", { line: detail.line })}>
   {#each cells as c (c.label)}
     <div class="cell">
       <dt class="qm-muted">{c.label}</dt>

@@ -18,6 +18,7 @@ const WIKI_PAGES: [string, string][] = [
   ["Getting started", "What a mod is"],
   ["Getting started", "Replacing art and sound"],
   ["Getting started", "Game data"],
+  ["Getting started", "Game modes"],
   ["Soldiers and the commander", "Buffs and perks"],
   ["Soldiers and the commander", "Classes and skills"],
   ["Soldiers and the commander", "Commander abilities"],

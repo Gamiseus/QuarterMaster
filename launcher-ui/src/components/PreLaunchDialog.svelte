@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../lib/i18n.svelte";
   import type { LoadError } from "../lib/bindings";
   import { diagnosticKey, type FixAction } from "../lib/modlist/fixes";
   import { isModuleCompileError } from "../lib/patches/explain";
@@ -29,7 +30,7 @@
     resolver.show(id);
   }
 
-  const modNames = $derived({ qm_glue: "Your adjustments", ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
+  const modNames = $derived({ qm_glue: t("common.your_adjustments"), ...Object.fromEntries((mods.list.status === "ready" ? mods.list.data : []).map((m) => [m.id, m.name])) } as Record<string, string>);
   const modName = (id: string) => modNames[id] ?? id;
   const blocked = $derived(prelaunch.blocked);
   const planError = $derived(prelaunch.planError);
@@ -41,21 +42,21 @@
   const description = $derived(
     !blocked
       ? prelaunch.notice
-        ? "Choose how code from several mods at one line is ordered before you play."
+        ? t("components.pre_launch_dialog.why_notice")
         : fixWarnings.length > 0
-          ? "Some of your fixes need a look. You can still launch."
-          : "This save was played with mods this profile does not load. You can still launch."
+          ? t("components.pre_launch_dialog.why_fixes")
+          : t("components.pre_launch_dialog.why_save_mods")
       : planError !== null
-      ? "QuarterMaster cannot read this profile's load order file, so the game would start with no mods."
+      ? t("components.pre_launch_dialog.why_plan")
       : prelaunch.compileErrors.length > 0
         ? prelaunch.compileErrors.every(isModuleCompileError)
-          ? "A mod's module does not compile. The game would stop with a Lua error when it loads it."
-          : "A patched file does not compile. The game would stop with a Lua error when it loads it."
+          ? t("components.pre_launch_dialog.why_module_compile")
+          : t("components.pre_launch_dialog.why_file_compile")
         : prelaunch.abortedFiles.length > 0
-          ? "A patch is set to stop when it cannot find its line. The game would stop with a Lua error when it loads that file."
+          ? t("components.pre_launch_dialog.why_aborted")
           : loadErrors.length > 0 && errors.length === 0
-            ? "Some mods could not be loaded. The game would start without them."
-            : "The load order has errors. The game may crash or mods may not work.",
+            ? t("components.pre_launch_dialog.why_load_errors")
+            : t("components.pre_launch_dialog.why_errors"),
   );
 
   // The dialog only makes sense while something blocks a launch (it may clear while it is open),
@@ -97,40 +98,40 @@
   function loadErrorText(e: LoadError): string {
     const name = e.mod_id || e.folder;
     const also = e.skipped_dependents ?? [];
-    const tail = also.length > 0 ? ` Also off because they need it: ${also.join(", ")}.` : "";
-    return `${name}: ${e.message}.${tail}`;
+    const tail = also.length > 0 ? " " + t("components.pre_launch_dialog.also_off", { mods: also.join(", ") }) : "";
+    return `${name}: ${qm(e.message)}.${tail}`;
   }
 </script>
 
 <Dialog
   bind:open={prelaunch.open}
-  title={blocked ? "Fix before launching" : "Before you launch"}
+  title={blocked ? t("components.pre_launch_dialog.title_blocked") : t("components.pre_launch_dialog.title")}
   {description}
   initialFocus="content"
 >
   {#if prelaunch.notice && stacking.unseen}
     <StackingNotice {modNames} canMutate={prelaunch.canLaunch} />
   {:else if prelaunch.notice && !blocked}
-    <p class="note">Code at shared lines: {stacking.mode === "legacy" ? "older order" : stacking.mode === "load_order" ? "load order" : "dependencies first"}.</p>
+    <p class="note">{t("components.pre_launch_dialog.shared_lines", { mode: stacking.mode === "legacy" ? t("common.stacking_legacy") : stacking.mode === "load_order" ? t("common.stacking_load_order") : t("common.stacking_dependencies") })}</p>
   {/if}
   {#if prelaunch.notice && lineRules.showNotice}
     <LineRulesNotice canMutate={prelaunch.canLaunch} />
   {/if}
   {#if planError !== null}
-    <p class="conflicts-title">Load order file</p>
+    <p class="conflicts-title">{t("components.pre_launch_dialog.load_order_file")}</p>
     <ul class="errors">
       <li><span class="message">{planError}</span></li>
     </ul>
   {/if}
   {#if loadErrors.length > 0}
-    <p class="conflicts-title">Mods that could not be loaded</p>
+    <p class="conflicts-title">{t("components.pre_launch_dialog.mods_that_could_not_be")}</p>
     <ul class="errors">
       {#each loadErrors as e, i (`${e.folder}:${i}`)}
         <li><span class="message">{loadErrorText(e)}</span></li>
       {/each}
     </ul>
     {#if planError === null}
-      <p class="note">Launch anyway starts the game without these mods.</p>
+      <p class="note">{t("components.pre_launch_dialog.launch_anyway_starts_the_game")}</p>
     {/if}
   {/if}
   {#if errors.length > 0}
@@ -138,7 +139,7 @@
     {#each errors as d, i (`${diagnosticKey(d)}:${i}`)}
       <li>
         <div class="row">
-          <span class="message">{d.message}</span>
+          <span class="message">{qm(d.message)}</span>
           <FixButton diagnostic={d} onfixed={fixed} />
         </div>
       </li>
@@ -146,14 +147,14 @@
   </ul>
   {/if}
   {#if broken.length > 0}
-    <p class="conflicts-title">Patch conflicts</p>
+    <p class="conflicts-title">{t("components.pre_launch_dialog.patch_conflicts")}</p>
     <ul class="errors">
       {#each brokenRows as r (r.kind === "one" ? r.conflict.id : `group:${r.group.target_file}:${r.group.root}`)}
         <li>
           {#if r.kind === "one"}
             <div class="row">
-              <span class="message">{r.conflict.description}</span>
-              <Button size="sm" onclick={() => resolve(r.conflict.id)}>Resolve...</Button>
+              <span class="message">{qm(r.conflict.description)}</span>
+              <Button size="sm" onclick={() => resolve(r.conflict.id)}>{t("common.resolve")}</Button>
             </div>
           {:else}
             <FailureGroupRow row={r} {modName} onresolve={resolve} />
@@ -163,41 +164,40 @@
     </ul>
   {/if}
   {#if fixWarnings.length > 0}
-    <p class="conflicts-title">Fixes</p>
+    <p class="conflicts-title">{t("components.pre_launch_dialog.fixes")}</p>
     <div class="row">
-      <ul class="notes" aria-label="Fixes to review">
+      <ul class="notes" aria-label={t("components.pre_launch_dialog.fixes_to_review")}>
         {#each fixWarnings as line (line)}<li>{line}</li>{/each}
       </ul>
-      <Button size="sm" onclick={reviewFixes}>Review fixes</Button>
+      <Button size="sm" onclick={reviewFixes}>{t("components.pre_launch_dialog.review_fixes")}</Button>
     </div>
   {/if}
   {#if saveMods.length > 0}
-    <p class="conflicts-title">Save slot</p>
+    <p class="conflicts-title">{t("components.pre_launch_dialog.save_slot")}</p>
     <div class="row">
-      <p class="note" aria-label="Save slot warning">
-        The save slot was last played with {saveMods.map(modName).join(", ")}, which this profile does not load, so the save
-        may not play right. Turn the {saveMods.length === 1 ? "mod" : "mods"} on, or pick another save slot.
+      <p class="note" aria-label={t("components.pre_launch_dialog.save_slot_warning")}>
+        {t("components.pre_launch_dialog.save_mods", { count: saveMods.length, mods: saveMods.map(modName).join(", ") })}
       </p>
-      <Button size="sm" onclick={openSaves}>Save slots</Button>
+      <Button size="sm" onclick={openSaves}>{t("components.pre_launch_dialog.save_slots")}</Button>
     </div>
   {/if}
   {#if waiting.length > 0}
-    <p class="conflicts-title">Waiting</p>
-    <ul class="notes" aria-label="Waiting adjusted copies">
+    <p class="conflicts-title">{t("components.pre_launch_dialog.waiting")}</p>
+    <ul class="notes" aria-label={t("components.pre_launch_dialog.waiting_adjusted_copies")}>
       {#each waiting as note, i (`${note}:${i}`)}<li>{note}</li>{/each}
     </ul>
   {/if}
   {#snippet footer()}
     {#if !blocked}
-      <Button variant="primary" disabled={!prelaunch.canLaunch} onclick={launchAnyway}>Launch</Button>
-      <Button onclick={() => (prelaunch.open = false)}>Cancel</Button>
+      <Button variant="primary" disabled={!prelaunch.canLaunch} onclick={launchAnyway}>{t("components.pre_launch_dialog.launch")}</Button>
+      <Button onclick={() => (prelaunch.open = false)}>{t("common.cancel")}</Button>
     {:else}
       {#if planError !== null}
-        <Button disabled={!prelaunch.canLaunch} onclick={launchWithoutMods}>Launch without mods</Button>
+        <Button disabled={!prelaunch.canLaunch} onclick={launchWithoutMods}>{t("components.pre_launch_dialog.launch_without_mods")}</Button>
       {:else}
-        <Button disabled={!prelaunch.canLaunch} onclick={launchAnyway}>Launch anyway</Button>
+        <Button disabled={!prelaunch.canLaunch} onclick={launchAnyway}>{t("components.pre_launch_dialog.launch_anyway")}</Button>
       {/if}
-      <Button variant="primary" onclick={() => (prelaunch.open = false)}>Cancel</Button>
+      <Button variant="primary" onclick={() => (prelaunch.open = false)}>{t("common.cancel")}</Button>
     {/if}
   {/snippet}
 </Dialog>

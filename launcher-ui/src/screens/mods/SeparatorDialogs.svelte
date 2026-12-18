@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, Dialog } from "../../components/ui";
   import type { ProfileSeparator } from "../../lib/bindings";
   import { rowKey } from "../../lib/modlist/order";
@@ -54,11 +55,11 @@
 
 <Dialog
   bind:open={removeOpen}
-  title="Remove separator"
-  description={removing ? `Remove "${removing.title}"? The mods under it stay where they are.` : ""}
+  title={t("mods.separator_dialogs.remove_separator")}
+  description={removing ? t("mods.separator_dialogs.remove_text", { name: removing.title }) : ""}
 >
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (removeOpen = false)}>Cancel</Button>
-    <Button variant="danger" onclick={confirmRemove}>Remove</Button>
+    <Button variant="ghost" onclick={() => (removeOpen = false)}>{t("common.cancel")}</Button>
+    <Button variant="danger" onclick={confirmRemove}>{t("common.remove")}</Button>
   {/snippet}
 </Dialog>

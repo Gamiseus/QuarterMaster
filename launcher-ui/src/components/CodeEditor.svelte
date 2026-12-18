@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import { qm } from "../lib/i18n.svelte";
   export interface EditorProblem {
     from: number;
     to: number;
@@ -211,7 +212,7 @@
       from: Math.min(p.from, len),
       to: Math.min(Math.max(p.to, p.from), len),
       severity: p.severity,
-      message: p.message,
+      message: qm(p.message),
     }));
     view.dispatch(setDiagnostics(view.state, diagnostics));
   }

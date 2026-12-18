@@ -1,4 +1,5 @@
 import type { FixBinding, HealthPatchReport, HealthReport, RunEntry, StagedTestPlan } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 
 export type HealthTone = "ok" | "warn" | "danger" | "neutral";
 
@@ -13,43 +14,40 @@ export interface HealthRow {
 }
 
 function hookRow(r: HealthReport): HealthRow {
-  const label = "Game hook";
+  const label = t("health.hook");
   if (!r.source_dll_ready) {
-    return { label, tone: "danger", detail: "qm_winmm.dll is missing next to the launcher, so mods cannot be loaded." };
+    return { label, tone: "danger", detail: t("health.hook_source_missing") };
   }
-  if (!r.dll_present) return { label, tone: "neutral", detail: "Not installed. QuarterMaster installs it at launch." };
+  if (!r.dll_present) return { label, tone: "neutral", detail: t("health.hook_absent") };
   if (!r.dll_is_known) {
-    return { label, tone: "danger", detail: "The winmm.dll in the game folder is not a QuarterMaster build." };
+    return { label, tone: "danger", detail: t("health.hook_foreign") };
   }
   if (!r.dll_matches_build) {
-    return { label, tone: "warn", detail: "Installed, but from a different QuarterMaster build. Repair it to match." };
+    return { label, tone: "warn", detail: t("health.hook_other_build") };
   }
-  return { label, tone: "ok", detail: "Installed and matches this build. This small library (winmm.dll) is what loads your mods when the game starts." };
+  return { label, tone: "ok", detail: t("health.hook_ok") };
 }
 
 function folderRow(r: HealthReport, busy: boolean): HealthRow {
-  const label = "Game folder";
-  if (!r.is_game_dir_modded) return { label, tone: "ok", detail: "Clean. QuarterMaster sets it up at launch." };
-  if (busy) return { label, tone: "ok", detail: "Set up for the running game." };
-  return { label, tone: "warn", detail: "Still set up from the last launch. Restore it if the game misbehaves without mods." };
+  const label = t("health.folder");
+  if (!r.is_game_dir_modded) return { label, tone: "ok", detail: t("health.folder_clean") };
+  if (busy) return { label, tone: "ok", detail: t("health.folder_running") };
+  return { label, tone: "warn", detail: t("health.folder_left") };
 }
 
 /** A test run's plan is staged in place of the profile's own (D68), until the game is closed. */
-export function testPlanRow(t: StagedTestPlan, busy: boolean): HealthRow {
-  const what = t.label ? `The plan of the test without ${t.label} is staged.` : "The plan of the run without mods is staged.";
-  if (busy) return { label: "Test plan", tone: "neutral", detail: `${what} Your own plan is staged again when the game closes.` };
-  return { label: "Test plan", tone: "warn", detail: `${what} Your own plan is staged again at the next launch.` };
+export function testPlanRow(plan: StagedTestPlan, busy: boolean): HealthRow {
+  const what = plan.label ? t("health.plan_test", { name: qm(plan.label) }) : t("health.plan_no_mods");
+  if (busy) return { label: t("health.test_plan"), tone: "neutral", detail: `${what} ${t("health.plan_back_close")}` };
+  return { label: t("health.test_plan"), tone: "warn", detail: `${what} ${t("health.plan_back_launch")}` };
 }
 
 /** "Waiting for core: the adjusted copy 'X' is skipped while core is off." for each waiting fix. */
 export function waitingNotes(bindings: FixBinding[]): string[] {
   return bindings
     .filter((b) => b.status.state === "waiting")
-    .map((b) => (b.detail.endsWith(".") ? b.detail : `${b.detail}.`));
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
+    .map((b) => qm(b.detail))
+    .map((d) => (d.endsWith(".") ? d : `${d}.`));
 }
 
 /** Looks up a profile's display name by id. */
@@ -68,12 +66,12 @@ export function loadWarningsRow(p: RunReport): HealthRow | null {
   if (notes.length === 0) return null;
   const refused = notes.filter((n) => n.includes("was not loaded because of errors"));
   const rest = notes.filter((n) => !refused.includes(n));
-  const first = rest[0] ? ` The first: ${rest[0]}` : "";
-  const lead = refused.length > 0 ? `${refused.map((n) => (n.endsWith(".") ? n : `${n}.`)).join(" ")} ` : "";
+  const first = rest[0] ? " " + t("health.the_first", { text: qm(rest[0]) }) : "";
+  const lead = refused.length > 0 ? `${refused.map((n) => qm(n)).map((n) => (n.endsWith(".") ? n : `${n}.`)).join(" ")} ` : "";
   return {
-    label: "Last run: mod files",
+    label: t("health.last_mod_files"),
     tone: refused.length > 0 ? "danger" : "warn",
-    detail: `${lead}${plural(notes.length - refused.length, "problem", "problems")} in the mods' files when the game loaded them.${first}`,
+    detail: `${lead}${t("health.file_problems", { count: notes.length - refused.length })}${first}`,
   };
 }
 
@@ -89,10 +87,10 @@ export function runtimeWarningsText(p: RunReport, modName: (id: string) => strin
   for (const w of list) by.set(w.mod_id ?? "", (by.get(w.mod_id ?? "") ?? 0) + 1);
   const parts = [...by.entries()]
     .sort((a, b) => b[1] - a[1])
-    .map(([m, n]) => (m ? `${n} about ${modName(m)}` : `${n} with no mod named`));
-  if ((p.runtime_warnings_dropped ?? 0) > 0) parts.push(`${p.runtime_warnings_dropped} more not kept`);
-  const first = list[0] ? ` The first: [${list[0].area}] ${list[0].text}` : "";
-  return `QuarterMaster logged ${plural(total, "warning", "warnings")} while the game ran: ${parts.join(", ")}.${first} The game log has them all.`;
+    .map(([m, n]) => (m ? t("health.n_about", { n, mod: modName(m) }) : t("health.n_no_mod", { n })));
+  if ((p.runtime_warnings_dropped ?? 0) > 0) parts.push(t("health.n_not_kept", { n: p.runtime_warnings_dropped }));
+  const first = list[0] ? " " + t("health.the_first", { text: `[${list[0].area}] ${qm(list[0].text)}` }) : "";
+  return `${t("health.logged", { count: total, parts: parts.join(", ") })}${first} ${t("health.log_has_all")}`;
 }
 
 /** Exit codes from 0x80000000 up are Windows status codes, shown in hex. */
@@ -108,31 +106,31 @@ export function runCrashed(run: RunEntry): boolean {
 /** How the profile's last run ended, from its run log entry (D67). A crash offers "Find the cause" (D68). */
 export function runOutcomeRow(run: RunEntry): HealthRow {
   const row = outcomeRow(run);
-  const label = run.trial?.diagnostics ? "Diagnostic test run." : `Test without ${run.trial?.label}.`;
+  const label = run.trial?.diagnostics ? t("health.diagnostic_run") : t("health.test_without", { name: qm(run.trial?.label) });
   const test = run.trial ? { ...row, detail: `${label} ${row.detail}` } : row;
   return runCrashed(run) ? { ...test, action: "find_cause" } : test;
 }
 
 function outcomeRow(run: RunEntry): HealthRow {
-  const label = "Last run";
-  if (run.ended_at === null) return { label, tone: "neutral", detail: "Not finished yet." };
+  const label = t("health.last_run");
+  if (run.ended_at === null) return { label, tone: "neutral", detail: t("health.not_finished") };
   switch (run.outcome) {
     case "clean":
-      return { label, tone: "ok", detail: "The game closed normally." };
+      return { label, tone: "ok", detail: t("health.closed_normally") };
     case "closed":
-      return { label, tone: "neutral", detail: "The game closed without its normal quit." };
+      return { label, tone: "neutral", detail: t("health.closed_other") };
     case "lua_error":
-      return { label, tone: "danger", detail: run.message ? `The game stopped with a Lua error: ${run.message}` : "The game stopped with a Lua error." };
+      return { label, tone: "danger", detail: run.message ? t("health.lua_error_msg", { message: run.message }) : t("health.lua_error") };
     case "load_error":
-      return { label, tone: "danger", detail: run.message ? `The game did not load everything: ${run.message}` : "The game did not load everything." };
+      return { label, tone: "danger", detail: run.message ? t("health.load_error_msg", { message: qm(run.message) }) : t("health.load_error") };
     case "native_crash":
       return {
         label,
         tone: "danger",
-        detail: run.exit_code === null ? "The game crashed." : `The game crashed (exit code ${exitCodeText(run.exit_code)}).`,
+        detail: run.exit_code === null ? t("health.crashed") : t("health.crashed_code", { code: exitCodeText(run.exit_code) }),
       };
     case "unknown":
-      return { label, tone: "neutral", detail: run.message ? `Could not tell how the game closed. ${run.message}` : "Could not tell how the game closed." };
+      return { label, tone: "neutral", detail: run.message ? `${t("health.unknown")} ${qm(run.message)}` : t("health.unknown") };
   }
 }
 
@@ -151,45 +149,45 @@ export function lastRunRows(r: HealthReport, activeId: string | null, nameOf: Pr
   if (live && otherProfile && !run) {
     const id = live.profile_id ?? "";
     const name = nameOf(id) ?? id;
-    return [{ label: "Last run", tone: "neutral", detail: `The last run used the profile "${name}".` }];
+    return [{ label: t("health.last_run"), tone: "neutral", detail: t("health.other_profile", { name }) }];
   }
   const rows: HealthRow[] = run ? [runOutcomeRow(run)] : [];
   if (!live && r.patch_report_error) {
-    rows.push({ label: "Last run: report", tone: "warn", detail: `The last run's report could not be read: ${r.patch_report_error}` });
+    rows.push({ label: t("health.last_report"), tone: "warn", detail: t("health.report_unreadable", { error: qm(r.patch_report_error) }) });
   }
   const p: RunReport | null = live && !otherProfile ? live : (run?.report ?? null);
   if (!p) return rows;
   if (p.launch_config_error) {
     rows.push({
-      label: "Last run: launch settings",
+      label: t("health.last_launch_settings"),
       tone: "danger",
-      detail: `The game started with no mods and its default save folder. ${p.launch_config_error}`,
+      detail: `${t("health.no_mods_default_saves")} ${qm(p.launch_config_error)}`,
     });
   }
   if (p.plan_error) {
-    rows.push({ label: "Last run: load order", tone: "danger", detail: `The game started with no mods. ${p.plan_error}` });
+    rows.push({ label: t("health.last_load_order"), tone: "danger", detail: `${t("health.no_mods")} ${qm(p.plan_error)}` });
   } else if (p.plan_warnings.length > 0) {
     rows.push({
-      label: "Last run: load order",
+      label: t("health.last_load_order"),
       tone: "warn",
-      detail: `The game skipped ${plural(p.plan_warnings.length, "entry", "entries")} of the load order file. ${p.plan_warnings[0]}`,
+      detail: `${t("health.skipped_entries", { count: p.plan_warnings.length })} ${qm(p.plan_warnings[0])}`,
     });
   }
   if (p.load_errors.length > 0) {
     const names = p.load_errors.map((e) => e.mod_id || e.folder).join(", ");
     rows.push({
-      label: "Last run: mods",
+      label: t("health.last_mods"),
       tone: "danger",
-      detail: `${plural(p.load_errors.length, "mod", "mods")} could not be loaded and ${p.load_errors.length === 1 ? "was" : "were"} skipped: ${names}.`,
+      detail: t("health.mods_skipped", { count: p.load_errors.length, mods: names }),
     });
   }
   const loadRow = loadWarningsRow(p);
   if (loadRow) rows.push(loadRow);
   const warned = runtimeWarningsText(p);
-  if (warned) rows.push({ label: "Last run: warnings", tone: "warn", detail: warned });
+  if (warned) rows.push({ label: t("health.last_warnings"), tone: "warn", detail: warned });
   const waiting = waitingNotes(p.fix_bindings);
   if (waiting.length > 0) {
-    rows.push({ label: "Last run: adjusted copies", tone: "neutral", detail: waiting.join(" ") });
+    rows.push({ label: t("health.last_copies"), tone: "neutral", detail: waiting.join(" ") });
   }
   return rows;
 }
@@ -210,23 +208,23 @@ export function healthRows(
     folderRow(r, busy),
     r.game_update_detected
       ? {
-          label: "Game update",
+          label: t("health.game_update"),
           tone: "warn",
-          detail: "The game changed since the last launch. Check that your mods still work, then mark it as checked.",
+          detail: t("health.game_changed"),
           action: "acknowledge_update",
         }
-      : { label: "Game update", tone: "ok", detail: "No change since the last launch." },
+      : { label: t("health.game_update"), tone: "ok", detail: t("health.game_same") },
     r.steam_cloud_warning
-      ? { label: "Steam Cloud", tone: "warn", detail: r.steam_cloud_warning }
-      : { label: "Steam Cloud", tone: "ok", detail: "No conflict found." },
+      ? { label: t("health.steam_cloud"), tone: "warn", detail: qm(r.steam_cloud_warning) }
+      : { label: t("health.steam_cloud"), tone: "ok", detail: t("health.no_conflict") },
     files > 0
       ? {
-          label: "Overwrite files",
+          label: t("diagnostics.health_card.overwrite_files"),
           tone: "warn",
-          detail: `${files} ${files === 1 ? "file" : "files"} in the overwrite folder: files the game or a mod wrote into the active profile's Mods folder.`,
+          detail: t("health.overwrite", { count: files }),
           action: "clear_overwrite",
         }
-      : { label: "Overwrite files", tone: "ok", detail: "None." },
+      : { label: t("diagnostics.health_card.overwrite_files"), tone: "ok", detail: t("common.none_dot") },
     ...(r.test_plan ? [testPlanRow(r.test_plan, busy)] : []),
     ...lastRunRows(r, activeProfileId, nameOf),
   ];

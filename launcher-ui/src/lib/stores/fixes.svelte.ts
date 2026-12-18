@@ -1,5 +1,5 @@
 import { untrack } from "svelte";
-import { call, QmCommandError } from "../api";
+import { call, errorText, QmCommandError } from "../api";
 import {
   commands, type FixDraft, type FixesView, type FixView, type JournalUndoChoice, type JournalUndoPreview, type JournalView, type QmEvent, type UndoPreview,
 } from "../bindings";
@@ -7,8 +7,9 @@ import { attentionCounts, type AttentionCounts } from "../patches/fixlist";
 import type { Checked } from "./loadorder.svelte";
 import { profiles } from "./profiles.svelte";
 import { toasts } from "./toasts.svelte";
+import { qm, t } from "../i18n.svelte";
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) => (errorText(e));
 
 /** The one-time import notice's key in `ModProfile.notices_seen`. */
 export const NOTICE_IMPORT = "fixes_import_v1";
@@ -19,7 +20,7 @@ export const CONFIRM_FIRST = "Confirm first: ";
 /** Whether `e` is the service asking to confirm an undo; the reason, else null. */
 export function confirmReason(e: unknown): string | null {
   if (!(e instanceof QmCommandError) || e.kind !== "conflict" || !e.message.startsWith(CONFIRM_FIRST)) return null;
-  return e.message.slice(CONFIRM_FIRST.length);
+  return qm(e.message.slice(CONFIRM_FIRST.length));
 }
 
 /**
@@ -31,9 +32,9 @@ export function legacyRemoval(f: FixView): { text: string; run: () => Promise<un
   if (!f.legacy) return null;
   const glue = f.glue_id;
   const patch = f.patch?.patch_id;
-  if (f.kind === "adjusted_copy" && glue) return { text: "Remove", run: () => call(commands.gluePatchRemove(glue)) };
-  if (f.kind === "order" && patch) return { text: "Reset", run: () => call(commands.patchOrderReset(patch)) };
-  if (f.kind === "disable" && patch) return { text: "Turn back on", run: () => call(commands.patchSetEnabled(patch, true)) };
+  if (f.kind === "adjusted_copy" && glue) return { text: t("common.remove"), run: () => call(commands.gluePatchRemove(glue)) };
+  if (f.kind === "order" && patch) return { text: t("common.reset"), run: () => call(commands.patchOrderReset(patch)) };
+  if (f.kind === "disable" && patch) return { text: t("fixes.turn_on_short"), run: () => call(commands.patchSetEnabled(patch, true)) };
   return null;
 }
 
@@ -160,7 +161,7 @@ class FixesStore {
     await this.load();
     const step = this.journal.find((j) => j.at === at);
     if (!step) {
-      toasts.info("That step is already undone.");
+      toasts.info(t("fixes.already_undone"));
       return;
     }
     this.journalStep = step;
@@ -179,7 +180,7 @@ class FixesStore {
   async journalUndo(at: string, choice: JournalUndoChoice | null): Promise<boolean> {
     const step = this.journal.find((j) => j.at === at);
     if (!step) {
-      toasts.info("That step is already undone.");
+      toasts.info(t("fixes.already_undone"));
       return false;
     }
     await call(commands.fixJournalUndo(step.index, choice), { expect: ["conflict"] });

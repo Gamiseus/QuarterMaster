@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { profiles } from "../lib/stores/profiles.svelte";
   import { saves } from "../lib/stores/saves.svelte";
   import { IconSaves } from "./icons";
@@ -9,7 +10,7 @@
 
 {#if slotId}
   <span class="chip">
-    <Badge data-testid="save-slot-chip" title="The save slot this profile plays on. Change it under Saves.">
+    <Badge data-testid="save-slot-chip" title={t("components.save_slot_chip.the_save_slot_this_profile")}>
       <span class="inner">
         <IconSaves />
         <span class="name">{saves.nameFor(slotId)}</span>

@@ -1,4 +1,5 @@
 import type { BisectCandidate, BisectStatus, BisectView, PatchReportSummary, RunEntry, RunOutcome, TrialSuspect } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 
 /** What a finished test run says about the problem: it came back, it did not, or the user is asked. */
 export type TestReading = "crashed" | "fine" | "ask";
@@ -48,28 +49,28 @@ export function finishedTest(runs: RunEntry[], before: string | null): RunEntry 
 export function keepOffLabel(s: TrialSuspect): string {
   switch (s.kind) {
     case "fix":
-      return "Pause the fix";
+      return t("safelaunch.pause_fix");
     case "patch":
-      return "Turn off the patch";
+      return t("safelaunch.off_patch");
     case "mod":
-      return `Turn off ${s.label}`;
+      return t("safelaunch.off_mod", { name: s.label });
   }
 }
 
 /** The steps the dialog lists before a test. */
 export function testSteps(s: TrialSuspect): string[] {
   return [
-    "QuarterMaster backs up your save.",
-    `The game starts without ${s.label}. Nothing in your profile changes.`,
-    "Play until the problem would show, then quit the game.",
-    "Come back here to see what the test found.",
+    t("safelaunch.step_backup"),
+    t("safelaunch.step_without", { name: s.label }),
+    t("safelaunch.step_play"),
+    t("safelaunch.step_back"),
   ];
 }
 
 /** "Test 2 of about 4": the step of the next or current test and the expected count (never below the step). */
 export function testCount(v: BisectView): string {
   const n = v.next?.step ?? v.trials.length + 1;
-  return `test ${n} of about ${Math.max(n, v.expected_trials)}`;
+  return t("safelaunch.test_count", { n, total: Math.max(n, v.expected_trials) });
 }
 
 /** The candidate the search found, if it ended with one. */
@@ -79,7 +80,7 @@ export function foundCandidate(v: BisectView): BisectCandidate | null {
 
 /** The labels of the candidates that may still be the cause. */
 export function remainingLabels(v: BisectView): string[] {
-  return v.remaining.flatMap((i) => (v.candidates[i] ? [v.candidates[i].suspect.label] : []));
+  return v.remaining.flatMap((i) => (v.candidates[i] ? [qm(v.candidates[i].suspect.label)] : []));
 }
 
 /** A search that is still going for `profileId` (the dialog picks it up again when it opens). */
@@ -93,29 +94,29 @@ export function searchEndText(v: BisectView): string {
   switch (v.end) {
     case "not_found":
     case "could_not_tell":
-      return v.message ?? "The search could not find the cause.";
+      return qm(v.message) ?? t("safelaunch.not_found");
     case "stopped":
-      return "Stopped. Nothing in your profile changed.";
+      return t("safelaunch.stopped");
     default:
       return "";
   }
 }
 
-const SOURCE_TEXT: Record<BisectCandidate["source"], string> = {
-  suspect: "the crash's suspect",
-  finding: "mods the crash report points at",
-  recent_fix: "fixes changed since the last run without problems",
-  crash_file: "the patches of the file that crashed",
-  mod: "every mod in the profile",
+const SOURCE_TEXT: Record<BisectCandidate["source"], () => string> = {
+  suspect: () => t("safelaunch.src_suspect"),
+  finding: () => t("safelaunch.src_finding"),
+  recent_fix: () => t("safelaunch.src_recent_fix"),
+  crash_file: () => t("safelaunch.src_crash_file"),
+  mod: () => t("safelaunch.src_mod"),
 };
 
 /** What a search tests, from the sources of its candidates: "Searching 3 suspects: ...". */
 export function searchSources(v: BisectView): string {
   const n = v.candidates.length;
   const order: BisectCandidate["source"][] = ["suspect", "finding", "recent_fix", "crash_file", "mod"];
-  const parts = order.filter((s) => v.candidates.some((c) => c.source === s)).map((s) => SOURCE_TEXT[s]);
-  const list = parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-  return `Searching ${n === 1 ? "1 suspect" : `${n} suspects`}: ${list}.`;
+  const parts = order.filter((s) => v.candidates.some((c) => c.source === s)).map((s) => SOURCE_TEXT[s]());
+  const list = parts.length <= 1 ? (parts[0] ?? "") : t("safelaunch.list_and", { items: parts.slice(0, -1).join(", "), last: parts[parts.length - 1] });
+  return t("safelaunch.searching", { count: n, list });
 }
 
 /**
@@ -126,13 +127,11 @@ export function searchModsNext(v: BisectView): boolean {
   return v.end === "not_found" && !v.candidates.some((c) => c.source === "mod");
 }
 
-export const MODS_NEXT_NOTE =
-  "The file that crashed may only be where bad content showed up. A mod's data and Lua code reach the game while it runs and leave no patch on that file, so the mods themselves are next.";
+export function modsNextNote(): string {
+  return t("safelaunch.mods_next");
+}
 
 /** The steps the dialog lists before a search. */
-export const SEARCH_STEPS = [
-  "QuarterMaster backs up your save before each test.",
-  "Each test leaves out about half of the suspects that are left. Nothing in your profile changes.",
-  "Play until the problem would show, then quit the game.",
-  "Come back here: QuarterMaster reads the result and picks the next test.",
-];
+export function searchSteps(): string[] {
+  return [t("safelaunch.search_backup"), t("safelaunch.search_half"), t("safelaunch.step_play"), t("safelaunch.search_back")];
+}

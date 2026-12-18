@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { call } from "../../lib/api";
   import { commands } from "../../lib/bindings";
   import type { Snippet } from "svelte";
@@ -46,7 +47,7 @@
     detecting = true;
     try {
       const found = await detect();
-      if (found === null) toasts.info(`Could not find the ${label.toLowerCase()} automatically.`);
+      if (found === null) toasts.info(t("settings.path_field.not_found", { label }));
       else if (found !== value) onchange(found);
     } catch {
       // call() already reported it.
@@ -58,14 +59,14 @@
 
 <div class="field" role="group" aria-label={label}>
   <span class="label">{label}</span>
-  <code class={["path", { unset: !value }]}>{value ?? "Not set"}</code>
+  <code class={["path", { unset: !value }]}>{value ?? t("settings.path_field.not_set")}</code>
   <div class="buttons">
     {#if detect && highlightDetect}
-      <Button size="sm" variant="primary" disabled={disabled || detecting} onclick={autoDetect}>Auto-detect</Button>
+      <Button size="sm" variant="primary" disabled={disabled || detecting} onclick={autoDetect}>{t("settings.path_field.auto_detect")}</Button>
     {/if}
-    <Button size="sm" {disabled} onclick={browse}>Browse</Button>
+    <Button size="sm" {disabled} onclick={browse}>{t("common.browse")}</Button>
     {#if detect && !highlightDetect}
-      <Button size="sm" variant="ghost" disabled={disabled || detecting} onclick={autoDetect}>Auto-detect</Button>
+      <Button size="sm" variant="ghost" disabled={disabled || detecting} onclick={autoDetect}>{t("settings.path_field.auto_detect")}</Button>
     {/if}
     {@render actions?.()}
   </div>

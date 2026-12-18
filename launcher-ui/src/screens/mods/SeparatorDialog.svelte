@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Dialog, TextField } from "../../components/ui";
   import { SEP_NAMES, sepColorIndex } from "../../lib/modlist/view";
@@ -47,11 +48,11 @@
   }
 </script>
 
-<Dialog bind:open title={mode === "add" ? "Add separator" : "Edit separator"}>
+<Dialog bind:open title={mode === "add" ? t("mods.filter_bar.add_separator") : t("mods.separator_dialog.edit")}>
   <form id="separator-form" class="form" onsubmit={submit}>
-    <TextField label="Name" placeholder="Section name" bind:value={title} />
+    <TextField label={t("common.name")} placeholder={t("mods.separator_dialog.section_name")} bind:value={title} />
     <div class="colors">
-      <span class="label" id="separator-color-label">Colour</span>
+      <span class="label" id="separator-color-label">{t("mods.separator_dialog.colour")}</span>
       <div class="swatches" role="radiogroup" aria-labelledby="separator-color-label">
         {#each SEP_NAMES as name, i (name)}
           <button
@@ -60,7 +61,7 @@
             role="radio"
             class={["swatch", `sep-${i + 1}`]}
             aria-checked={colorIndex === i + 1}
-            aria-label={name}
+            aria-label={t(`mods.separator_dialog.colour_${name.toLowerCase()}`)}
             tabindex={colorIndex === i + 1 ? 0 : -1}
             onclick={() => (colorIndex = i + 1)}
             onkeydown={(e) => onradiokey(e, i + 1)}
@@ -70,9 +71,9 @@
     </div>
   </form>
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{t("common.cancel")}</Button>
     <Button variant="primary" type="submit" form="separator-form" disabled={!valid}>
-      {mode === "add" ? "Add" : "Save"}
+      {mode === "add" ? t("common.add") : t("common.save")}
     </Button>
   {/snippet}
 </Dialog>

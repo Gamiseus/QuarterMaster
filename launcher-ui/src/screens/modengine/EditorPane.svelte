@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import CodeEditor, { type EditorProblem } from "../../components/CodeEditor.svelte";
   import { IconClose, IconDanger, IconInfo, IconWarn } from "../../components/icons";
@@ -79,14 +80,14 @@
   }
 
   function place(d: EngineDiagnostic): string {
-    if (!d.path) return "the mod";
+    if (!d.path) return t("modengine.editor_pane.the_mod");
     return d.line === null ? d.path : `${d.path}:${d.line}`;
   }
 </script>
 
-<section class="pane" aria-label="Editor">
+<section class="pane" aria-label={t("modengine.editor_pane.editor")}>
   {#if engine.files.length > 0}
-    <div class="tabs" role="tablist" aria-label="Open files">
+    <div class="tabs" role="tablist" aria-label={t("modengine.editor_pane.open_files")}>
       {#each engine.files as f (f.path)}
         {@const dirty = isDirty(f)}
         <div class={["tab", { active: f.path === engine.active }]}>
@@ -98,9 +99,9 @@
             title={f.path}
             onclick={() => (engine.active = f.path)}
           >
-            {f.path.split("/").pop()}{#if dirty}<span class="unsaved" aria-label="Unsaved changes">*</span>{/if}
+            {f.path.split("/").pop()}{#if dirty}<span class="unsaved" aria-label={t("modengine.editor_pane.unsaved_changes")}>*</span>{/if}
           </button>
-          <button type="button" class="tab-close" aria-label={`Close ${f.path}`} onclick={() => requestClose(f)}>
+          <button type="button" class="tab-close" aria-label={t("modengine.editor_pane.close_tab", { path: f.path })} onclick={() => requestClose(f)}>
             <IconClose />
           </button>
         </div>
@@ -109,30 +110,30 @@
       {#if !library}
         <div class="save">
           <Button size="sm" variant="ghost" disabled={!file || !isDirty(file)} onclick={() => file && engine.saveAndCheck(file.path)}>
-            Save <Kbd>Ctrl+S</Kbd>
+            {t("common.save")} <Kbd>Ctrl+S</Kbd>
           </Button>
-          <Button size="sm" variant="ghost" disabled={!engine.hasUnsaved} onclick={() => engine.saveAll()}>Save all</Button>
+          <Button size="sm" variant="ghost" disabled={!engine.hasUnsaved} onclick={() => engine.saveAll()}>{t("modengine.editor_pane.save_all")}</Button>
         </div>
       {/if}
     </div>
   {/if}
 
   {#if library}
-    <Callout tone="info" title="Read-only">
-      Library mods are not edited in place. Copy {library.name} to the workspace to change it.
+    <Callout tone="info" title={t("modengine.editor_pane.read_only")}>
+      {t("modengine.editor_pane.library_text", { name: library.name })}
       {#snippet action()}
-        <Button size="sm" onclick={() => engine.copyToWorkspace(library).catch(() => {})}>Copy to workspace</Button>
+        <Button size="sm" onclick={() => engine.copyToWorkspace(library).catch(() => {})}>{t("modengine.common.copy_to_workspace")}</Button>
       {/snippet}
     </Callout>
   {/if}
 
   {#if file?.changedOnDisk}
-    <Callout tone="warn" title="Changed on disk">
-      {file.path} changed outside the Mod Engine while you were editing it.
+    <Callout tone="warn" title={t("modengine.editor_pane.changed_on_disk")}>
+      {t("modengine.editor_pane.changed_text", { path: file.path })}
       {#snippet action()}
         <div class="row">
-          <Button size="sm" onclick={() => engine.reload(file.path)}>Reload</Button>
-          <Button size="sm" variant="ghost" onclick={() => engine.save(file.path, true)}>Keep mine</Button>
+          <Button size="sm" onclick={() => engine.reload(file.path)}>{t("modengine.editor_pane.reload")}</Button>
+          <Button size="sm" variant="ghost" onclick={() => engine.save(file.path, true)}>{t("modengine.editor_pane.keep_mine")}</Button>
         </div>
       {/snippet}
     </Callout>
@@ -144,7 +145,7 @@
         text={file.text}
         docKey={`${file.path}#${file.docVersion}`}
         language={languageOf(file.path)}
-        label={`${file.readOnly ? "Viewing" : "Editing"} ${file.path}`}
+        label={file.readOnly ? t("modengine.editor_pane.viewing", { path: file.path }) : t("modengine.editor_pane.editing", { path: file.path })}
         readOnly={file.readOnly}
         problems={marks}
         {complete}
@@ -153,32 +154,31 @@
         onsave={() => engine.saveAndCheck(file.path)}
       />
     {:else}
-      <EmptyState title="No file open" body="Pick a file on the left to open it here." />
+      <EmptyState title={t("modengine.editor_pane.no_file_open")} body={t("modengine.editor_pane.no_file_text")} />
     {/if}
   </div>
 
   {#if !library}
-    <section class="problems" aria-label="Problems">
+    <section class="problems" aria-label={t("modengine.editor_pane.problems")}>
       <header class="problems-head">
-        <h2 class="qm-stencil head">Problems</h2>
+        <h2 class="qm-stencil head">{t("modengine.editor_pane.problems")}</h2>
         <span class="qm-muted count">
-          {#if problems.length === 0}None{:else}{counts.errors} {counts.errors === 1 ? "error" : "errors"}, {counts.warnings}
-            {counts.warnings === 1 ? "warning" : "warnings"}{/if}
+          {#if problems.length === 0}{t("common.none")}{:else}{t("modengine.common.errors", { count: counts.errors })}, {t("modengine.common.warnings", { count: counts.warnings })}{/if}
         </span>
         {#if engine.lint}
           <span class="qm-muted summary">
             {#if engine.lint.game_checked}
-              Last full check: {engine.lint.patch_count} {engine.lint.patch_count === 1 ? "patch" : "patches"},
-              {engine.lint.matched_patches} found their place in the game{#if engine.lint.zero_match_patches > 0}, {engine.lint.zero_match_patches}
-                found none{/if}.
+              {engine.lint.zero_match_patches > 0
+                ? t("modengine.editor_pane.last_check_none", { count: engine.lint.patch_count, matched: engine.lint.matched_patches, none: engine.lint.zero_match_patches })
+                : t("modengine.editor_pane.last_check", { count: engine.lint.patch_count, matched: engine.lint.matched_patches })}
             {:else}
-              Last full check: patches were not tried against the game; its files are not read yet.
+              {t("modengine.editor_pane.last_check_no_game")}
             {/if}
           </span>
         {/if}
       </header>
       {#if file && languageOf(file.path) === "lua" && !file.luaChecked}
-        <p class="note qm-muted">Lua is checked with the game's own Lua, which was not found. Set the game folder in Settings to check it.</p>
+        <p class="note qm-muted">{t("modengine.editor_pane.lua_is_checked_with_the")}</p>
       {/if}
       {#if problems.length > 0}
         <ul class="list">
@@ -189,7 +189,7 @@
                   {#if d.severity === "error"}<IconDanger />{:else if d.severity === "warning"}<IconWarn />{:else}<IconInfo />{/if}
                 </span>
                 <span class="qm-visually-hidden">{d.severity}:</span>
-                <span class="message">{d.message}</span>
+                <span class="message">{qm(d.message)}</span>
                 <span class="where qm-muted">{place(d)}</span>
               </button>
             </li>
@@ -202,9 +202,9 @@
 
 <ConfirmDialog
   bind:open={() => closing !== null, (v) => !v && (closing = null)}
-  title="Close without saving?"
-  body={closing ? `Your changes to ${closing} are lost when it closes.` : ""}
-  confirmLabel="Close without saving"
+  title={t("modengine.editor_pane.close_without_saving_2")}
+  body={closing ? t("modengine.editor_pane.close_body", { name: closing }) : ""}
+  confirmLabel={t("modengine.editor_pane.close_without_saving")}
   onconfirm={() => closing && engine.close(closing)}
 />
 

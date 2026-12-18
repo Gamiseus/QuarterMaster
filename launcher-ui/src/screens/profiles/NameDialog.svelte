@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Dialog, TextField } from "../../components/ui";
 
@@ -47,7 +48,7 @@
     <TextField {label} bind:value={name} />
   </form>
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>Cancel</Button>
+    <Button variant="ghost" onclick={() => (open = false)}>{t("common.cancel")}</Button>
     <Button variant="primary" type="submit" form={formId} disabled={!valid || busy || disabled}>{submitLabel}</Button>
   {/snippet}
 </Dialog>

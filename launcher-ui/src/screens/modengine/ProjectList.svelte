@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Badge, Button } from "../../components/ui";
   import type { EngineModKind, EngineProject } from "../../lib/bindings";
   import { engine, type EngineTarget } from "../../lib/stores/engine.svelte";
@@ -10,12 +11,12 @@
 
   let { onselect }: Props = $props();
 
-  const KIND: Record<EngineModKind, string> = {
-    patch: "Patches",
-    faction: "Faction",
-    assets: "Assets",
-    unmanaged: "No mod files",
-  };
+  const KIND: Record<EngineModKind, string> = $derived({
+    patch: t("mods.detail_panel.patches"),
+    faction: t("mods.overview_tab.faction"),
+    assets: t("modengine.project_list.assets"),
+    unmanaged: t("modengine.project_list.unmanaged"),
+  });
 
   let showLibrary = $state(false);
   const projects = $derived(engine.projects?.projects ?? []);
@@ -29,19 +30,19 @@
   function checkBadge(p: EngineProject): { tone: "ok" | "warn" | "danger"; text: string } | null {
     const c = p.last_check;
     if (!c) return null;
-    if (c.errors > 0) return { tone: "danger", text: `${c.errors} ${c.errors === 1 ? "error" : "errors"}` };
-    if (c.warnings > 0) return { tone: "warn", text: `${c.warnings} ${c.warnings === 1 ? "warning" : "warnings"}` };
-    return { tone: "ok", text: "Checked" };
+    if (c.errors > 0) return { tone: "danger", text: t("modengine.common.errors", { count: c.errors }) };
+    if (c.warnings > 0) return { tone: "warn", text: t("modengine.common.warnings", { count: c.warnings }) };
+    return { tone: "ok", text: t("modengine.project_list.checked") };
   }
 </script>
 
-<nav class="projects" aria-label="Mods in the workspace">
+<nav class="projects" aria-label={t("modengine.project_list.mods_in_the_workspace")}>
   <div class="bar">
-    <h2 class="qm-stencil head">Workspace</h2>
-    <Button size="sm" variant="ghost" onclick={() => engine.openTemplates("new")}>New mod</Button>
+    <h2 class="qm-stencil head">{t("modengine.project_list.workspace")}</h2>
+    <Button size="sm" variant="ghost" onclick={() => engine.openTemplates("new")}>{t("modengine.project_list.new_mod")}</Button>
   </div>
   {#if projects.length === 0}
-    <p class="qm-muted empty">No mod folders in the workspace yet.</p>
+    <p class="qm-muted empty">{t("modengine.project_list.no_mod_folders_in_the")}</p>
   {:else}
     <ul class="list">
       {#each projects as p (p.folder)}
@@ -67,11 +68,11 @@
 
   <div class="library">
     <button type="button" class="toggle" aria-expanded={showLibrary} onclick={() => (showLibrary = !showLibrary)}>
-      <span class="qm-stencil">Library</span>
-      <span class="qm-muted count">{engine.library.length}, read-only</span>
+      <span class="qm-stencil">{t("modengine.project_list.library")}</span>
+      <span class="qm-muted count">{t("modengine.project_list.read_only", { count: engine.library.length })}</span>
     </button>
     {#if showLibrary}
-      <ul class="list" aria-label="Installed library mods">
+      <ul class="list" aria-label={t("modengine.project_list.installed_library_mods")}>
         {#each engine.library as m (`${m.id}@${m.version}`)}
           {@const current = selected?.kind === "library" && selected.id === m.id}
           <li class="lib-row">
@@ -85,13 +86,13 @@
               <span class="meta qm-muted"><span class="version">{m.version}</span></span>
             </button>
             {#if current}
-              <Button size="sm" variant="ghost" aria-label={`Copy ${m.name} to the workspace`} onclick={() => engine.copyToWorkspace(m).catch(() => {})}>
-                Copy to workspace
+              <Button size="sm" variant="ghost" aria-label={t("modengine.project_list.copy_label", { name: m.name })} onclick={() => engine.copyToWorkspace(m).catch(() => {})}>
+                {t("modengine.common.copy_to_workspace")}
               </Button>
             {/if}
           </li>
         {:else}
-          <li class="qm-muted empty">No mods are installed.</li>
+          <li class="qm-muted empty">{t("modengine.project_list.no_mods_are_installed")}</li>
         {/each}
       </ul>
     {/if}

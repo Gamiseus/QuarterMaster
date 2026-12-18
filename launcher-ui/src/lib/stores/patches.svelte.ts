@@ -1,4 +1,4 @@
-import { call } from "../api";
+import { call, errorText } from "../api";
 import { commands, type Loadable, type ModPatchStatus, type QmEvent } from "../bindings";
 
 /** A failed load is kept so the UI can offer Retry instead of loading forever. */
@@ -38,7 +38,7 @@ class PatchesStore {
     } catch (e) {
       if (current()) {
         this.#pending.delete(modId);
-        this.#cache[modId] = { status: "error", message: e instanceof Error ? e.message : String(e) };
+        this.#cache[modId] = { status: "error", message: errorText(e) };
       }
       throw e;
     }

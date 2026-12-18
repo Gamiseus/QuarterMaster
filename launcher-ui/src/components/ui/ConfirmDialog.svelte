@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import type { Snippet } from "svelte";
   import Button from "./Button.svelte";
   import Dialog from "./Dialog.svelte";
@@ -46,7 +47,7 @@
       data-autofocus={danger ? "" : undefined}
       onclick={() => (open = false)}
     >
-      Cancel
+      {t("common.cancel")}
     </Button>
     <Button
       variant={danger ? "danger" : "primary"}

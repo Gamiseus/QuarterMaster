@@ -11,5 +11,5 @@ file main.lua
   record tactical_overhaul:main_lua:3 applied 1
   record tactical_overhaul:main_lua:6 applied 1
   record gcore:main_lua:16 zero_matches 0
-  prepared_sha256 8c9e9b0bcb9f7f8a88c9d5efbf124ffb687c0e878cd853840aa3952e4ca81668
-  stack 18119 after tactical_overhaul:main_lua:3 gcore:main_lua:15
+  prepared_sha256 3db7738fd1223161db3d7bfcda38b985571f97e3692e6ab5f25613596f110139
+  stack 18120 after tactical_overhaul:main_lua:3 gcore:main_lua:15

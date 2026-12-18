@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, Dialog, EmptyState, Select, Skeleton } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type AssetChoicePreview, type AssetGroup, type AssetLedger, type AssetSlot, type FactionSideChoice } from "../../../lib/bindings";
   import { VANILLA, choiceDraft, groupChosenBy, groupSummary, groupTitle, groupWinner, previewLines, slotSources, sourceName, winnerItems } from "../../../lib/patches/assets";
   import FileViewDialog, { type ViewSource } from "../../../components/FileViewDialog.svelte";
@@ -31,7 +32,7 @@
   let pickKey = $state(0);
 
   const modName = (id: string) => modNames[id] ?? id;
-  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const message = (e: unknown) => (errorText(e));
 
   async function load() {
     const mine = ++seq;
@@ -118,59 +119,60 @@
   function view(s: AssetSlot) {
     viewTitle = s.name;
     viewFiles = [
-      ...(s.game ? [{ source: VANILLA, path: s.game.path, label: "The game's file" }] : []),
+      ...(s.game ? [{ source: VANILLA, path: s.game.path, label: t("mods.common.game_file") }] : []),
       ...s.claims.map((c) => ({ source: c.source, path: c.file, label: sourceName(c.source, modName) })),
     ];
     viewOpen = true;
   }
   const sources = (g: AssetGroup) => g.claimants.map((c) => c.source);
+  // The service names the sides in English ("Allies", "Germans").
+  const sideName = (side: { side: string; label: string }) =>
+    side.side === "allied" ? t("impact.allies") : side.side === "axis" ? t("impact.germans") : side.label;
 </script>
 
 <div class="assets-view" data-testid="assets-view">
   {#each factions as side (side.side)}
-    <section class="card" aria-label={`Faction for the ${side.label}`} data-testid="faction-picker">
-      <h4>{side.candidates.length} factions replace the {side.label}</h4>
+    <section class="card" aria-label={t("mods.assets_view.faction_for", { side: sideName(side) })} data-testid="faction-picker">
+      <h4>{t("mods.assets_view.factions_replace", { count: side.candidates.length, side: sideName(side) })}</h4>
       <p class="qm-muted">
-        Only one can run. Without a pick the one with the highest load priority runs, so a load order change can switch
-        factions and reset class unlocks.
+        {t("mods.assets_view.only_one_can_run_without")}
       </p>
       {#key pickKey}
         <Select
-          label={`Faction for the ${side.label}`}
+          label={t("mods.assets_view.faction_for", { side: sideName(side) })}
           items={[
-            { value: "", label: "Highest load priority" },
-            ...side.candidates.map((c) => ({ value: c.faction_id, label: `${c.name} (${modName(c.mod_id)})` })),
+            { value: "", label: t("mods.assets_view.highest_priority") },
+            ...side.candidates.map((c) => ({ value: c.faction_id, label: t("mods.assets_view.faction_of", { name: c.name, mod: modName(c.mod_id) }) })),
           ]}
           bind:value={() => side.picked ?? "", (v) => void pickFaction(side, v)}
           disabled={!canMutate || busy}
         />
       {/key}
       <p class="now">
-        Runs now: {side.candidates.find((c) => c.faction_id === side.active)?.name ?? "none"}.
+        {t("mods.assets_view.runs_now", { name: side.candidates.find((c) => c.faction_id === side.active)?.name ?? t("mods.assets_view.none") })}
       </p>
     </section>
   {/each}
 
   {#if ledger.status === "loading"}
-    <div aria-busy="true" aria-label="Loading overlapping files"><Skeleton lines={4} /></div>
+    <div aria-busy="true" aria-label={t("mods.assets_view.loading_overlapping_files")}><Skeleton lines={4} /></div>
   {:else if ledger.status === "error"}
-    <Callout tone="danger" title="Could not load the overlapping files.">
-      {ledger.message}
-      {#snippet action()}<Button size="sm" onclick={() => load()}>Retry</Button>{/snippet}
+    <Callout tone="danger" title={t("mods.assets_view.could_not_load_the_overlapping")}>
+      {qm(ledger.message)}
+      {#snippet action()}<Button size="sm" onclick={() => load()}>{t("common.retry")}</Button>{/snippet}
     </Callout>
   {:else if ledger.data.groups.length === 0}
     <EmptyState
-      title="No overlapping files"
-      body="No sound, image or font is replaced by an enabled mod or faction."
+      title={t("mods.assets_view.no_overlapping_files")}
+      body={t("mods.assets_view.empty_text")}
     />
   {:else}
     <p class="qm-muted intro">
-      Sounds, images and fonts that a mod or faction replaces. When two replace the same file, the one loaded last
-      wins unless you pick one here.
+      {t("mods.assets_view.sounds_images_and_fonts_that")}
     </p>
     {#if !ledger.data.has_game_files}
-      <Callout tone="warn" title="The game's file list could not be read.">
-        Only files that two mods both ship are listed, and it is not known which of them are the game's own.
+      <Callout tone="warn" title={t("mods.assets_view.the_game_s_file_list")}>
+        {t("mods.assets_view.only_files_that_two_mods")}
       </Callout>
     {/if}
     {#each ledger.data.groups as g (g.key)}
@@ -183,7 +185,7 @@
           </div>
           {#key pickKey}
             <Select
-              label={`Winner for ${groupTitle(g)}`}
+              label={t("mods.assets_view.winner_for", { name: groupTitle(g) })}
               hideLabel
               items={winnerItems(sources(g), g.slots.some((s) => s.game), modName)}
               bind:value={() => g.choice ?? "", (v) => pick(g.key, groupTitle(g), g.choice ?? "", v)}
@@ -195,16 +197,16 @@
         <p class="now">
           {#if winner}
             {@const by = groupChosenBy(g)}
-            Used now: {sourceName(winner, modName)}{g.choice ? " (your choice)" : by ? ` (chosen by ${modName(by)})` : ""}.
+            {g.choice ? t("mods.assets_view.used_now_yours", { source: sourceName(winner, modName) }) : by ? t("mods.assets_view.used_now_by", { source: sourceName(winner, modName), mod: modName(by) }) : t("mods.assets_view.used_now", { source: sourceName(winner, modName) })}
           {:else}
-            Used now: a mix; see the files.
+            {t("mods.assets_view.used_now_mix")}
           {/if}
         </p>
         {#each g.notes as n (n.code + n.text)}
-          <p class="note" role="note">{n.text}</p>
+          <p class="note" role="note">{qm(n.text)}</p>
         {/each}
         <Button size="sm" variant="ghost" aria-expanded={open[g.key] ?? false} onclick={() => (open[g.key] = !(open[g.key] ?? false))}>
-          {(open[g.key] ?? false) ? "Hide" : "Show"} the {g.slots.length === 1 ? "file" : `${g.slots.length} files`}
+          {(open[g.key] ?? false) ? t("mods.assets_view.hide_files", { count: g.slots.length }) : t("mods.assets_view.show_files", { count: g.slots.length })}
         </Button>
         {#if open[g.key]}
           <ul class="slots">
@@ -215,16 +217,16 @@
                   <Badge tone={s.winner === VANILLA ? "neutral" : "info"} icon={false}>{sourceName(s.winner, modName)}</Badge>
                   <span class="qm-muted from">{slotSources(s, modName)}</span>
                   {#if s.chosen_by}
-                    <span class="qm-muted from" data-testid="asset-chosen-by">Chosen by {modName(s.chosen_by)}</span>
+                    <span class="qm-muted from" data-testid="asset-chosen-by">{t("mods.assets_view.chosen_by", { mod: modName(s.chosen_by) })}</span>
                   {/if}
-                  <Button size="sm" variant="ghost" aria-label={`View ${s.name}`} onclick={() => view(s)}>View</Button>
+                  <Button size="sm" variant="ghost" aria-label={t("mods.assets_view.view_label", { name: s.name })} onclick={() => view(s)}>{t("common.view")}</Button>
                   {#if s.claims.length > 1 || s.choice}
                     {#key pickKey}
                       <Select
-                        label={`Winner for ${slotTitle(s)}`}
+                        label={t("mods.assets_view.winner_for", { name: slotTitle(s) })}
                         hideLabel
                         items={[
-                          { value: "", label: g.choice ? "As the group" : "Last loaded wins" },
+                          { value: "", label: g.choice ? t("mods.assets_view.as_group") : t("mods.assets_view.last_wins") },
                           ...winnerItems(s.claims.map((c) => c.source), Boolean(s.game), modName).slice(1),
                         ]}
                         bind:value={() => s.choice ?? "", (v) => pick(s.key, s.name, s.choice ?? "", v)}
@@ -235,7 +237,7 @@
                   {/if}
                 </div>
                 {#each s.notes as n (n.code + n.text)}
-                  <p class="note" role="note">{n.text}</p>
+                  <p class="note" role="note">{qm(n.text)}</p>
                 {/each}
               </li>
             {/each}
@@ -250,20 +252,18 @@
   {@const p = pending}
   <Dialog
     bind:open={confirmOpen}
-    title={p.winner === "" ? `Stop choosing for ${p.title}?` : `Use ${sourceName(p.winner, modName).replace(/^The /, "the ")} for ${p.title}?`}
-    description={p.winner === ""
-      ? "The source loaded last wins again, as before your choice."
-      : "The other sources' files for it are not loaded. You can undo this under Fixes."}
+    title={p.winner === "" ? t("mods.assets_view.stop_title", { name: p.title }) : t("mods.assets_view.use_title", { source: sourceName(p.winner, modName).replace(/^The /, "the "), name: p.title })}
+    description={p.winner === "" ? t("mods.assets_view.stop_text") : t("mods.assets_view.use_text")}
     initialFocus="content"
     dismissible={!busy}
   >
     {#if p.winner !== ""}
       {#if p.preview.status === "loading"}
-        <div aria-busy="true" aria-label="Checking what changes"><Skeleton lines={3} /></div>
+        <div aria-busy="true" aria-label={t("mods.assets_view.checking_what_changes")}><Skeleton lines={3} /></div>
       {:else if p.preview.status === "error"}
-        <Callout tone="danger" title="Could not check what this changes.">
-          {p.preview.message}
-          {#snippet action()}<Button size="sm" onclick={() => preview(p.key, p.winner)}>Check again</Button>{/snippet}
+        <Callout tone="danger" title={t("mods.assets_view.could_not_check_what_this")}>
+          {qm(p.preview.message)}
+          {#snippet action()}<Button size="sm" onclick={() => preview(p.key, p.winner)}>{t("mods.assets_view.check_again")}</Button>{/snippet}
         </Callout>
       {:else}
         <ul class="changes" data-testid="asset-choice-changes">
@@ -272,14 +272,14 @@
       {/if}
     {/if}
     {#snippet footer()}
-      <Button disabled={busy} onclick={() => (confirmOpen = false)}>Cancel</Button>
+      <Button disabled={busy} onclick={() => (confirmOpen = false)}>{t("common.cancel")}</Button>
       <Button
         variant="primary"
         disabled={busy || (p.winner !== "" && p.preview.status !== "ready")}
         aria-busy={busy}
         onclick={apply}
       >
-        {p.winner === "" ? "Stop choosing" : "Use it"}
+        {p.winner === "" ? t("mods.assets_view.stop") : t("mods.assets_view.use")}
       </Button>
     {/snippet}
   </Dialog>

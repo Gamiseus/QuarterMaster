@@ -1,30 +1,33 @@
 // Texts of the batch-step undo dialog (D71, §9.5).
 import type { JournalUndoChoice, JournalUndoPreview, PreviewImpact } from "../bindings";
+import { qm, t } from "../i18n.svelte";
 import { factionChanges, outcomeChanges } from "./impact";
 
 /** `Undo "<label>"?`, with the label's own quotes dropped. */
 export function journalTitle(label: string): string {
-  return `Undo "${label.replaceAll('"', "")}"?`;
+  return t("mods.undo_fix_dialog.title", { name: qm(label).replaceAll('"', "") });
 }
 
 /** What the undo does, in one sentence. */
 export function journalBody(op: string): string {
-  if (op === "compat_export") return "Your fixes come back and the compatibility patch is turned off. It stays in your mod library.";
-  if (op === "migrated") return "Your fixes go back to how they were before the import. The import can be tried again later.";
-  return "The step is undone.";
+  if (op === "compat_export") return t("journal.body_export");
+  if (op === "migrated") return t("journal.body_migrated");
+  return t("journal.undone");
 }
 
 /** The toast once the undo is done. */
 export function journalDone(op: string): string {
-  if (op === "compat_export") return "Your fixes are back. The compatibility patch is turned off.";
-  return "The step is undone.";
+  if (op === "compat_export") return t("journal.done_export");
+  return t("journal.undone");
 }
 
 /** The two ways on when newer fixes clash, in the order the dialog lists them. */
-export const JOURNAL_CHOICES: { value: JournalUndoChoice; label: string }[] = [
-  { value: "pause_newer", label: "Pause the newer fixes and bring yours back" },
-  { value: "restore_paused", label: "Bring yours back paused" },
-];
+export function journalChoices(): { value: JournalUndoChoice; label: string }[] {
+  return [
+    { value: "pause_newer", label: t("journal.pause_newer") },
+    { value: "restore_paused", label: t("journal.restore_paused") },
+  ];
+}
 
 /** The preview of `choice`, or of the plain undo when nothing clashes. */
 export function choiceImpact(p: JournalUndoPreview, choice: JournalUndoChoice | null): PreviewImpact | null {
@@ -44,22 +47,22 @@ export function impactSummary(
   modName: (modId: string) => string = (id) => id,
   name: (patchId: string) => string = (id) => id,
 ): string {
-  if (!impact) return "The game code check is not ready yet.";
+  if (!impact) return t("journal.not_ready");
   const parts: string[] = [];
-  if (impact.breaks_file) parts.push(`Would stop ${impact.compile_errors_new.join(", ")} from compiling.`);
+  if (impact.breaks_file) parts.push(t("journal.would_break", { files: impact.compile_errors_new.join(", ") }));
   const factions = factionChanges(impact, modName);
-  if (factions.length > 0) parts.push(`${factions.join("; ")}. Switching factions resets that side's unlocks in your save.`);
+  if (factions.length > 0) parts.push(t("journal.factions", { changes: factions.join("; ") }));
   const outcomes = outcomeChanges(impact, name);
   const stacks = (impact.stack_changes ?? []).length;
   const fixed = impact.compile_errors_fixed;
   const n = impact.files_changed.length;
   if (!impact.breaks_file && factions.length === 0 && outcomes.length === 0 && stacks === 0 && fixed.length === 0 && n === 0) {
-    return "The game code does not change.";
+    return t("journal.no_change");
   }
-  if (outcomes.length > 0) parts.push(`Also: ${outcomes.join("; ")}.`);
-  if (fixed.length > 0) parts.push(`Makes ${fixed.join(", ")} compile again.`);
-  if (n > 0) parts.push(`Changes ${n === 1 ? "1 file" : `${n} files`}: ${impact.files_changed.join(", ")}.`);
-  if (stacks > 0) parts.push(`Changes the order at ${stacks === 1 ? "1 shared line" : `${stacks} shared lines`}.`);
+  if (outcomes.length > 0) parts.push(t("mods.fix_option.also", { effects: outcomes.join("; ") }));
+  if (fixed.length > 0) parts.push(t("mods.fix_option.compiles_again", { files: fixed.join(", ") }));
+  if (n > 0) parts.push(t("mods.impact_notes.changes_files", { count: n, files: impact.files_changed.join(", ") }));
+  if (stacks > 0) parts.push(t("journal.order_at", { count: stacks }));
   return parts.join(" ");
 }
 

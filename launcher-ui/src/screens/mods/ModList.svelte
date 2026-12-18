@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
   import type { Action } from "svelte/action";
   import { flip } from "svelte/animate";
@@ -275,7 +276,7 @@
   class="grid"
   role="grid"
   tabindex="-1"
-  aria-label="Mods"
+  aria-label={t("mods.mod_list.mods")}
   aria-multiselectable="true"
   use:zone={options}
   {onconsider}
@@ -318,7 +319,7 @@
             onenabledchange={(v) => controller.setEnabled([row.id], v)}
             ontogglelock={() => controller.toggleLock(row.id)}
             onuninstall={() => onuninstall(mod)}
-            uninstallBlocked={mod.is_workspace_linked ? "This mod is a folder in your workspace folder. Remove it there." : uninstallBlocked}
+            uninstallBlocked={mod.is_workspace_linked ? t("mods.mod_list.workspace_mod") : uninstallBlocked}
             onversionchange={(v) => controller.setVersion(row.id, v)}
             versionPicker={anyVersions}
           />

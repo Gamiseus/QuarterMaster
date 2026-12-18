@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import type { Snippet } from "svelte";
   import { Button, Checkbox, IconButton } from "../../../components/ui";
   import { IconChevronLeft, IconChevronRight } from "../../../components/icons";
@@ -35,34 +36,34 @@
       <div class="meta">
         <span class="name" title={layer.item.sprite.path}>{layer.item.name}</span>
         <span class="qm-muted small">{size}{size && from ? ", " : ""}{from}</span>
-        {#if layer.error}<span class="error small">{layer.error}</span>{/if}
+        {#if layer.error}<span class="error small">{qm(layer.error)}</span>{/if}
       </div>
     </div>
     <div class="row tools">
       <Button size="sm" onclick={onpick}>{pickLabel}</Button>
       {#if set.length > 1 && at >= 0}
-        <span class="step" role="group" aria-label={`Other images in the set of ${who}`}>
-          <IconButton icon={IconChevronLeft} label="Previous in the set" disabled={at <= 0} onclick={() => onstep(set[at - 1])} />
-          <span class="qm-muted small">{at + 1} of {set.length}</span>
-          <IconButton icon={IconChevronRight} label="Next in the set" disabled={at >= set.length - 1} onclick={() => onstep(set[at + 1])} />
+        <span class="step" role="group" aria-label={t("modengine.layer_card.set_of", { who })}>
+          <IconButton icon={IconChevronLeft} label={t("modengine.layer_card.previous_in_the_set")} disabled={at <= 0} onclick={() => onstep(set[at - 1])} />
+          <span class="qm-muted small">{t("modengine.layer_card.n_of", { n: at + 1, count: set.length })}</span>
+          <IconButton icon={IconChevronRight} label={t("modengine.layer_card.next_in_the_set")} disabled={at >= set.length - 1} onclick={() => onstep(set[at + 1])} />
         </span>
       {/if}
     </div>
     <label class="row opacity">
-      <span class="small">See-through</span>
+      <span class="small">{t("modengine.layer_card.see_through")}</span>
       <input
         type="range"
         min="0"
         max="100"
         step="5"
-        aria-label={`Opacity of ${who}`}
+        aria-label={t("modengine.layer_card.opacity", { who })}
         bind:value={layer.opacity}
         style:--fill={`${layer.opacity}%`}
       />
       <span class="small value">{layer.opacity}%</span>
     </label>
     <div class="row tools">
-      <Checkbox label="Show" bind:checked={layer.visible} aria-label={`Show ${who}`} />
+      <Checkbox label={t("common.show")} bind:checked={layer.visible} aria-label={t("modengine.layer_card.show", { who })} />
       {@render extra?.()}
     </div>
   {:else}

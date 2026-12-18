@@ -1,5 +1,6 @@
 import type { DetectedPaths, SettingsPatch, SettingsView } from "../../bindings";
 import { emitMock } from "../../events";
+import { isLanguageCode } from "../../i18n.svelte";
 import { settings } from "../fixtures";
 import { runMockJob } from "../jobs";
 import { ensureNotRunning, fail, log, type Handlers } from "../state";
@@ -25,6 +26,9 @@ function validate(p: SettingsPatch): void {
   }
   if (p.theme !== null && !THEMES.includes(p.theme)) {
     fail("invalid_input", `Theme must be one of ${THEMES.join(", ")} (got "${p.theme}").`);
+  }
+  if (p.language !== null && p.language !== "" && !isLanguageCode(p.language)) {
+    fail("invalid_input", `Language must be a language code such as de or pt-BR, or empty (got "${p.language}").`);
   }
   if (p.max_save_backups !== null && (p.max_save_backups < 1 || p.max_save_backups > 100)) {
     fail("invalid_input", "Keep between 1 and 100 save backups.");

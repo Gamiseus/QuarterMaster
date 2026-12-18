@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, Dialog, KeyValueList, Section, Skeleton, TextField } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type CompatExportPreview } from "../../../lib/bindings";
   import { equivalenceBadge, requirementText } from "../../../lib/patches/compat";
   import { fixes } from "../../../lib/stores/fixes.svelte";
@@ -38,7 +39,7 @@
       // The first preview names the mod; the user can change it.
       if (name.trim() === "") name = data.name;
     } catch (e) {
-      if (mine === seq) preview = { status: "error", message: e instanceof Error ? e.message : String(e) };
+      if (mine === seq) preview = { status: "error", message: errorText(e) };
     } finally {
       if (mine === seq) checking = false;
     }
@@ -64,7 +65,7 @@
   const canSave = $derived(
     canMutate && !busy && data !== null && data.equivalence.kind === "equivalent" && data.refused.length === 0 && data.included.length > 0,
   );
-  const label = (id: string) => fixes.list.find((f) => f.id === id)?.label ?? id;
+  const label = (id: string) => qm(fixes.list.find((f) => f.id === id)?.label) ?? id;
 
   async function save() {
     if (!canSave) return;
@@ -74,8 +75,8 @@
       open = false;
       await fixes.load().catch(() => {});
       const step = journal().filter((j) => j.op === "compat_export").at(-1);
-      const message = `Saved to your mod library. It replaces ${done.removed_fix_ids.length === 1 ? "this fix" : "these fixes"} in this profile.`;
-      if (step) toasts.notice(message, [{ label: "Undo", run: () => void undo(step.at) }]);
+      const message = t("mods.export_compat_dialog.saved", { count: done.removed_fix_ids.length });
+      if (step) toasts.notice(message, [{ label: t("common.undo"), run: () => void undo(step.at) }]);
       else toasts.info(message);
     } catch {
       // call() showed the error; the dialog stays open.
@@ -98,28 +99,28 @@
 
 <Dialog
   bind:open
-  title="Save as compatibility patch"
-  description="Makes a small mod from your fixes that you can share. QuarterMaster installs it and turns it on in this profile in place of the fixes."
+  title={t("mods.export_compat_dialog.save_as_compatibility_patch")}
+  description={t("mods.export_compat_dialog.makes_a_small_mod_from")}
   size="lg"
   dismissible={!busy}
 >
   <div class="export" aria-live="polite">
-    <TextField label="Name" bind:value={name} maxlength={MAX_NAME} disabled={busy} onchange={renamed} />
-    {#if checking}<p class="checking" aria-busy="true">Checking the new name...</p>{/if}
+    <TextField label={t("common.name")} bind:value={name} maxlength={MAX_NAME} disabled={busy} onchange={renamed} />
+    {#if checking}<p class="checking" aria-busy="true">{t("mods.export_compat_dialog.checking_the_new_name")}</p>{/if}
     {#if preview.status === "loading"}
-      <div aria-busy="true" aria-label="Checking the compatibility patch"><Skeleton lines={4} /></div>
+      <div aria-busy="true" aria-label={t("mods.export_compat_dialog.checking_the_compatibility_patch")}><Skeleton lines={4} /></div>
     {:else if preview.status === "error"}
-      <Callout tone="danger" title="Could not check the compatibility patch.">
-        {preview.message}
-        {#snippet action()}<Button size="sm" onclick={() => load(fixIds, name.trim())}>Retry</Button>{/snippet}
+      <Callout tone="danger" title={t("mods.export_compat_dialog.could_not_check_the_compatibility")}>
+        {qm(preview.message)}
+        {#snippet action()}<Button size="sm" onclick={() => load(fixIds, name.trim())}>{t("common.retry")}</Button>{/snippet}
       </Callout>
     {:else if data}
       {#if data.mod_id}
         <KeyValueList
-          label="Compatibility patch"
+          label={t("mods.export_compat_dialog.compatibility_patch")}
           items={[
-            { label: "Id", value: data.mod_id, mono: true },
-            { label: "Version", value: data.version },
+            { label: t("mods.patch_inspector.id"), value: data.mod_id, mono: true },
+            { label: t("common.version"), value: data.version },
           ]}
         />
       {/if}
@@ -127,37 +128,37 @@
         <div class="verdict">
           <Badge tone={badge.tone}>{badge.text}</Badge>
           {#if data.equivalence.kind === "differs"}
-            <span>With the compatibility patch, these files would change: {data.equivalence.files.join(", ")}. Keep the fixes instead.</span>
+            <span>{t("mods.export_compat_dialog.differs", { files: data.equivalence.files.join(", ") })}</span>
           {:else if data.equivalence.kind === "not_checked"}
-            <span>{data.equivalence.reason}</span>
+            <span>{qm(data.equivalence.reason)}</span>
           {:else}
-            <span>The game gets the same code with the compatibility patch as with your fixes.</span>
+            <span>{t("mods.export_compat_dialog.the_game_gets_the_same")}</span>
           {/if}
         </div>
       {/if}
       {#if data.refused.length > 0}
-        <Callout tone="warn" title="Some fixes cannot be saved this way.">
-          <ul aria-label="Fixes it cannot include">
-            {#each data.refused as r (r.fix_id)}<li>{label(r.fix_id)}: {r.reason}</li>{/each}
+        <Callout tone="warn" title={t("mods.export_compat_dialog.some_fixes_cannot_be_saved")}>
+          <ul aria-label={t("mods.export_compat_dialog.fixes_it_cannot_include")}>
+            {#each data.refused as r (r.fix_id)}<li>{label(r.fix_id)}: {qm(r.reason)}</li>{/each}
           </ul>
         </Callout>
       {/if}
       {#if data.requires.length > 0}
-        <Section title="Requires">
-          <ul class="list" aria-label="Requires">
+        <Section title={t("mods.export_compat_dialog.requires")}>
+          <ul class="list" aria-label={t("mods.export_compat_dialog.requires")}>
             {#each data.requires as r (r.mod_id)}<li>{requirementText(r)}</li>{/each}
           </ul>
         </Section>
       {/if}
       {#if data.included.length > 0}
-        <Section title="Fixes it includes">
-          <ul class="list" aria-label="Fixes it includes">
+        <Section title={t("mods.export_compat_dialog.fixes_it_includes")}>
+          <ul class="list" aria-label={t("mods.export_compat_dialog.fixes_it_includes")}>
             {#each data.included as id (id)}<li>{label(id)}</li>{/each}
           </ul>
         </Section>
       {/if}
       {#if data.files.length > 0}
-        <Section title="Files">
+        <Section title={t("mods.export_compat_dialog.files")}>
           {#each data.files as f (f.name)}
             <details class="file">
               <summary><code>{f.name}</code></summary>
@@ -169,8 +170,8 @@
     {/if}
   </div>
   {#snippet footer()}
-    <Button disabled={busy} onclick={() => (open = false)}>Cancel</Button>
-    <Button variant="primary" disabled={!canSave} aria-busy={busy} onclick={save}>Save compatibility patch</Button>
+    <Button disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
+    <Button variant="primary" disabled={!canSave} aria-busy={busy} onclick={save}>{t("mods.export_compat_dialog.save_compatibility_patch")}</Button>
   {/snippet}
 </Dialog>
 

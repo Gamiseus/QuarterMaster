@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Dialog, RadioGroup } from "../../../components/ui";
   import type { FixView } from "../../../lib/bindings";
   import { patchText, reviewActions, snapshotParts } from "../../../lib/patches/fixlist";
@@ -24,7 +25,7 @@
     pick = undefined;
   });
 
-  const actions = $derived(fix ? reviewActions(fix) : { keep: "Keep this fix", undo: "Remove fix", then: "accept" as const });
+  const actions = $derived(fix ? reviewActions(fix) : { keep: t("mods.fixes.keep_fix"), undo: t("mods.fixes.remove_fix"), then: "accept" as const });
   const candidates = $derived(
     (fix?.candidates ?? []).map((c) => ({ value: c.patch_id, label: patchText(c), description: c.name && c.name !== c.patch_id ? c.patch_id : undefined })),
   );
@@ -65,25 +66,25 @@
   }
 </script>
 
-<Dialog bind:open title={fix ? `Review "${fix.label}"` : "Review fix"} description={fix?.status_text} size="lg" initialFocus="content" dismissible={!busy}>
+<Dialog bind:open title={fix ? t("mods.fix_review_dialog.title", { name: fix.label }) : t("mods.fix_review_dialog.title_plain")} description={qm(fix?.status_text)} size="lg" initialFocus="content" dismissible={!busy}>
   {#if fix}
     <div class="review">
       {#if gameDrift.length > 0}
-        <section class="drift" aria-label="Game files that changed">
-          <h4>The game changed since you made this fix</h4>
+        <section class="drift" aria-label={t("mods.fix_review_dialog.game_files_that_changed")}>
+          <h4>{t("mods.fix_review_dialog.the_game_changed_since_you")}</h4>
           <ul class="files">
             {#each gameDrift as g (g.file)}
-              <li><code>{g.file}</code> {g.after ? "changed" : "is no longer in the game"}</li>
+              <li><code>{g.file}</code> {g.after ? t("mods.fix_review_dialog.changed") : t("mods.fix_review_dialog.gone")}</li>
             {/each}
           </ul>
-          <p class="qm-muted">Check that the fix still does what you want after the game update.</p>
+          <p class="qm-muted">{t("mods.fix_review_dialog.check_that_the_fix_still")}</p>
         </section>
       {/if}
       {#each fix.drift ?? [] as d (d.patch_id)}
-        <section class="drift" aria-label={`Changes to ${labelOf(d.patch_id)}`}>
-          <h4>{labelOf(d.patch_id)}{d.role === "anchor_target" ? " (the patch this fix places code next to)" : ""}</h4>
+        <section class="drift" aria-label={t("mods.fix_review_dialog.changes_to", { name: labelOf(d.patch_id) })}>
+          <h4>{labelOf(d.patch_id)}{d.role === "anchor_target" ? " " + t("mods.fix_review_dialog.anchor_target") : ""}</h4>
           <p class="qm-muted">
-            When you made this fix{d.before.mod_version ? ` (version ${d.before.mod_version})` : ""}, and now{d.after.mod_version ? ` (version ${d.after.mod_version})` : ""}.
+            {t("mods.fix_review_dialog.then_now", { then: d.before.mod_version ? " " + t("mods.fix_review_dialog.version", { version: d.before.mod_version }) : "", now: d.after.mod_version ? " " + t("mods.fix_review_dialog.version", { version: d.after.mod_version }) : "" })}
           </p>
           {#each snapshotParts(d.before, d.after) as part (part.label)}
             <p class="part">{part.label}</p>
@@ -98,19 +99,19 @@
             </ol>
           {/each}
           {#if d.before.truncated || d.after.truncated}
-            <p class="qm-muted">The text is long, so only its start is shown.</p>
+            <p class="qm-muted">{t("mods.fix_review_dialog.the_text_is_long_so")}</p>
           {/if}
         </section>
       {:else}
-        {#if gameDrift.length === 0}<p>{fix.status_text}</p>{/if}
+        {#if gameDrift.length === 0}<p>{qm(fix.status_text)}</p>{/if}
       {/each}
       {#if candidates.length > 0}
-        <RadioGroup label="Which patch is this fix for?" items={candidates} bind:value={pick} />
+        <RadioGroup label={t("mods.fix_review_dialog.which_patch_is_this_fix")} items={candidates} bind:value={pick} />
       {/if}
     </div>
   {/if}
   {#snippet footer()}
-    <Button disabled={busy} onclick={() => (open = false)}>Cancel</Button>
+    <Button disabled={busy} onclick={() => (open = false)}>{t("common.cancel")}</Button>
     <Button disabled={busy || !canMutate} onclick={undo}>{actions.undo}...</Button>
     <Button
       variant="primary"

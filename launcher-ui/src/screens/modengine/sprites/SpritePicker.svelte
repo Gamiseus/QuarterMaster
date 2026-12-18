@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorText } from "../../../lib/api";
+  import { t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, Dialog, Select, Skeleton, TextField } from "../../../components/ui";
   import type { SpriteItem, SpriteShelf } from "../../../lib/bindings";
@@ -37,15 +39,15 @@
     mode === "mine"
       ? []
       : ([
-          { value: "mod", label: "This mod" },
-          ...(hasGame ? [{ value: "game", label: "The game" }] : []),
-          { value: "others", label: "Other mods" },
+          { value: "mod", label: t("modengine.sprite_picker.this_mod") },
+          ...(hasGame ? [{ value: "game", label: t("modengine.sprite_picker.the_game") }] : []),
+          { value: "others", label: t("modengine.sprite_picker.other_mods") },
         ] as { value: Tab; label: string }[]),
   );
 
   /** The shelves the tab shows: one, or every other mod. */
   const picked = $derived.by((): SpriteShelf[] => {
-    if (tab === "mod") return [{ source: "workspace", owner: folder, label: "This mod" }];
+    if (tab === "mod") return [{ source: "workspace", owner: folder, label: t("modengine.sprite_picker.this_mod") }];
     if (tab === "game") return sprites.shelves.filter((s) => s.source === "game");
     if (otherKey === ALL) return others;
     return others.filter((s) => shelfKey(s.source, s.owner) === otherKey);
@@ -81,7 +83,7 @@
         const ok = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
         const bad = results.find((r) => r.status === "rejected");
         if (ok.length === 0 && bad && bad.status === "rejected") {
-          failed = bad.reason instanceof Error ? bad.reason.message : String(bad.reason);
+          failed = errorText(bad.reason);
           shown = null;
           return;
         }
@@ -139,41 +141,41 @@
   }
 
   const otherItems = $derived([
-    { value: ALL, label: "Every other mod" },
-    ...others.map((s) => ({ value: shelfKey(s.source, s.owner), label: s.source === "library" ? `${s.label} (library)` : s.label })),
+    { value: ALL, label: t("modengine.sprite_picker.every_other") },
+    ...others.map((s) => ({ value: shelfKey(s.source, s.owner), label: s.source === "library" ? t("modengine.sprite_picker.library", { name: s.label }) : s.label })),
   ]);
 </script>
 
 <Dialog
   bind:open
   size="xl"
-  title={mode === "mine" ? "Pick your sprite" : "Pick an image to compare with"}
+  title={mode === "mine" ? t("modengine.sprite_picker.title_mine") : t("modengine.sprite_picker.title_other")}
   description={mode === "mine"
-    ? "An image of this mod: the one you are working on."
-    : "Any image: the game's, this mod's or another mod's. The image you pick is shown centred on the game's box."}
+    ? t("modengine.sprite_picker.intro_mine")
+    : t("modengine.sprite_picker.intro_other")}
 >
   <div class="picker">
     <div class="bar">
       {#if tabs.length > 0}
-        <div class="seg" role="group" aria-label="Images from">
-          {#each tabs as t (t.value)}
-            <button type="button" aria-pressed={tab === t.value} onclick={() => (tab = t.value)}>{t.label}</button>
+        <div class="seg" role="group" aria-label={t("modengine.sprite_picker.images_from")}>
+          {#each tabs as item (item.value)}
+            <button type="button" aria-pressed={tab === item.value} onclick={() => (tab = item.value)}>{item.label}</button>
           {/each}
         </div>
       {/if}
       {#if tab === "others" && others.length > 0}
         <div class="mod-pick">
-          <Select label="Mod" hideLabel items={otherItems} bind:value={otherKey} />
+          <Select label={t("modengine.sprite_picker.mod")} hideLabel items={otherItems} bind:value={otherKey} />
         </div>
       {/if}
       <div class="search">
-        <TextField label="Find an image" hideLabel placeholder="Find by name or folder" bind:value={query} />
+        <TextField label={t("modengine.sprite_picker.find_an_image")} hideLabel placeholder={t("modengine.sprite_picker.find_by_name_or_folder")} bind:value={query} />
       </div>
     </div>
 
     <div class="grid-wrap" aria-busy={loading}>
       {#if tab === "others" && others.length === 0}
-        <p class="qm-muted">No other mods are in the workspace or the library.</p>
+        <p class="qm-muted">{t("modengine.sprite_picker.no_other_mods_are_in")}</p>
       {:else if failed}
         <p class="qm-muted">{failed}</p>
       {:else if loading && !shown}
@@ -181,22 +183,22 @@
       {:else if matches.length === 0}
         <p class="qm-muted">
           {query
-            ? "No image has that in its name."
+            ? t("modengine.sprite_picker.no_match")
             : mode === "mine" || tab === "mod"
-              ? "This mod has no images yet. Put your PNG files in the mod's folder (images that replace the game's go under assets/sprites/), then pick one here."
+              ? t("modengine.sprite_picker.no_images")
               : tab === "others"
-                ? "No other mod has images."
-                : "No images here."}
+                ? t("modengine.sprite_picker.no_other")
+                : t("modengine.sprite_picker.none_here")}
         </p>
       {:else}
-        <ul class="grid" aria-label="Images">
+        <ul class="grid" aria-label={t("modengine.sprite_picker.images")}>
           {#each matches.slice(0, limit) as { item, from } (refKey(item.sprite))}
             <li>
               <button
                 type="button"
                 class="tile"
                 title={from ? `${from}: ${item.sprite.path}` : item.sprite.path}
-                aria-label={item.width > 0 ? `${item.name}, ${item.width} x ${item.height}` : item.name}
+                aria-label={item.width > 0 ? t("modengine.common.name_size", { name: item.name, w: item.width, h: item.height }) : item.name}
                 onclick={() => choose(item)}
               >
                 <span class="thumb"><img use:thumb={item} alt="" draggable="false" /></span>
@@ -208,7 +210,7 @@
         </ul>
         {#if matches.length > limit}
           <div class="more">
-            <Button size="sm" onclick={() => (limit += PAGE)}>Show more ({matches.length - limit} left)</Button>
+            <Button size="sm" onclick={() => (limit += PAGE)}>{t("modengine.sprite_picker.show_more", { count: matches.length - limit })}</Button>
           </div>
         {/if}
       {/if}

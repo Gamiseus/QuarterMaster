@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import type { Action } from "svelte/action";
   import type { Attachment } from "svelte/attachments";
   import { dndzone, type DndEvent, type DndZoneAttributes, type Options } from "svelte-dnd-action";
@@ -82,7 +83,7 @@
     return moveChoices(stack, i, modName).map((c) => ({
       label: c.label,
       disabled: c.disabled,
-      disabledReason: c.disabled ? "It is there now" : undefined,
+      disabledReason: c.disabled ? t("mods.stack_card.there_now") : undefined,
       onselect: () => onmove(stack, b.patch_id, c.draft),
     }));
   }
@@ -92,7 +93,7 @@
   <h5 class="heading">{heading}</h5>
   <p class="qm-muted site">{stack.site_label}</p>
   <ol
-    aria-label={`Code ${stack.side} line ${stack.file_line}`}
+    aria-label={stack.side === "before" ? t("mods.stack_card.code_before", { line: stack.file_line }) : t("mods.stack_card.code_after", { line: stack.file_line })}
     use:zone={options}
     onconsider={(e) => (dragItems = e.detail.items)}
     {onfinalize}
@@ -109,21 +110,21 @@
             <span class={["handle", { off: !movable }]} aria-hidden="true" {@attach handle}><IconGrip /></span>
           {/if}
           <div class="info">
-            <span class="name">{b.patch_name || b.patch_id}</span>
+            <span class="name">{qm(b.patch_name) || b.patch_id}</span>
             <span class="qm-muted">{blockLabel(b, stack.blocks, modName)}</span>
-            <span class="qm-muted lines">{b.first_line === b.last_line ? `line ${b.first_line}` : `lines ${b.first_line}-${b.last_line}`}</span>
+            <span class="qm-muted lines">{b.first_line === b.last_line ? t("mods.anchor_picker.line", { line: b.first_line }) : t("mods.anchor_picker.lines", { from: b.first_line, to: b.last_line })}</span>
             <!-- "Older order" only for a block that kept its older place. -->
             {#if b.reason || (stack.mode !== "legacy" && stack.legacy.indexOf(b.patch_id) === j)}
               <Badge tone={reasonTone(b.reason)}>{reasonLabel(b.reason, b.mod_id, modName)}</Badge>
             {/if}
             {#if b.locked_reason}
-              <span class="qm-muted locked">{b.locked_reason}</span>
+              <span class="qm-muted locked">{qm(b.locked_reason)}</span>
             {/if}
           </div>
           {#if !b.locked_reason && canOrder(stack) && stack.blocks.length > 1}
             <Menu items={choices(i)} align="end">
               {#snippet trigger({ props })}
-                <Button size="sm" variant="ghost" disabled={!movable} {...props}>Move...</Button>
+                <Button size="sm" variant="ghost" disabled={!movable} {...props}>{t("mods.stack_card.move")}</Button>
               {/snippet}
             </Menu>
           {/if}

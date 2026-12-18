@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Button, VirtualList } from "../../../components/ui";
   import { cssVars } from "../../../lib/actions/cssVars";
@@ -178,23 +179,23 @@
 >
   <span class="ruler" aria-hidden="true" bind:this={ruler} bind:clientWidth={rulerW}>{"0".repeat(50)}</span>
   <div class="toolbar">
-    <div class="modes" role="group" aria-label="Layout">
-      <Button size="sm" variant={mode === "split" ? "secondary" : "ghost"} aria-pressed={mode === "split"} onclick={() => pick("split")}>Split</Button>
-      <Button size="sm" variant={mode === "unified" ? "secondary" : "ghost"} aria-pressed={mode === "unified"} onclick={() => pick("unified")}>Unified</Button>
-      <Button size="sm" variant={wrap ? "secondary" : "ghost"} aria-pressed={wrap} onclick={toggleWrap} title="Wrap long lines instead of scrolling sideways">Wrap</Button>
+    <div class="modes" role="group" aria-label={t("mods.diff_view.layout")}>
+      <Button size="sm" variant={mode === "split" ? "secondary" : "ghost"} aria-pressed={mode === "split"} onclick={() => pick("split")}>{t("mods.diff_view.split")}</Button>
+      <Button size="sm" variant={mode === "unified" ? "secondary" : "ghost"} aria-pressed={mode === "unified"} onclick={() => pick("unified")}>{t("mods.diff_view.unified")}</Button>
+      <Button size="sm" variant={wrap ? "secondary" : "ghost"} aria-pressed={wrap} onclick={toggleWrap} title={t("mods.diff_view.wrap_long_lines_instead_of")}>{t("mods.diff_view.wrap")}</Button>
     </div>
     <span class="qm-muted status" role="status">
       {#if changes.length === 0}
-        No changes{filtering ? " match" : ""}.
+        {filtering ? t("mods.diff_view.no_match") : t("mods.diff_view.no_changes")}
       {:else if position >= 0}
-        Change {position + 1} of {changes.length}
+        {t("mods.diff_view.change_of", { n: position + 1, count: changes.length })}
       {:else}
-        {changes.length} {changes.length === 1 ? "change" : "changes"}
+        {t("mods.diff_view.changes", { count: changes.length })}
       {/if}
     </span>
     <div class="nav">
-      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(-1)} title="Previous change (P)">Previous change</Button>
-      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(1)} title="Next change (N)">Next change</Button>
+      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(-1)} title={t("mods.diff_view.previous_change_p")}>{t("mods.diff_view.previous_change")}</Button>
+      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(1)} title={t("mods.diff_view.next_change_n")}>{t("mods.diff_view.next_change")}</Button>
     </div>
   </div>
   <VirtualList
@@ -202,7 +203,7 @@
     class="lines"
     items={lines}
     key={(l) => l.key}
-    label={`Changes in ${diff.result.target_file}`}
+    label={t("mods.diff_view.changes_in", { file: diff.result.target_file })}
     {onkeydown}
     rowSpan={wrap ? rowSpan : undefined}
   >

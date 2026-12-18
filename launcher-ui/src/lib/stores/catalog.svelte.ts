@@ -2,6 +2,7 @@ import { call } from "../api";
 import { commands, type CatalogEntry, type CatalogQuery, type CatalogResult, type Loadable, type QmEvent } from "../bindings";
 import { topicOptions } from "../catalog/format";
 import { jobs } from "./jobs.svelte";
+import { t } from "../i18n.svelte";
 
 const DEBOUNCE_MS = 250;
 const EMPTY: CatalogQuery = { text: null, topic: null, source: null };
@@ -75,7 +76,7 @@ class CatalogStore {
   async refresh(): Promise<void> {
     const retry = () => this.refresh().catch(() => {});
     const id = await call(commands.catalogRefresh(), { retry });
-    await jobs.track(id, { label: "Refreshing the catalog", success: () => "Catalog refreshed.", retry });
+    await jobs.track(id, { label: t("catalog.refreshing"), success: () => t("catalog.refreshed"), retry });
   }
 
   /** Catalog ids are `owner_repo`, not manifest ids, so the backend gets no mod id. */
@@ -84,7 +85,7 @@ class CatalogStore {
     if (!url) return;
     const retry = () => this.install(entry).catch(() => {});
     const id = await call(commands.catalogInstall(url, null), { retry });
-    await jobs.track(id, { label: `Installing ${entry.name}`, success: () => `Installed ${entry.name}.`, retry });
+    await jobs.track(id, { label: t("installs.installing", { name: entry.name }), success: () => t("installs.installed", { name: entry.name }), retry });
   }
 
   handle(e: QmEvent): void {

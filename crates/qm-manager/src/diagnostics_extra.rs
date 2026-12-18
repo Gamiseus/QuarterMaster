@@ -604,20 +604,23 @@ pub(crate) fn name_conflicts(table: &PatchTable) -> Vec<DetectedConflict> {
                 [init @ .., tail] if !init.is_empty() => format!("{} and {tail}", init.join(", ")),
                 other => other.join(""),
             };
-            let each = if n.mods.len() == 2 { "both" } else { "all" };
+            let both = n.mods.len() == 2;
             if n.kind == "weapon_tag" {
                 c.patch_a_id = format!("weapon:{}", n.name);
-                c.description = format!(
-                    "{all} {each} define the weapon '{}' in their faction.toml. The game keeps {}'s. Give one of them a tag of its own, or leave it to one faction.",
-                    n.name,
-                    last.unwrap_or_default()
-                );
+                let (name, keeps) = (&n.name, last.unwrap_or_default());
+                c.description = if both {
+                    format!("{all} both define the weapon '{name}' in their faction.toml. The game keeps {keeps}'s. Give one of them a tag of its own, or leave it to one faction.")
+                } else {
+                    format!("{all} all define the weapon '{name}' in their faction.toml. The game keeps {keeps}'s. Give one of them a tag of its own, or leave it to one faction.")
+                };
             } else {
                 c.patch_a_id = format!("sprites:{}", n.name);
-                c.description = format!(
-                    "{all} {each} give the image '{}' a [sprites] rule, and the rules differ. The game uses only one of them, the one set last. Keep the rule in one mod, or make the rules the same.",
-                    n.name
-                );
+                let name = &n.name;
+                c.description = if both {
+                    format!("{all} both give the image '{name}' a [sprites] rule, and the rules differ. The game uses only one of them, the one set last. Keep the rule in one mod, or make the rules the same.")
+                } else {
+                    format!("{all} all give the image '{name}' a [sprites] rule, and the rules differ. The game uses only one of them, the one set last. Keep the rule in one mod, or make the rules the same.")
+                };
             }
             c
         })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button } from "../../../components/ui";
   import type { ModSummary } from "../../../lib/bindings";
   import { installs } from "../../../lib/stores/installs.svelte";
@@ -18,7 +19,7 @@
 {#if update}
   <div class="update">
     <Button size="sm" variant="primary" disabled={reason !== null} onclick={() => updates.install(mod.id).catch(() => {})}>
-      Update to {update.latest_version}
+      {t("mods.update_action.update_to", { version: update.latest_version })}
     </Button>
     {#if reason}
       <span class="qm-muted reason">{reason}</span>

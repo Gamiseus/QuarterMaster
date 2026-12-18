@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { IconClose } from "../../../components/icons";
   import { Button, Select } from "../../../components/ui";
   import { studio } from "../../../lib/stores/studio.svelte";
@@ -38,7 +39,7 @@
       {#each value as id (id)}
         <li class="chip">
           <span>{id}</span>
-          <button type="button" aria-label={`Remove ${id} from ${label}`} onclick={() => onchange(value.filter((x) => x !== id))}>
+          <button type="button" aria-label={t("modengine.id_picker.remove", { id, label })} onclick={() => onchange(value.filter((x) => x !== id))}>
             <IconClose />
           </button>
         </li>
@@ -46,9 +47,9 @@
     </ul>
   {/if}
   <div class="row">
-    <Select label={`${label}: mod`} hideLabel placeholder="Mod" items={mods} bind:value={() => mod, (v) => ((mod = v ?? ""), (patch = ""))} />
-    <Select label={`${label}: patch`} hideLabel placeholder="Patch" items={patches} disabled={!mod} bind:value={() => patch, (v) => (patch = v ?? "")} />
-    <Button size="sm" disabled={!patch} onclick={add}>Add</Button>
+    <Select label={t("modengine.id_picker.mod_label", { label })} hideLabel placeholder={t("modengine.id_picker.mod")} items={mods} bind:value={() => mod, (v) => ((mod = v ?? ""), (patch = ""))} />
+    <Select label={t("modengine.id_picker.patch_label", { label })} hideLabel placeholder={t("modengine.id_picker.patch")} items={patches} disabled={!mod} bind:value={() => patch, (v) => (patch = v ?? "")} />
+    <Button size="sm" disabled={!patch} onclick={add}>{t("common.add")}</Button>
   </div>
 </fieldset>
 

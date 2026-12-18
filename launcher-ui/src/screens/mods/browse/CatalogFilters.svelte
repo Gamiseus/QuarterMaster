@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import { Button, Select, TextField } from "../../../components/ui";
   import { catalog } from "../../../lib/stores/catalog.svelte";
   import { updates } from "../../../lib/stores/updates.svelte";
@@ -10,39 +11,39 @@
     updates.refresh().catch(() => {});
   };
 
-  const SOURCES: { value: string | null; label: string }[] = [
-    { value: null, label: "All sources" },
+  const SOURCES: { value: string | null; label: string }[] = $derived([
+    { value: null, label: t("mods.catalog_filters.all_sources") },
     { value: "GitHub", label: "GitHub" },
     { value: "NexusMods", label: "Nexus Mods" },
-  ];
+  ]);
 
   const topicItems = $derived([
-    { value: null as string | null, label: "All topics" },
-    ...catalog.topics.map((t) => ({ value: t as string | null, label: t })),
+    { value: null as string | null, label: t("mods.catalog_filters.all_topics") },
+    ...catalog.topics.map((topic) => ({ value: topic as string | null, label: topic })),
   ]);
 </script>
 
 <div class="filters">
   <TextField
     class="search"
-    label="Search the catalog"
-    placeholder="Name, author or description"
+    label={t("mods.catalog_filters.search")}
+    placeholder={t("mods.catalog_filters.search_placeholder")}
     value={catalog.text}
     oninput={(e) => catalog.setText(e.currentTarget.value)}
   />
   <Select
     class="pick"
-    label="Topic"
+    label={t("mods.catalog_filters.topic")}
     items={topicItems}
     bind:value={() => catalog.query.topic, (v) => catalog.setTopic(v ?? null)}
   />
   <Select
     class="pick"
-    label="Source"
+    label={t("mods.catalog_filters.source")}
     items={SOURCES}
     bind:value={() => catalog.query.source, (v) => catalog.setSource(v ?? null)}
   />
-  <Button onclick={refresh}>Refresh</Button>
+  <Button onclick={refresh}>{t("common.refresh")}</Button>
 </div>
 
 <style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../../lib/i18n.svelte";
   import type { StackChange } from "../../../lib/bindings";
   import { blockLabel, stackHeading } from "../../../lib/patches/stacks";
 
@@ -12,20 +13,20 @@
   const modName = (id: string) => modNames[id] ?? id;
 </script>
 
-<ul class="changes" aria-label="Shared lines that change">
+<ul class="changes" aria-label={t("mods.stack_change_list.shared_lines_that_change")}>
   {#each changes as c, i (`${c.file}:${c.line}:${c.side}:${i}`)}
     <li class="change">
       <p class="head"><span class="file">{c.file}</span> {stackHeading(c.line, c.anchor_text, c.side, c.after)}</p>
       <div class="cols">
         <div>
-          <p class="qm-muted label">Now</p>
-          <ol aria-label="Now">
+          <p class="qm-muted label">{t("mods.stack_change_list.now")}</p>
+          <ol aria-label={t("mods.stack_change_list.now")}>
             {#each c.before as b (b.patch_id)}<li>{blockLabel(b, c.before, modName)}</li>{/each}
           </ol>
         </div>
         <div>
-          <p class="qm-muted label">After the change</p>
-          <ol aria-label="After the change">
+          <p class="qm-muted label">{t("mods.stack_change_list.after_the_change")}</p>
+          <ol aria-label={t("mods.stack_change_list.after_the_change")}>
             {#each c.after as b (b.patch_id)}<li>{blockLabel(b, c.after, modName)}</li>{/each}
           </ol>
         </div>

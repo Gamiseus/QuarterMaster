@@ -1,10 +1,10 @@
-import { call } from "../api";
+import { call, errorText } from "../api";
 import { commands, type FileDiff, type PatchDetail, type QmEvent } from "../bindings";
 
 export type Entry<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
 
 const LOADING = { status: "loading" } as const;
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) => (errorText(e));
 
 /**
  * The Patches tab's selection and data: the selected file's diff and the selected patch's detail.

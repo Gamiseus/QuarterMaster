@@ -4,6 +4,7 @@ import { app } from "./app.svelte";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
 import { updates } from "./updates.svelte";
+import { t } from "../i18n.svelte";
 
 /** Jobs that hold the backend's install lock (it refuses uninstall and launch meanwhile). */
 const INSTALL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["mod_import", "catalog_install", "mod_update_install", "workspace_sync", "modpack_import"]);
@@ -19,9 +20,9 @@ class InstallsStore {
 
   /** Why installing (or uninstalling) is not possible right now, or null when it is. */
   blockReason(action: "install" | "uninstall" = "install"): string | null {
-    if (!app.startupDone) return "Available once startup has finished.";
-    if (game.isBusy) return action === "install" ? "Close the game to install mods." : "Close the game to uninstall mods.";
-    if (this.running) return "Wait for the install to finish.";
+    if (!app.startupDone) return t("common.after_startup");
+    if (game.isBusy) return action === "install" ? t("installs.close_install") : t("installs.close_uninstall");
+    if (this.running) return t("installs.wait");
     return null;
   }
 
@@ -41,7 +42,7 @@ class InstallsStore {
           onstarted();
         }
         const label = names(req.selected_mod_ids ?? []);
-        await jobs.track(id, { label: `Installing ${label}`, success: () => `Installed ${label}.` });
+        await jobs.track(id, { label: t("installs.installing", { name: label }), success: () => t("installs.installed", { name: label }) });
       }
     } catch (e) {
       // track() already showed the failure; only a refusal of the first request reaches the caller.

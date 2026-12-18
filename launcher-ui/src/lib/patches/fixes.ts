@@ -2,6 +2,7 @@ import type {
   AnchorCandidate, ConflictResolutionSuggestion, DetectedConflict, Edge, FixChangeDraft, FixDraft, GluePatchEntry, InsertPosition,
   OrderRule, PatchDetail, PatchExecutionRecord, PatternPatch, PreviewChanges, RegexPatch, RegionOption, RegionOptions, Rung, SiteKey,
 } from "../bindings";
+import { t } from "../i18n.svelte";
 import { anchorOf } from "./explain";
 
 /** A draft that puts a patch's code next to other code (a rung each in `anchors`). */
@@ -111,7 +112,7 @@ export function previewGlue(a: PatchDetail, pattern: string, position: InsertPos
   const baseMod = older ? (a.base_mod_id ?? null) : a.mod_id || null;
   return {
     id: `preview:${a.patch_id}`,
-    name: older ? (a.name ?? a.patch_id) : `Adjusted copy of ${a.name ?? a.patch_id}`,
+    name: older ? (a.name ?? a.patch_id) : t("patchfix.adjusted_copy_of", { name: a.name ?? a.patch_id }),
     replaces_patch_id: a.patch_id,
     priority: a.priority,
     patch: { pattern: copy },
@@ -173,7 +174,7 @@ export function retargetAnchors(c: DetectedConflict, records: PatchExecutionReco
   const near = candidates
     .filter((x) => x.matches_in_file === 1 && !touched(x.line))
     .sort((x, y) => Math.abs(x.line - region.start_line) - Math.abs(y.line - region.start_line) || x.line - y.line)[0];
-  return near ? [{ pattern: (near.raw_text ?? near.text).trim(), label: "Anchor on the nearest unchanged line", nearest: true }] : [];
+  return near ? [{ pattern: (near.raw_text ?? near.text).trim(), label: t("patchfix.nearest"), nearest: true }] : [];
 }
 
 /** The fix drafts an action writes; null for an adjusted copy, which has its own command. */
@@ -219,7 +220,7 @@ export function regionFixOptions(r: RegionOptions, modName: (id: string) => stri
       changes: null,
       disables: [],
       action: change.kind === "anchor" ? { type: "anchor", change } : { type: "fix", change },
-      unavailable: o.placement_ok ? null : (o.placement_reason ?? "cannot be used here"),
+      unavailable: o.placement_ok ? null : (o.placement_reason ?? t("patchfix.cannot_here")),
       note: o.note,
       oldText: o.old_text,
       newText: o.new_text,
@@ -254,7 +255,7 @@ export function fixOptions(c: DetectedConflict, ctx: FixContext): FixOption[] {
 
   if (b) {
     const nameB = ctx.name(b);
-    for (const [first, then, label] of [[b, a, `Run ${nameB} before ${nameA}`], [a, b, `Run ${nameA} before ${nameB}`]] as const) {
+    for (const [first, then, label] of [[b, a, t("patchfix.run_before", { first: nameB, then: nameA })], [a, b, t("patchfix.run_before", { first: nameA, then: nameB })]] as const) {
       const rule: OrderRule = { patch: first, before: [then], after: [] };
       out.push({ key: `order:${first}`, label, changes: { disable: [], enable: [], order_rules: [rule], glue_patches: [], focus_file: focus }, disables: [], action: { type: "order", rule } });
     }
@@ -291,20 +292,20 @@ export function fixOptions(c: DetectedConflict, ctx: FixContext): FixOption[] {
       const name = ctx.name(s.patch_id);
       out.push({
         key: `edits:${s.patch_id}`,
-        label: `Run ${name} as separate edits`,
+        label: t("patchfix.separate", { name }),
         changes: null,
         disables: [],
         action: { type: "fix", change: { kind: "apply_as", patch_id: s.patch_id, mode: "edits" } },
-        note: `${name}'s lines the game already has stay as they are; the other mod's lines between them stay`,
+        note: t("patchfix.separate_note", { name }),
       });
     } else if (s.tier === "skip_hunk") {
       out.push({
         key: `keep:${s.keep_patch_id}:${s.patch_id}:${s.ordinal}`,
-        label: `Keep ${ctx.name(s.keep_patch_id)}'s change to this line`,
+        label: t("patchfix.keep_change", { name: ctx.name(s.keep_patch_id) }),
         changes: null,
         disables: [],
         action: { type: "fix", change: { kind: "skip_hunk", patch_id: s.patch_id, ordinal: s.ordinal, keep_patch_id: s.keep_patch_id } },
-        note: `${ctx.name(s.patch_id)} skips its own change there and still runs its other changes`,
+        note: t("patchfix.skip_note", { name: ctx.name(s.patch_id) }),
       });
     }
   }
@@ -313,7 +314,7 @@ export function fixOptions(c: DetectedConflict, ctx: FixContext): FixOption[] {
     const ids = [id, ...deps];
     out.push({
       key: `disable:${id}`,
-      label: `Disable ${ctx.name(id)}`,
+      label: t("patchfix.disable", { name: ctx.name(id) }),
       changes: { disable: ids, enable: [], order_rules: [], glue_patches: [], focus_file: focus },
       disables: ids,
       action: { type: "disable", ids },
@@ -330,7 +331,7 @@ export function fixOptions(c: DetectedConflict, ctx: FixContext): FixOption[] {
         const lose = index === 0 ? winner.patch_b_id : winner.patch_a_id;
         out.push({
           key: `keep:${keep}`,
-          label: `Keep ${ctx.name(keep)}`,
+          label: t("patchfix.keep", { name: ctx.name(keep) }),
           changes: { disable: [lose], enable: [], order_rules: [], glue_patches: [], focus_file: focus },
           disables: [lose],
           action: { type: "winner", suggestion: winner, index },

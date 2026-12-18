@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { Badge, Button, Callout, Switch } from "../../components/ui";
   import { call } from "../../lib/api";
@@ -41,22 +42,23 @@
   });
 
   const stage = $derived(game.status.stage.stage);
-  const STAGE: Record<string, { tone: "ok" | "warn" | "danger" | "info"; text: string }> = {
-    idle: { tone: "ok", text: "Not running" },
-    deploying: { tone: "info", text: "Getting the game ready" },
-    running: { tone: "info", text: "The game is running" },
-    restoring: { tone: "info", text: "Putting the game folder back" },
-    failed: { tone: "danger", text: "The launch failed" },
-  };
+  const STAGE: Record<string, { tone: "ok" | "warn" | "danger" | "info"; text: string }> = $derived({
+    idle: { tone: "ok", text: t("modengine.test_panel.idle") },
+    deploying: { tone: "info", text: t("modengine.test_panel.deploying") },
+    running: { tone: "info", text: t("modengine.test_panel.running") },
+    restoring: { tone: "info", text: t("modengine.test_panel.restoring") },
+    failed: { tone: "danger", text: t("modengine.test_panel.failed") },
+  });
 
   const plan = $derived(engine.testPlan);
   const summary = $derived.by(() => {
     if (!plan) return "";
     const req = plan.requires.length;
     const off = plan.turned_off.length;
-    const needs = req ? ` with ${req} required ${req === 1 ? "mod" : "mods"}` : "";
-    const others = `${off} other ${off === 1 ? "mod is" : "mods are"} off for the run`;
-    return `Runs ${plan.mod_name}${needs}; ${others}. Your save slot is backed up first.`;
+    const others = t("modengine.test_panel.others_off", { count: off });
+    return req
+      ? t("modengine.test_panel.runs_with", { name: plan.mod_name, count: req, others })
+      : t("modengine.test_panel.runs", { name: plan.mod_name, others });
   });
 
   /** The save backup taken before the last test, while it can be put back. */
@@ -120,53 +122,53 @@
   }
 </script>
 
-<section class="test" aria-label="Test run">
+<section class="test" aria-label={t("modengine.test_panel.test_run")}>
   <header class="head">
-    <h2 class="qm-stencil title">Test run</h2>
+    <h2 class="qm-stencil title">{t("modengine.test_panel.test_run")}</h2>
     <Badge tone={STAGE[stage]?.tone ?? "info"}>{STAGE[stage]?.text ?? stage}</Badge>
     <span class="spacer"></span>
-    <Switch label="Show every log line" checked={all} onCheckedChange={(v: boolean) => (all = v)} />
-    <Button size="sm" variant="ghost" onclick={onclose}>Hide</Button>
+    <Switch label={t("modengine.test_panel.show_every_log_line")} checked={all} onCheckedChange={(v: boolean) => (all = v)} />
+    <Button size="sm" variant="ghost" onclick={onclose}>{t("common.hide")}</Button>
   </header>
   {#if plan?.blocked}
-    <Callout tone="warn" title="This test cannot run yet">
-      {plan.message}
+    <Callout tone="warn" title={t("modengine.test_panel.this_test_cannot_run_yet")}>
+      {qm(plan.message)}
       {#snippet action()}
         {#if plan.blocked === "off"}
-          <Button size="sm" onclick={() => turnOn(plan.mod_id)}>Turn it on</Button>
+          <Button size="sm" onclick={() => turnOn(plan.mod_id)}>{t("modengine.test_panel.turn_it_on")}</Button>
         {:else if plan.blocked === "required_off"}
           {@const off = plan.requires.find((r) => !r.enabled)}
-          {#if off}<Button size="sm" onclick={() => turnOn(off.id)}>Turn on {off.name}</Button>{/if}
+          {#if off}<Button size="sm" onclick={() => turnOn(off.id)}>{t("modengine.test_panel.turn_on", { name: off.name })}</Button>{/if}
         {:else if plan.blocked === "not_in_set"}
-          <Button size="sm" onclick={sync}>Sync now</Button>
+          <Button size="sm" onclick={sync}>{t("modengine.test_panel.sync_now")}</Button>
         {/if}
       {/snippet}
     </Callout>
   {:else if plan}
     <p class="qm-muted summary">
       {summary}
-      {app.settings?.debug_mode ? "Debug mode is on." : "Debug mode is off; turn it on in Settings for the console window and the patched files."}
-      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => app.goTo("launcher", "settings")}>Settings</button>{/if}
+      {app.settings?.debug_mode ? t("modengine.test_panel.debug_on") : t("modengine.test_panel.debug_off")}
+      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => app.goTo("launcher", "settings")}>{t("common.settings")}</button>{/if}
     </p>
   {/if}
   {#if backup && stage === "idle"}
     <div class="restore">
       {#if restored}
-        <span class="qm-muted">The save is back to how it was before the test.</span>
+        <span class="qm-muted">{t("modengine.test_panel.the_save_is_back_to")}</span>
       {:else if restoreAsked}
-        <span>The save goes back to how it was before the test. Progress made in the test is lost.</span>
-        <Button size="sm" variant="danger" disabled={restoring} onclick={putBack}>Put the save back</Button>
-        <Button size="sm" variant="ghost" disabled={restoring} onclick={() => (restoreAsked = false)}>Keep it</Button>
+        <span>{t("modengine.test_panel.the_save_goes_back_to")}</span>
+        <Button size="sm" variant="danger" disabled={restoring} onclick={putBack}>{t("modengine.test_panel.put_the_save_back")}</Button>
+        <Button size="sm" variant="ghost" disabled={restoring} onclick={() => (restoreAsked = false)}>{t("modengine.test_panel.keep_it")}</Button>
       {:else}
-        <span class="qm-muted">The save was backed up before the test.</span>
-        <Button size="sm" variant="ghost" onclick={() => (restoreAsked = true)}>Put the save back</Button>
+        <span class="qm-muted">{t("modengine.test_panel.the_save_was_backed_up")}</span>
+        <Button size="sm" variant="ghost" onclick={() => (restoreAsked = true)}>{t("modengine.test_panel.put_the_save_back")}</Button>
       {/if}
     </div>
   {/if}
   {#if lines.length === 0}
-    <p class="qm-muted empty">{all ? "The game has written nothing yet." : "No errors or warnings so far."}</p>
+    <p class="qm-muted empty">{all ? t("modengine.test_panel.nothing_yet") : t("modengine.test_panel.no_errors")}</p>
   {:else}
-    <ol class="log" aria-label="Log lines">
+    <ol class="log" aria-label={t("modengine.test_panel.log_lines")}>
       {#each lines as l (l.seq)}
         <li class={["line", { problem: isProblemLine(l.line) }]}>
           {#if l.link}

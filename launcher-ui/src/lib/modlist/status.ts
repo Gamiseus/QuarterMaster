@@ -1,4 +1,5 @@
 import type { FactionHeader, ModKind, ModPatchStatus, ModSummary, SimulationOverview, UpdatesReport } from "../bindings";
+import { t } from "../i18n.svelte";
 
 export type ModStatus = {
   patches: number;
@@ -44,8 +45,8 @@ export type BadgeTone = "ok" | "warn" | "danger" | "info" | "neutral" | "accent"
 
 /** "the Allies", "the Germans", or both: the sides a faction mod takes over. */
 export function factionSide(faction: FactionHeader): string {
-  if (faction.other) return "the Allies and the Germans";
-  return faction.replaces === "allied" ? "the Allies" : "the Germans";
+  if (faction.other) return t("status.side_both");
+  return faction.replaces === "allied" ? t("status.side_allies") : t("status.side_germans");
 }
 
 /** The status badges a mod row shows, most important first. */
@@ -55,37 +56,40 @@ export function rowBadges(
   kind: ModKind = "managed",
   faction: FactionHeader | null = null,
 ): { tone: BadgeTone; text: string }[] {
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   // An asset-only mod's one patch is the autoloader's, and a faction mod's patches are
   // QuarterMaster's own; name what the mod is instead.
   const patches =
     kind === "assets"
-      ? "Assets only"
+      ? t("mods.common.assets_only")
       : kind === "faction" && faction
-        ? `Replaces ${factionSide(faction)}`
-        : plural(status.patches, "patch", "patches");
+        ? t("status.replaces", { side: factionSide(faction) })
+        : hinted(t("status.patches", { count: status.patches }), "status.hint_patches");
   const out: { tone: BadgeTone; text: string }[] = [];
   if (!enabled) {
     // Nothing of a disabled mod is applied: no health claim either way.
     out.push({ tone: "neutral", text: patches });
   } else {
-    if (status.broken !== null && status.broken > 0) out.push({ tone: "danger", text: `${status.broken} broken` });
-    if (status.conflicts > 0) out.push({ tone: "warn", text: plural(status.conflicts, "conflict", "conflicts") });
+    if (status.broken !== null && status.broken > 0) out.push({ tone: "danger", text: hinted(t("mods.file_list.broken", { count: status.broken }), "status.hint_broken") });
+    if (status.conflicts > 0) out.push({ tone: "warn", text: hinted(t("components.health_summary.conflicts", { count: status.conflicts }), "status.hint_conflicts") });
     // Unknown patch states make no health claim until they load.
     if (status.broken === null && status.conflicts === 0) out.push({ tone: "neutral", text: patches });
     else if (status.broken === 0 && status.conflicts === 0) out.push({ tone: "ok", text: patches });
   }
-  if (status.updateAvailable) out.push({ tone: "accent", text: "Update" });
+  if (status.updateAvailable) out.push({ tone: "accent", text: hinted(t("status.update"), "status.hint_update") });
   return out;
 }
 
 /** What a row badge means, for its tooltip. Badges that say it all (a patch count) have none. */
 export function badgeHint(text: string): string | undefined {
-  if (/^\d+ broken$/.test(text)) return "A patch of this mod cannot find its place in the game's code, so it does not apply.";
-  if (/^\d+ conflicts?$/.test(text)) return "This mod changes the same lines as another mod. Open the Patches tab to settle it.";
-  if (text === "Update") return "A newer version of this mod is available.";
-  if (/^\d+ patch(es)?$/.test(text)) return "Patches are this mod's changes to the game's code.";
-  return undefined;
+  const key = HINTS.get(text);
+  return key ? t(key) : undefined;
+}
+
+/** Badge text to its tooltip's key, filled as rowBadges makes them (a badge's text is the same for the same count). */
+const HINTS = new Map<string, string>();
+function hinted(text: string, key: string): string {
+  HINTS.set(text, key);
+  return text;
 }
 
 /** Rows show at most this many badges; the rest fold into a "+N" badge. */

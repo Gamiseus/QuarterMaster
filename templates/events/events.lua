@@ -84,4 +84,16 @@ QM.Events.on("battle_lost", function(how)
   print("[Example Mod] the battle was lost: " .. how)
 end, "example_mod")
 
+-- Ordnance and civilians: where a mod's thrown and rifle grenades go off (mortars and call-ins
+-- send ordnance_fired only), and a line on the screen when the squad kills a civilian.
+QM.Events.on("ordnance_blast", function(id, x, y)
+  print("[Example Mod] " .. id .. " went off at " .. math.floor(x) .. ", " .. math.floor(y))
+end, "example_mod")
+
+QM.Events.on("civilian_killed", function(civilian, killer, how)
+  if killer and killer.faction == "allied" then
+    anounceStuff("A CIVILIAN WAS KILLED (" .. how .. ")")
+  end
+end, "example_mod")
+
 return ExampleMod

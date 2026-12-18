@@ -83,15 +83,15 @@ pub fn lenient_list<'de, D: Deserializer<'de>, T: DeserializeOwned>(
             })
             .collect(),
         other => {
-            let found = match &other {
-                serde_json::Value::String(_) => "a string",
-                serde_json::Value::Number(_) => "a number",
-                serde_json::Value::Bool(_) => "true or false",
-                serde_json::Value::Object(_) => "a table",
-                _ => "nothing",
+            let error = match &other {
+                serde_json::Value::String(_) => "expected a list, found a string",
+                serde_json::Value::Number(_) => "expected a list, found a number",
+                serde_json::Value::Bool(_) => "expected a list, found true or false",
+                serde_json::Value::Object(_) => "expected a list, found a table",
+                _ => "expected a list, found nothing",
             };
             vec![Lenient::Invalid {
-                error: format!("expected a list, found {found}"),
+                error: error.to_string(),
                 raw: other,
             }]
         }

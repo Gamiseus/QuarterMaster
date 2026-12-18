@@ -77,6 +77,9 @@ pub struct LauncherSettings {
     /// UI text size, 1.0 to 1.75 in 0.125 steps.
     #[serde(default = "default_text_scale")]
     pub text_scale: f32,
+    /// The launcher's language as a language code ("de", "pt-BR"); empty follows Windows.
+    #[serde(default)]
+    pub language: String,
     /// One-time launch settings migration done up to this version (0: never ran).
     #[serde(default)]
     pub launch_model_version: u32,
@@ -253,6 +256,7 @@ impl Default for LauncherSettings {
             color_vision: default_color_vision(),
             high_contrast: false,
             text_scale: default_text_scale(),
+            language: String::new(),
             launch_model_version: 0,
             mod_colors: HashMap::new(),
             window: WindowSettings::default(),

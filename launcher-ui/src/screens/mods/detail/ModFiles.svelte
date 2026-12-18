@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { qm, t } from "../../../lib/i18n.svelte";
   import FileViewDialog from "../../../components/FileViewDialog.svelte";
   import { IconChevronRight } from "../../../components/icons";
   import { Button, Section, Skeleton, TextField } from "../../../components/ui";
-  import { call } from "../../../lib/api";
+  import { call, errorText } from "../../../lib/api";
   import { commands, type ModFileList } from "../../../lib/bindings";
   import { fileRows, filterFiles, folderPaths, kindCounts, type FileKind } from "../../../lib/modlist/modfiles";
   import { formatBytes } from "../../../lib/saves/format";
@@ -41,7 +42,7 @@
         data = { status: "ready", list };
       },
       (e: unknown) => {
-        if (!stale) data = { status: "error", message: e instanceof Error ? e.message : String(e) };
+        if (!stale) data = { status: "error", message: errorText(e) };
       },
     );
     return () => {
@@ -55,21 +56,21 @@
   const rows = $derived(filtering ? matches.slice(0, MATCH_LIMIT) : fileRows(files, open));
   const folders = $derived(folderPaths(files));
 
-  const KIND_WORDS: Record<FileKind, [string, string]> = {
-    code: ["code file", "code files"],
-    image: ["image", "images"],
-    sound: ["sound", "sounds"],
-    text: ["text file", "text files"],
-    other: ["other", "other"],
+  const KIND_COUNT: Record<FileKind, (count: number) => string> = {
+    code: (count) => t("mods.mod_files.kind_code", { count }),
+    image: (count) => t("mods.mod_files.kind_image", { count }),
+    sound: (count) => t("mods.mod_files.kind_sound", { count }),
+    text: (count) => t("mods.mod_files.kind_text", { count }),
+    other: (count) => t("mods.mod_files.kind_other", { count }),
   };
   const summary = $derived.by(() => {
     if (data.status !== "ready") return undefined;
     const { total_files: n, total_bytes } = data.list;
-    return `${n} ${n === 1 ? "file" : "files"}, ${formatBytes(total_bytes)}`;
+    return t("mods.mod_files.summary", { count: n, size: formatBytes(total_bytes) });
   });
   const kinds = $derived(
     kindCounts(files)
-      .map((k) => `${k.count} ${KIND_WORDS[k.kind][k.count === 1 ? 0 : 1]}`)
+      .map((k) => KIND_COUNT[k.kind](k.count))
       .join(", "),
   );
 
@@ -87,42 +88,42 @@
   }
 </script>
 
-<Section title="Included files" description={summary} class="mod-files">
+<Section title={t("mods.mod_files.included_files")} description={summary} class="mod-files">
   {#snippet actions()}
     {#if folders.length > 0 && !filtering}
       {#if open.size > 0}
-        <Button size="sm" variant="ghost" onclick={() => (open = new Set())}>Close all</Button>
+        <Button size="sm" variant="ghost" onclick={() => (open = new Set())}>{t("mods.mod_files.close_all")}</Button>
       {:else}
-        <Button size="sm" variant="ghost" onclick={() => (open = new Set(folders))}>Open all</Button>
+        <Button size="sm" variant="ghost" onclick={() => (open = new Set(folders))}>{t("mods.mod_files.open_all")}</Button>
       {/if}
     {/if}
   {/snippet}
   <div class="files" data-testid="mod-files">
     {#if data.status === "loading"}
-      <div aria-busy="true" aria-label="Reading the mod's files"><Skeleton lines={4} /></div>
+      <div aria-busy="true" aria-label={t("mods.mod_files.reading_the_mod_s_files")}><Skeleton lines={4} /></div>
     {:else if data.status === "error"}
-      <p class="qm-muted note" role="note">{data.message}</p>
+      <p class="qm-muted note" role="note">{qm(data.message)}</p>
     {:else if files.length === 0}
-      <p class="qm-muted note">This mod's folder has no files.</p>
+      <p class="qm-muted note">{t("mods.mod_files.this_mod_s_folder_has")}</p>
     {:else}
       {#if files.length >= FILTER_FROM}
-        <TextField bind:value={query} label="Filter files" hideLabel placeholder="Filter files" autocomplete="off" spellcheck={false} />
+        <TextField bind:value={query} label={t("mods.mod_files.filter_files")} hideLabel placeholder={t("mods.mod_files.filter_files")} autocomplete="off" spellcheck={false} />
       {/if}
       {#if rows.length === 0}
-        <p class="qm-muted note" role="status">No file has "{query.trim()}" in its name.</p>
+        <p class="qm-muted note" role="status">{t("mods.mod_files.no_match", { query: query.trim() })}</p>
       {:else}
-        <ul class="tree" aria-label={`Files of ${modName}`}>
+        <ul class="tree" aria-label={t("mods.mod_files.files_of", { name: modName })}>
           {#each rows as r (`${r.type}:${r.path}`)}
             <li>
               {#if r.type === "folder"}
-                <button type="button" class="row folder" style:--depth={r.depth} aria-expanded={r.open} aria-label={`Folder ${r.path}`} onclick={() => toggle(r.path)}>
+                <button type="button" class="row folder" style:--depth={r.depth} aria-expanded={r.open} aria-label={t("mods.mod_files.folder", { path: r.path })} onclick={() => toggle(r.path)}>
                   <IconChevronRight class={r.open ? "chev open" : "chev"} />
                   <span class="name">{r.name}</span>
                   <span class="meta">{r.files} {r.files === 1 ? "file" : "files"}</span>
                   <span class="size">{formatBytes(r.size)}</span>
                 </button>
               {:else}
-                <button type="button" class="row file" style:--depth={r.depth} aria-label={`View file ${r.path}`} onclick={() => view(r.path)}>
+                <button type="button" class="row file" style:--depth={r.depth} aria-label={t("mods.mod_files.view", { path: r.path })} onclick={() => view(r.path)}>
                   <span class={["kind", r.kind]} aria-hidden="true"></span>
                   <span class="name">{r.name}</span>
                   <span class="size">{formatBytes(r.size)}</span>
@@ -134,11 +135,11 @@
       {/if}
       <p class="qm-muted note foot">
         {#if filtering && matches.length > rows.length}
-          Showing the first {rows.length} of {matches.length} matches.
+          {t("mods.mod_files.first_matches", { shown: rows.length, count: matches.length })}
         {:else if data.list.total_files > files.length}
-          Showing the first {files.length} of {data.list.total_files} files. {kinds}.
+          {t("mods.mod_files.first_files", { shown: files.length, count: data.list.total_files, kinds })}
         {:else}
-          {kinds}. Choose a file to view it.
+          {t("mods.mod_files.choose", { kinds })}
         {/if}
       </p>
     {/if}

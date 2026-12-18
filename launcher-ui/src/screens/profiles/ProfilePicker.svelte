@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { call } from "../../lib/api";
   import { commands } from "../../lib/bindings";
   import { IconChevronDown } from "../../components/icons";
@@ -34,7 +35,7 @@
         importCode = r.code;
         importOpen = true;
       } else {
-        toasts.error("QuarterMaster can't open this link.", r.link);
+        toasts.error(t("profiles.profile_picker.bad_link"), r.link);
       }
     }),
   );
@@ -43,7 +44,7 @@
     let picked: string | undefined;
     try {
       [picked] = await call(
-        commands.pathsPick({ folders: false, multiple: false, filter: { name: "QuarterMaster modpack", extensions: ["qmpack"] } }),
+        commands.pathsPick({ folders: false, multiple: false, filter: { name: t("profiles.profile_picker.modpack_filter"), extensions: ["qmpack"] } }),
       );
     } catch {
       return;
@@ -56,7 +57,7 @@
   const activeName = $derived(profiles.activeSummary?.name ?? profiles.active?.name ?? null);
   const label = $derived(activeName ?? "QuarterMaster");
   const vanilla = $derived(profiles.list.find((p) => p.is_builtin) ?? null);
-  const notReady = "Available once startup has finished.";
+  const notReady = $derived(t("common.after_startup"));
 
   function choose(id: string) {
     const target = profiles.list.find((p) => p.id === id);
@@ -68,21 +69,23 @@
 
   async function createProfile(name: string) {
     const created = await call(commands.profileCreate({ name, id: null, clone_from: null, linked_save_profile_id: null, description: null }));
-    toasts.info(`Created ${created.name}.`);
+    toasts.info(t("profiles.profile_picker.created", { name: created.name }));
   }
 
   const items = $derived([
     ...profiles.list.filter((p) => !p.is_builtin).map((p) => ({
       label: p.name,
-      description: `${p.enabled_count} ${p.enabled_count === 1 ? "mod" : "mods"}${p.linked_save_profile_id ? `, ${saves.nameFor(p.linked_save_profile_id)}` : ""}`,
+      description: p.linked_save_profile_id
+        ? t("profiles.profile_picker.mods_slot", { count: p.enabled_count, slot: saves.nameFor(p.linked_save_profile_id) })
+        : t("profiles.profile_picker.mods", { count: p.enabled_count }),
       checked: p.is_active,
       disabled: !app.startupDone,
       disabledReason: app.startupDone ? undefined : notReady,
       onselect: () => choose(p.id),
     })),
     {
-      label: "Vanilla",
-      description: "The game without mods, on its own save slot",
+      label: t("common.vanilla"),
+      description: t("profiles.profile_picker.vanilla_text"),
       checked: vanilla?.is_active ?? false,
       separatorBefore: true,
       disabled: !app.startupDone || vanilla === null,
@@ -92,8 +95,8 @@
       },
     },
     {
-      label: "New profile",
-      description: "With its own mods, load order and save slot",
+      label: t("profiles.profile_picker.new"),
+      description: t("profiles.profile_picker.new_text"),
       separatorBefore: true,
       disabled: !app.startupDone,
       disabledReason: app.startupDone ? undefined : notReady,
@@ -102,22 +105,22 @@
       },
     },
     {
-      label: "Manage profiles",
-      description: "Rename, clone, compare, share or delete",
+      label: t("profiles.profile_picker.manage"),
+      description: t("profiles.profile_picker.manage_text"),
       onselect: () => {
         manageOpen = true;
       },
     },
     {
-      label: "Import modpack...",
-      description: "From a .qmpack file",
+      label: t("profiles.profile_picker.import_pack"),
+      description: t("profiles.profile_picker.import_pack_text"),
       disabled: !app.startupDone,
       disabledReason: app.startupDone ? undefined : notReady,
       onselect: () => void pickModpack(),
     },
     {
-      label: "Import share code",
-      description: "From a code another player sent",
+      label: t("profiles.profile_picker.import_code"),
+      description: t("profiles.profile_picker.import_code_text"),
       disabled: !app.startupDone,
       disabledReason: app.startupDone ? undefined : notReady,
       onselect: () => {
@@ -130,7 +133,7 @@
 
 <Menu {items}>
   {#snippet trigger({ props })}
-    <button type="button" class="picker" aria-label="Profile: {label}" {...mergeProps(props, { "data-testid": "profile-picker" })}>
+    <button type="button" class="picker" aria-label={t("profiles.profile_picker.label", { name: label })} {...mergeProps(props, { "data-testid": "profile-picker" })}>
       <span class="name" data-testid="profile-name">{label}</span>
       <IconChevronDown />
     </button>
@@ -141,9 +144,9 @@
 <ManageProfilesDialog bind:open={manageOpen} />
 <NameDialog
   bind:open={newOpen}
-  title="New profile"
-  label="Profile name"
-  submitLabel="Create"
+  title={t("profiles.profile_picker.new_profile")}
+  label={t("profiles.profile_picker.profile_name")}
+  submitLabel={t("common.create")}
   disabled={!app.startupDone}
   onsubmit={createProfile}
 />

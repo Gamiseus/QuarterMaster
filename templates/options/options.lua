@@ -10,6 +10,12 @@ function ExampleMod.xpFor(xpGain)
   return xpGain
 end
 
+-- Double XP at work: the game gives a soldier experience through giveXp(soldier, xp).
+local give_xp = giveXp
+function giveXp(dude, xp, ...)
+  return give_xp(dude, ExampleMod.xpFor(xp), ...)
+end
+
 -- Called by the "Reset Statistics" button.
 function ExampleMod.resetStats()
   print("[Example Mod] statistics reset")

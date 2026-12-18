@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../../lib/i18n.svelte";
   import { Button, Panel, StencilHeading } from "../../components/ui";
   import type { PathKey } from "../../lib/settings/form";
   import { app } from "../../lib/stores/app.svelte";
@@ -6,10 +7,10 @@
   import PathField from "./PathField.svelte";
 
   /** The game and save folders can be found automatically; a modder's workspace never is. */
-  const DETECTED: { key: Exclude<PathKey, "workspace_mods_dir">; label: string; kind: "exe" | "dir" }[] = [
-    { key: "game_exe_path", label: "Game executable (mnb.exe)", kind: "exe" },
-    { key: "save_dir_path", label: "Save folder", kind: "dir" },
-  ];
+  const DETECTED: { key: Exclude<PathKey, "workspace_mods_dir">; label: string; kind: "exe" | "dir" }[] = $derived([
+    { key: "game_exe_path", label: t("common.game_exe"), kind: "exe" },
+    { key: "save_dir_path", label: t("common.save_folder"), kind: "dir" },
+  ]);
 
   let syncing = $state(false);
   let dumping = $state(false);
@@ -51,7 +52,7 @@
 </script>
 
 <Panel class="settings-card">
-  <StencilHeading level={2}>Paths</StencilHeading>
+  <StencilHeading level={2}>{t("settings.paths_card.paths")}</StencilHeading>
   <div class="paths">
     {#each DETECTED as f (f.key)}
       <PathField
@@ -64,7 +65,7 @@
       />
     {/each}
     <PathField
-      label="Workspace mods folder"
+      label={t("settings.paths_card.workspace_mods_folder")}
       kind="dir"
       value={workspace}
       disabled={!app.startupDone || workspaceMode}
@@ -77,32 +78,29 @@
           disabled={!app.startupDone || workspace === null || workspaceMode}
           onclick={() => app.updateSettings({ clear_workspace_mods_dir: true }).catch(() => {})}
         >
-          Clear
+          {t("common.clear")}
         </Button>
-        <Button size="sm" disabled={workspace === null || syncBlocked !== null || syncing} onclick={sync}>Sync now</Button>
-        <Button size="sm" variant="ghost" disabled={workspace === null} aria-label="Open the workspace mods folder" onclick={() => app.reveal("workspace").catch(() => {})}>Open</Button>
+        <Button size="sm" disabled={workspace === null || syncBlocked !== null || syncing} onclick={sync}>{t("settings.paths_card.sync_now")}</Button>
+        <Button size="sm" variant="ghost" disabled={workspace === null} aria-label={t("settings.paths_card.open_the_workspace_mods_folder")} onclick={() => app.reveal("workspace").catch(() => {})}>{t("common.open")}</Button>
         <Button
           size="sm"
           variant="ghost"
           disabled={workspace === null || dumping || !app.startupDone}
-          title="Writes every file of the game (code, images, sounds, fonts) into _game_dump in this folder, to read while you make mods."
+          title={t("settings.paths_card.writes_every_file_of_the")}
           onclick={dump}
         >
-          Write the game's files here
+          {t("settings.paths_card.write_the_game_s_files")}
         </Button>
       {/snippet}
     </PathField>
   </div>
   <p class="qm-muted note">
     {#if workspace === null}
-      Optional, for mod making: a folder where each subfolder is a mod you are working on. Pick a folder (a new one
-      is made if it is not there yet) to get the Library and Workspace switch beside the profile picker.
+      {t("settings.paths_card.workspace_unset")}
     {:else if workspaceMode}
-      The launcher is using this folder's mods as they are, with their own profiles. Sync now reads the folder again.
-      Switch back to Library beside the profile picker to change or clear the folder.
+      {t("settings.paths_card.workspace_in_use")}
     {:else}
-      Your own mods folder for mod making. Sync now copies its mods into the library. To run the folder's mods as
-      they are, apart from your installed mods, switch to Workspace beside the profile picker.
+      {t("settings.paths_card.workspace_set")}
     {/if}
   </p>
 </Panel>

@@ -924,6 +924,220 @@ done()
     );
 }
 
+/// The settings templates' Lua, as the wiki's "Settings, keybinds and menus" shows it: Double XP
+/// through the game's giveXp, the rally keybind's order (battles only, selected soldiers only,
+/// what the game's move order sets), and the custom screen's two buttons.
+#[test]
+fn settings_templates() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
+    let body = r#"
+player = { gameState = 1, missionTime = 0, screenx = 100, screeny = 10, deployedTroops = {}, landed = 1 }
+--RUNTIMES--
+pause = 0
+local sane = 0
+function sanityCheck(s) sane = sane + 1 end
+local given = {}
+function giveXp(dude, xp) given[#given + 1] = xp end
+QM.settings = { example_mod = { double_xp = false } }
+dofile([[@DIR@/options/options.lua]])
+giveXp({}, 5)
+QM.settings.example_mod.double_xp = true
+giveXp({}, 5)
+check(given[1] == 5 and given[2] == 10, "Double XP doubles only while on: " .. tostring(given[2]))
+-- The rally order.
+love = { mouse = { getX = function() return 500 end, getY = function() return 300 end }, graphics = { printf = function() end } }
+function randNbr(n) return 50 end           -- the middle of the spread
+local a = { selected = true, playerControlled = 1, onFire = 0, pinned = 0, state = "firing", targetx = 0, targety = 0 }
+local b = { selected = false, playerControlled = 1, onFire = 0, pinned = 0, targetx = 0, targety = 0 }
+local c = { selected = true, playerControlled = 1, onFire = 2, pinned = 0, targetx = 0, targety = 0 }
+local d = { selected = true, playerControlled = 1, onFire = 0, pinned = 1, state = "prone", targetx = 0, targety = 0 }
+player.deployedTroops = { a, b, c, d }
+dofile([[@DIR@/keybind/keybind.lua]])
+ExampleMod.onRally()
+check(a.targetx == 0, "not outside a battle")
+player.gameState, pause = 0, 1
+ExampleMod.onRally()
+check(a.targetx == 0, "not while paused")
+pause, player.landed = 0, 0
+ExampleMod.onRally()
+check(a.targetx == 0, "not before the squad is off the boat")
+player.landed = 1
+ExampleMod.onRally()
+check(sane == 2, "the game's sanityCheck for each soldier who goes: " .. sane)
+check(a.targetx == 600 and a.targety == 310 and a.state == "idle" and a.stateTimer == 0.3, "a selected soldier goes, as on a click")
+check(b.targetx == 0 and c.targetx == 0, "not the unselected or the burning")
+check(d.targetx == 600 and d.state == "prone", "a pinned one goes without standing up")
+-- The custom screen.
+local drawFn, buttonsFn
+QM.Menu = { allocatePage = function(mod, id, draw, btns) drawFn, buttonsFn = draw, btns return 101 end }
+Button = { new = function(x, y, w, h, label) return { label = label } end }
+buttons = {}
+dofile([[@DIR@/mod-operations/operations.lua]])
+buttonsFn()
+check(#buttons == 2 and buttons[1].label == "example_mod_back" and buttons[2].label == "example_mod_reset", "two buttons")
+player.gameState = 1 QM.Events.tick()
+player.gameState = 0 QM.Events.tick()
+player.gameState = 1 QM.Events.tick()
+local shown = {}
+love.graphics.printf = function(t) shown[#shown + 1] = t end
+drawFn()
+check(shown[2] == "Battles fought: 1", "a battle counted: " .. tostring(shown[2]))
+example_mod_resetButton()
+shown = {} drawFn()
+check(shown[2] == "Battles fought: 0", "the count starts again")
+menuPage = 101 example_mod_backButton()
+check(menuPage == 1, "back to the main menu")
+done()
+"#
+    .replace("@DIR@", &dir.display().to_string());
+    run(&["events_runtime.lua"], &body);
+}
+
+/// The code-recipes template's Lua, as the wiki's "Code recipes" shows it, against stand-ins
+/// made like the game's: the timer, the box drawn with the camera's offset, the button put back
+/// only when the game makes its list again, its click and the prompt it sets, the click on the
+/// map after it (sandbags at the map spot, the game's own click code locked out), and the
+/// reinforcements at waves 5 and 10.
+#[test]
+fn code_recipes_template() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/code-recipes/recipes.lua");
+    let body = r#"
+player = { gameState = 1, missionTime = 0, gameType = 1, mnb2SubGame = 0, screenx = 300, screeny = 20, currentWave = 1 }
+--RUNTIMES--
+unpack = unpack or table.unpack          -- the game's LuaJIT has it
+said, drawn, placed, spawned = {}, {}, {}, {}
+function anounceStuff(t) said[#said + 1] = t end
+love = { graphics = { setColor = function() end, rectangle = function(m, x, y, w, h) drawn[#drawn + 1] = { x = x, y = y } end,
+  printf = function(t) drawn[#drawn + 1] = { text = t } end } }
+function drawState0() drawn[#drawn + 1] = { game = true } end
+butCpt, buttons = 0, {}
+function buttonEngine(dt) butCpt = butCpt + dt if butCpt > 0.05 then buttons = { { label = "game" } } butCpt = 0 end end
+Button = { new = function(x, y, w, h, label) return { X = x, Y = y, width = w, height = h, label = label } end }
+played, refused = 0, 0
+buildSound = { clone = function() return { play = function() played = played + 1 end } end }
+function noTp() refused = refused + 1 mousePrompt = 0 end
+function floatyText(s, t) s.said = t end
+player.tp = 5
+QM.Map = { place = function(o, x, y) placed[#placed + 1] = { o = o, x = x, y = y } end }
+QM.Vehicles = { spawn = function(tag) spawned[#spawned + 1] = tag end }
+QM.Waves = { spawn = function(e) spawned[#spawned + 1] = e.units[1].unit .. e.units[1].count end }
+mousePrompt, mousePromptLock, buttoned = 0, 0, 0
+selectionX, selectionY = 100, 200
+function distanceCheck(a, b, c, d) return math.sqrt((a - c) ^ 2 + (b - d) ^ 2) end
+local M = dofile([[@FILE@]])
+-- The timer.
+player.gameState = 0 QM.Events.tick()
+player.missionTime = 31 QM.Events.tick()
+check(said[1] == "EXAMPLE MOD: 30 MORE SECONDS", "the message after 30 seconds")
+player.missionTime = 62 QM.Events.tick()
+check(#said == 2, "and again 30 seconds later: " .. #said)
+-- The box, over the game's drawing, where the camera is.
+drawState0(0.016)
+check(drawn[1].game and drawn[2].x == 1480 and drawn[2].y == 580 and drawn[3].text == "SANDBAGS", "drawn after the game, moved with the camera")
+-- The button: once each time the game makes its list again.
+buttonEngine(0.06)
+check(#buttons == 2 and buttons[2].label == "example_mod_sandbags" and buttons[2].X == 1480, "added as the list is made again")
+buttonEngine(0.01)
+check(#buttons == 2, "not again until the next list")
+buttonEngine(0.06)
+check(#buttons == 2, "back in the new list")
+-- A click on it, as the game dispatches one: <label>Button().
+_G[buttons[2].label .. "Button"]()
+check(buttoned == 1 and mousePrompt == 5101 and mousePromptLock == 1, "the click waits for the next one")
+mousePromptLock = 0                       -- the game's love.mousereleased ends with this
+selectionX = 400                          -- pressed far away: the end of a drag
+M.released(100, 200, 1)
+check(#placed == 0 and mousePrompt == 5101, "a drag does not place")
+selectionX = 100
+M.released(100, 200, 1)
+check(placed[1] and placed[1].o == "sandBags" and placed[1].x == 400 and placed[1].y == 220, "sandbags at the map spot")
+check(mousePrompt == 0 and mousePromptLock == 1, "the game's own click code is locked out")
+check(player.tp == 3 and played == 1, "2 tactical points paid, and the game's building sound")
+mousePromptLock = 0
+M.released(100, 200, 1)
+check(#placed == 1, "once")
+example_mod_sandbagsButton()
+mousePromptLock = 0
+M.released(100, 200, 2)
+check(#placed == 1 and mousePrompt == 0, "a right click puts the button away")
+player.tp = 1
+example_mod_sandbagsButton() mousePromptLock = 0
+M.released(100, 200, 1)
+check(#placed == 1 and refused == 1 and player.tp == 1, "not enough tactical points: the game's refusal")
+player.gameType = 0
+example_mod_sandbagsButton() mousePromptLock = 0
+M.released(100, 200, 1)
+check(#placed == 2 and player.tp == 1, "free in the Campaign")
+player.gameType = 1
+-- The wounded patched up at each wave.
+local hurt = { playerControlled = 1, health = 50, maxHealth = 100 }
+local out = { playerControlled = 1, health = 8, maxHealth = 100 }
+local foe = { playerControlled = 0, health = 50, maxHealth = 100 }
+local near = { playerControlled = 1, health = 95, maxHealth = 100 }
+player.deployedTroops = { hurt, out, foe, near }
+-- Reinforcements.
+QM.Events.emit("wave_start", 5)
+QM.Events.emit("wave_start", 10)
+QM.Events.emit("wave_start", 11)
+check(spawned[1] == "sherman" and spawned[2] == "ss4" and #spawned == 2, "a Sherman at wave 5 and four SS at 10")
+check(hurt.health == 80 and hurt.said == "+10", "the wounded patched up at each of three waves")
+check(out.health == 8 and foe.health == 50 and near.health == 100, "not one out of action, not the enemy, not past full")
+done()
+"#
+    .replace("@FILE@", &file.display().to_string());
+    run(&["events_runtime.lua"], &body);
+}
+
+/// The game-modes template's Lua, as the wiki's "Game modes" page shows it: each mode by name,
+/// a weapon changed in advanced trench mode only and put back after the battle, and tactical
+/// points doubled in the commandos start mode only.
+#[test]
+fn game_modes_template() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/game-modes/modes.lua");
+    let body = r#"
+player = { gameState = 1, missionTime = 0, gameType = 0, mnb2SubGame = 0, tp = 0 }
+--RUNTIMES--
+local set, cleared = {}, {}
+QM.Weapons = { set = function(tag, keys) set[tag] = keys end, clear = function(tag) set[tag] = nil cleared[tag] = true end }
+function giveTp(nbr) player.tp = player.tp + nbr end
+local M = dofile([[@FILE@]])
+local function battle(gameType, sub)
+  player.gameType, player.mnb2SubGame = gameType, sub
+  player.gameState = 1 QM.Events.tick()
+  player.gameState = 0 QM.Events.tick()
+end
+local function stop() player.gameState = 1 QM.Events.tick() end
+battle(0, 8)
+check(M.mode() == "campaign", "the Campaign, whatever mnb2SubGame holds")
+check(set.m1Carbine == nil, "the carbine as it was in the Campaign")
+stop()
+check(cleared.m1Carbine, "put back at battle_end")
+battle(1, 0)
+check(M.mode() == "classic" and set.m1Carbine == nil, "Classic: as it was")
+stop()
+battle(1, 8)
+check(M.mode() == "trench", "advanced trench mode")
+check(set.m1Carbine and set.m1Carbine.suppressed == true, "quiet in advanced trench mode")
+stop()
+check(set.m1Carbine == nil, "and as it was after it")
+battle(1, 9) check(M.mode() == "rush", "rush") stop()
+specialEvent = "Aachen"
+battle(1, 99) local m, ev = M.mode() check(m == "event" and ev == "Aachen", "a special event, with its name") stop()
+battle(1, 3) check(M.mode() == "classic", "a Classic start mode")
+giveTp(1)
+check(player.tp == 1, "one point in another start mode")
+player.mnb2SubGame = 4
+giveTp(1)
+check(player.tp == 3, "two in the commandos start mode: " .. player.tp)
+player.gameType = 0
+giveTp(1)
+check(player.tp == 4, "one in the Campaign")
+done()
+"#
+    .replace("@FILE@", &file.display().to_string());
+    run(&["events_runtime.lua"], &body);
+}
+
 /// QM.Conditions: new conditions in the draw (weights, the game's rules), like through
 /// checkBc, side buffs, vehicle swaps while one holds, loot and call-ins at the start,
 /// condition_start, and old saves tidied.
@@ -2113,6 +2327,16 @@ check(#M.objects({ object = "crate" }) == 0, "where: not at step 3")
 E.emit("battle_start")
 check(#M.objects({ placed = "map:t" }) == 2, "once a battle")
 for _, x in ipairs(logs) do M.remove(x.entry) end
+-- where is the Campaign's: Classic's own step count does not put the crate down.
+player.gameType, player.gainz = 1, 15
+E.emit("battle_start")
+check(#M.objects({ object = "crate" }) == 0, "where: not in Classic")
+for _, x in ipairs(M.objects({ placed = "map:t" })) do M.remove(x.entry) end
+player.gameType = 0
+E.emit("battle_start")
+check(#M.objects({ object = "crate" }) == 1, "where: at step 15 of the Campaign")
+for _, x in ipairs(M.objects({ placed = "map:t" })) do M.remove(x.entry) end
+player.gainz = 3
 
 -- A condition's place as the battle starts.
 local C = QM.Conditions

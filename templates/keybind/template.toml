@@ -13,3 +13,11 @@ file = "config.toml"
 section = "Keybinds"
 block = 2
 file = "keybind.lua"
+[[examples]]
+section = "A keybind that gives an order"
+block = 1
+file = "config.toml"
+[[examples]]
+section = "A keybind that gives an order"
+block = 2
+file = "keybind.lua"
