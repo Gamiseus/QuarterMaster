@@ -46,6 +46,12 @@ Versions are `Major.Minor.Patch`.
 - camouflage nets stay where they are hung, inside a building too, as in the game. 2.4.0 moved them off buildings, which left the soldiers who hung them uncovered, and in Classic counted by the Germans
 - vehicles: the guns the game puts on a spot of their own stay there: the naval gun on its bunker (it was pushed out beside it), the R35 turret on its Tobruk, the armoured train's cannon, and the Bofors and .50 you put down
 - `snow` in `[campaign]`, its maps and `[map_types]` makes a snowy map: snowy ground and snow falling at any step and in any mode, with no grass patches or mud. `true` only let snow fall at the Ardennes steps before, on whatever ground the step had. `"patchy"` keeps the patches and mud on the snow, and `false` gives the plain ground where the step's would be snowy. `QM.Maps.snow` in Lua
+- events: `soldier_spawned` (feature `soldier_events`) comes once for each new soldier of either side, after the code that made him has finished, with his kind: soldier, crew or corpse
+- options: `locked = true` and `locked_if` show a row's value and keep the player from changing it, in the game and the launcher; `type = "text"` (feature `config_text`) takes typed text, with `max_length` and `placeholder`
+- options: an option in `config.toml` keeps the `set` function its mod registered for it from Lua (the file's copy replaced it)
+- `QM.Ribbons` (feature `ribbons`): a mod's own ribbons on the profile, announced as the game's are; the save keeps them apart from the game's ribbons, so it loads without the mod
+- `qm lint` no longer asks a mod whose Lua says "fires" in a comment to list `vehicle_shots`; it looks for the `fires` key
+- events: `QM.Events.after` set between battles counts its seconds from the next battle's start; it counted from the last battle's clock, so it could run minutes late or partway into the next battle
 
 ## 2.4.2
 

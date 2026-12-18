@@ -25,6 +25,14 @@ QM.Events.on("vehicle_spawned", function(vehicle)
   print("[Example Mod] a " .. vehicle.tag .. " arrived with " .. vehicle.health .. " health")
 end, "example_mod")
 
+-- Every Axis soldier made from now on is a little tougher; bodies and crews stay as they are.
+QM.Events.on("soldier_spawned", function(soldier, kind)
+  if soldier.faction == "axis" and kind == "soldier" then
+    soldier.health = soldier.health + 10
+    soldier.maxHealth = soldier.maxHealth + 10
+  end
+end, "example_mod")
+
 -- Vehicles: Tigers tougher and more often glanced off, Axis vehicles slower, half the bikes
 -- swapped for Kubelwagens and half dropped, and a Sherman of your own at each battle's start.
 QM.Vehicles.set("tiger", { stats = { health = { 400, 500 } }, deflect = 60 })

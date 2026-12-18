@@ -882,8 +882,67 @@ done()
     );
 }
 
-/// QM.Events.after: once, by the battle's clock (not while it stands still), protected, and
-/// dropped when the battle ends.
+/// soldier_spawned: once per soldier, after the code that made him, with his kind; soldiers
+/// read from a save are not new.
+#[test]
+fn soldier_spawned() {
+    run(
+        &["events_runtime.lua"],
+        r#"
+player = { gameState = 1, deployedTroops = { { faction = "allied", name = "already here" } } }
+function spawnAxisTroops(x, y, spec)
+  local d = { faction = "axis", x = x, y = y, health = 50, spec = "" }
+  if spec == "dead" then d.state = "dead" end
+  player.deployedTroops[#player.deployedTroops + 1] = d
+end
+function createAxisCrew(x, y) spawnAxisTroops(x, y, "") player.deployedTroops[#player.deployedTroops].tag = "crew" end
+function createGrunt(x, y) player.deployedTroops[#player.deployedTroops + 1] = { faction = "allied", tag = "grunt" } end
+function abandonDecision(v) createGrunt(v.x, v.y) createGrunt(v.x, v.y) return "left" end
+--RUNTIMES--
+local E = QM.Events
+local seen = {}
+E.on("soldier_spawned", function(d, kind)
+  seen[#seen + 1] = { d = d, kind = kind, health = d.health, tag = d.tag }
+  if d.tag == "officer" then table.remove(player.deployedTroops, 1) end
+  if d.copyMe then spawnAxisTroops(d.x + 10, d.y, "") end
+end, "t")
+E.tick()
+check(#seen == 0, "a soldier there before anyone listened is not new")
+
+spawnAxisTroops(100, 200, "")
+player.deployedTroops[#player.deployedTroops].tag = "officer"   -- the caller fills him in
+spawnAxisTroops(0, 0, "dead")
+createAxisCrew(5, 5)
+check(#seen == 0, "nothing while the game is still making them")
+E.tick()
+check(#seen == 3 and seen[1].kind == "soldier" and seen[1].tag == "officer", "after the caller: " .. #seen)
+check(seen[2].kind == "corpse" and seen[3].kind == "crew", "a corpse and a crewman")
+check(#player.deployedTroops == 3 and player.deployedTroops[1].tag == "officer", "a handler removed one safely")
+E.tick()
+check(#seen == 3, "once each")
+
+check(abandonDecision({ x = 1, y = 1 }) == "left", "the game's bail-out returns as before")
+E.tick()
+check(#seen == 5 and seen[4].kind == "crew" and seen[5].kind == "crew" and seen[4].tag == "grunt", "an Allied tank's crew")
+
+spawnAxisTroops(300, 300, "")
+player.deployedTroops[#player.deployedTroops].copyMe = true
+E.tick()
+check(#seen == 6, "a copy made in a handler waits for the next frame")
+E.tick()
+check(#seen == 7 and seen[7].d.x == 310, "and comes then")
+
+player.deployedTroops[#player.deployedTroops + 1] = { faction = "axis", fromSave = true }
+E.loading("saveMNB3.lua")
+E.tick()
+check(#seen == 7, "a save read in: its soldiers are not new")
+done()
+"#,
+    );
+}
+
+/// QM.Events.after: once, by the battle's clock (not while it stands still), protected, dropped
+/// when the battle ends, and counted from the next battle's start when set between battles.
 #[test]
 fn events_after() {
     run(
@@ -918,6 +977,19 @@ player.gameState = 0
 player.missionTime = 100
 E.tick()
 check(#ran == 2 and #E.timers == 0, "dropped with the battle")
+-- Set between battles: counted from the next battle's start, not from the last one's clock.
+player.gameState = 1
+E.tick()
+E.after(5, function() ran[#ran + 1] = "between" end, "t")
+player.missionTime = 0   -- the game resets it as the battle starts
+player.gameState = 0
+E.tick()
+player.missionTime = 4
+E.tick()
+check(#ran == 2, "not before its seconds: " .. table.concat(ran, ","))
+player.missionTime = 5
+E.tick()
+check(#ran == 3 and ran[3] == "between", "five seconds into the next battle")
 check(E.after(5, "x") == nil, "needs a function")
 done()
 "#,
@@ -2973,6 +3045,77 @@ done()
     .replace("SER", &ser.display().to_string())
     .replace("STAMP", stamp);
     run(&["save_runtime.lua"], &body);
+}
+
+/// QM.Ribbons: given with the game's announcement, kept out of player.ribs in every write through
+/// the game's own save writer and back when the save is read, a placeholder when the mod is gone,
+/// kept through a reset, taken away.
+#[test]
+fn ribbons() {
+    let ser = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/ser.lua");
+    if !ser.is_file() {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    }
+    let body = r#"
+package.loaded["includes/ser"] = dofile([[SER]])
+love = { graphics = { newImage = function(x) return { file = type(x) == "string" and x or "made" } end },
+  image = { newImageData = function() return { mapPixel = function() end } end } }
+player = { ribs = { 1, 18 } }
+ribName_1 = "Combat"
+local told = {}
+function announceRibbon(n) told[#told + 1] = n end
+--RUNTIMES--
+local R = QM.Ribbons
+local serialize = require "includes/ser"
+local loadstring = loadstring or load
+R.define("example_mod:medal", { name = "Example Medal", text = "Won it.", image = "medal.png" })
+check(R.give("example_mod:medal") == true and R.has("example_mod:medal"), "given")
+local n = player.ribs[3]
+check(n == 5001 and rib5001.file == "medal.png" and ribName_5001 == "Example Medal" and ribDesc_5001 == "Won it.", "the game's globals")
+check(told[1] == 5001, "announced as the game announces its own")
+check(R.give("example_mod:medal") == false and #player.ribs == 3, "once")
+check(R.give("example_mod:nothing") == false, "an unknown ribbon is refused")
+R.define("example_mod:star", { name = "Star", image = "example_mod_star" })   -- before the image is in
+example_mod_star = { file = "assets/sprites/example_mod_star.png", getWidth = function() return 75 end }
+check(R.give("example_mod:star") and _G["rib" .. R.idToNum["example_mod:star"]] == example_mod_star,
+  "an image by its game name, looked up when shown")
+R.take("example_mod:star")
+local logged, realPrint = {}, print
+print = function(s) logged[#logged + 1] = tostring(s) end
+R.define("example_mod:typo", { name = "Typo", image = "example_mod_no_such" })
+R.give("example_mod:typo")
+local waited = #logged
+QM.Events.emit("game_loaded", "saveMNB3.lua")
+print = realPrint
+check(waited == 0, "a name not in yet: no warning while it may still come")
+check(logged[1] and logged[1]:find("no game image named example_mod_no_such", 1, true), "still missing once a save is in: one line")
+R.take("example_mod:typo")
+
+local text = serialize(player)
+check(not text:find("5001") and text:find("example_mod:medal"), "the save has the id, not the number")
+check(#player.ribs == 3 and player.ribs[3] == 5001, "and the game still has it after the write")
+player = loadstring(text)()
+check(#player.ribs == 2 and player.ribs[2] == 18, "read back: the game's ribbons only")
+QM.Events.emit("game_loaded", "saveMNB3.lua")
+check(player.ribs[3] == 5001 and R.has("example_mod:medal"), "and the mod's back once the save is in play")
+
+player.qm_ribbons[#player.qm_ribbons + 1] = { id = "other_mod:star", name = "Old Star", text = "From a removed mod." }
+R.restore(player)
+local old = R.idToNum["other_mod:star"]
+check(player.ribs[4] == old and _G["rib" .. old].file == "made" and _G["ribName_" .. old] == "Old Star", "a removed mod's ribbon: a placeholder under its saved name")
+
+player.ribs = { 61 }
+player = loadstring(serialize(player))()
+R.restore(player)
+check(#player.ribs == 3 and R.has("example_mod:medal"), "kept through a reset that cleared the game's list")
+check(R.take("example_mod:medal") and not R.has("example_mod:medal") and #player.qm_ribbons == 1, "taken away")
+check(not serialize(player):find("example_mod:medal"), "and gone from the save")
+check(serialize({ ribs = { 5002 } }):find("5002"), "another table is written as it is")
+done()
+"#
+    .replace("SER", &ser.display().to_string());
+    run(&["events_runtime.lua", "ribbons_runtime.lua"], &body);
 }
 
 /// QM.Map variants: [sprites] variants from qm.toml (through QM.Data, files loaded, a missing one

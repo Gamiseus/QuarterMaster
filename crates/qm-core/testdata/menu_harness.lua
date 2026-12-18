@@ -219,6 +219,75 @@ menu.customPages[brief].registerButtons()
 _G.menu_custom_actionButton()
 eq(clicked[#clicked], "dotted", "the page's button calls its dotted name")
 
+-- Locked rows and text rows.
+menuPage = 86
+local setCalls = {}
+QM.Menu.registerOption("lock_mod", "Lock Mod", { id = "mode", label = "Mode", option_type = "cycle",
+  options = { "Easy", "Custom" }, default = "Easy", set = function(v) setCalls[#setCalls + 1] = v end })
+menu.applyConfigs({
+  lock_mod = {
+    name = "Lock Mod",
+    options = {
+      { id = "mode", label = "Mode", option_type = "cycle", options = { "Easy", "Custom" }, default = "Easy" },
+      { id = "count", label = "Count", option_type = "cycle", options = { 1, 2, 3 }, default = 1,
+        locked_if = { option_id = "mode", equals = { "Easy" } } },
+      { id = "always", label = "Always", option_type = "checkbox", default = false, locked = true },
+      { id = "name", label = "Name", option_type = "text", default = "", max_length = 5, placeholder = "Name" },
+    },
+  },
+})
+for i, m in ipairs(menu.modList) do if m == "lock_mod" then menu.activeModIndex = i end end
+menu.openSubmenu.lock_mod = nil
+page()
+eq(ids(menu.getVisibleOptions("lock_mod")), "mode,count,always,name", "lock_mod page")
+click(2)
+eq(QM.settings.lock_mod.count, 1, "a row locked by locked_if ignores a click")
+click(3)
+eq(QM.settings.lock_mod.always, false, "a locked row ignores a click")
+click(1)
+eq(QM.settings.lock_mod.mode, "Custom", "the row it names still changes")
+eq(setCalls[#setCalls], "Custom", "a config.toml option keeps the set its module gave it")
+page()
+click(2)
+eq(QM.settings.lock_mod.count, 3, "unlocked once locked_if no longer holds (a click at the left steps back)")
+menu.registerOption("lock_mod", "Lock Mod", { id = "always", label = "Always", option_type = "checkbox",
+  default = false, locked = function() return QM.settings.lock_mod.mode == "Custom" end })
+page()
+click(3)
+eq(QM.settings.lock_mod.always, false, "locked by a function")
+
+click(4)
+check(menu.typing ~= nil, "a text row takes the keyboard on a click")
+check(menu.typeText("Ab") and menu.typeText("cdefg"), "typed text is taken")
+eq(menu.typing.text, "Abcde", "held to max_length")
+menu.typeKey("backspace")
+eq(menu.typing.text, "Abcd", "backspace")
+menu.typeKey("escape")
+check(menu.typing == nil and QM.settings.lock_mod.name == "", "escape drops the typing")
+click(4)
+menu.typeText("Zed")
+menu.typeKey("return")
+check(menu.typing == nil and QM.settings.lock_mod.name == "Zed", "enter keeps it")
+click(4)
+menu.typeText("s")
+click(1)
+eq(QM.settings.lock_mod.name, "Zeds", "a click elsewhere keeps the typing")
+eq(QM.settings.lock_mod.mode, "Easy", "and does what it does")
+love.system = { getClipboardText = function() return "XY\nZ" end }
+page()
+click(4)
+QM.settings.lock_mod.name = ""
+menu.typing.text = ""
+menu.typeKey("v", true)
+eq(menu.typing.text, "XYZ", "ctrl+v pastes, without control characters")
+menuPage = 1
+check(menu.typeText("q") == false and menu.typing == nil, "leaving the page drops the typing")
+local mono = { getWidth = function(_, s) return #s * 10 end }
+eq(menu.fitLine(mono, "abcdef", 60), "abcdef", "a value that fits is drawn whole")
+eq(menu.fitLine(mono, "abcdefgh", 60), "abc...", "a long one is cut with dots")
+eq(menu.fitLine(mono, "abcdefgh_", 60, true), "defgh_", "while typing, its end shows")
+menuPage = 86
+
 -- An option a module registers before the settings load (at the top of its file) gets its
 -- saved value when they load: its set function, every modSettings name, 1/0 for a switch.
 QM = nil

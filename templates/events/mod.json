@@ -16,6 +16,7 @@
     "conditions",
     "combat_events",
     "vehicle_wrecks",
-    "civilians"
+    "civilians",
+    "soldier_events"
   ]
 }

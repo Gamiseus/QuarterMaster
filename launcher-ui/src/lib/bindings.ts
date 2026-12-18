@@ -2108,7 +2108,23 @@ on_click?: string | null;
 /**
  * The id of the `submenu` option this option is shown under. None: the mod's top page.
  */
-submenu?: string | null }
+submenu?: string | null; 
+/**
+ * Shown but not changed by the player: always, or while `locked_if` holds.
+ */
+locked?: boolean; 
+/**
+ * Locked while another option holds one of the values, as `show_if`.
+ */
+locked_if?: ShowIfRule | null; 
+/**
+ * For a `text` option: the most characters it takes (32 unless set).
+ */
+max_length?: number | null; 
+/**
+ * For a `text` option: grey text shown while it is empty.
+ */
+placeholder?: string | null }
 /**
  * Normalized option control type for the Launcher UI and `GMenu`.
  */
@@ -2116,7 +2132,11 @@ export type ConfigOptionType = "checkbox" | "cycle" | "slider" | "separator" | "
 /**
  * One row that opens a sub-page holding the options whose `submenu` names it. Holds no value.
  */
-"submenu"
+"submenu" | 
+/**
+ * A line of text the player types (`max_length`, `placeholder`).
+ */
+"text"
 export type ConfigPageDef = { id: string; title: string; page_type: string | null; content: string | null; action_label: string | null; action_on_click: string | null }
 export type ConfigResetMode = "defaults" | "safe"
 /**

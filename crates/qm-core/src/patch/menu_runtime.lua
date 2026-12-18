@@ -370,6 +370,10 @@ function menu.registerOption(modId, modName, def)
   local found = false
   for i, opt in ipairs(modEntry.options) do
     if opt.id == def.id then
+      -- config.toml's copy of an option a module registered with functions keeps them.
+      for _, k in ipairs({ "set", "get", "locked" }) do
+        if def[k] == nil and type(opt[k]) == "function" then def[k] = opt[k] end
+      end
       modEntry.options[i] = def
       found = true
       break
@@ -451,9 +455,8 @@ local function optionsPageKey(modId, submenuId)
 end
 
 -- Whether an option's `show_if` lets it show, from the current value of the option it names.
-function menu.isOptionShown(modId, opt)
-  local rule = opt.show_if
-  if not rule then return true end
+-- Whether a `show_if` or `locked_if` rule holds: the option it names has one of its values.
+local function ruleHolds(modId, rule)
   local targetId = rule.option_id or rule.id
   if not targetId then return true end
   local target = findOption(modId, targetId)
@@ -475,6 +478,99 @@ function menu.isOptionShown(modId, opt)
     if sameValue(depVal, v) then return true end
   end
   return false
+end
+
+function menu.isOptionShown(modId, opt)
+  local rule = opt.show_if
+  if type(rule) ~= "table" then return true end
+  return ruleHolds(modId, rule)
+end
+
+-- A locked row shows its value and ignores clicks: `locked` true (or a function returning
+-- true), or a `locked_if` rule, shaped as `show_if`, that holds.
+function menu.isOptionLocked(modId, opt)
+  local l = opt.locked
+  if type(l) == "function" then
+    local ok, v = pcall(l)
+    if ok and v then return true end
+  elseif l == true or l == 1 then
+    return true
+  end
+  local rule = opt.locked_if
+  return type(rule) == "table" and ruleHolds(modId, rule) or false
+end
+
+-- Typing into a `text` option: { modId, opt, text } while a row takes the keyboard.
+local okUtf8, utf8lib = pcall(require, "utf8")
+if not okUtf8 then utf8lib = nil end
+local function textLength(s)
+  local n = utf8lib and utf8lib.len(s)
+  return n or #s
+end
+local function dropLastChar(s)
+  local off = utf8lib and utf8lib.offset(s, -1)
+  if off then return s:sub(1, off - 1) end
+  return s:sub(1, -2)
+end
+-- Text cut to one line of width w in font f: its end while typing (where the cursor is), else
+-- its start with "...".
+local function fitLine(f, s, w, tail)
+  if not (f and type(f.getWidth) == "function") or f:getWidth(s) <= w then return s end
+  if tail then
+    while s ~= "" and f:getWidth(s) > w do s = s:sub((utf8lib and utf8lib.offset(s, 2)) or 2) end
+    return s
+  end
+  while s ~= "" and f:getWidth(s .. "...") > w do s = dropLastChar(s) end
+  return s .. "..."
+end
+menu.fitLine = fitLine
+
+local function maxLength(opt)
+  return math.max(1, math.floor(tonumber(opt.max_length or opt.maxLength) or 32))
+end
+
+function menu.startTyping(modId, opt)
+  local cur = menu.getOptionValue(modId, opt)
+  menu.typing = { modId = modId, opt = opt, text = cur ~= nil and tostring(cur) or "" }
+  if love and love.keyboard and love.keyboard.setTextInput then pcall(love.keyboard.setTextInput, true) end
+end
+
+-- Ends typing: keep saves the text as the option's value.
+function menu.stopTyping(keep)
+  local t = menu.typing
+  if not t then return end
+  menu.typing = nil
+  if keep then menu.setOptionValue(t.modId, t.opt, t.text) end
+end
+
+-- Text from love.textinput. True when a row took it.
+function menu.typeText(s)
+  local t = menu.typing
+  if not t or type(s) ~= "string" then return false end
+  if menuPage ~= menu.PAGE_MOD_OPTIONS then menu.stopTyping(false) return false end
+  s = s:gsub("[%c]", "")
+  local room = maxLength(t.opt) - textLength(t.text)
+  while room > 0 and s ~= "" and textLength(s) > room do s = dropLastChar(s) end
+  if room > 0 then t.text = t.text .. s end
+  return true
+end
+
+-- A key while typing: Backspace, Enter keeps, Escape drops, Ctrl+V pastes. True when taken.
+function menu.typeKey(key, ctrl)
+  local t = menu.typing
+  if not t then return false end
+  if menuPage ~= menu.PAGE_MOD_OPTIONS then menu.stopTyping(false) return false end
+  if key == "backspace" then
+    t.text = dropLastChar(t.text)
+  elseif key == "return" or key == "kpenter" then
+    menu.stopTyping(true)
+  elseif key == "escape" then
+    menu.stopTyping(false)
+  elseif key == "v" and ctrl and love and love.system and love.system.getClipboardText then
+    local ok, clip = pcall(love.system.getClipboardText)
+    if ok and type(clip) == "string" then menu.typeText(clip) end
+  end
+  return true
 end
 
 -- The submenu open for a mod, or nil for its top page. When the open submenu, or one it sits
@@ -1077,7 +1173,19 @@ function menu.registerModOptionsButtons()
 
     _G[optLabel .. "Button"] = function()
       local optType = opt.type or opt.option_type or "checkbox"
+      local typing = menu.typing
+      if typing then
+        menu.stopTyping(true)
+        if typing.opt == opt then return end
+      end
+      if menu.isOptionLocked(activeModId, opt) then return end
       local curVal = menu.getOptionValue(activeModId, opt)
+
+      if optType == "text" then
+        playClickSound()
+        menu.startTyping(activeModId, opt)
+        return
+      end
 
       if optType == "checkbox" or optType == "bool" then
         local nextVal
@@ -1274,12 +1382,48 @@ function menu.drawModOptions()
     love.graphics.rectangle("fill", cardX, cardY, cardW, cardH)
 
     local labelFont = cardFont or bigFont
-    drawCleanShadowText(opt.label:upper(), cardX + 20, cardY + 14, 280, "left", labelFont)
+    local labelText = opt.label:upper()
+    drawCleanShadowText(labelText, cardX + 20, cardY + 14, 280, "left", labelFont)
 
     local optType = opt.type or opt.option_type or "checkbox"
     local curVal = menu.getOptionValue(activeModId, opt)
+    local locked = menu.isOptionLocked(activeModId, opt)
+    if locked then
+      -- Greyed over the card, and a small LOCKED under the label.
+      love.graphics.setColor(love.math.colorFromBytes(20, 20, 22, 90))
+      love.graphics.rectangle("fill", cardX, cardY, cardW, cardH)
+      local small = daFont or nonoFont
+      if small then
+        love.graphics.setFont(small)
+        love.graphics.setColor(love.math.colorFromBytes(190, 190, 190, fade))
+        love.graphics.print("LOCKED", cardX + 20, cardY + 35)
+      end
+    end
 
-    if optType == "checkbox" or optType == "bool" then
+    if optType == "text" then
+      -- As wide as the label leaves room for (at least a cycle row's 240), on one line.
+      local labelW = (labelFont and type(labelFont.getWidth) == "function") and math.min(280, labelFont:getWidth(labelText)) or 220
+      local btnW = math.max(240, cardW - 15 - (20 + labelW + 20))
+      local btnX = cardX + cardW - btnW - 15
+      local btnY = cardY + 10
+      local typingHere = menu.typing and menu.typing.opt == opt
+      love.graphics.setColor(love.math.colorFromBytes(28, 30, 34, 240))
+      love.graphics.rectangle("fill", btnX, btnY, btnW, 30)
+      love.graphics.setColor(love.math.colorFromBytes(typingHere and 180 or 75, typingHere and 35 or 80, typingHere and 35 or 90, 255))
+      love.graphics.rectangle("line", btnX, btnY, btnW, 30)
+      local shown = typingHere and menu.typing.text or (curVal ~= nil and tostring(curVal) or "")
+      local color = { 255, 255, 255, fade }
+      if shown == "" and not typingHere then
+        shown = opt.placeholder or ""
+        color = { 140, 140, 140, fade }
+      end
+      if locked then color = { 150, 150, 150, fade } end
+      local textFont = nonoFont or cardFont or bigFont
+      love.graphics.setColor(1, 1, 1, 1)   -- printf's colours are multiplied by the border's
+      if typingHere then shown = fitLine(textFont, shown .. "_", btnW - 16, true) else shown = fitLine(textFont, shown, btnW - 16) end
+      drawCleanShadowText(shown, btnX + 8, btnY + 6, btnW - 16, "left", textFont, color)
+
+    elseif optType == "checkbox" or optType == "bool" then
       local boxX = cardX + cardW - 50
       local boxY = cardY + 15
       love.graphics.setColor(love.math.colorFromBytes(35, 35, 38, 220))
@@ -1297,7 +1441,7 @@ function menu.drawModOptions()
       local btnX = cardX + cardW - btnW - 15
       local btnY = cardY + 10
       local btnH = 30
-      local btnHovered = (mx >= btnX and mx <= btnX + btnW and my >= btnY and my <= btnY + btnH)
+      local btnHovered = not locked and (mx >= btnX and mx <= btnX + btnW and my >= btnY and my <= btnY + btnH)
       local leftHovered = btnHovered and (mx < btnX + (btnW * 0.5))
       local rightHovered = btnHovered and (mx >= btnX + (btnW * 0.5))
 
@@ -1327,9 +1471,10 @@ function menu.drawModOptions()
 
       local fontToUse = (#displayLabel > 12) and (nonoFont or cardFont or bigFont) or (cardFont or bigFont)
       local textOffsetY = (fontToUse == nonoFont) and 6 or 4
-      local valColor = { 255, 255, 255, fade }
+      local valColor = locked and { 150, 150, 150, fade } or { 255, 255, 255, fade }
+      local shown = locked and displayLabel or ("< " .. displayLabel .. " >")
 
-      drawCleanShadowText("< " .. displayLabel .. " >", btnX, btnY + textOffsetY, btnW, "center", fontToUse, valColor)
+      drawCleanShadowText(shown, btnX, btnY + textOffsetY, btnW, "center", fontToUse, valColor)
 
     elseif optType == "button" then
       local btnX = cardX + cardW - 130

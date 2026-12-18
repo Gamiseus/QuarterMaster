@@ -833,6 +833,13 @@ function input.handleKeyPressed(key)
   local origIsDown = input.origIsDown or (love and love.keyboard and love.keyboard.isDown)
   local origKeyPressed = input.origKeyPressed
 
+  -- 0. A mod option's text row is being typed into: it takes every key.
+  local M = _G.QM and _G.QM.Menu
+  if M and M.typing and M.typeKey then
+    local down = origIsDown or function() return false end
+    if M.typeKey(key, down("lctrl") or down("rctrl")) then return end
+  end
+
   -- 1. INPUT CAPTURE: Wait for key release before locking in binding
   if input.capturingAction ~= nil then
     local actId = input.capturingAction
@@ -1079,6 +1086,13 @@ function input.handleWheelMoved(x, y)
   end
 end
 
+-- Text typed while a mod option's text row is open goes to it, not to the game.
+function input.handleTextInput(t)
+  local M = _G.QM and _G.QM.Menu
+  if M and M.typeText and M.typeText(t) then return end
+  if input.origTextInput then return input.origTextInput(t) end
+end
+
 function input.installHooks()
   if love and love.keyboard then
     if love.keyboard.isDown ~= input.handleIsDown then
@@ -1091,6 +1105,11 @@ function input.installHooks()
     if love.keypressed ~= input.handleKeyPressed then
       input.origKeyPressed = love.keypressed
       love.keypressed = input.handleKeyPressed
+    end
+
+    if love.textinput ~= input.handleTextInput then
+      input.origTextInput = love.textinput
+      love.textinput = input.handleTextInput
     end
 
     if love.keyreleased ~= input.handleKeyReleased then

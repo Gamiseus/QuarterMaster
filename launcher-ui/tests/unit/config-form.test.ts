@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigOptionDef, ModConfigSchema } from "../../src/lib/bindings";
-import { buildForm, clampNumber, diffValues, fieldsUnder, isShown, selectValue } from "../../src/lib/modlist/config-form";
+import { buildForm, clampNumber, diffValues, fieldsUnder, isLocked, isShown, selectValue } from "../../src/lib/modlist/config-form";
 
 function opt(id: string, overrides: Partial<ConfigOptionDef> = {}): ConfigOptionDef {
   return {
@@ -183,5 +183,25 @@ describe("submenus and show_if", () => {
     expect(isShown(fields[1], fields)).toBe(true);
     fields[0].value = 0;
     expect(isShown(fields[1], fields)).toBe(false);
+  });
+
+  it("text options are text fields, and locked rows follow locked and locked_if", () => {
+    const fields = buildForm(
+      schema([
+        opt("mode", { option_type: "cycle", default: "Easy", options: ["Easy", "Custom"] }),
+        opt("count", { option_type: "cycle", default: 1, options: [1, 2], locked_if: { option_id: "mode", equals: ["Easy"] } }),
+        opt("shown", { locked: true }),
+        opt("name", { option_type: "text", default: "", max_length: 20, placeholder: "A name" }),
+      ]),
+      {},
+    );
+    expect(fields[3].kind).toBe("string");
+    expect(fields[3].maxLength).toBe(20);
+    expect(fields[3].placeholder).toBe("A name");
+    expect(isLocked(fields[1], fields)).toBe(true);
+    expect(isLocked(fields[2], fields)).toBe(true);
+    expect(isLocked(fields[3], fields)).toBe(false);
+    fields[0].value = "Custom";
+    expect(isLocked(fields[1], fields)).toBe(false);
   });
 });

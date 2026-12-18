@@ -3,7 +3,7 @@
   import { Button, Select, Switch, TextField } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ConfigResetMode, type ConfigValue, type ModConfigSchema } from "../../../lib/bindings";
-  import { buildForm, clampNumber, diffValues, fieldsUnder, selectValue, type FieldModel } from "../../../lib/modlist/config-form";
+  import { buildForm, clampNumber, diffValues, fieldsUnder, isLocked, selectValue, type FieldModel } from "../../../lib/modlist/config-form";
 
   type Values = Partial<Record<string, ConfigValue>>;
 
@@ -91,7 +91,7 @@
           <Switch
             checked={f.value === true}
             label={f.label}
-            disabled={!canMutate || busy}
+            disabled={!canMutate || busy || isLocked(f, fields)}
             onCheckedChange={(v: boolean) => set(f.key, v)}
           />
         {:else if f.kind === "number"}
@@ -102,14 +102,16 @@
             min={f.min}
             max={f.max}
             step={f.step}
-            disabled={!canMutate || busy}
+            disabled={!canMutate || busy || isLocked(f, fields)}
             onchange={() => settleNumber(f)}
           />
         {:else if f.kind === "string"}
           <TextField
             label={f.label}
             value={String(f.value)}
-            disabled={!canMutate || busy}
+            maxlength={f.maxLength}
+            placeholder={f.placeholder}
+            disabled={!canMutate || busy || isLocked(f, fields)}
             oninput={(e) => set(f.key, e.currentTarget.value)}
           />
         {:else if f.kind === "select"}
@@ -117,7 +119,7 @@
             label={f.label}
             items={(f.options ?? []).map((o, i) => ({ value: o, label: f.labels?.[i] ?? o }))}
             bind:value={() => String(f.value), (v) => v !== undefined && set(f.key, selectValue(f, v))}
-            disabled={!canMutate || busy}
+            disabled={!canMutate || busy || isLocked(f, fields)}
           />
         {:else}
           <div class="readonly">

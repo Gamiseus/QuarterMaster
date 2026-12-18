@@ -1207,6 +1207,28 @@ pub fn submenu_diagnostic(mod_dir: &Path, qm_features: &[String]) -> Option<Mani
     ))
 }
 
+/// A warning when the mod's options have a `text` option and `mod.json` does not list
+/// `config_text`: a QuarterMaster from before text options cannot read the mod's options.
+pub fn text_option_diagnostic(
+    mod_dir: &Path,
+    qm_features: &[String],
+) -> Option<ManifestDiagnostic> {
+    if qm_features.iter().any(|f| f == "config_text") {
+        return None;
+    }
+    let schema = qm_schema::ModConfigSchema::from_mod_dir(mod_dir).ok()??;
+    if !schema
+        .options
+        .iter()
+        .any(|o| o.option_type == qm_schema::ConfigOptionType::Text)
+    {
+        return None;
+    }
+    Some(ManifestDiagnostic::warning(
+        "The mod's options have a text option (type = \"text\"). Add \"config_text\" to \"qm_features\" in mod.json: without it, a QuarterMaster older than 2.5.0 cannot read the mod's options.".to_string(),
+    ))
+}
+
 /// A `qm.toml` `[sprites.<name>]` rule's `variants` and `weight`: checked as a faction's are,
 /// and each variant's files looked for in the mod.
 fn sprite_variant_diagnostics(
@@ -2628,6 +2650,16 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's Lua listens for a combat event (soldier_killed, vehicle_destroyed, promoted, battle_won or battle_lost). Add \"combat_events\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 never sends them, and the handlers would wait for nothing.".to_string(),
         ));
     }
+    if uses("QM.Ribbons") && !listed("ribbons") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Ribbons. Add \"ribbons\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.5.0 has no QM.Ribbons.".to_string(),
+        ));
+    }
+    if (uses("\"soldier_spawned\"") || uses("'soldier_spawned'")) && !listed("soldier_events") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua listens for soldier_spawned. Add \"soldier_events\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.5.0 never sends it, and the handler would wait for nothing.".to_string(),
+        ));
+    }
     if uses("QM.Save") && !listed("mod_save") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Save. Add \"mod_save\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 has no QM.Save, so nothing the mod keeps would reach the save.".to_string(),
@@ -2801,7 +2833,11 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's Lua gives vehicles overlays. Add \"vehicle_overlays\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that draw them only for a mod that lists it, and one older than 2.4.0 has no overlays.".to_string(),
         ));
     }
-    if uses("QM.Vehicles") && uses("fires") && !listed("vehicle_shots") {
+    // The key set (`fires = ...`), not the word in a comment.
+    let sets_fires = regex::Regex::new(r"\bfires\s*=")
+        .map(|r| lua.iter().any(|t| r.is_match(t)))
+        .unwrap_or(false);
+    if uses("QM.Vehicles") && sets_fires && !listed("vehicle_shots") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua gives a vehicle fires. Add \"vehicle_shots\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks a gun's shot is taken through only for a mod that lists it, and one older than 2.4.0 has no fires.".to_string(),
         ));
@@ -3211,6 +3247,10 @@ pub fn lint_mod_directory(
         &installed.manifest.qm_features,
     ));
     diagnostics.extend(submenu_diagnostic(mod_dir, &installed.manifest.qm_features));
+    diagnostics.extend(text_option_diagnostic(
+        mod_dir,
+        &installed.manifest.qm_features,
+    ));
     diagnostics.extend(unused_manifest_priority(mod_dir, &installed.manifest));
     diagnostics.extend(lua_feature_diagnostics(
         mod_dir,
@@ -4196,6 +4236,18 @@ fires = \"other_mod:javelin\"
             !d.iter().any(|x| x.message.contains("vehicle_shots")),
             "{d:?}"
         );
+        // The word in a comment is not the key.
+        fs::write(
+            m.path().join("lua/main.lua"),
+            "-- a copy, each time the game fires a wave\nQM.Vehicles.spawn(\"panzer4\")\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &["vehicles".to_string()]);
+        assert!(
+            !d.iter()
+                .any(|x| x.message.contains("The mod's Lua gives a vehicle fires")),
+            "{d:?}"
+        );
     }
 
     #[test]
@@ -5079,6 +5131,25 @@ label = "Flag"
     }
 
     #[test]
+    fn lint_warns_when_a_text_option_is_used_without_its_feature_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("config.toml"),
+            "[[options]]\nid = \"name\"\nlabel = \"Name\"\ntype = \"text\"\ndefault = \"\"\n",
+        )
+        .unwrap();
+        let d = text_option_diagnostic(tmp.path(), &[]).unwrap();
+        assert!(d.message.contains("config_text"), "{}", d.message);
+        assert!(text_option_diagnostic(tmp.path(), &["config_text".to_string()]).is_none());
+        fs::write(
+            tmp.path().join("config.toml"),
+            "[[options]]\nid = \"flag\"\nlabel = \"Flag\"\nlocked = true\n",
+        )
+        .unwrap();
+        assert!(text_option_diagnostic(tmp.path(), &[]).is_none());
+    }
+
+    #[test]
     fn sound_lines_are_checked_with_their_files_and_want_their_feature() {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("vo")).unwrap();
@@ -5167,6 +5238,22 @@ label = "Flag"
         )
         .unwrap();
         assert!(lua_feature_diagnostics(c.path(), &["events".to_string()]).is_empty());
+        // soldier_spawned.
+        fs::write(
+            c.path().join("payouts.lua"),
+            "QM.Events.on(\"soldier_spawned\", function(s, kind) end)\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(c.path(), &["events".to_string()]);
+        assert!(
+            d.len() == 1 && d[0].message.contains("\"soldier_events\""),
+            "{d:?}"
+        );
+        assert!(lua_feature_diagnostics(
+            c.path(),
+            &["events".to_string(), "soldier_events".to_string()]
+        )
+        .is_empty());
         // QM.Save.
         let m = tempfile::tempdir().unwrap();
         fs::write(

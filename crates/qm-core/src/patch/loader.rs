@@ -1757,6 +1757,8 @@ end
     "\n",
     include_str!("save_runtime.lua"),
     "\n",
+    include_str!("ribbons_runtime.lua"),
+    "\n",
     include_str!("skill_blank.lua"),
     "\n",
     include_str!("skills_runtime.lua"),
@@ -1873,6 +1875,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     (
         "save_runtime.lua",
         newlines(include_str!("save_runtime.lua")),
+    ),
+    (
+        "ribbons_runtime.lua",
+        newlines(include_str!("ribbons_runtime.lua")),
     ),
     ("skill_blank.lua", newlines(include_str!("skill_blank.lua"))),
     (

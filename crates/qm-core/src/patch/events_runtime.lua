@@ -4,11 +4,16 @@
 --   QM.Events.off(id)                              stops it
 --   QM.Events.emit(name, ...)                      sends an event (a mod's own: "<mod_id>:<name>")
 --   QM.Events.after(seconds, fn[, owner]) -> id    runs fn() once, seconds of battle from now
+--                               (set between battles: from the next battle's start)
 -- Built-in events, found by watching the game once a frame:
 --   battle_start, battle_end    a battle (or mission) begins, and ends back in the menus
 --   wave_start(wave)            a new wave in a wave mode (classic and the like)
 --   game_saved(file)            the game wrote a save file (saveMNB3.lua, saveMNB2.lua, ...)
 --   game_loaded(file)           the game read a save file into play
+--   soldier_spawned(soldier, kind)  a soldier of either side is new in player.deployedTroops, once
+--                               the code that made him has finished: kind "soldier", "crew" (bailed
+--                               out of a vehicle, or a gun's crew) or "corpse". Marked qmSpawned,
+--                               which the save keeps; soldiers in a save read in are marked silently.
 -- Every handler runs protected. An error is logged with the handler's owner; a handler that
 -- fails three times in a row is removed, so one broken mod never floods the log.
 do
@@ -34,10 +39,71 @@ do
       return "a handler"
     end
 
+    -- Soldiers: every one in player.deployedTroops not yet marked is new. Only watched while a
+    -- handler listens; soldiers there when the first one starts listening are old.
+    local function mark_all()
+      local p = rawget(_G, "player")
+      local troops = type(p) == "table" and p.deployedTroops
+      if type(troops) ~= "table" then return end
+      for _, d in ipairs(troops) do
+        if type(d) == "table" then d.qmSpawned = 1 end
+      end
+    end
+
+    -- The game's bail-out makes an Allied tank's crew as plain soldiers (createGrunt): mark them.
+    local function wrap_crews()
+      local abandon = rawget(_G, "abandonDecision")
+      if E.crewsWrapped or type(abandon) ~= "function" then return end
+      E.crewsWrapped = true
+      local function troops()
+        local p = rawget(_G, "player")
+        return type(p) == "table" and type(p.deployedTroops) == "table" and p.deployedTroops or {}
+      end
+      local function after(before, ...)
+        local t = troops()
+        for i = before + 1, #t do
+          if type(t[i]) == "table" and t[i].qmSpawned == nil then t[i].qmCrew = 1 end
+        end
+        return ...
+      end
+      _G.abandonDecision = function(...)
+        local before = #troops()
+        return after(before, abandon(...))
+      end
+    end
+
+    local function kind_of(d)
+      if d.state == "dead" then return "corpse" end
+      if d.qmCrew or d.tag == "crew" or d.spec == "crew" then return "crew" end
+      return "soldier"
+    end
+
+    local function new_soldiers()
+      local p = rawget(_G, "player")
+      local troops = type(p) == "table" and p.deployedTroops
+      if type(troops) ~= "table" then return end
+      wrap_crews()
+      local fresh
+      for _, d in ipairs(troops) do
+        if type(d) == "table" and d.qmSpawned == nil then
+          d.qmSpawned = 1
+          fresh = fresh or {}
+          fresh[#fresh + 1] = d
+        end
+      end
+      -- After the scan: a handler may add or remove soldiers.
+      for _, d in ipairs(fresh or {}) do E.emit("soldier_spawned", d, kind_of(d)) end
+    end
+
     function E.on(name, fn, owner)
       if type(name) ~= "string" or type(fn) ~= "function" then
         print("[QM][Events] on() needs an event name and a function")
         return nil
+      end
+      if name == "soldier_spawned" and not E.watchSoldiers then
+        E.watchSoldiers = true
+        mark_all()
+        wrap_crews()
       end
       E.nextId = E.nextId + 1
       E.handlers[#E.handlers + 1] = {
@@ -72,14 +138,22 @@ do
       return type(p) == "table" and tonumber(p.missionTime) or 0
     end
 
-    -- fn once the battle has gone on `seconds` more; dropped when the battle ends.
+    local function in_battle()
+      local p = rawget(_G, "player")
+      return type(p) == "table" and p.gameState == 0
+    end
+
+    -- fn once the battle has gone on `seconds` more; dropped when the battle ends. Set outside a
+    -- battle, the seconds count from the next battle's start (the clock is the last battle's
+    -- until the game resets it).
     function E.after(seconds, fn, owner)
       if type(fn) ~= "function" then
         print("[QM][Events] after() needs a number of seconds and a function")
         return nil
       end
+      local wait = math.max(0, tonumber(seconds) or 0)
       E.nextId = E.nextId + 1
-      E.timers[#E.timers + 1] = { id = E.nextId, due = clock() + math.max(0, tonumber(seconds) or 0), fn = fn,
+      E.timers[#E.timers + 1] = { id = E.nextId, due = in_battle() and clock() + wait or nil, wait = wait, fn = fn,
         owner = type(owner) == "string" and owner or ownerOf(fn) }
       return E.nextId
     end
@@ -88,6 +162,7 @@ do
       if #E.timers == 0 then return end
       local now, due = clock(), {}
       for i = #E.timers, 1, -1 do
+        if E.timers[i].due == nil then E.timers[i].due = now + E.timers[i].wait end
         if E.timers[i].due <= now then
           due[#due + 1] = E.timers[i]
           table.remove(E.timers, i)
@@ -136,8 +211,10 @@ do
       if E.pendingLoad then
         local file = E.pendingLoad
         E.pendingLoad = nil
+        if E.watchSoldiers then mark_all() end
         E.emit("game_loaded", file)
       end
+      if E.watchSoldiers then new_soldiers() end
       local p = rawget(_G, "player")
       if type(p) ~= "table" then return end
       local state = p.gameState
