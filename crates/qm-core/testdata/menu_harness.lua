@@ -106,6 +106,9 @@ menu.registerOption("plain_mod", "Plain", { id = "a", label = "A", option_type =
 menu.registerOption("plain_mod", "Plain", { id = "b", label = "B", option_type = "checkbox", default = true,
   show_if = { option_id = "a", equals = { false } } })
 eq(ids(menu.getVisibleOptions("plain_mod")), "a", "show_if still hides on a mod with no submenus")
+menu.registerOption("plain_mod", "Plain", { id = "c", label = "C", option_type = "checkbox", default = true,
+  show_if = { option_id = "a", values = { false } } })
+eq(ids(menu.getVisibleOptions("plain_mod")), "a", "show_if takes values as config.toml does")
 
 -- More options than fit on the screen are split into pages of 14.
 local long = {}
@@ -215,6 +218,25 @@ buttons = {}
 menu.customPages[brief].registerButtons()
 _G.menu_custom_actionButton()
 eq(clicked[#clicked], "dotted", "the page's button calls its dotted name")
+
+-- An option a module registers before the settings load (at the top of its file) gets its
+-- saved value when they load: its set function, every modSettings name, 1/0 for a switch.
+QM = nil
+modSettings = nil
+love.filesystem = {
+  getInfo = function(name) return name == "saveModSettings.lua" end,
+  read = function() return "return { example_mod2 = { early = true } }" end,
+  write = noop,
+}
+local early = dofile(runtime_path)
+local setTo = {}
+early.registerOption("example_mod2", "Example", { id = "early", label = "Early", option_type = "checkbox",
+  default = false, set = function(v) setTo[#setTo + 1] = v end })
+early.applyConfigs({})
+eq(setTo[#setTo], true, "set gets the saved value")
+eq(modSettings.early, 1, "modSettings has it as 1")
+eq(modSettings.earlyEnabled, 1, "under its Enabled name too")
+eq(QM.settings.example_mod2.early, true, "QM.settings has it")
 
 if failures > 0 then
   print(failures .. " check(s) failed")

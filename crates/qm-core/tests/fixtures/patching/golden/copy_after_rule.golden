@@ -13,5 +13,5 @@ file main.lua
   record copy_mod:hooks applied 1
   record copy_mod:wrap applied 1
   record late_mod:sees_copy applied 1
-  prepared_sha256 6d81dcaf7fe5c2e714021dc21f1458cb6f09e60cb236d3d9970f85dff2eaf0c4
-  stack 18122 after late_mod:sees_copy copy_mod:wrap
+  prepared_sha256 c8fde4d8660f454c1e95e29c7527591eef469e6dd1a4b45f12def54e9e301c45
+  stack 18192 after late_mod:sees_copy copy_mod:wrap

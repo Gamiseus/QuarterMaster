@@ -218,7 +218,8 @@ do
           if src.snow ~= nil then snow = src.snow end
         end
       end
-      if snow ~= nil then p.snowDay = snow and 1 or 0 end
+      local Mp = _G.QM.Maps
+      if Mp and Mp.snow then Mp.snow(p, snow) elseif snow ~= nil then p.snowDay = snow and 1 or 0 end
       local ids = {}
       for _, e in ipairs(held) do
         if e.builder == nil then ids[#ids + 1] = e.id end

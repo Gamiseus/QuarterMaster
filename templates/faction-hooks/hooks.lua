@@ -7,14 +7,15 @@ function H.on_enable(faction)                    -- after the faction is applied
   print(faction.name .. " is active")
 end
 
-function H.on_soldier_created(dude, unit, side)  -- unit is "base", "sarge", ...
+function H.on_soldier_created(dude, unit, side)  -- unit is "base", "sarge", ... (the units table of Unit art)
   if unit == "base" then dude.speed = dude.speed + 5 end
 end
 
 function H.on_weapon_created(weapon, tag)        -- after every weapon is built
 end
 
-function H.on_vehicle_created(vehicle, tag, side) -- every vehicle of its side, once its numbers are set
+function H.on_vehicle_created(vehicle, tag, side) -- each vehicle of a side any faction holds (check
+                                                  -- side), once its numbers are set
   if tag == "sherman" then vehicle.smoke = vehicle.smoke + 2 end
 end
 

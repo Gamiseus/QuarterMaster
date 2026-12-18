@@ -389,6 +389,10 @@ function input.registerAction(def)
     return existing
   end
 
+  -- A function QM.Input.onTrigger was given before the action existed.
+  local pending = input.pendingTriggers and input.pendingTriggers[def.id]
+  if pending then input.pendingTriggers[def.id] = nil end
+
   local act = {
     id = def.id,
     name = def.name,
@@ -402,7 +406,7 @@ function input.registerAction(def)
     currentKeys = {},
     type = def.type or "trigger",
     description = def.description,
-    onTrigger = def.onTrigger or def.on_trigger,
+    onTrigger = pending or def.onTrigger or def.on_trigger,
     vanillaKey = def.vanillaKey,
     overrideConflict = false,
   }
@@ -1157,9 +1161,6 @@ function input.applyConfigs(compiledData)
         end
         if kb.on_trigger and not kb.onTrigger then
           kb.onTrigger = kb.on_trigger
-        end
-        if input.pendingTriggers and input.pendingTriggers[kb.id] then
-          kb.onTrigger = input.pendingTriggers[kb.id]
         end
         input.registerAction(kb)
       end

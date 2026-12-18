@@ -59,6 +59,14 @@ describe("adjusted copies", () => {
     expect(usesCapture("$$$1")).toBe(true);
   });
 
+  it("a regex that replaces text or inserts inside a line is not copied", () => {
+    for (const over of [{ position: "at" as const }, { payload: "hook()" }]) {
+      const a = detail({ regex: regex(over) });
+      expect(previewGlue(a, "other()", "after")).toBeNull();
+      expect(movesByCopy(a)).toBe(false);
+    }
+  });
+
   it("a regex that reads no capture is copied with the text it inserts", () => {
     const a = detail({ regex: regex({ payload: "a = $$\nb()\n", line_prepend: "  ", times: 2 }) });
     expect(movesByCopy(a)).toBe(true);

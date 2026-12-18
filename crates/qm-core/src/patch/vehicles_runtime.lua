@@ -17,6 +17,8 @@
 --   QM.Vehicles.set(tag, { debris = { <image> | "<image global>", ... } })   its own pieces, in
 --     turn in place of each piece of another vehicle's its wreck throws (a landMattress throws
 --     the m5's); each is sized like the game's piece it first stands in for
+--   QM.Vehicles.set_debris(tag, list, sized)   the same; the first `sized` images already stand
+--     in for the vehicle's own pieces and keep the size they have there
 -- A variant is drawn with its own images (vehicle.qmArt names them: <art>Body ...), as the
 -- game's drawing code is patched to ask; its wreck and debris are its own too.
 --   QM.Vehicles.set(tag, { overlays = { { image = <image> | "<image global>", size = { w, h },
@@ -223,6 +225,15 @@ do
           end
           i = i + 1
         end
+        -- Its pieces also stand in for other vehicles' its wreck throws, as a reskin's do.
+        vr.debris_names = {}
+        for k, x in ipairs(vr.debris) do
+          local name = type(x) == "string" and x or "qmdebris:" .. art .. ":" .. k
+          if type(x) ~= "string" then rawset(_G, name, x) end
+          vr.debris_names[k] = name
+        end
+      else
+        vr.debris_names = nil
       end
       vr.built = true
     end
@@ -324,7 +335,7 @@ do
 
     -- A vehicle's own debris: images (kept as the globals qmdebris:<tag>:<n>) or the names of
     -- image globals. nil or an empty list: the game's pieces again.
-    function V.set_debris(tag, list)
+    function V.set_debris(tag, list, sized)
       if list == nil or list == false or (type(list) == "table" and #list == 0) then
         V.debris[tag] = nil
         return true
@@ -337,6 +348,7 @@ do
         else
           local name = "qmdebris:" .. tag .. ":" .. i
           rawset(_G, name, x)
+          if i <= (tonumber(sized) or 0) then fitted[x] = true end
           names[#names + 1] = name
         end
       end
@@ -369,9 +381,11 @@ do
             end
           end
         end
-        -- Its debris: a variant's own pieces; else, with pieces of its own (V.debris), each
-        -- piece of another vehicle's the game throws for it is one of its own, in turn.
-        local own, n = V.debris[tag], 0
+        -- Its debris: a variant's own pieces; else, with pieces of its own (a variant's, else
+        -- V.debris), each piece of another vehicle's the game throws for it is one of its own,
+        -- in turn.
+        local vr = type(veh) == "table" and veh.qmVariant and V.byVariant[veh.qmVariant]
+        local own, n = vr and vr.of == tag and vr.debris_names or V.debris[tag], 0
         if (art or own) and p then
           for i = np + 1, type(p.particles) == "table" and #p.particles or 0 do
             local q = p.particles[i]
@@ -709,6 +723,14 @@ do
     -- Room a vehicle takes as it comes onto the map: along the map, across it.
     V.ROOM = { 240, 110 }
 
+    -- A gun the game spawns at a spot it gives (V.SPAWN's xy: the naval gun in its bunker, the
+    -- R35 turret on its Tobruk, the armoured train's cannon, the Bofors and .50 the player puts
+    -- down) can't move and stands where it was put, on its structure.
+    function V.fixed(veh)
+      local sp = type(veh) == "table" and V.SPAWN[veh.tag]
+      return sp and sp.xy or false
+    end
+
     -- A vehicle that comes onto the map on top of another, or in a building, is moved to the
     -- nearest clear spot: back the way it came first, a road along the map before open ground
     -- where a map type has one there. Wrecks count as vehicles.
@@ -787,7 +809,7 @@ do
       local v = list[#list]
       if not sp.xy and x then v.x = x end
       if not sp.xy and y then v.y = y v.targety = y end
-      if x or y then pcall(V.settle, v) end
+      if (x or y) and not V.fixed(v) then pcall(V.settle, v) end
       return v
     end
 
@@ -801,8 +823,10 @@ do
             veh.qmMade = true
             local ok, err = pcall(V.apply, veh)
             if not ok then warn("a " .. tostring(veh.tag) .. ": " .. tostring(err)) end
-            ok, err = pcall(V.settle, veh)
-            if not ok then warn("a " .. tostring(veh.tag) .. ": " .. tostring(err)) end
+            if not V.fixed(veh) then
+              ok, err = pcall(V.settle, veh)
+              if not ok then warn("a " .. tostring(veh.tag) .. ": " .. tostring(err)) end
+            end
             local E = _G.QM and _G.QM.Events
             if E and E.emit then E.emit("vehicle_spawned", veh) end
           end

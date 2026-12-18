@@ -115,6 +115,11 @@ describe("debris maker", () => {
   it("names the files and finds the vehicle", () => {
     expect(defaultPrefix("vehicles/t34/body.png", "sherman")).toBe("vehicles/t34/debris");
     expect(defaultPrefix(null, "sherman")).toBe("vehicles/sherman/debris");
+    // A body in place of the game's under assets/: the game's file names, which replace its pieces.
+    expect(defaultPrefix("assets/sprites/shermanBody.png", "sherman", "qm")).toBe("assets/sprites/sherman_debris");
+    expect(defaultPrefix("assets/sprites/m5Body.png", "m5", "qm", "sprites/m5_debris_")).toBe("assets/sprites/m5_debris_");
+    // Anything else under assets/ would be loaded as new images: a folder of the vehicle's own.
+    expect(defaultPrefix("assets/sprites/shermanBody.png", "sherman", "faction")).toBe("vehicles/sherman/debris");
     const vehicles = ["sherman", "sdkfz2", "sdkfz222", "m10"];
     expect(vehicleOf("shermanBody", vehicles)).toBe("sherman");
     expect(vehicleOf("sherman_husk", vehicles)).toBe("sherman");

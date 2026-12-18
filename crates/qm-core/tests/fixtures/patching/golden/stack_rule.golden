@@ -13,5 +13,5 @@ file main.lua
   record g_special_events:main_lua:6 applied 1
   record tactical_overhaul:main_lua:2 applied 1
   record g_dumper:main_lua:2 applied 1
-  prepared_sha256 bbb74145f7f78c671df3a6df61bfe166c4d9a4ee028a3bf072a10644ab29d90d
-  stack 18088 after tactical_overhaul:main_lua:2 g_dumper:main_lua:2 g_special_events:main_lua:6 gmenu:main_lua:3 gcore:main_lua:11
+  prepared_sha256 3829b00bad334fbceb3d763fa17050d9d0f601cc7721f3532cabdc66f23eefac
+  stack 18158 after tactical_overhaul:main_lua:2 g_dumper:main_lua:2 g_special_events:main_lua:6 gmenu:main_lua:3 gcore:main_lua:11

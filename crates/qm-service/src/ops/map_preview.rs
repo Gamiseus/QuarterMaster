@@ -41,9 +41,9 @@ pub const CAMPAIGN_SECTORS: &[(&str, &str, u32, u32)] = &[
     ("elbe_river", "Elbe River", 330, 332),
 ];
 
-/// The game's events, by their `specialEvent` (the battles `mapReset` builds for each when the
-/// Classic mode's event is on, `mnb2SubGame` 99), with a name from the game's own description of
-/// each (`specialEventTxt_<event>`).
+/// The game's special events, by their `specialEvent` (the battles `mapReset` builds for each
+/// when Classic's special event is played, `mnb2SubGame` 99), with a name from the game's own
+/// description of each (`specialEventTxt_<event>`).
 pub const GAME_EVENTS: &[(&str, &str)] = &[
     ("Brest", "Brest"),
     ("HoG", "Heart of Germany"),
@@ -56,9 +56,9 @@ pub const GAME_EVENTS: &[(&str, &str)] = &[
 ];
 
 /// What builds the map: `sector` (a sector of the Campaign, `name` its key in
-/// `CAMPAIGN_SECTORS`), `classic` (a battle of the Classic mode: `battle`, or `trench` for the
-/// advanced trench mode), `event` (one of the game's events, `name` its `specialEvent`, as in
-/// `GAME_EVENTS`) or `type` (a map type of the mod, `name` its full id `mod:key`).
+/// `CAMPAIGN_SECTORS`), `classic` (a Classic battle: `battle`, or `trench` for Trench mode),
+/// `event` (one of the game's special events, `name` its `specialEvent`, as in `GAME_EVENTS`)
+/// or `type` (a map type of the mod, `name` its full id `mod:key`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct MapGenerator {
     pub kind: String,
@@ -277,7 +277,7 @@ impl Service {
             .collect();
         for (name, label) in [
             ("battle", "Classic battle"),
-            ("trench", "Advanced trench mode (Classic)"),
+            ("trench", "Trench mode (Classic)"),
         ] {
             game.push(MapGeneratorChoice {
                 generator: MapGenerator {
@@ -293,7 +293,7 @@ impl Service {
                     kind: "event".into(),
                     name: name.to_string(),
                 },
-                label: format!("{label} (event)"),
+                label: format!("{label} (special event)"),
             });
         }
         let text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();

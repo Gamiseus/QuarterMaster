@@ -29,6 +29,9 @@ pub struct DebrisInfo {
     pub body: Option<DebrisSize>,
     /// Every vehicle with debris pieces of its own.
     pub vehicles: Vec<String>,
+    /// The game's file name for its pieces before the number (`sprites/m5_debris_`): under
+    /// `assets/`, files of that name replace them.
+    pub files: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -37,6 +40,8 @@ pub struct DebrisSaveRequest {
     pub prefix: String,
     /// Each piece, a PNG as base64 (a `data:image/png;base64,` URL is fine too).
     pub pieces: Vec<String>,
+    /// The vehicle they are the pieces of, for the message.
+    pub tag: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -83,14 +88,16 @@ pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
 impl Service {
     /// The game's debris pieces for a vehicle, and which vehicles have any.
     pub fn engine_debris_info(&self, tag: &str) -> QmResult<DebrisInfo> {
-        let listing = self.game_listing()?;
-        let size_of = |stem: &str| {
-            listing.with_stem(&stem.to_ascii_lowercase()).find_map(|a| {
-                Some(DebrisSize {
-                    width: a.width?,
-                    height: a.height?,
+        self.game_listing()?;
+        // By the game's image names: some pieces' files are named otherwise (m5_debris1 is
+        // sprites/m5_debris_1.png).
+        let size_of = |global: &str| {
+            self.game_image_of(global)
+                .filter(|i| i.width > 0 && i.height > 0)
+                .map(|i| DebrisSize {
+                    width: i.width,
+                    height: i.height,
                 })
-            })
         };
         let pieces_of = |t: &str| {
             (1..)
@@ -122,7 +129,19 @@ impl Service {
             pieces,
             body,
             vehicles,
+            files: self.game_debris_files(tag),
         })
+    }
+
+    /// The game's file name for a vehicle's pieces before the number: `sprites/m5_debris_`.
+    fn game_debris_files(&self, tag: &str) -> String {
+        self.game_image_of(&format!("{tag}_debris1"))
+            .and_then(|i| {
+                let path = i.sprite.path;
+                let stem = path.rsplit_once('.').map_or(path.as_str(), |(s, _)| s);
+                stem.strip_suffix('1').map(str::to_string)
+            })
+            .unwrap_or_else(|| format!("sprites/{tag}_debris"))
     }
 
     /// Writes the pieces into the mod as `<prefix>1.png` ... (replacing files of those names).
@@ -164,16 +183,74 @@ impl Service {
             files.push(shown);
         }
         let shown_prefix = prefix.replace('\\', "/");
-        let message = format!(
-            "Wrote {} pieces ({}1.png to {}{}.png). A vehicle reskin or variant in faction.toml takes them with debris = \"{}\".",
-            files.len(),
-            shown_prefix,
-            shown_prefix,
-            files.len(),
-            shown_prefix
-        );
+        let tag = req.tag.trim();
+        let game_files = (!tag.is_empty()).then(|| self.game_debris_files(tag));
+        let mut message = debris_message(&shown_prefix, files.len(), tag, game_files.as_deref());
+        let older = older_pieces(&dir, &shown_prefix, &files);
+        if !older.is_empty() {
+            // A line of its own: a message of its own to translate.
+            message.push_str(&format!(
+                "\n{} older files of this name stay ({}) and are used with these: delete them for these pieces alone.",
+                older.len(),
+                older.join(", ")
+            ));
+        }
         Ok(DebrisSaved { files, message })
     }
+}
+
+/// How the pieces just written are used in the game: under `assets/`, by their names.
+fn debris_message(prefix: &str, n: usize, tag: &str, game_files: Option<&str>) -> String {
+    let wrote = format!("Wrote {n} pieces ({prefix}1.png to {prefix}{n}.png).");
+    let in_assets = prefix.to_ascii_lowercase().starts_with("assets/");
+    match game_files.map(|g| format!("assets/{g}")) {
+        Some(r) if r.eq_ignore_ascii_case(prefix) => format!(
+            "{wrote} They replace the game's {tag} pieces while the mod is on, each shown at the size of the piece it replaces."
+        ),
+        Some(r) if in_assets => format!(
+            "{wrote} Every image under assets/ is also loaded as a new image of its own name: keep a faction's pieces outside assets/. To replace the game's {tag} pieces, name them {r}1.png ..."
+        ),
+        Some(r) => format!(
+            "{wrote} A vehicle reskin or variant in faction.toml takes them with debris = \"{prefix}\". To replace the game's {tag} pieces from any mod, name them {r}1.png ..."
+        ),
+        None if in_assets => format!(
+            "{wrote} Every image under assets/ is also loaded as a new image of its own name: keep a faction's pieces outside assets/."
+        ),
+        None => format!(
+            "{wrote} A vehicle reskin or variant in faction.toml takes them with debris = \"{prefix}\"."
+        ),
+    }
+}
+
+/// Files a faction's `debris = "<prefix>"` also takes besides those just written, as lint
+/// finds them: `<prefix>.png` and `<prefix><number>.png` of any image type.
+fn older_pieces(dir: &std::path::Path, prefix: &str, written: &[String]) -> Vec<String> {
+    let (folder, base) = prefix.rsplit_once('/').unwrap_or(("", prefix));
+    let mut out: Vec<String> = std::fs::read_dir(dir.join(folder))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|name| {
+            let Some((stem, ext)) = name.rsplit_once('.') else {
+                return false;
+            };
+            let numberless = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+            vanilla::IMAGE_EXTS.contains(&ext.to_ascii_lowercase().as_str())
+                && (stem.eq_ignore_ascii_case(base) || numberless.eq_ignore_ascii_case(base))
+        })
+        .map(|name| {
+            if folder.is_empty() {
+                name
+            } else {
+                format!("{folder}/{name}")
+            }
+        })
+        .filter(|f| !written.iter().any(|w| w.eq_ignore_ascii_case(f)))
+        .collect();
+    out.sort();
+    out
 }
 
 #[cfg(test)]

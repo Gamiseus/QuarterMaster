@@ -14,9 +14,11 @@
     path: string | null;
     /** The game image it replaces (`shermanBody`), to guess the vehicle. */
     global: string | null;
+    /** Where that is written: "qm" for an image under assets/ in place of the game's. */
+    target: string | null;
   }
 
-  let { open = $bindable(false), folder, url, name, path, global }: Props = $props();
+  let { open = $bindable(false), folder, url, name, path, global, target }: Props = $props();
 
   let info = $state<DebrisInfo | null>(null);
   let vehicles = $state<string[]>([]);
@@ -47,8 +49,8 @@
       const first = await call(commands.engineDebrisInfo("sherman"), { expect: ["not_found"] });
       vehicles = first.vehicles;
       const guess = vehicleOf(global, first.vehicles) ?? first.vehicles[0] ?? "sherman";
-      prefix = defaultPrefix(path, guess);
       await pick(guess);
+      prefix = defaultPrefix(path, guess, target, info?.files);
     } catch (e) {
       error = errorText(e);
     }
@@ -101,7 +103,7 @@
     saving = true;
     error = null;
     try {
-      saved = await call(commands.engineDebrisSave(folder, { prefix, pieces }), { expect: ["invalid_input", "not_found"] });
+      saved = await call(commands.engineDebrisSave(folder, { prefix, pieces, tag }), { expect: ["invalid_input", "not_found"] });
     } catch (e) {
       error = errorText(e);
     } finally {

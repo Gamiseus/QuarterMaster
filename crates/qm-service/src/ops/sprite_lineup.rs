@@ -556,31 +556,50 @@ impl Service {
         let images_ref = images.as_deref().unwrap_or(&empty);
         let mut uses: Vec<SpriteUse> = Vec::new();
 
-        // A faction's images.
+        // A faction's images: both halves, and its vehicle variants' (shown as their vehicle's).
+        let mut debris = false;
         if let Ok(text) = std::fs::read_to_string(dir.join("faction.toml")) {
             let report = qm_schema::faction::check_faction(&text, &dir);
-            match &report.faction {
-                Some(f) => {
-                    for global in faction_globals(f, &shown) {
-                        let rule = f.sprite_sizes.get(&global).map(|s| SpriteRule {
-                            size: s.size,
-                            scale: s.scale,
-                            like: s.like.clone(),
-                            offset: s.offset,
-                            rotate: s.rotate,
-                            flip: s.flip.clone(),
-                            draw_size: s.draw_size,
-                            ..SpriteRule::default()
-                        });
-                        uses.push(self.sprite_use(images_ref, &global, SpriteTarget::Faction, rule.as_ref(), (fw, fh)));
-                    }
-                    if f.vehicles.iter().any(|v| v.debris.iter().any(|d| d.eq_ignore_ascii_case(&shown))) {
-                        notes.push("This image is vehicle debris: the faction spreads its debris over several game images, so it is not lined up here.".to_string());
-                    }
-                }
-                None => notes.push(
+            if report.faction.is_none() {
+                notes.push(
                     "faction.toml has a mistake, so the images it sets cannot be found. Check it in Files.".to_string(),
-                ),
+                );
+            }
+            let same = |p: &String| p.eq_ignore_ascii_case(&shown);
+            for f in report.halves() {
+                let variant_parts = f.vehicle_variants.iter().flat_map(|vr| {
+                    vr.parts
+                        .iter()
+                        .filter(|(_, p)| same(p))
+                        .map(|(part, _)| format!("{}{part}", vr.of))
+                });
+                for global in faction_globals(f, &shown).into_iter().chain(variant_parts) {
+                    if uses.iter().any(|u| u.global == global) {
+                        continue;
+                    }
+                    let rule = f.sprite_sizes.get(&global).map(|s| SpriteRule {
+                        size: s.size,
+                        scale: s.scale,
+                        like: s.like.clone(),
+                        offset: s.offset,
+                        rotate: s.rotate,
+                        flip: s.flip.clone(),
+                        draw_size: s.draw_size,
+                        ..SpriteRule::default()
+                    });
+                    uses.push(self.sprite_use(
+                        images_ref,
+                        &global,
+                        SpriteTarget::Faction,
+                        rule.as_ref(),
+                        (fw, fh),
+                    ));
+                }
+                debris |= f.vehicles.iter().flat_map(|v| &v.debris).any(same)
+                    || f.vehicle_variants.iter().flat_map(|v| &v.debris).any(same);
+            }
+            if debris {
+                notes.push("This image is vehicle debris: the faction spreads its debris over several game images, so it is not lined up here.".to_string());
             }
         }
 
@@ -604,7 +623,7 @@ impl Service {
                 let rule = rules.get(&global);
                 uses.push(self.sprite_use(images_ref, &global, SpriteTarget::Qm, rule, (fw, fh)));
             }
-        } else if uses.is_empty() {
+        } else if uses.is_empty() && !debris {
             notes.push(
                 "The game does not load this file: only images under assets/ and the ones faction.toml names are. Pick an image to compare it with; the place cannot be saved."
                     .to_string(),

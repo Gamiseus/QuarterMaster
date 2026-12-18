@@ -644,11 +644,20 @@ function R.load_vehicles(f)
         end
       end
       if #imgs > 0 then
-        local i = 1
+        local i, first, sized = 1, {}, 0
         while rawget(_G, v.tag .. "_debris" .. i) ~= nil do
           local name, k = v.tag .. "_debris" .. i, ((i - 1) % #imgs) + 1
-          if not R.left_out(f, name) then R.set_asset(f, name, imgs[k], rels[k]) end
+          if not R.left_out(f, name) then
+            first[k] = first[k] or rawget(_G, name)
+            R.set_asset(f, name, imgs[k], rels[k])
+          end
           i = i + 1
+        end
+        -- One image, one size: each is shown at the size of the first piece it replaces.
+        local S = _G.QM and _G.QM.Sprites
+        for k, old in pairs(first) do
+          if S and S.matchSize then S.matchSize(imgs[k], old) end
+          sized = math.max(sized, k)
         end
         if i == 1 then
           for k, img in ipairs(imgs) do
@@ -657,7 +666,7 @@ function R.load_vehicles(f)
           end
         end
         -- The pieces of other vehicles' its wreck throws (a landMattress throws the m5's): its own.
-        if VQ and VQ.set_debris then VQ.set_debris(v.tag, imgs) end
+        if VQ and VQ.set_debris then VQ.set_debris(v.tag, imgs, sized) end
       end
     end
     if v.name then R.vehicle_names[v.tag] = v.name end
@@ -1186,8 +1195,8 @@ function R.load_waves(f)
   M.add(f.id, f.waves, true)
 end
 
--- on_vehicle_created(vehicle, tag, side): every vehicle of a side the faction holds, once its
--- numbers are set.
+-- on_vehicle_created(vehicle, tag, side): every vehicle of a side any faction holds, for every
+-- faction's hooks, once its numbers are set.
 function R.wrap_vehicles()
   local wants = false
   for _, h in ipairs(R.hooks) do

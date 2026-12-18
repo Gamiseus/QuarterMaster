@@ -144,7 +144,7 @@ pub fn sketch_map_types(text: &str, seed: i64, exists: &dyn Fn(&str) -> bool) ->
             length,
             background: t.background.clone(),
             start: t.start.clone(),
-            snow: t.snow,
+            snow: t.snow.map(|s| s.falls()),
             roads: plan
                 .roads
                 .iter()

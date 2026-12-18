@@ -21,7 +21,7 @@ chance = 25                             # ...in one wave in four
 
 [[waves]]
 where = { sectors = ["hurtgen_forest"] }
-mode = "replace"                        # the battle's enemy is only this
+mode = "replace"                        # the game's 30 soldiers are left out
 units = [
   { unit = "jager", count = [16, 20] },
   { unit = "base", count = 8, class = "sniper" },

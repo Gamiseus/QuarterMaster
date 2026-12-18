@@ -342,6 +342,13 @@ impl ModConfigSchema {
             .map_err(|e| format!("Failed to parse config TOML: {e}"))
     }
 
+    /// The `[config]` table of a `qm.toml`, or None when it has none.
+    pub fn from_qm_toml_str(raw: &str) -> Option<Self> {
+        toml::from_str::<ConfigEnvelope>(raw)
+            .ok()
+            .map(|env| env.config.into())
+    }
+
     pub fn from_mod_dir(dir: &Path) -> Result<Option<Self>, String> {
         let config_toml = dir.join("config.toml");
         if config_toml.is_file() {
@@ -352,10 +359,11 @@ impl ModConfigSchema {
 
         let qm_toml = dir.join("qm.toml");
         if qm_toml.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&qm_toml) {
-                if let Ok(env) = toml::from_str::<ConfigEnvelope>(&content) {
-                    return Ok(Some(env.config.into()));
-                }
+            if let Some(cfg) = std::fs::read_to_string(&qm_toml)
+                .ok()
+                .and_then(|t| Self::from_qm_toml_str(&t))
+            {
+                return Ok(Some(cfg));
             }
         }
 
@@ -388,10 +396,11 @@ impl ModConfigSchema {
                 }
                 let sub_qm = sub.join("qm.toml");
                 if sub_qm.is_file() {
-                    if let Ok(content) = std::fs::read_to_string(&sub_qm) {
-                        if let Ok(env) = toml::from_str::<ConfigEnvelope>(&content) {
-                            return Ok(Some(env.config.into()));
-                        }
+                    if let Some(cfg) = std::fs::read_to_string(&sub_qm)
+                        .ok()
+                        .and_then(|t| Self::from_qm_toml_str(&t))
+                    {
+                        return Ok(Some(cfg));
                     }
                 }
                 let sub_lua = sub.join("config.lua");
@@ -707,7 +716,14 @@ fn parse_option_entry(
         show_if,
         button_text: extract_string_field(&clean, "button_text")
             .or_else(|| extract_string_field(&clean, "buttonText")),
-        aliases: Vec::new(),
+        aliases: extract_table_field(&clean, "aliases")
+            .map(|s| {
+                parse_scalar_array(&s)
+                    .into_iter()
+                    .map(|v| v.as_display_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
         on_click: extract_string_field(&clean, "on_click")
             .or_else(|| extract_string_field(&clean, "onClick")),
         submenu: extract_string_field(&clean, "submenu"),

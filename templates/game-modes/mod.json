@@ -7,7 +7,7 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in advanced trench mode, and more tactical points in one of Classic's start modes.",
+  "description": "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in Trench mode, and more tactical points in Special operation.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [

@@ -178,3 +178,31 @@ fn test_input_runtime_lua_embedded_and_valid() {
         "Must use Title Case 'Reset Tab to Defaults'"
     );
 }
+
+/// `QM.Input.onTrigger` before the action is registered, run by a real Lua interpreter with the
+/// game's input stubbed.
+#[test]
+fn on_trigger_before_the_action_is_registered() {
+    let Some(lua) = ["luajit", "lua5.1", "lua"]
+        .into_iter()
+        .find(|exe| std::process::Command::new(exe).arg("-v").output().is_ok())
+    else {
+        eprintln!("skipping input runtime test: needs a Lua interpreter");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let out = std::process::Command::new(lua)
+        .arg(dir.join("testdata/input_harness.lua"))
+        .arg(dir.join("src/patch/input_runtime.lua"))
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.status.success() && text.contains("ok"),
+        "input harness failed:\n{text}"
+    );
+}

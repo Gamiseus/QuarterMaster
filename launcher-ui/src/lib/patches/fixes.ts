@@ -77,6 +77,11 @@ export function readsCapture(r: RegexPatch): boolean {
   return r.root_capture !== null || usesCapture(r.payload) || usesCapture(r.line_prepend ?? "");
 }
 
+/** Whether a copy can stand in for regex `r` (D59): it inserts whole lines (not `at`) and reads no capture. */
+export function copiesAsLines(r: RegexPatch): boolean {
+  return r.position !== "at" && r.payload.endsWith("\n") && !readsCapture(r);
+}
+
 /** What a regex that reads no capture inserts: `line_prepend` on each line, `$$` as `$`. */
 function plainPayload(r: RegexPatch): string {
   const prepend = r.line_prepend ?? "";
@@ -88,7 +93,7 @@ function plainPayload(r: RegexPatch): string {
  * A local copy of `a` anchored on `pattern`, for previews (the real one comes from `glue_patch_create`). Like the real
  * one it runs as its base mod and matches its line exactly; it keeps the base's `times` (the service fills in the
  * base's place count when there is none, D59). A copy of a copy keeps the older copy's name and base mod, and takes
- * the first copy's base's place count, as the real one does. Null for a regex that reads its match.
+ * the first copy's base's place count, as the real one does. Null for a regex that cannot be copied (`copiesAsLines`).
  */
 export function previewGlue(a: PatchDetail, pattern: string, position: InsertPosition): GluePatchEntry | null {
   const def = a.definition;
@@ -100,7 +105,7 @@ export function previewGlue(a: PatchDetail, pattern: string, position: InsertPos
     copy = { ...def.pattern, pattern, position, times: older ? null : (def.pattern.times ?? null), id: null, name: null };
   } else if ("regex" in def) {
     const r = def.regex;
-    if (readsCapture(r)) return null;
+    if (!copiesAsLines(r)) return null;
     copy = {
       // As the service's copy: the new lines take the anchor line's indent.
       pattern, position, target: r.target, payload: plainPayload(r), match_indent: true, times: r.times ?? null, id: null, name: null,
@@ -123,13 +128,13 @@ export function previewGlue(a: PatchDetail, pattern: string, position: InsertPos
 }
 
 /**
- * Whether moving `a` makes an adjusted copy: it replaces its line or is a regex patch (D25). A regex that reads its
- * match moves by a rung instead (D59).
+ * Whether moving `a` makes an adjusted copy: it replaces its line or is a regex patch (D25). A regex that replaces,
+ * inserts inside a line or reads its match moves by a rung instead (D59).
  */
 export function movesByCopy(a?: PatchDetail): boolean {
   const def = a?.definition;
   if (!def) return true;
-  if ("regex" in def) return !readsCapture(def.regex);
+  if ("regex" in def) return copiesAsLines(def.regex);
   return "pattern" in def ? def.pattern.position === "at" : true;
 }
 

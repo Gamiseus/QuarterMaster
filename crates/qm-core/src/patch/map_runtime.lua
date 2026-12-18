@@ -1150,11 +1150,7 @@ do
       end
     end
 
-    -- Camouflage nets. None is hung inside a building (a soldier there is under its roof
-    -- already); one that falls over a building's walls is moved to where it lies over them
-    -- least, its middle in the open, as far as it still covers the spot it was hung on (and
-    -- right out of a building it fell in the middle of). Where houses stand close, that is
-    -- across the street between them.
+    -- Whether a point is inside a building's footprint (QM.Map.in_building).
     local function buildings_now()
       local out = {}
       for _, o in ipairs(M.occupied()) do
@@ -1168,86 +1164,6 @@ do
         if x > b[1] and x < b[3] and y > b[2] and y < b[4] then return true end
       end
       return false
-    end
-    function M.clear_net(e)
-      local b = M.footprint(e, "buildings")
-      if not b then return false end
-      local occ = buildings_now()
-      if M.fits_in(occ, b, { pad = 0 }) then return false end
-      local hw, hh = (b[3] - b[1]) / 2, (b[4] - b[2]) / 2
-      -- Walls covered, plus whatever would hang off the top or bottom of the map.
-      local function over(nb)
-        local a = (nb[3] - nb[1]) * (math.max(0, -nb[2]) + math.max(0, nb[4] - 720))
-        for _, o in ipairs(occ) do
-          local c = o[1]
-          local w = math.min(nb[3], c[3]) - math.max(nb[1], c[1])
-          local h = math.min(nb[4], c[4]) - math.max(nb[2], c[2])
-          if w > 0 and h > 0 then a = a + w * h end
-        end
-        return a
-      end
-      local function inb(x, y)
-        for _, o in ipairs(occ) do
-          local c = o[1]
-          if x > c[1] and x < c[3] and y > c[2] and y < c[4] then return c end
-        end
-        return nil
-      end
-      local inside = inb(e.x, e.y)
-      local best, far
-      local reach = math.max(hw, hh) * 2
-      -- Dropped in a building: far enough to clear the largest of them.
-      if inside then
-        reach = math.max(reach, math.max(inside[3] - inside[1], inside[4] - inside[2]) / 2 + math.max(hw, hh) + 40)
-      end
-      reach = math.floor(reach / 20) * 20
-      for dx = -reach, reach, 20 do
-        for dy = -reach, reach, 20 do
-          local x, y = e.x + dx, e.y + dy
-          -- Its middle stays on the map, in the open; it hangs past the edge only if it must.
-          if y >= 0 and y <= 720 and not inb(x, y) then
-            local a = over({ b[1] + dx, b[2] + dy, b[3] + dx, b[4] + dy })
-            local cost = { a, math.abs(dx) + math.abs(dy), dx, dy }
-            local function better(o) return not o or a < o[1] or (a == o[1] and cost[2] < o[2]) end
-            if math.abs(dx) < hw - 10 and math.abs(dy) < hh - 10 then
-              if better(best) then best = cost end
-            elseif better(far) then
-              far = cost
-            end
-          end
-        end
-      end
-      local d = (inside and far and (not best or far[1] < best[1])) and far or best or (inside and far)
-      if not d or (d[3] == 0 and d[4] == 0) then return false end
-      e.x, e.y = e.x + d[3], e.y + d[4]
-      M.cache = nil
-      return true
-    end
-    function M.wrap_nets()
-      if M.nets_wrapped or type(rawget(_G, "createMNB2CamNet")) ~= "function" then return end
-      M.nets_wrapped = true
-      if type(rawget(_G, "deployFieldCamNet")) == "function" then
-        wrap("deployFieldCamNet", function(orig) return function(dude, ...)
-          if type(dude) == "table" and type(dude.x) == "number" and type(dude.y) == "number" and M.in_building(dude.x, dude.y) then
-            if dude.playerControlled == 1 and type(rawget(_G, "floatyText")) == "function" then
-              pcall(floatyText, dude, "No room for the net in a building. Hang it outside.")
-            end
-            return
-          end
-          return orig(dude, ...)
-        end end)
-      end
-      wrap("createMNB2CamNet", function(orig) return function(...)
-        local p = rawget(_G, "player")
-        local before = type(p) == "table" and type(p.buildings) == "table" and #p.buildings or 0
-        local r = orig(...)
-        local e = type(p) == "table" and type(p.buildings) == "table" and p.buildings[#p.buildings]
-        if #p.buildings > before and type(e) == "table" and e.name == "camNet" then
-          local ok, err = pcall(M.clear_net, e)
-          if not ok then warn("net: " .. tostring(err)) end
-        end
-        return r
-      end end)
     end
 
     -- The game draws a fortified building's floor about the middle of its plain floor
@@ -1295,10 +1211,10 @@ do
 
     local E = _G.QM.Events
     if E and type(E.on) == "function" then
-      -- wrap_nets and centre_fortified: fixes to the game's own nets and fortified floors, put in
-      -- whenever QuarterMaster loads mods (no mod asks).
-      E.on("battle_start", function() M.wrap_nets() M.centre_fortified() M.battle_start() M.loaded() end, "qm:map")
-      E.on("game_loaded", function() M.wrap_nets() M.centre_fortified() M.loaded() end, "qm:map")
+      -- centre_fortified: a fix to the game's own fortified floors, put in whenever QuarterMaster
+      -- loads mods (no mod asks).
+      E.on("battle_start", function() M.centre_fortified() M.battle_start() M.loaded() end, "qm:map")
+      E.on("game_loaded", function() M.centre_fortified() M.loaded() end, "qm:map")
     end
   end
 end

@@ -338,6 +338,32 @@ return {
 }
 
 #[test]
+fn a_config_lua_option_takes_aliases() {
+    let lua = r#"
+return {
+  name = "Example Mod",
+  options = {
+    { id = "smart_move", label = "Smart Move", type = "checkbox", default = true, aliases = { "smartMoveEnabled" } },
+  }
+}"#;
+    let schema = ModConfigSchema::from_lua_str(lua).unwrap();
+    assert_eq!(
+        schema.options[0].aliases,
+        vec!["smartMoveEnabled".to_string()]
+    );
+}
+
+#[test]
+fn a_qm_toml_config_is_its_config_table() {
+    let patch = "[manifest]\nversion = \"1.0.0\"\n";
+    assert!(ModConfigSchema::from_qm_toml_str(patch).is_none());
+    let cfg =
+        ModConfigSchema::from_qm_toml_str(&format!("{patch}[config]\nname = \"Example Mod\"\n"))
+            .unwrap();
+    assert_eq!(cfg.name, "Example Mod");
+}
+
+#[test]
 fn safe_reset_drops_a_value_saved_under_a_submenu() {
     let toml = r#"
 [[options]]

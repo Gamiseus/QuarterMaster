@@ -463,15 +463,18 @@ function menu.isOptionShown(modId, opt)
   else
     depVal = _G.QM.settings[modId] and _G.QM.settings[modId][targetId]
   end
-  if rule.equals and type(rule.equals) == "table" and #rule.equals > 0 then
-    for _, allowed in ipairs(rule.equals) do
-      if sameValue(depVal, allowed) then return true end
-    end
-    return false
-  elseif rule.value ~= nil then
-    return sameValue(depVal, rule.value)
+  -- As the config parser reads it: `equals` (or `values`) and `value` together list the matches.
+  local allowed = rule.equals or rule.values
+  if type(allowed) ~= "table" then allowed = {} end
+  if rule.value ~= nil then
+    if sameValue(depVal, rule.value) then return true end
+  elseif #allowed == 0 then
+    return true
   end
-  return true
+  for _, v in ipairs(allowed) do
+    if sameValue(depVal, v) then return true end
+  end
+  return false
 end
 
 -- The submenu open for a mod, or nil for its top page. When the open submenu, or one it sits
@@ -688,6 +691,13 @@ function menu.applyConfigs(compiledData)
 
   -- Load persisted settings first
   menu.loadSavedSettings()
+
+  -- Options a module registered before the load: their saved value, names and `set` now.
+  for modId, modData in pairs(menu.optionsByMod) do
+    for _, opt in ipairs(modData.options) do
+      menu.registerOption(modId, modData.name, opt)
+    end
+  end
 
   -- Register mod configs
   for modId, cfg in pairs(compiledData) do

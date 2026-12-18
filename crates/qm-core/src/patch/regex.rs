@@ -389,6 +389,13 @@ impl RegexPatch {
             || uses_capture(&self.line_prepend)
     }
 
+    /// Whether an adjusted copy (a pattern patch with `plain_payload`) can stand in for this
+    /// patch (D59): it inserts whole lines (not `at`, a payload ending in a line break) and
+    /// reads no capture.
+    pub fn copies_as_lines(&self) -> bool {
+        self.position != InsertPosition::At && self.payload.ends_with('\n') && !self.reads_capture()
+    }
+
     /// The text this patch inserts when it reads no capture: `line_prepend` on each line and
     /// `$$` as `$`, as the patch writes it. None when it reads a capture.
     pub fn plain_payload(&self) -> Option<String> {

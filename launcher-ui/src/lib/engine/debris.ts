@@ -219,11 +219,22 @@ export function cutPieces(img: CanvasImageSource, plans: PiecePlan[], finish?: F
   });
 }
 
-/** The image's folder and "debris", the file name the pieces get before their number. */
-export function defaultPrefix(path: string | null | undefined, tag: string): string {
-  const slash = path ? path.replace(/\\/g, "/").lastIndexOf("/") : -1;
-  const dir = path && slash >= 0 ? path.replace(/\\/g, "/").slice(0, slash) : `vehicles/${tag}`;
-  return `${dir}/debris`;
+/**
+ * The file name the pieces get before their number. A body that replaces the game's image from
+ * assets/ (target "qm") gets the game's file names (`files`, `sprites/sherman_debris`), which
+ * replace its pieces; any other body its folder and "debris", in a folder of the vehicle's own
+ * when the body is under assets/ (where every image is also loaded by its own name).
+ */
+export function defaultPrefix(path: string | null | undefined, tag: string, target?: string | null, files = `sprites/${tag}_debris`): string {
+  if (target === "qm") return `assets/${files}`;
+  return `${ownFolder(path, tag)}/debris`;
+}
+
+/** The image's folder, or `vehicles/<tag>` when it has none or is under assets/. */
+export function ownFolder(path: string | null | undefined, tag: string): string {
+  const p = path ? path.replace(/\\/g, "/") : "";
+  const slash = p.lastIndexOf("/");
+  return slash >= 0 && !/^assets\//i.test(p) ? p.slice(0, slash) : `vehicles/${tag}`;
 }
 
 /** The vehicle an image's game name is of: `shermanBody` and `sherman_husk` are the sherman's. */

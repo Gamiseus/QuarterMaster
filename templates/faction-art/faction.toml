@@ -47,7 +47,7 @@ own_size = true                                   # each frame at its file's own
 # The units left out (para and the rest) wear the base art above; keep_game keeps one as the
 # game draws it.
 [units.french]
-keep_game = true                                  # the game's Free French, not your base art
+keep_game = true                                  # the game's French Resistance, not your base art
 
 [units.grunt]
 copy_from = "sarge"                               # First Div drawn as your sergeant, as the game does
@@ -58,7 +58,7 @@ folder = "units/medic"                    # every medic, whatever his unit
 [classes.gunner]
 folder = "units/gunner"
 units = ["base", "sarge"]                 # only these units' gunners (and the paratroopers, who wear
-                                          # base's art); the Free French gunners keep the game's look
+                                          # base's art); the French Resistance gunners keep the game's look
 
 [voices]
 folder = "voices"                   # replaces lines in sounds/vo/allied (or vo/axis)

@@ -2372,7 +2372,12 @@ body: DebrisSize | null;
 /**
  * Every vehicle with debris pieces of its own.
  */
-vehicles: string[] }
+vehicles: string[]; 
+/**
+ * The game's file name for its pieces before the number (`sprites/m5_debris_`): under
+ * `assets/`, files of that name replace them.
+ */
+files: string }
 export type DebrisSaveRequest = { 
 /**
  * The file name before the number, inside the mod: `vehicles/t34/debris`.
@@ -2381,7 +2386,11 @@ prefix: string;
 /**
  * Each piece, a PNG as base64 (a `data:image/png;base64,` URL is fine too).
  */
-pieces: string[] }
+pieces: string[]; 
+/**
+ * The vehicle they are the pieces of, for the message.
+ */
+tag: string }
 export type DebrisSaved = { 
 /**
  * The files written, inside the mod.
@@ -3506,9 +3515,9 @@ add: boolean;
 quad: [number, number, number, number] | null }
 /**
  * What builds the map: `sector` (a sector of the Campaign, `name` its key in
- * `CAMPAIGN_SECTORS`), `classic` (a battle of the Classic mode: `battle`, or `trench` for the
- * advanced trench mode), `event` (one of the game's events, `name` its `specialEvent`, as in
- * `GAME_EVENTS`) or `type` (a map type of the mod, `name` its full id `mod:key`).
+ * `CAMPAIGN_SECTORS`), `classic` (a Classic battle: `battle`, or `trench` for Trench mode),
+ * `event` (one of the game's special events, `name` its `specialEvent`, as in `GAME_EVENTS`)
+ * or `type` (a map type of the mod, `name` its full id `mod:key`).
  */
 export type MapGenerator = { kind: string; name: string }
 export type MapGeneratorChoice = { generator: MapGenerator; label: string }
@@ -3652,9 +3661,15 @@ export type ModManifest = { $schema?: string | null; schema_version?: number; id
 /**
  * Ascending load priority: lower numbers load FIRST (e.g., GCore=5, GMenu=10, Gameplay=50).
  */
-load_priority?: number; game_version?: string | null; entry_patch?: string; 
+load_priority?: number; game_version?: string | null; 
 /**
- * SMAPI-style update keys, e.g. `["GitHub:Gamiseus/MnB-Mods#GCore.zip", "Nexus:1234"]`.
+ * Not used: the game loads `qm.toml` (or `quartermaster.toml`) and `qm/*.toml`. Kept so
+ * `validate` can warn about a mod that names another file.
+ */
+entry_patch?: string | null; 
+/**
+ * Where the launcher looks for updates: `GitHub:owner/repo#Asset.zip` (a GitHub release).
+ * Other keys are kept but not checked.
  */
 update_keys?: string[]; homepage?: string | null; github?: string | null; nexus?: string | null; relationships?: ModRelationships; 
 /**

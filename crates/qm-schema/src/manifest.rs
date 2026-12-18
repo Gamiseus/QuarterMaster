@@ -23,10 +23,6 @@ fn default_load_priority() -> i32 {
     50
 }
 
-fn default_entry_patch() -> String {
-    "qm.toml".to_string()
-}
-
 /// Deserializes either `"authors": ["A", "B"]` or legacy `"author": "A"`.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -203,10 +199,13 @@ pub struct ModManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_version: Option<String>,
 
-    #[serde(default = "default_entry_patch")]
-    pub entry_patch: String,
+    /// Not used: the game loads `qm.toml` (or `quartermaster.toml`) and `qm/*.toml`. Kept so
+    /// `validate` can warn about a mod that names another file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_patch: Option<String>,
 
-    /// SMAPI-style update keys, e.g. `["GitHub:Gamiseus/MnB-Mods#GCore.zip", "Nexus:1234"]`.
+    /// Where the launcher looks for updates: `GitHub:owner/repo#Asset.zip` (a GitHub release).
+    /// Other keys are kept but not checked.
     #[serde(default, alias = "updateKeys")]
     pub update_keys: Vec<String>,
 
@@ -267,7 +266,7 @@ impl ModManifest {
             tags: Vec::new(),
             load_priority: default_load_priority(),
             game_version: Some(">=0.5.3".to_string()),
-            entry_patch: default_entry_patch(),
+            entry_patch: None,
             update_keys: Vec::new(),
             homepage: None,
             github: None,
@@ -424,6 +423,24 @@ impl ModManifest {
             }
         }
 
+        if let Some(file) = self.entry_patch.as_deref().map(str::trim) {
+            if !file.eq_ignore_ascii_case("qm.toml")
+                && !file.eq_ignore_ascii_case("quartermaster.toml")
+            {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "`entry_patch` is not used: the game loads qm.toml and the .toml files in qm/, so '{file}' is never loaded. Rename it to qm.toml or move it into qm/."
+                )));
+            }
+        }
+
+        for key in &self.update_keys {
+            if !matches!(ParsedUpdateKey::parse(key), ParsedUpdateKey::GitHub { .. }) {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "Update key '{key}' is not checked: the launcher looks for updates in GitHub releases (\"GitHub:owner/repo#ExampleMod.zip\") and the site's mod list."
+                )));
+            }
+        }
+
         diags
     }
 }
@@ -575,13 +592,13 @@ pub fn generate_mod_json_schema() -> serde_json::Value {
             },
             "entry_patch": {
                 "type": "string",
-                "default": "qm.toml",
-                "description": "Root patch manifest file (defaults to 'qm.toml')."
+                "deprecated": true,
+                "description": "Not used. The game loads qm.toml (or quartermaster.toml) and every .toml file in qm/."
             },
             "update_keys": {
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "SMAPI-style update keys, e.g. 'GitHub:owner/repo#Asset.zip' or 'Nexus:1234'."
+                "description": "Where the launcher looks for updates: 'GitHub:owner/repo#Asset.zip' (a GitHub release). Other keys are kept but not checked."
             },
             "homepage": { "type": "string" },
             "min_qm": {
@@ -687,7 +704,7 @@ fn add_ordnance_tables(schema: &mut serde_json::Value) {
         }));
         props.insert("waves".into(), serde_json::json!({
             "type": "array",
-            "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in their place (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
+            "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in place of its regular soldiers and vehicles (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
             "items": { "$ref": "#/definitions/wave" }
         }));
         props.insert("civilians".into(), serde_json::json!({
@@ -898,7 +915,7 @@ fn map_types_schema() -> serde_json::Value {
                 "length": { "type": "integer", "minimum": maps::MAP_LENGTH_RANGE.0, "maximum": maps::MAP_LENGTH_RANGE.1, "description": "The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier still stretches it." },
                 "start": { "enum": builders, "description": "One of the game's map builders run first (its river, beach or trenches)." },
                 "background": { "enum": maps::MAP_BACKGROUNDS, "description": "One of the game's backgrounds; the battle's own unless set. A new one is sprites.bg." },
-                "snow": { "type": "boolean", "description": "Snow on the ground or not; the battle's own unless set." },
+                "snow": { "oneOf": [{"type": "boolean"}, {"const": "patchy"}], "description": "The map's snow; the battle's own unless set. true: snowy ground and snow falling at any step, with no grass or mud patches. \"patchy\": the same, with the map's patches and mud left on. false: no snow, and plain ground where the game's would be snowy. A map's own background wins." },
                 "sprites": { "type": "object", "description": "Images held while this is the map: a game image's name = a file in the mod, or { file, size, scale, like, offset, rotate, flip, draw_size }." },
                 "ground": {
                     "type": "object",
@@ -1191,7 +1208,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                     }
                 }
             },
-            "campaign": { "$ref": "#/definitions/campaign", "description": "The Campaign's maps, for any mod: snow (false: no map snows; true: every map may), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/" },
+            "campaign": { "$ref": "#/definitions/campaign", "description": "The Campaign's maps, for any mod: snow (true, \"patchy\" or false), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/" },
             "abilities": {
                 "type": "object",
                 "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike, drop or drone ordnance id called in on a clicked spot, or a guided round fired in at it from the side's edge of the screen; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time, reveal, heal added per rarity tier). reveal (seconds every enemy is marked), heal ({ amount, radius, at }), reinforce ({ soldiers = [{ unit, class, count }], at }) and uses (a battle) need \"ability_kinds\" in qm_features; an ability's effects all happen. place ([{ object, count, at, ... }]: objects put on the map, at the clicked spot unless at says otherwise) needs \"placed_objects\" in qm_features. Needs \"abilities\" in qm_features. See the modding wiki's Commander abilities page: https://gamiseus.github.io/wiki/commander-abilities/",
@@ -1650,6 +1667,57 @@ mod tests {
         assert_eq!(
             generate_mod_json_schema()["properties"]["category"]["enum"],
             serde_json::json!(MOD_CATEGORIES)
+        );
+    }
+
+    #[test]
+    fn entry_patch_naming_another_file_is_a_warning() {
+        let with = |extra: &str| {
+            ModManifest::from_json_str(&format!(
+                r#"{{"id": "m", "name": "M", "version": "1.0.0"{extra}}}"#
+            ))
+            .unwrap()
+            .validate()
+        };
+        for quiet in [
+            "",
+            r#", "entry_patch": "qm.toml""#,
+            r#", "entry_patch": "QM.toml""#,
+            r#", "entry_patch": "quartermaster.toml""#,
+        ] {
+            assert!(with(quiet).is_empty(), "{quiet}: {:?}", with(quiet));
+        }
+        let d = with(r#", "entry_patch": "patches.toml""#);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
+        assert!(
+            d[0].message.contains("'patches.toml' is never loaded"),
+            "{}",
+            d[0].message
+        );
+
+        let json =
+            serde_json::to_value(ModManifest::new("m".into(), "M".into(), "1.0.0".into())).unwrap();
+        assert!(json.get("entry_patch").is_none(), "{json}");
+    }
+
+    #[test]
+    fn an_update_key_that_is_not_github_is_a_warning() {
+        let with = |keys: &str| {
+            ModManifest::from_json_str(&format!(
+                r#"{{"id": "m", "name": "M", "version": "1.0.0", "update_keys": [{keys}]}}"#
+            ))
+            .unwrap()
+            .validate()
+        };
+        assert!(with(r#""GitHub:owner/repo#Mod.zip""#).is_empty());
+        let d = with(r#""Nexus:1234", "GitHub:owner/repo#Mod.zip""#);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
+        assert!(
+            d[0].message.contains("'Nexus:1234' is not checked"),
+            "{}",
+            d[0].message
         );
     }
 

@@ -935,3 +935,133 @@ fn test_auto_asset_ui_images_do_not_cross_category_to_sprites() {
         (lua.lua_close)(state);
     }
 }
+
+/// Runs each chunk in a fresh state on the game's lua51.dll; Err names the chunk that failed.
+fn run_chunks(chunks: &[(&str, &str)]) -> Option<Result<(), String>> {
+    let lua = unsafe { LuaApi::load_from(&find_workspace_lua51_dll()?) }?;
+    unsafe {
+        let state = (lua.luaL_newstate)();
+        (lua.luaL_openlibs)(state);
+        for (name, code) in chunks {
+            let c = CString::new(*code).unwrap();
+            let n = CString::new(*name).unwrap();
+            let failed = (lua.luaL_loadbuffer)(state, c.as_ptr(), code.len(), n.as_ptr()) != 0
+                || (lua.lua_pcall)(state, 0, 0, 0) != 0;
+            if failed {
+                let msg = lua.get_error_message(state);
+                (lua.lua_close)(state);
+                return Some(Err(format!("{name}: {msg}")));
+            }
+        }
+        (lua.lua_close)(state);
+    }
+    Some(Ok(()))
+}
+
+#[test]
+fn a_font_file_replaces_the_games_font_at_every_size() {
+    let temp = TempDir::new().unwrap();
+    let mod_dir = temp.path().to_string_lossy().replace('\\', "/");
+    let other_dir = temp.path().join("other");
+    for (dir, bytes) in [
+        (temp.path().to_path_buf(), "example_font"),
+        (other_dir.clone(), "other_font"),
+    ] {
+        std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
+        std::fs::write(dir.join("assets/fonts/impact.ttf"), bytes).unwrap();
+    }
+    let other_dir = other_dir.to_string_lossy().replace('\\', "/");
+    let setup = r#"
+        print = function(...) end
+        local current = nil
+        love = {
+            graphics = {
+                newFont = function(src, size)
+                    return { type = "font", src = type(src) == "table" and src.bytes or src, size = size }
+                end,
+                getFont = function() return current end,
+                setFont = function(f) current = f end,
+            },
+            filesystem = {
+                newFileData = function(bytes, name) return { name = name, bytes = bytes } end,
+            },
+        }
+    "#;
+    // The game's love.load, main.lua lines 49 to 58.
+    let game = r#"
+        daFont = love.graphics.newFont("fonts/impact.ttf", 12)
+        nonoFont = love.graphics.newFont("fonts/impact.ttf", 15)
+        hugeFont = love.graphics.newFont("fonts/impact.ttf", 100)
+        love.graphics.setFont(daFont)
+    "#;
+    let check = format!(
+        r#"
+        assert(_G.__qm_auto_asset("{mod_dir}", "assets/fonts/impact.ttf", "fonts", "impact", "ttf", ""))
+        assert(daFont.size == 12 and nonoFont.size == 15 and hugeFont.size == 100, "sizes kept")
+        for _, f in ipairs({{ daFont, nonoFont, hugeFont }}) do
+            assert(f.src == "example_font", "the mod's file: " .. tostring(f.src))
+        end
+        assert(love.graphics.getFont() == daFont, "the current font is the new one")
+        assert(rawget(_G, "impact") == nil, "no new global")
+        -- A second mod's file finds them again, at the same sizes.
+        assert(_G.__qm_auto_asset("{other_dir}", "assets/fonts/impact.ttf", "fonts", "impact", "ttf", ""))
+        assert(daFont.src == "other_font" and daFont.size == 12 and hugeFont.size == 100, "second mod")
+        -- A font the game makes later from that path is the replacement too.
+        local later = love.graphics.newFont("fonts/impact.ttf", 30)
+        assert(later.src == "other_font" and later.size == 30, "later font")
+        "#
+    );
+    let Some(result) = run_chunks(&[
+        ("setup", setup),
+        ("prelude", STEAM_SAFETY_PAYLOAD),
+        ("game", game),
+        ("check", &check),
+    ]) else {
+        return;
+    };
+    result.unwrap();
+}
+
+/// A file named after a game variable that the game loaded from another file replaces nothing
+/// (the guard that keeps supplyCrate, loaded from lootCrate.png); the log names the file to use.
+#[test]
+fn a_file_named_after_a_variable_loaded_from_another_file_is_reported() {
+    let temp = TempDir::new().unwrap();
+    let mod_dir = temp.path().to_string_lossy().replace('\\', "/");
+    std::fs::create_dir_all(temp.path().join("assets/sprites")).unwrap();
+    std::fs::write(temp.path().join("assets/sprites/m5_debris1.png"), "piece").unwrap();
+    let setup = r#"
+        printed = {}
+        print = function(s) printed[#printed + 1] = tostring(s) end
+        love = {
+            graphics = {
+                newImage = function(src)
+                    return { type = "image", src = type(src) == "table" and src.bytes or src,
+                        getWidth = function() return 10 end, getHeight = function() return 8 end }
+                end,
+            },
+            filesystem = {
+                newFileData = function(bytes, name) return { name = name, bytes = bytes } end,
+            },
+        }
+    "#;
+    let game = r#"m5_debris1 = love.graphics.newImage("sprites/m5_debris_1.png")"#;
+    let check = format!(
+        r#"
+        _G.__qm_auto_asset("{mod_dir}", "assets/sprites/m5_debris1.png", "sprites", "m5_debris1", "png", "")
+        assert(m5_debris1.src == "sprites/m5_debris_1.png", "the game's piece is kept")
+        local said = table.concat(printed, "\n")
+        assert(said:find("assets/sprites/m5_debris1.png replaces nothing", 1, true), said)
+        assert(said:find("Name the file assets/sprites/m5_debris_1.png", 1, true), said)
+        "#
+    );
+    let Some(result) = run_chunks(&[
+        ("setup", setup),
+        ("prelude", STEAM_SAFETY_PAYLOAD),
+        ("game", game),
+        ("check", &check),
+    ]) else {
+        return;
+    };
+    result.unwrap();
+}

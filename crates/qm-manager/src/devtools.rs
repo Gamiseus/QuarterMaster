@@ -522,7 +522,20 @@ impl QuarterMasterPaths {
         let mut mod_updates = Vec::new();
 
         for m in &installed {
-            let update_key = m.manifest.update_keys.first().cloned().unwrap_or_default();
+            // The first GitHub key: only GitHub releases are checked.
+            let update_key = m
+                .manifest
+                .update_keys
+                .iter()
+                .find(|k| {
+                    matches!(
+                        qm_schema::ParsedUpdateKey::parse(k),
+                        qm_schema::ParsedUpdateKey::GitHub { .. }
+                    )
+                })
+                .or_else(|| m.manifest.update_keys.first())
+                .cloned()
+                .unwrap_or_default();
             let parsed_key = qm_schema::ParsedUpdateKey::parse(&update_key);
             let pinned_source = m.integrity.source_url.clone();
 
@@ -1123,6 +1136,31 @@ pub struct ModLintReport {
     pub matched_patches: usize,
     pub zero_match_patches: Vec<String>,
     pub security_report: SecurityScanReport,
+}
+
+/// `priority` under `[manifest]` is the mod's priority only when the mod has no mod.json: a
+/// warning for each patch file that sets one other than mod.json's `load_priority`.
+fn unused_manifest_priority(
+    mod_dir: &Path,
+    manifest: &qm_schema::ModManifest,
+) -> Vec<ManifestDiagnostic> {
+    if !mod_dir.join("mod.json").is_file() {
+        return Vec::new();
+    }
+    qm_core::patch::loader::dir_patch_files(mod_dir)
+        .iter()
+        .filter_map(|path| {
+            let value: toml::Value = toml::from_str(&fs::read_to_string(path).ok()?).ok()?;
+            let p = value.get("manifest")?.get("priority")?.as_integer()?;
+            let name = path.strip_prefix(mod_dir).unwrap_or(path).display().to_string();
+            (p != i64::from(manifest.load_priority)).then(|| {
+                ManifestDiagnostic::warning(format!(
+                    "{name}: [manifest] priority {p} is not used: mod.json's load_priority ({}) is the mod's priority. Set load_priority in mod.json, or priority on a patch.",
+                    manifest.load_priority
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Comprehensive Mod Linter (`qm lint`):
@@ -2617,6 +2655,25 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             qm_numbers.join(", ")
         )));
     }
+    // move_bonus and burst_bonus, anywhere a buff is written or in the Lua: their hooks.
+    let move_burst = ["move_bonus", "burst_bonus"];
+    let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
+        fs::read_to_string(mod_dir.join(f))
+            .ok()
+            .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+            .is_some_and(|v| toml_has_key(&v, &move_burst))
+    });
+    let in_lua = move_burst
+        .iter()
+        .any(|n| uses(&format!("{n} =")) || uses(&format!("{n}=")));
+    if (in_toml || in_lua)
+        && !listed("buffs")
+        && !listed(qm_schema::faction::vanilla::BUFF_NUMBERS_FEATURE)
+    {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's buffs use move_bonus or burst_bonus. Add \"buffs\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that make them work in every mode and below 0 only for a mod that lists it; without them the game's rule holds (move_bonus in Trench mode only, both only above 0).".to_string(),
+        ));
+    }
     // Auras and held_by, anywhere a buff is written or in the Lua.
     let reach = ["aura", "held_by"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
@@ -3154,6 +3211,7 @@ pub fn lint_mod_directory(
         &installed.manifest.qm_features,
     ));
     diagnostics.extend(submenu_diagnostic(mod_dir, &installed.manifest.qm_features));
+    diagnostics.extend(unused_manifest_priority(mod_dir, &installed.manifest));
     diagnostics.extend(lua_feature_diagnostics(
         mod_dir,
         &installed.manifest.qm_features,
@@ -4964,6 +5022,31 @@ wreck = \"vehicles/jeep.txt\"
     }
 
     #[test]
+    fn lint_warns_when_manifest_priority_is_set_beside_mod_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let json =
+            r#"{"id": "example_mod", "name": "Example", "version": "1.0.0", "load_priority": 20}"#;
+        let manifest = qm_schema::ModManifest::from_json_str(json).unwrap();
+        fs::write(tmp.path().join("mod.json"), json).unwrap();
+        fs::write(tmp.path().join("qm.toml"), "[manifest]\npriority = 5\n").unwrap();
+        let d = unused_manifest_priority(tmp.path(), &manifest);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(
+            d[0].message
+                .starts_with("qm.toml: [manifest] priority 5 is not used"),
+            "{}",
+            d[0].message
+        );
+        // The same number: nothing changes.
+        fs::write(tmp.path().join("qm.toml"), "[manifest]\npriority = 20\n").unwrap();
+        assert!(unused_manifest_priority(tmp.path(), &manifest).is_empty());
+        // Without mod.json it is the mod's priority.
+        fs::write(tmp.path().join("qm.toml"), "[manifest]\npriority = 5\n").unwrap();
+        fs::remove_file(tmp.path().join("mod.json")).unwrap();
+        assert!(unused_manifest_priority(tmp.path(), &manifest).is_empty());
+    }
+
+    #[test]
     fn lint_warns_when_a_submenu_is_used_without_its_feature_name() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = r#"
@@ -5615,6 +5698,30 @@ id = \"t34\"
             "{d:?}"
         );
         assert!(lua_feature_diagnostics(p.path(), &["sprite_transforms".to_string()]).is_empty());
+    }
+
+    /// A condition's inline buff with move_bonus asks for "buffs", whose hooks make it work in
+    /// every mode; "buff_numbers" also adds them.
+    #[test]
+    fn lint_asks_for_buffs_when_a_buff_moves_or_bursts() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[conditions.mud]\ntitle = \"Mud\"\nbuffs = { both = { move_bonus = -15 } }\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &["conditions".to_string()]);
+        assert!(
+            d.iter()
+                .any(|x| requested_feature(&x.message) == Some("buffs")
+                    && x.message.contains("move_bonus")),
+            "{d:?}"
+        );
+        for listed in ["buffs", "buff_numbers"] {
+            let d =
+                lua_feature_diagnostics(m.path(), &["conditions".to_string(), listed.to_string()]);
+            assert!(!d.iter().any(|x| x.message.contains("move_bonus")), "{d:?}");
+        }
     }
 
     /// A folder with a launcher, its loader and (when given) a staged pair, as an update finds it.

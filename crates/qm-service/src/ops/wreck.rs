@@ -147,7 +147,24 @@ impl Service {
             "vehicles/t34/wreck.png",
         )?;
         let tag = req.tag.trim();
-        let message = if tag.is_empty() {
+        let stem = shown.rsplit_once('.').map_or(shown.as_str(), |(s, _)| s);
+        // Under assets/, the file is loaded by its name: the game's wreck file replaces it.
+        let left = vanilla::wreck_left(tag)
+            .and_then(|g| self.game_image_of(&g).map(|i| (g, i.sprite.path)))
+            .filter(|(_, p)| {
+                let game = p.rsplit_once('.').map_or(p.as_str(), |(s, _)| s);
+                format!("assets/{game}").eq_ignore_ascii_case(stem)
+            });
+        let in_assets = shown.to_ascii_lowercase().starts_with("assets/");
+        let message = if let Some((global, _)) = left {
+            format!(
+                "Wrote {shown}. It replaces the game's {global} while the mod is on, shown at the game's size whatever its own."
+            )
+        } else if in_assets {
+            format!(
+                "Wrote {shown}. Every image under assets/ is also loaded as a new image of its own name: keep a wreck for faction.toml or qm.toml outside assets/."
+            )
+        } else if tag.is_empty() {
             format!(
                 "Wrote {shown}. A vehicle reskin or variant in faction.toml takes it with husk = \"{shown}\"; any mod's qm.toml with wreck = \"{shown}\" under [vehicles.<tag>]."
             )
