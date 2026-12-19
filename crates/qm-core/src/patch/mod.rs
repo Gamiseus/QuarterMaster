@@ -23,6 +23,7 @@ pub mod campaign;
 pub mod civilians;
 pub mod compat;
 pub mod copy;
+pub mod crews;
 pub mod darkness;
 pub mod debrief;
 pub mod edits;

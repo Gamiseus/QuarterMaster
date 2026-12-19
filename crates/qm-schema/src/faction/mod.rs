@@ -425,6 +425,14 @@ pub struct ExplosionDef {
     pub stun_range: Option<f64>,
     pub stun_time: Option<f64>,
     pub crater: Option<f64>,
+    /// No blast, smoke, fire or crater: only the soldier within `frag_radius` (8 unless set) of
+    /// where it lands takes `frag_damage` (an arrow, a musket ball).
+    #[serde(default)]
+    pub impact: bool,
+    /// With `impact`: every soldier within `frag_radius` of the line from the one who fired it
+    /// to where it lands takes the damage (a cannon's round shot).
+    #[serde(default)]
+    pub solid_shot: bool,
 }
 
 /// `[[ordnance]]`: a grenade, rifle grenade, mortar, barrage, air strike or supply drop of the faction's own.
@@ -847,10 +855,10 @@ pub fn resolve_aircraft(
         }
         total += count.max(0);
         if let Some(u) = &e.unit {
-            if !sides.iter().any(|s| vanilla::variant_tag(*s, u).is_some()) {
+            if !sides.iter().any(|s| vanilla::spawn_tag(*s, u).is_some()) {
                 let mut units: Vec<&str> = Vec::new();
                 for s in sides {
-                    units.extend(vanilla::variants(*s).iter().map(|(v, _)| *v));
+                    units.extend(vanilla::spawn_units(*s));
                 }
                 let other = sides.len() == 1 && vanilla::variant_tag(sides[0].other(), u).is_some();
                 let why = if other {
@@ -1140,12 +1148,22 @@ pub struct WeaponDef {
     pub buff: Option<BuffRef>,
     /// What each shot costs: `{ <resource> = n }`, from the soldier's resources.
     pub cost: Option<BTreeMap<String, f64>>,
+    pub ranged: Option<bool>,
+    pub charge: Option<bool>,
+    pub reload_time: Option<f64>,
+    pub muzzle_smoke: Option<f64>,
+    pub volley_stagger: Option<f64>,
 }
 
 impl WeaponDef {
     /// The behaviour keys set on the weapon itself.
     pub fn own_behaviour(&self) -> WeaponBehaviour {
         WeaponBehaviour {
+            ranged: self.ranged,
+            charge: self.charge,
+            reload_time: self.reload_time,
+            muzzle_smoke: self.muzzle_smoke,
+            volley_stagger: self.volley_stagger,
             ammo: self.ammo,
             when_empty: self.when_empty,
             casing: self.casing,
@@ -1209,12 +1227,22 @@ pub struct WeaponKindDef {
     pub buff: Option<BuffRef>,
     /// What each shot costs: `{ <resource> = n }`, from the soldier's resources.
     pub cost: Option<BTreeMap<String, f64>>,
+    pub ranged: Option<bool>,
+    pub charge: Option<bool>,
+    pub reload_time: Option<f64>,
+    pub muzzle_smoke: Option<f64>,
+    pub volley_stagger: Option<f64>,
 }
 
 impl WeaponKindDef {
     /// The behaviour keys set on the kind itself.
     pub fn own_behaviour(&self) -> WeaponBehaviour {
         WeaponBehaviour {
+            ranged: self.ranged,
+            charge: self.charge,
+            reload_time: self.reload_time,
+            muzzle_smoke: self.muzzle_smoke,
+            volley_stagger: self.volley_stagger,
             ammo: self.ammo,
             when_empty: self.when_empty,
             casing: self.casing,
@@ -1362,6 +1390,23 @@ pub struct WeaponBehaviour {
     /// Paid for each shot. Resolved to full resource ids.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<BTreeMap<String, f64>>,
+    /// `false`: a hand-to-hand weapon. Its soldier never aims or fires it; he fights within the
+    /// game's hand-to-hand reach (30 pixels), and still throws grenades and uses launchers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ranged: Option<bool>,
+    /// With `ranged = false`: the soldier runs at the enemy he would have fired at, as the
+    /// game's zombies do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charge: Option<bool>,
+    /// Seconds a reload takes (the game's: 5.4 for every gun).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reload_time: Option<f64>,
+    /// Seconds each shot's smoke hangs at the muzzle, blocking sight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muzzle_smoke: Option<f64>,
+    /// Seconds a volley's shots are spread over (a volley ability fires every such weapon at once).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volley_stagger: Option<f64>,
 }
 
 /// A buff a weapon, skill or class names: a buff's name, or a table defining one right there.
@@ -2447,14 +2492,10 @@ pub fn check_objective(label: &str, o: &ObjectiveDef, diags: &mut Vec<ManifestDi
             ));
         }
         if let Some(u) = &o.unit {
-            if vanilla::variant_tag(Side::Allied, u).is_none() {
+            if vanilla::spawn_tag(Side::Allied, u).is_none() {
                 errors.push(format!(
                     "{at}.unit: \"{u}\" is not one of the player's side's units ({}).",
-                    vanilla::variants(Side::Allied)
-                        .iter()
-                        .map(|(v, _)| *v)
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    vanilla::spawn_units(Side::Allied).join(", ")
                 ));
             }
         }
@@ -3059,6 +3100,22 @@ pub struct AbilityDef {
     pub place: Vec<PlaceDef>,
     /// What using it costs: `{ <resource> = n }`, from the commander's resources.
     pub cost: Option<BTreeMap<String, f64>>,
+    /// Every soldier of the player's with a volley weapon fires at once.
+    pub volley: Option<VolleyDef>,
+}
+
+/// An ability's `volley`: `true` (every weapon with `volley_stagger`), or the weapons by tag,
+/// and the seconds the shots spread over where a weapon has no `volley_stagger`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum VolleyDef {
+    On(bool),
+    Of {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        weapons: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stagger: Option<f64>,
+    },
 }
 
 /// An ability's `heal`: how much, how far and where.
@@ -3162,6 +3219,8 @@ pub struct ResolvedAbility {
     /// Resource -> amount, from the commander's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<BTreeMap<String, f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volley: Option<VolleyDef>,
 }
 
 /// An ability's keys apart from its icon, ordnance and buff names: a game ability by name, or
@@ -3182,10 +3241,28 @@ pub fn resolve_ability(
         def.heal.is_some(),
         def.reinforce.is_some(),
         !def.place.is_empty(),
+        matches!(
+            &def.volley,
+            Some(VolleyDef::On(true)) | Some(VolleyDef::Of { .. })
+        ),
     ]
     .iter()
     .filter(|e| **e)
     .count();
+    if let Some(VolleyDef::Of { stagger, weapons }) = &def.volley {
+        if stagger.is_some_and(|s| !s.is_finite() || !(0.0..=10.0).contains(&s)) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.volley.stagger: seconds the shots spread over, from 0 to 10."
+            )));
+            ok = false;
+        }
+        if weapons.iter().any(|w| w.trim().is_empty()) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.volley.weapons: weapon tags (\"musket\", \"m1\")."
+            )));
+            ok = false;
+        }
+    }
     if game.is_none() {
         if !is_tag(key) {
             diags.push(ManifestDiagnostic::error(format!(
@@ -3209,7 +3286,7 @@ pub fn resolve_ability(
         }
         if effects == 0 {
             diags.push(ManifestDiagnostic::warning(format!(
-                "{label}: no ordnance, vehicle, buff, reveal, heal, reinforce or place, so using it does nothing unless a mod's Lua gives it a use (QM.Abilities)."
+                "{label}: no ordnance, vehicle, buff, reveal, heal, reinforce, place or volley, so using it does nothing unless a mod's Lua gives it a use (QM.Abilities)."
             )));
         }
     }
@@ -3301,6 +3378,10 @@ pub fn resolve_ability(
         uses: def.uses,
         place: def.place.clone(),
         cost: def.cost.clone(),
+        volley: match &def.volley {
+            Some(VolleyDef::On(false)) | None => None,
+            v => v.clone(),
+        },
     })
 }
 
@@ -3386,11 +3467,8 @@ fn check_ability_kinds(label: &str, def: &AbilityDef, diags: &mut Vec<ManifestDi
             }
             total += count.max(0);
             if let Some(u) = &e.unit {
-                if vanilla::variant_tag(Side::Allied, u).is_none() {
-                    let allied: Vec<&str> = vanilla::variants(Side::Allied)
-                        .iter()
-                        .map(|(v, _)| *v)
-                        .collect();
+                if vanilla::spawn_tag(Side::Allied, u).is_none() {
+                    let allied: Vec<&str> = vanilla::spawn_units(Side::Allied);
                     let why = if vanilla::variant_tag(Side::Axis, u).is_some() {
                         "an Axis unit; reinforcements are the player's side"
                     } else {
@@ -3516,6 +3594,11 @@ impl WeaponBehaviour {
                 .or_else(|| self.vehicle_damage.clone()),
             buff: over.buff.clone().or_else(|| self.buff.clone()),
             cost: over.cost.clone().or_else(|| self.cost.clone()),
+            ranged: over.ranged.or(self.ranged),
+            charge: over.charge.or(self.charge),
+            reload_time: over.reload_time.or(self.reload_time),
+            muzzle_smoke: over.muzzle_smoke.or(self.muzzle_smoke),
+            volley_stagger: over.volley_stagger.or(self.volley_stagger),
         }
     }
 
@@ -5029,6 +5112,10 @@ pub struct ResolvedExplosion {
     pub id: String,
     pub based_on: String,
     pub numbers: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub impact: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub solid_shot: bool,
 }
 
 /// The kinds of `[[ordnance]]`: (kind, the game's explosion when left out; none for a drop).
@@ -6631,10 +6718,42 @@ impl<'a> Checker<'a> {
                 }
                 numbers.insert(key.to_string(), v);
             }
+            if e.solid_shot && !e.impact {
+                self.error(format!(
+                    "{label}: solid_shot is the damage of an impact explosion along its line; set impact = true too."
+                ));
+                continue;
+            }
+            if e.impact {
+                let ignored: Vec<&str> = [
+                    ("size", e.size),
+                    ("at_radius", e.at_radius),
+                    ("at_damage", e.at_damage),
+                    ("blast_radius", e.blast_radius),
+                    ("blast_damage", e.blast_damage),
+                    ("demo_radius", e.demo_radius),
+                    ("stun_range", e.stun_range),
+                    ("stun_time", e.stun_time),
+                    ("crater", e.crater),
+                ]
+                .into_iter()
+                .filter(|(_, v)| v.is_some())
+                .map(|(k, _)| k)
+                .collect();
+                if !ignored.is_empty() {
+                    self.warn(format!(
+                        "{label}: an impact explosion has no blast, smoke or crater; {} {} ignored (frag_radius, frag_damage and morale_hit count).",
+                        ignored.join(", "),
+                        if ignored.len() == 1 { "is" } else { "are" }
+                    ));
+                }
+            }
             out.push(ResolvedExplosion {
                 id: format!("{}:{}", f.id, e.id),
                 based_on,
                 numbers,
+                impact: e.impact,
+                solid_shot: e.solid_shot,
             });
         }
         out
@@ -7613,7 +7732,11 @@ impl<'a> Checker<'a> {
         let base = by_variant.get("base").cloned().unwrap_or_default();
         let mut dressed: Vec<&str> = Vec::new();
         for (variant, _) in vanilla::variants(side) {
-            if *variant == "base" || f.units.contains_key(*variant) {
+            // A unit with a fallback (tank_crew) wears its fallback's frames as it is drawn.
+            if *variant == "base"
+                || f.units.contains_key(*variant)
+                || vanilla::fallback_unit(side, variant).is_some()
+            {
                 continue;
             }
             let known = vanilla::frames(side, variant);
@@ -7683,10 +7806,16 @@ impl<'a> Checker<'a> {
                     .into_iter()
                     .filter(|f| !have.contains(f))
                     .collect();
-                self.info(format!(
-                    "units.{variant}: {missing} of {total} frames keep the vanilla image: {}.",
-                    list.join(", ")
-                ));
+                match vanilla::fallback_unit(side, &variant) {
+                    Some(back) => self.info(format!(
+                        "units.{variant}: {missing} of {total} frames are drawn as the {back}'s: {}.",
+                        list.join(", ")
+                    )),
+                    None => self.info(format!(
+                        "units.{variant}: {missing} of {total} frames keep the vanilla image: {}.",
+                        list.join(", ")
+                    )),
+                }
             }
             if let Some(tag) = vanilla::variant_tag(side, &variant) {
                 out.insert(tag.to_string(), frames);
@@ -7908,7 +8037,11 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let stem = stem_of(&name);
-                    match known.iter().find(|k| k.eq_ignore_ascii_case(stem)) {
+                    match known
+                        .iter()
+                        .chain(vanilla::EXTRA_FRAMES)
+                        .find(|k| k.eq_ignore_ascii_case(stem))
+                    {
                         Some(frame) => {
                             out.insert(frame.to_string(), path);
                         }
@@ -7933,6 +8066,7 @@ impl<'a> Checker<'a> {
         }
         for (frame, raw) in frames {
             if !known.contains(&frame.as_str())
+                && !vanilla::EXTRA_FRAMES.contains(&frame.as_str())
                 && self.pose_frame(frame, known).as_deref() != Some(frame.as_str())
                 && self.over_frame(frame, known).as_deref() != Some(frame.as_str())
             {
@@ -8398,6 +8532,7 @@ impl<'a> Checker<'a> {
             }
             self.check_reveal_chance(&label, own.reveal_chance);
             let mut kind = base.overlay(&own);
+            self.check_era_keys(&label, &own, &kind);
             if let Some(r) = kind.buff.clone() {
                 kind.buff = self
                     .buff_ref(&label, &r, &format!("kind_{id}"))
@@ -8576,6 +8711,7 @@ impl<'a> Checker<'a> {
             }
             b.vehicle_damage = (!kept.is_empty()).then_some(kept);
         }
+        self.check_era_keys(label, &w.own_behaviour(), &b);
         b
     }
 
@@ -9062,6 +9198,45 @@ impl<'a> Checker<'a> {
     fn check_reveal_chance(&mut self, label: &str, c: Option<f64>) {
         if c.is_some_and(|c| !(0.0..=100.0).contains(&c)) {
             self.error(format!("{label}.reveal_chance must be 0 to 100."));
+        }
+    }
+
+    /// The era keys: the ones `own` sets in range; on the whole behaviour `b` (a kind's and the
+    /// weapon's own), charge only for a hand-to-hand weapon. Nothing when `own` sets none.
+    fn check_era_keys(&mut self, label: &str, own: &WeaponBehaviour, b: &WeaponBehaviour) {
+        if own.ranged.is_none()
+            && own.charge.is_none()
+            && own.reload_time.is_none()
+            && own.muzzle_smoke.is_none()
+            && own.volley_stagger.is_none()
+        {
+            return;
+        }
+        let secs = |v: Option<f64>, lo: f64, hi: f64| {
+            v.is_some_and(|v| !(lo..=hi).contains(&v) || !v.is_finite())
+        };
+        if secs(own.reload_time, 0.1, 120.0) {
+            self.error(format!(
+                "{label}.reload_time: seconds a reload takes, from 0.1 to 120 (the game's is 5.4)."
+            ));
+        }
+        if secs(own.muzzle_smoke, 0.0, 30.0) {
+            self.error(format!(
+                "{label}.muzzle_smoke: seconds the smoke hangs, from 0 to 30."
+            ));
+        }
+        if secs(own.volley_stagger, 0.0, 10.0) {
+            self.error(format!(
+                "{label}.volley_stagger: seconds a volley's shots are spread over, from 0 to 10."
+            ));
+        }
+        if b.charge == Some(true) && b.ranged != Some(false) {
+            self.warn(format!("{label}.charge: only a hand-to-hand weapon (ranged = false) charges; it does nothing here."));
+        }
+        if b.ranged == Some(false)
+            && (b.muzzle_smoke.is_some() || b.volley_stagger.is_some() || b.fires.is_some())
+        {
+            self.warn(format!("{label}: a hand-to-hand weapon (ranged = false) never fires, so muzzle_smoke, volley_stagger and fires do nothing."));
         }
     }
 
@@ -10313,7 +10488,11 @@ fn wearer_tags(f: &FactionFile, side: Side, unit: &str, tag: &str) -> Vec<String
     let mut tags = vec![tag.to_string()];
     if unit == "base" {
         for (other, other_tag) in vanilla::variants(side) {
-            if *other != "base" && !f.units.contains_key(*other) {
+            // A unit with a fallback (tank_crew) wears its fallback's, not base's.
+            if *other != "base"
+                && !f.units.contains_key(*other)
+                && vanilla::fallback_unit(side, other).is_none()
+            {
                 tags.push(other_tag.to_string());
             }
         }

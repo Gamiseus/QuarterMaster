@@ -38,6 +38,10 @@ R.VARIANTS = {
   },
 }
 
+-- Units the game has no tag for, drawn on soldiers QuarterMaster marks (soldier.qmUnit), and the
+-- unit each frame they lack comes from.
+R.UNIT_FALLBACK = { tank_crew = "grunt" }
+
 -- Magazine sprites the game's addParticle can drop (particlesSystem.lua). Any other name is
 -- registered in __qm_mag_sprites, which the magazine patch reads.
 R.VANILLA_MAGS = {
@@ -228,6 +232,13 @@ function R.load_frames(f)
         -- A launcher's pose frame (<pose>_bazooka) is new: it is shown at the size of the
         -- unit's frame of that state.
         local stood = game == nil and rawget(_G, tag .. "_" .. (frame:match("^[^_]+_(.+)$") or "")) or nil
+        -- A unit the game has no tag for (tank_crew) is shown at the size of the unit it falls
+        -- back to; a bailout frame at the size of the unit's idle frame.
+        local back = R.UNIT_FALLBACK[tag]
+        if game == nil and stood == nil and back then stood = rawget(_G, back .. "_" .. frame) end
+        if game == nil and stood == nil and frame == "bailout" then
+          stood = rawget(_G, tag .. "_idle") or (back and rawget(_G, back .. "_idle"))
+        end
         R.set_asset(f, name, img, rel)
         if stood ~= nil and type(_G.__qm_sprite_inherit) == "function" then
           _G.__qm_sprite_inherit(stood, img, name)
@@ -1355,7 +1366,7 @@ function R.load_ordnance(f)
     return
   end
   for _, e in ipairs(f.explosions or {}) do
-    local def = { id = e.id, based_on = e.based_on }
+    local def = { id = e.id, based_on = e.based_on, impact = e.impact, solid_shot = e.solid_shot }
     for k, v in pairs(e.numbers or {}) do def[k] = v end
     X.register(def)
   end

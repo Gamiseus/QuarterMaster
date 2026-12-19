@@ -13,7 +13,18 @@ pub const FEATURES: [&str; 2] = ["ordnance", "skills"];
 
 /// Where the hooks go: (id, name, target, the game's lines, payload, after them or before,
 /// how many times the game's lines appear in their file).
-pub const HOOKS: [(&str, &str, &str, &str, &str, bool, usize); 10] = [
+pub const HOOKS: [(&str, &str, &str, &str, &str, bool, usize); 11] = [
+    (
+        // An impact explosion (an arrow, a ball, a round shot) hurts where it lands and nothing
+        // else: none of the game's blast, smoke, sparks or crater.
+        "qm_explosions_impact",
+        "QuarterMaster Explosions: an impact explosion",
+        "includes/urb_engine.lua",
+        "function  createExplosion(tag, x, y, dad)",
+        "  if __qm_impact and __qm_impact(tag, x, y, dad) then return end",
+        true,
+        1,
+    ),
     (
         "qm_ordnance_click",
         "QuarterMaster Ordnance: the click after a skill is armed",
@@ -675,7 +686,7 @@ mod tests {
             }
             checked += 1;
         }
-        assert_eq!(checked, 10);
+        assert_eq!(checked, HOOKS.len());
     }
 
     /// The explosion presets carry the game's own numbers.
@@ -813,16 +824,16 @@ mod tests {
         assert!(build_ordnance_patches(&[meta(&["events"])], false).is_empty());
         assert_eq!(
             build_ordnance_patches(&[meta(&["events"])], true).len(),
-            10,
+            11,
             "a faction's ordnance"
         );
         assert_eq!(
             build_ordnance_patches(&[meta(&["skills"])], false).len(),
-            10,
+            11,
             "class skills alone"
         );
         let patches = build_ordnance_patches(&[meta(&[]), meta(&["ordnance"])], false);
-        assert_eq!(patches.len(), 10);
+        assert_eq!(patches.len(), 11);
         let times: Vec<Option<usize>> = patches
             .iter()
             .map(|p| match p {
@@ -833,6 +844,7 @@ mod tests {
         assert_eq!(
             times,
             [
+                Some(1),
                 Some(1),
                 Some(1),
                 Some(1),

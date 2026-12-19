@@ -1,0 +1,87 @@
+#:schema https://gamiseus.github.io/schemas/faction.schema.json
+# Example Mod: weapons of another era.
+# A sabre that is never fired (its soldier charges into hand-to-hand), a bow whose every shot is
+# an arrow that hurts only the soldier it lands on, a musket that is slow to reload, leaves smoke
+# hanging at the muzzle and fires in volleys, a cannon ball that hits every soldier along its
+# line, and the commander's "Fire by rank" that fires every musket at once.
+# The images in weapons/ are placeholders.
+# Change first: the names and the images, then the numbers.
+# Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapons-of-another-era
+
+schema = 1
+id = "example_army"
+name = "Example Army"
+replaces = "allied"
+
+[weapon_kinds.blade]
+like = "m1"
+ranged = false                     # never aimed or fired; hand-to-hand within 30 pixels
+charge = true                      # runs at the enemy he would have fired at
+melee_damage = [20, 60]            # added to his hand-to-hand damage
+melee_skill = 15                   # and to his attack roll
+
+[[weapons]]
+tag = "example_sabre"
+based_on = "m1"
+name = "Example Sabre"
+top_sprite = "weapons/example_sabre_top.png"
+side_sprite = "weapons/example_sabre_side.png"
+kind = "blade"
+casing = "none"
+
+[[explosions]]
+id = "arrow_hit"
+impact = true                      # no blast, smoke or crater
+frag_damage = 45                   # the soldier it lands on takes up to 45
+frag_radius = 8                    # within 8 pixels of where it lands
+
+[[ordnance]]
+id = "example_arrow"
+kind = "thrown"                    # lobbed, as a grenade is thrown
+sprite = "weapons/example_arrow.png"
+explosion = "arrow_hit"
+impact = true                      # comes down where it was aimed, no bounce
+range = 600
+
+[[weapons]]
+tag = "example_bow"
+based_on = "springfield"
+name = "Example Bow"
+top_sprite = "weapons/example_bow_top.png"
+side_sprite = "weapons/example_bow_side.png"
+stats = { ammo = 1, maxAmmo = 1 }
+fires = "example_arrow"            # each shot is an arrow
+casing = "none"
+reload_time = 1.5                  # an arrow from the quiver
+
+[[weapons]]
+tag = "example_musket"
+based_on = "springfield"
+name = "Example Musket"
+top_sprite = "weapons/example_musket_top.png"
+side_sprite = "weapons/example_musket_side.png"
+stats = { ammo = 1, maxAmmo = 1 }
+casing = "none"
+reload_time = 20                   # seconds to load (the game's guns take 5.4)
+muzzle_smoke = 4                   # each shot's smoke hangs 4 seconds, blocking sight
+volley_stagger = 1.5               # a volley's shots spread over a second and a half
+
+[[explosions]]
+id = "round_shot"
+impact = true
+solid_shot = true                  # every soldier along the ball's line
+frag_damage = 120
+frag_radius = 10
+
+[[ordnance]]
+id = "example_cannon_ball"
+kind = "launcher"                  # flies flat
+sprite = "weapons/example_arrow.png"
+explosion = "round_shot"
+range = 1200
+
+[abilities.fire_by_rank]
+name = "Fire by rank"
+text = "Every musket fires at once."
+volley = { weapons = ["example_musket"] }
+cooldown = 600

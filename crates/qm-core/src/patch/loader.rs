@@ -1775,6 +1775,8 @@ end
     "\n",
     include_str!("art_runtime.lua"),
     "\n",
+    include_str!("crews_runtime.lua"),
+    "\n",
     include_str!("data_runtime.lua"),
     "\n",
     include_str!("pools_runtime.lua"),
@@ -1903,6 +1905,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         newlines(include_str!("images_runtime.lua")),
     ),
     ("art_runtime.lua", newlines(include_str!("art_runtime.lua"))),
+    (
+        "crews_runtime.lua",
+        newlines(include_str!("crews_runtime.lua")),
+    ),
     (
         "data_runtime.lua",
         newlines(include_str!("data_runtime.lua")),

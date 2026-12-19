@@ -1618,6 +1618,16 @@ fn layer_patches_with(
         ));
     }
 
+    // Crews: each crewman leaving his vehicle is marked (QM.Crews).
+    for p in crate::patch::crews::build_crew_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/crews"),
+            HashMap::new(),
+        ));
+    }
+
     // Vehicles: the glancing-blow check goes through QM.Vehicles.
     for p in crate::patch::vehicles::build_vehicle_patches(&raw.mods, &active) {
         out.push((
@@ -1676,6 +1686,18 @@ fn layer_patches_with(
             PathBuf::from("qm/campaign"),
             HashMap::new(),
         ));
+    }
+
+    // Campaign length: the war's end at another step, and the game's checks by step on its scale.
+    // The step map runs after every other patch (its own priority).
+    for p in crate::patch::campaign::build_length_patches(&raw.mods, &active) {
+        let priority = match &p {
+            Patch::Regex(r) => r
+                .priority
+                .unwrap_or(crate::patch::faction::FACTION_PATCH_PRIORITY),
+            _ => crate::patch::faction::FACTION_PATCH_PRIORITY,
+        };
+        out.push((p, priority, PathBuf::from("qm/campaign"), HashMap::new()));
     }
 
     // Snow: a map's snow falls at any step, and goes with the map.

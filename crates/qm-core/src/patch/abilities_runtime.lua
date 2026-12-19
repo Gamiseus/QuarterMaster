@@ -23,6 +23,10 @@
 --   puts objects on the map (QM.Map): at the clicked spot unless an entry's at says otherwise.
 --   cost is paid from the commander's resources (QM.Resources) when it is used; short of one,
 --   it is refused.
+--   volley = true | { weapons = { "<weapon tag>", ... }, stagger = seconds }: every
+--   soldier of the player's with a volley weapon (one with volley_stagger, or of the weapons
+--   listed) and an enemy in reach fires at the nearest one at once, the shots spread over the
+--   weapons' volley_stagger (QM.Weapons.volley); refused when nobody can.
 --   QM.Abilities.uses_left(id), reveal(seconds), heal(h, x, y, amount), reinforce(r, x, y)
 --   QM.Abilities.change("mortars" | 5, { name, text, icon, weight, remove = true, ... })
 --   QM.Abilities.number(id), QM.Abilities.GAME
@@ -72,7 +76,7 @@ do
 
     local KEYS = { "name", "text", "icon", "icon_image", "weight", "remove", "cooldown", "ordnance",
       "vehicle", "minutes", "buff", "time", "sound", "announce", "per_rarity", "use", "mod_id",
-      "reveal", "heal", "reinforce", "uses", "place", "cost" }
+      "reveal", "heal", "reinforce", "uses", "place", "cost", "volley" }
 
     local function copy_keys(src, d)
       for _, k in ipairs(KEYS) do
@@ -87,7 +91,7 @@ do
 
     local function has_effect(d)
       return d.ordnance or d.vehicle or d.buff or type(d.use) == "function" or tonumber(d.reveal)
-        or type(d.heal) == "table" or type(d.reinforce) == "table"
+        or type(d.heal) == "table" or type(d.reinforce) == "table" or d.volley
         or (type(d.place) == "table" and #d.place > 0)
     end
     A.ours = setmetatable({}, { __mode = "k" })
@@ -410,6 +414,12 @@ do
         if A.heal(d.heal, hx, hy, amount) > 0 then did = true end
       end
       if type(d.reinforce) == "table" and A.reinforce(d.reinforce, x, y) > 0 then did = true end
+      -- A volley: the player's soldiers with a volley weapon (or the weapons listed) fire at once.
+      if d.volley then
+        local W = _G.QM and _G.QM.Weapons
+        local v = type(d.volley) == "table" and d.volley or {}
+        if W and W.volley and W.volley({ weapons = v.weapons, stagger = v.stagger }) > 0 then did = true end
+      end
       if type(d.place) == "table" then
         local M = _G.QM and _G.QM.Map
         if M and M.place_list and M.place_list(d.place, { x = x, y = y, at = "click", by = "allied", side = "allied", id = "ability:" .. tostring(d.id) }) > 0 then
@@ -484,7 +494,7 @@ do
         return
       end
       if not has_effect(d) then
-        warn(tostring(d.id) .. " does nothing: it has no ordnance, vehicle, buff, reveal, heal, reinforce, place or use")
+        warn(tostring(d.id) .. " does nothing: it has no ordnance, vehicle, buff, reveal, heal, reinforce, place, volley or use")
         return
       end
       if effects(d, rarity) then done(d, slot, rarity) else no() end

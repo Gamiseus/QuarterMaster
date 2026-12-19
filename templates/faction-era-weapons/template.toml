@@ -1,0 +1,7 @@
+name = "Weapons of another era"
+page = "Weapon behaviour"
+order = 6
+section = "Weapons of another era"
+summary = "A sabre that is never fired and charges, a bow whose arrows hurt only the soldier they land on, a musket that is slow to load, smokes and fires in volleys, a cannon ball along its line, and an ability that fires every musket at once."
+open = "faction.toml"
+try_next = ["Draw the arrow in weapons/ (it flies at the size of its image) and the weapons' art.", "Give the musket a bayonet: melee_damage and melee_skill, as the sabre has.", "Fire the cannon ball from a gun: fires = \"example_cannon_ball\" on a weapon with prone = true."]

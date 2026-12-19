@@ -8,6 +8,13 @@
 --   QM.Campaign.BUILDERS          name -> { the game's function, the step its maps start at }
 --   QM.Campaign.builder()         the builder (or map type id) of the battle now, or nil (the game chose)
 --   QM.Campaign.beach()           whether the battle now starts with the landing at Omaha
+--   QM.Campaign.length(), days()  the step that wins the war and the day it is lost on
+--                                 ([campaign] length and days; 333 and 333 in the game)
+--   QM.Campaign.vanillaStep([s])  the step of the game's Campaign that step s (the step now)
+--                                 stands for; QM.Campaign.stepOf(v) the first step for v
+-- With "campaign_length", the game's checks of the step against a number read
+-- QM.Campaign.vanillaStep (__qm_vstep), so a Campaign of another length passes through every
+-- sector and gates the game's weapons, vehicles, events, ribbons and snow at the same points.
 -- The entries whose where block holds at the step are the map's candidates: one with "always"
 -- there is taken (the last one, if several), else one is drawn by its weight (a sector's
 -- weight, else weight, else 1). With Shuffle Maps on, the game shuffles every step after the
@@ -287,6 +294,68 @@ do
     end
     _G.__qm_opening = M.opening
 
+    -- The war's length: [campaign] length (the step that wins) and days (the day it is lost
+    -- on), the last source that sets each; days unset is the length.
+    M.VANILLA_LENGTH = 333
+    local function setting(key)
+      local v
+      for _, src in ipairs(M.sources) do
+        if tonumber(src[key]) then v = math.floor(tonumber(src[key])) end
+      end
+      return v
+    end
+
+    function M.length()
+      return setting("length") or M.VANILLA_LENGTH
+    end
+
+    function M.days()
+      return setting("days") or setting("length") or M.VANILLA_LENGTH
+    end
+    _G.__qm_campaign_length = M.length
+    _G.__qm_campaign_days = M.days
+
+    -- The step of the game's Campaign that a step of this one stands for: step 1 is 1, the
+    -- winning step is 333, the ones between spread evenly. The step itself outside the Campaign
+    -- or at the game's length. Past the winning step, one for one.
+    function M.vanillaStep(step)
+      local p = rawget(_G, "player")
+      if step == nil then step = type(p) == "table" and p.gainz end
+      step = tonumber(step) or 1
+      if type(p) ~= "table" or p.gameType ~= 0 then return step end
+      local L, V = M.length(), M.VANILLA_LENGTH
+      if L == V or step <= 1 then return step end
+      if step >= L then return V + (step - L) end
+      return 1 + math.floor((step - 1) * (V - 1) / (L - 1) + 0.5)
+    end
+    _G.__qm_vstep = M.vanillaStep
+
+    -- The first step of this Campaign that stands for the game's step v (or a later one).
+    function M.stepOf(v)
+      v = tonumber(v) or 1
+      local L, V = M.length(), M.VANILLA_LENGTH
+      if L == V or v <= 1 then return v end
+      if v >= V then return L + (v - V) end
+      local s = math.max(1, math.floor((v - 1) * (L - 1) / (V - 1)))
+      while 1 + math.floor((s - 1) * (V - 1) / (L - 1) + 0.5) < v do s = s + 1 end
+      return s
+    end
+
+    -- The top bar's "n/m" through the sector, counted in this Campaign's steps.
+    function M.progress(game, ...)
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or p.gameType ~= 0 or M.length() == M.VANILLA_LENGTH then return game(...) end
+      local W = _G.QM.Where
+      if not W then return game(...) end
+      local step = tonumber(p.gainz) or 1
+      local n = W.sector(step)
+      local s = W.SECTORS[n]
+      if not s or s[3] == nil then return game(...) end
+      local first, after = M.stepOf(s[2]), M.stepOf(s[3] + 1)
+      if n == 1 then return "1/1" end
+      return (step - first) .. "/" .. math.max(1, after - first)
+    end
+
     local function wrap(name, fn)
       local w = rawget(_G, "__qm_wrap")
       local make = function(game) return function(...) return fn(game, ...) end end
@@ -298,6 +367,7 @@ do
       M.installed = true
       wrap("generateBiome", M.build)
       if type(rawget(_G, "menu_goButton")) == "function" then wrap("menu_goButton", M.go) end
+      if type(rawget(_G, "progressTell")) == "function" then wrap("progressTell", M.progress) end
     end
 
     local function convert(owner, t, image)
@@ -330,6 +400,9 @@ do
       end
       local s = { owner = owner, maps = convert(owner, t, image) }
       if t.snow ~= nil then s.snow = t.snow and true or false end
+      local length, days = tonumber(t.length), tonumber(t.days)
+      if length and length >= 2 then s.length = math.floor(length) end
+      if days and days >= 1 then s.days = math.floor(days) end
       for i = #M.sources, 1, -1 do
         if M.sources[i].owner == owner then table.remove(M.sources, i) end
       end

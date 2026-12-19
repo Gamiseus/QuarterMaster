@@ -798,6 +798,8 @@ do
     -- The steps whose ground the game draws as snow (preGameAdmin).
     local function snowy_step(p)
       local g = tonumber(p.gainz) or 0
+      local C = _G.QM.Campaign
+      if C and C.vanillaStep then g = C.vanillaStep(g) end
       return p.gameType == 0 and ((g > 186 and g < 216) or (g > 67 and g < 85))
     end
     local function snow_ground()
