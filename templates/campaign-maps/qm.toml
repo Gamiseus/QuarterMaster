@@ -13,6 +13,10 @@ version = "1.0.0"
 
 [campaign]
 snow = false                            # no map snows
+# A shorter war: won at step 200 instead of 333, lost on day 200. The game's sectors, weapons
+# and vehicles come at the same points of it. Needs "campaign_length" in mod.json.
+# length = 200
+# days = 200
 
 [[campaign.maps]]
 where = { steps = [1, 1] }              # the first battle...

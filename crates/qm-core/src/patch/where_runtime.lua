@@ -65,8 +65,12 @@ do
       return type(p) == "table" and p.gameType == 0
     end
 
+    -- A Campaign of another length ([campaign] length): its step's sector is the sector of the
+    -- game's step it stands for.
     function W.sector(step)
       step = tonumber(step) or step_now()
+      local C = _G.QM.Campaign
+      if C and C.vanillaStep then step = C.vanillaStep(step) end
       for n, s in ipairs(W.SECTORS) do
         if step >= s[2] and (s[3] == nil or step <= s[3]) then return n, s[1] end
       end

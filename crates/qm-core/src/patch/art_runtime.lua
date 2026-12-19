@@ -179,10 +179,19 @@ do
 
     -- The soldier's variant, once: an "always" one first, else by weight (the unit itself by
     -- its base weight). false is the unit's own look.
+    -- The unit whose variants a soldier is drawn among: his mark's (soldier.qmUnit, tank_crew)
+    -- where it has variants, else his tag's.
+    local function unit_of(s)
+      local u = s.qmUnit
+      if u ~= nil and A.units[u] then return u end
+      return s.tag
+    end
+
     function A.pick(s)
       if type(s) ~= "table" then return nil end
       if s.qmArt ~= nil then return s.qmArt end
-      local list = A.units[s.tag]
+      local key = unit_of(s)
+      local list = A.units[key]
       if not list then return nil end
       local pool, total = {}, 0
       for _, v in ipairs(list) do
@@ -192,7 +201,7 @@ do
         if h == nil then w = 0 elseif type(h) == "number" then w = h end
         if w > 0 then pool[#pool + 1] = { v.art, w } total = total + w end
       end
-      local own = A.bases[s.tag] or 0
+      local own = A.bases[key] or 0
       if own > 0 then pool[#pool + 1] = { false, own } total = total + own end
       local art = false
       if total > 0 then
@@ -232,25 +241,38 @@ do
     -- The image's name as its source (the class look, the instance's art, or the tag, the
     -- game's) and its frame: the name is source .. frame. A pose's frame comes first, from
     -- whichever of the three has it.
+    -- A soldier's mark (soldier.qmUnit, a tank's crew): its frames (<mark>_<frame>, a
+    -- faction's [units.tank_crew]) come before his tag's.
+    local function marked(s, frame)
+      local u = s.qmUnit
+      if u ~= nil and rawget(_G, u .. frame) ~= nil then return u end
+      return nil
+    end
+
     local function source(s, suffix, soldier)
       if soldier then
         local l = look(s)
         local ps = posed(s, suffix)
+        local picks = A.units[s.tag] or (s.qmUnit ~= nil and A.units[s.qmUnit])
         if ps then
           if l and rawget(_G, l .. ps) ~= nil then return l, ps end
           local a = s.qmArt
-          if a == nil and A.units[s.tag] then a = A.pick(s) end
+          if a == nil and picks then a = A.pick(s) end
           if a and rawget(_G, a .. ps) ~= nil then return a, ps end
+          local u = marked(s, ps)
+          if u then return u, ps end
           if rawget(_G, s.tag .. ps) ~= nil then return s.tag, ps end
         end
         if l and rawget(_G, l .. suffix) ~= nil then return l, suffix end
         local a = s.qmArt
-        if a == nil and A.units[s.tag] then a = A.pick(s) end
+        if a == nil and picks then a = A.pick(s) end
         if a and rawget(_G, a .. suffix) ~= nil then return a, suffix end
       else
         local a = s.qmArt
         if a and rawget(_G, a .. suffix) ~= nil then return a, suffix end
       end
+      local u = marked(s, suffix)
+      if u then return u, suffix end
       return s.tag, suffix
     end
 
@@ -259,12 +281,24 @@ do
       return src .. frame
     end
 
+    -- A crewman climbing out of his vehicle (QM.Crews): his bailout frame, from his look, his
+    -- variant, his mark or his unit, whichever has it first; nil when none has one.
+    local function bailout(s)
+      local C = _G.QM.Crews
+      if not (C and C.bailing and C.bailing(s)) then return nil end
+      return _G[A.name(s, "_bailout", true)]
+    end
+
     function A.image(s, suffix, soldier)
       if soldier then
-        if s.qmArt == nil and s.qmPose == nil and not A.units[s.tag] and not A.looks[s.faction] then
+        local C = _G.QM.Crews
+        if s.qmArt == nil and s.qmPose == nil and s.qmUnit == nil and not A.units[s.tag]
+          and not A.looks[s.faction] and not (C and C.until_ and C.until_[s]) then
           return _G[s.tag .. suffix]
         end
-      elseif not s.qmArt then
+        local b = bailout(s)
+        if b ~= nil then return b end
+      elseif not s.qmArt and s.qmUnit == nil then
         return _G[s.tag .. suffix]
       end
       return _G[A.name(s, suffix, soldier)]

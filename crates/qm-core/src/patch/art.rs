@@ -58,9 +58,10 @@ pub fn held_wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
 }
 
 /// Whether a loaded mod asks for unit art, or an active faction has some (a launcher's pose
-/// is drawn through the same hooks).
+/// is drawn through the same hooks, and so are a tank crew's look and a crewman's bail-out).
 pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
-    mods.iter().any(|m| m.features.contains(UNIT_ART_FEATURE))
+    crate::patch::crews::wanted(mods, active)
+        || mods.iter().any(|m| m.features.contains(UNIT_ART_FEATURE))
         || active.iter().any(|lf| {
             !lf.faction.unit_art.is_empty()
                 || !lf.faction.class_looks.is_empty()

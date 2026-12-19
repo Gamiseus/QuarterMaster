@@ -140,6 +140,9 @@ do
       end
       local e = {}
       for k, v in pairs(base) do e[k] = v end
+      -- An impact explosion keeps only its preset's fragDamage: a small reach of its own, no
+      -- morale hit and no sound unless given.
+      if def.impact then e.fragRadius, e.moraleHit, e.sound, e.sounds = 8, 0, nil, nil end
       for k, v in pairs(def) do e[k] = v end
       e.tag = def.id
       X.defs[def.id] = e
@@ -167,6 +170,74 @@ do
       if events and events.emit then events.emit("explosion", tag, x, y) end
       return sound:clone()
     end
+
+    -- An impact explosion (impact = true): none of the game's blast, smoke, sparks, fire,
+    -- crater or destruction. The soldier nearest where it lands, within fragRadius (8 unless
+    -- set), takes fragDamage as an explosion's fragment would hit him (his damageResist, the
+    -- Brest ribbon, blood, death at 10 health); with solid_shot, every soldier within fragRadius
+    -- of the line from the one who fired it (dad) to where it lands does. moraleHit shakes the
+    -- ones hit. Called first thing in createExplosion; true when it handled the tag.
+    local function hurt(e, dude, by)
+      local dmg = randNbr(math.max(1, math.floor(tonumber(e.fragDamage) or 25)))
+      dmg = dmg * ((100 - (tonumber(dude.damageResist) or 0)) / 100)
+      if type(rawget(_G, "brestRibDamage")) == "function" then dmg = brestRibDamage(dude, dmg) end
+      dude.health = dude.health - dmg
+      dude.noBleed = 0
+      if type(rawget(_G, "spawnBlood")) == "function" then spawnBlood(dude) end
+      local m = tonumber(e.moraleHit) or 0
+      if m > 0 and type(rawget(_G, "moraleHit")) == "function" then moraleHit(dude, m) end
+      if dude.health <= 10 and (dude.called or 0) == 0 and dude.dead ~= 1 then
+        if type(rawget(_G, "dropLoot")) == "function" then dropLoot(dude) end
+        if type(rawget(_G, "death")) == "function" then death(dude) end
+      end
+    end
+
+    -- Distance from (px, py) to the segment (ax, ay)-(bx, by).
+    local function to_segment(px, py, ax, ay, bx, by)
+      local dx, dy = bx - ax, by - ay
+      local len = dx * dx + dy * dy
+      local t = len > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len)) or 0
+      local cx, cy = ax + t * dx, ay + t * dy
+      return math.sqrt((px - cx) ^ 2 + (py - cy) ^ 2)
+    end
+
+    function X.impact(tag, x, y, dad)
+      local e = X.defs[tag]
+      if not (e and e.impact) then return false end
+      local troops = type(player) == "table" and player.deployedTroops or {}
+      local r = tonumber(e.fragRadius) or 8
+      local hit = {}
+      if e.solid_shot and type(dad) == "table" and tonumber(dad.x) and tonumber(dad.y) then
+        for _, d in ipairs(troops) do
+          if type(d) == "table" and d ~= dad and d.state ~= "dead" and (tonumber(d.health) or 0) > 10
+            and to_segment(d.x, d.y, dad.x, dad.y, x, y) < r then
+            hit[#hit + 1] = d
+          end
+        end
+      else
+        local best, bd
+        for _, d in ipairs(troops) do
+          if type(d) == "table" and d ~= dad and d.state ~= "dead" and (tonumber(d.health) or 0) > 10 then
+            local dist = math.sqrt((d.x - x) ^ 2 + (d.y - y) ^ 2)
+            if dist < r and (not bd or dist < bd) then best, bd = d, dist end
+          end
+        end
+        hit[1] = best
+      end
+      for _, d in ipairs(hit) do hurt(e, d, dad) end
+      local name = e.sound
+      if type(name) == "string" and (tonumber(e.sounds) or 1) > 1 then name = name .. randNbr(e.sounds) end
+      local sound = type(name) == "string" and rawget(_G, name) or nil
+      if sound and sound.clone then
+        local s = sound:clone()
+        if type(rawget(_G, "stepScale")) == "function" then pcall(function() s:setVolume(stepScale({ x = x, y = y })) end) end
+        s:play()
+      end
+      local events = _G.QM.Events
+      if events and events.emit then events.emit("explosion", tag, x, y) end
+      return true
+    end
+    _G.__qm_impact = X.impact
 
     local function number()
       G.nextNumber = G.nextNumber + 1

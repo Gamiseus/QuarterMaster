@@ -1412,6 +1412,34 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "faction.toml dresses a unit added in QuarterMaster 2.4.0 (grunt, ss, fj, feld, luft, jager, vg, crew, frie) or has keep_game. Add \"faction_unit_tags\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read it and would leave the whole faction out.".to_string(),
         ));
     }
+    // Crews: [units.tank_crew], a bailout frame, QM.Crews.
+    let crews = qm_schema::faction::vanilla::CREWS_FEATURE;
+    let bailout = |t: &toml::Value| {
+        let frames = |v: &toml::Value| {
+            v.get("frames")
+                .and_then(|f| f.as_table())
+                .is_some_and(|f| f.keys().any(|k| k.eq_ignore_ascii_case("bailout")))
+        };
+        frames(t)
+            || t.get("variants")
+                .and_then(|v| v.as_array())
+                .is_some_and(|vs| vs.iter().any(frames))
+    };
+    let crew_art = units.iter().any(|u| {
+        u.iter().any(|(k, v)| {
+            qm_schema::faction::vanilla::CREW_UNITS.contains(&k.as_str()) || bailout(v)
+        })
+    });
+    if crew_art && !listed(crews) {
+        out.push(ManifestDiagnostic::warning(
+            "faction.toml dresses tank_crew or draws a bailout frame. Add \"crews\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read it and would leave the whole faction out.".to_string(),
+        ));
+    }
+    if (uses("QM.Crews") || uses("crew_bailed_out") || uses("qmUnit")) && !listed(crews) {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Crews, the crew_bailed_out event or soldier.qmUnit. Add \"crews\" to \"qm_features\" in mod.json: QuarterMaster marks crews leaving their vehicles only for a mod that lists it.".to_string(),
+        ));
+    }
     // own_size on a unit.
     let own_size = units
         .iter()
@@ -2616,9 +2644,71 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "faction.toml has [campaign]. Add \"campaign_maps\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 cannot read it and would leave the whole faction out.".to_string(),
         ));
     }
+    // A Campaign of another length: its own feature, for the step hooks.
+    let sets_length = |t: Option<&toml::Value>| {
+        t.and_then(|c| c.as_table())
+            .is_some_and(|c| c.contains_key("length") || c.contains_key("days"))
+    };
+    if (sets_length(qm_table.as_ref().and_then(|q| q.get("campaign")))
+        || sets_length(faction.as_ref().and_then(|f| f.get("campaign"))))
+        && !listed("campaign_length")
+    {
+        out.push(ManifestDiagnostic::warning(
+            "[campaign] sets length or days. Add \"campaign_length\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that end the war at another step only for a mod that lists it, and a QuarterMaster older than 2.6.0 ignores them.".to_string(),
+        ));
+    }
     if (uses("QM.Campaign") || uses("map_built")) && !listed("campaign_maps") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Campaign or the map_built event. Add \"campaign_maps\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 has neither.".to_string(),
+        ));
+    }
+    // Era weapons: hand-to-hand weapons, reloads, muzzle smoke, volleys, impact explosions.
+    const ERA_KEYS: &[&str] = &[
+        "ranged",
+        "charge",
+        "reload_time",
+        "muzzle_smoke",
+        "volley_stagger",
+        "impact",
+        "solid_shot",
+        "volley",
+    ];
+    let era_weapon = |t: &toml::Value| ERA_KEYS[..5].iter().any(|k| t.get(*k).is_some());
+    let era_faction = faction.as_ref().is_some_and(|f| {
+        sides(f).iter().any(|h| {
+            h.get("weapons")
+                .and_then(|w| w.as_array())
+                .is_some_and(|a| a.iter().any(era_weapon))
+                || h.get("weapon_kinds")
+                    .and_then(|w| w.as_table())
+                    .is_some_and(|t| t.values().any(era_weapon))
+                || h.get("explosions")
+                    .and_then(|e| e.as_array())
+                    .is_some_and(|a| {
+                        a.iter()
+                            .any(|e| e.get("impact").is_some() || e.get("solid_shot").is_some())
+                    })
+                || h.get("abilities")
+                    .and_then(|a| a.as_table())
+                    .is_some_and(|t| t.values().any(|a| a.get("volley").is_some()))
+        })
+    });
+    if era_faction && !listed("era_weapons") {
+        out.push(ManifestDiagnostic::warning(
+            "faction.toml has a weapon with ranged, charge, reload_time, muzzle_smoke or volley_stagger, an impact explosion or a volley ability. Add \"era_weapons\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read them and would leave the whole faction out.".to_string(),
+        ));
+    }
+    // impact is an impact grenade's key too; an impact explosion is solid_shot's or a weapon's.
+    let era_lua = ERA_KEYS[..5].iter().any(|k| uses(&format!("{k} =")))
+        || uses("solid_shot")
+        || uses("soldier_fired")
+        || uses("Weapons.volley");
+    if era_lua
+        && (uses("QM.Weapons") || uses("QM.Explosions") || uses("soldier_fired"))
+        && !listed("era_weapons")
+    {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses a hand-to-hand weapon, reload_time, muzzle_smoke, a volley, an impact explosion or the soldier_fired event. Add \"era_weapons\" to \"qm_features\" in mod.json: QuarterMaster adds their hooks only for a mod that lists it.".to_string(),
         ));
     }
     if (uses("QM.Conditions") || uses("condition_start")) && !listed("conditions") {
@@ -4863,6 +4953,31 @@ snow = false
         assert!(lua_feature_diagnostics(m.path(), &with)
             .iter()
             .all(|x| !x.message.contains("Add \"campaign_maps\"")));
+        // No length: campaign_length isn't asked for.
+        assert!(!text.iter().any(|t| t.contains("campaign_length")));
+    }
+
+    #[test]
+    fn campaign_length_lint() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n\n[campaign]\nlength = 200\ndays = 150\n",
+        )
+        .unwrap();
+        let maps = ["campaign_maps".to_string()];
+        let d = lua_feature_diagnostics(m.path(), &maps);
+        let text: Vec<&str> = d.iter().map(|x| x.message.as_str()).collect();
+        assert!(
+            text.iter()
+                .any(|t| t.starts_with("[campaign] sets length or days. Add \"campaign_length\"")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|t| t.contains("can't be won")), "{text:?}");
+        let both = ["campaign_maps".to_string(), "campaign_length".to_string()];
+        assert!(lua_feature_diagnostics(m.path(), &both)
+            .iter()
+            .all(|x| !x.message.contains("Add \"campaign_length\"")));
     }
 
     #[test]
@@ -5592,6 +5707,34 @@ copy_from = \"grunt\"
             );
             assert!(
                 lua_feature_diagnostics(u.path(), &["faction_unit_tags".to_string()]).is_empty()
+            );
+        }
+        // tank_crew and a bailout frame ask for crews.
+        for (text, warned) in [
+            ("[units.tank_crew]\nfolder = \"x\"\n", true),
+            ("[units.base]\nframes = { bailout = \"b.png\" }\n", true),
+            (
+                "[[units.crew.variants]]\nid = \"v\"\nframes = { bailout = \"b.png\" }\n",
+                true,
+            ),
+            ("[units.base]\nframes = { idle = \"b.png\" }\n", false),
+        ] {
+            fs::write(
+                u.path().join("faction.toml"),
+                format!("schema = 1\n\n{text}"),
+            )
+            .unwrap();
+            let d = lua_feature_diagnostics(u.path(), &["faction_unit_tags".to_string()]);
+            assert_eq!(
+                d.iter().any(|m| m.message.contains("Add \"crews\"")),
+                warned,
+                "{text}: {d:?}"
+            );
+            let both = ["faction_unit_tags".to_string(), "crews".to_string()];
+            let d = lua_feature_diagnostics(u.path(), &both);
+            assert!(
+                !d.iter().any(|m| m.message.contains("Add \"crews\"")),
+                "{text}: {d:?}"
             );
         }
         // [intro], promotion_skill and weapon traits.

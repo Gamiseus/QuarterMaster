@@ -101,6 +101,9 @@ pub const QM_FEATURES: &[&str] = &[
     "soldier_events",
     "config_text",
     "ribbons",
+    "campaign_length",
+    "crews",
+    "era_weapons",
     "tp_cap",
 ];
 
