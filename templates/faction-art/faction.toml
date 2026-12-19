@@ -52,6 +52,11 @@ keep_game = true                                  # the game's French Resistance
 [units.grunt]
 copy_from = "sarge"                               # First Div drawn as your sergeant, as the game does
 
+# A tank's crew who abandon it (the game makes them First Div); needs "crews" in mod.json.
+# Each frame it lacks is First Div's; bailout.png is drawn for a moment as he climbs out.
+# [units.tank_crew]
+# folder = "units/tank_crew"
+
 [classes.medic]
 folder = "units/medic"                    # every medic, whatever his unit
 

@@ -4593,6 +4593,59 @@ fn grunt_takes_every_unit_key() {
 }
 
 #[test]
+fn tank_crew_and_bailout_frames() {
+    let dir = mod_with(&[
+        "units/base/idle.png",
+        "units/crew/idle.png",
+        "units/crew/bailout.png",
+        "units/axis/bailout.png",
+    ]);
+    let toml = format!(
+        "{HEADER}[units.base]\nfolder = \"units/base\"\n\n[units.tank_crew]\nfolder = \"units/crew\"\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    // tank_crew's own frames, the bailout frame among them; it doesn't wear base's.
+    let tc = &f.frames["tank_crew"];
+    assert_eq!(
+        tc.keys().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["bailout", "idle"]
+    );
+    assert!(
+        f.frames.contains_key("grunt"),
+        "grunt wears base: {:?}",
+        f.frames.keys()
+    );
+    assert!(r
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("units.tank_crew:")
+            && d.message.contains("drawn as the grunt's")));
+    // Left out, tank_crew wears nothing of base's (its soldiers are drawn as the grunts).
+    let toml = format!("{HEADER}[units.base]\nfolder = \"units/base\"\n");
+    let f = check_faction(&toml, dir.path()).faction.unwrap();
+    assert!(!f.frames.contains_key("tank_crew"));
+    // The bailout frame by name too; any unit may have one.
+    let toml = format!(
+        "{HEADER}[units.base]\nframes = {{ bailout = \"units/axis/bailout.png\", idle = \"units/base/idle.png\" }}\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    assert!(r.faction.unwrap().frames["allied"].contains_key("bailout"));
+    // tank_crew is a look, not a unit a soldier can be made as.
+    let toml = format!(
+        "{HEADER}[abilities.reinforce]\nname = \"R\"\nreinforce = {{ soldiers = [{{ unit = \"tank_crew\" }}] }}\n"
+    );
+    let r = check_faction(&toml, dir.path());
+    assert!(
+        errors(&r).iter().any(|m| m.contains("tank_crew")),
+        "{:?}",
+        r.diagnostics
+    );
+}
+
+#[test]
 fn unit_variants_and_class_looks() {
     let dir = mod_with(&[
         "units/base/idle.png",

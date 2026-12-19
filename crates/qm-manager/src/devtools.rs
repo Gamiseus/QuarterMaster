@@ -1412,6 +1412,34 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "faction.toml dresses a unit added in QuarterMaster 2.4.0 (grunt, ss, fj, feld, luft, jager, vg, crew, frie) or has keep_game. Add \"faction_unit_tags\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read it and would leave the whole faction out.".to_string(),
         ));
     }
+    // Crews: [units.tank_crew], a bailout frame, QM.Crews.
+    let crews = qm_schema::faction::vanilla::CREWS_FEATURE;
+    let bailout = |t: &toml::Value| {
+        let frames = |v: &toml::Value| {
+            v.get("frames")
+                .and_then(|f| f.as_table())
+                .is_some_and(|f| f.keys().any(|k| k.eq_ignore_ascii_case("bailout")))
+        };
+        frames(t)
+            || t.get("variants")
+                .and_then(|v| v.as_array())
+                .is_some_and(|vs| vs.iter().any(frames))
+    };
+    let crew_art = units.iter().any(|u| {
+        u.iter().any(|(k, v)| {
+            qm_schema::faction::vanilla::CREW_UNITS.contains(&k.as_str()) || bailout(v)
+        })
+    });
+    if crew_art && !listed(crews) {
+        out.push(ManifestDiagnostic::warning(
+            "faction.toml dresses tank_crew or draws a bailout frame. Add \"crews\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read it and would leave the whole faction out.".to_string(),
+        ));
+    }
+    if (uses("QM.Crews") || uses("crew_bailed_out") || uses("qmUnit")) && !listed(crews) {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Crews, the crew_bailed_out event or soldier.qmUnit. Add \"crews\" to \"qm_features\" in mod.json: QuarterMaster marks crews leaving their vehicles only for a mod that lists it.".to_string(),
+        ));
+    }
     // own_size on a unit.
     let own_size = units
         .iter()
@@ -5624,6 +5652,34 @@ copy_from = \"grunt\"
             );
             assert!(
                 lua_feature_diagnostics(u.path(), &["faction_unit_tags".to_string()]).is_empty()
+            );
+        }
+        // tank_crew and a bailout frame ask for crews.
+        for (text, warned) in [
+            ("[units.tank_crew]\nfolder = \"x\"\n", true),
+            ("[units.base]\nframes = { bailout = \"b.png\" }\n", true),
+            (
+                "[[units.crew.variants]]\nid = \"v\"\nframes = { bailout = \"b.png\" }\n",
+                true,
+            ),
+            ("[units.base]\nframes = { idle = \"b.png\" }\n", false),
+        ] {
+            fs::write(
+                u.path().join("faction.toml"),
+                format!("schema = 1\n\n{text}"),
+            )
+            .unwrap();
+            let d = lua_feature_diagnostics(u.path(), &["faction_unit_tags".to_string()]);
+            assert_eq!(
+                d.iter().any(|m| m.message.contains("Add \"crews\"")),
+                warned,
+                "{text}: {d:?}"
+            );
+            let both = ["faction_unit_tags".to_string(), "crews".to_string()];
+            let d = lua_feature_diagnostics(u.path(), &both);
+            assert!(
+                !d.iter().any(|m| m.message.contains("Add \"crews\"")),
+                "{text}: {d:?}"
             );
         }
         // [intro], promotion_skill and weapon traits.

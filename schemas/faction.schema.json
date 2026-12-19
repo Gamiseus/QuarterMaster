@@ -17,7 +17,7 @@
 
     "units": {
       "type": "object",
-      "description": "Art per unit. Allied side: base, sarge, para, french, grunt (First Div, the riflemen the AI leads). Axis side: base, officer, volks, ss, fj, feld, luft, jager, vg, crew, frie. A unit left out wears the base frames; grunt and the Axis units from ss on need \"faction_unit_tags\" in qm_features.",
+      "description": "Art per unit. Allied side: base, sarge, para, french, grunt (First Div, the riflemen the AI leads), tank_crew (a tank's crew who abandon it; each frame it lacks is the grunt's). Axis side: base, officer, volks, ss, fj, feld, luft, jager, vg, crew (an Axis tank's crew who abandon it), frie. A unit left out wears the base frames (tank_crew wears the grunt's); grunt and the Axis units from ss on need \"faction_unit_tags\" in qm_features, tank_crew and the bailout frame \"crews\".",
       "propertyNames": { "$ref": "#/definitions/variant" },
       "additionalProperties": { "$ref": "#/definitions/unit" }
     },
@@ -344,7 +344,7 @@
 
     "tag": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" },
 
-    "variant": { "enum": ["base", "sarge", "para", "french", "grunt", "officer", "volks", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie"] },
+    "variant": { "enum": ["base", "sarge", "para", "french", "grunt", "tank_crew", "officer", "volks", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie"] },
 
     "spec": {
       "enum": ["rifle", "light", "gunner", "medic", "comms", "officer", "engy", "scout", "sniper", "commando", "sapper", "intel"]
@@ -394,7 +394,7 @@
 
     "frame": {
       "type": "string",
-      "pattern": "^(idle|aim|fire|parry|pinned|pinCover|call|observe|dead|deadBBQ|proneAim|proneFire|unjam[12]|attack[1-4]|fragThrow[1-3]|faustToss|faustFired|reload([1-9]|10)|buringMan[1-4]|analyze|brief|bazooka[1-3]?|bazookaFired|flare[1-7]|mortar[1-4]|smoking[12]|jagerMove|[A-Za-z0-9]+_bazooka(Fired)?|(bazooka[12]?|bazookaFired|faustFired|[A-Za-z0-9]+_bazooka(Fired)?)_over)$"
+      "pattern": "^(idle|aim|fire|parry|pinned|pinCover|call|observe|dead|deadBBQ|proneAim|proneFire|unjam[12]|attack[1-4]|fragThrow[1-3]|faustToss|faustFired|reload([1-9]|10)|buringMan[1-4]|analyze|brief|bazooka[1-3]?|bazookaFired|flare[1-7]|mortar[1-4]|smoking[12]|jagerMove|bailout|[A-Za-z0-9]+_bazooka(Fired)?|(bazooka[12]?|bazookaFired|faustFired|[A-Za-z0-9]+_bazooka(Fired)?)_over)$"
     },
 
     "hold": {
@@ -694,7 +694,7 @@
           "description": "Who holds the buff while he is so: a soldier who matches every list given. side alone means every soldier of that side; vehicles makes those vehicles holders, for its aura. A faction's buff is its own side's unless side is set. Needs \"buff_auras\" in qm_features.",
           "properties": {
             "classes": { "type": "array", "items": { "enum": ["rifle", "light", "gunner", "medic", "comms", "officer", "engy", "scout", "sniper", "commando", "sapper", "intel"] }, "description": "Soldiers of these classes." },
-            "units": { "type": "array", "items": { "enum": ["base", "sarge", "para", "french", "grunt", "officer", "volks", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie"] }, "description": "Soldiers of these units, as [units.<unit>] names them." },
+            "units": { "type": "array", "items": { "enum": ["base", "sarge", "para", "french", "grunt", "tank_crew", "officer", "volks", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie"] }, "description": "Soldiers of these units, as [units.<unit>] names them." },
             "ranks": { "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 3 }, { "const": "recruit" }] }, "description": "Soldiers of these ranks: 0 to 3 (Private to Sergeant, Second Lieutenant to Major), or \"recruit\" for no rank yet. The game ranks the Allied soldiers; most German soldiers have no rank and count as \"recruit\"." },
             "vehicles": { "type": "array", "items": { "type": "string" }, "description": "Vehicles of these tags, while not destroyed: they give the buff's aura. Only with aura." },
             "side": { "enum": ["allied", "axis"], "description": "Only soldiers (and vehicles) of this side." }
