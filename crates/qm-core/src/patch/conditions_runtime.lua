@@ -17,8 +17,8 @@
 --   A condition's sprites are shown in place of the game's images while it holds, sized and
 --   placed as [sprites] does (at the size of the image they stand in for unless a size is given);
 --   with two on one image, the later of the three wins. bcReset puts the game's back.
---   where = { steps, sectors, not_in } (QM.Where): in a Campaign it is drawn only there; a
---   sector's weight replaces its own, and "always" draws it ahead of the rest.
+--   where = { modes, not_modes, steps, sectors, not_in } (QM.Where): in a Campaign it is drawn
+--   only there; a sector's weight replaces its own, and "always" draws it ahead of the rest.
 --   QM.Conditions.change("rainy_day" | 4, { title, text, icon, weight, remove = true, ... })
 --   QM.Conditions.get("rainy_day" | 4 | id) -> a copy of its keys as they stand, or nil
 --   QM.Conditions.drawn() -> the ids now drawn, QM.Conditions.holds(id), QM.Conditions.GAME
@@ -393,8 +393,8 @@ do
       end
       -- Where it may be drawn: nil (not here), true, "always", or a weight here.
       local function here(d)
-        if not campaign or not d or d.where == nil then return true end
-        return W.check(d.where)
+        if not W or not d or d.where == nil then return true end
+        return W.check(d.where, nil, true)
       end
       -- Always drawn here, ahead of the rest: game conditions a mod changed, then new ones, in
       -- the order they were made.

@@ -2,17 +2,27 @@
 --   QM.Debrief.add(owner, fn) -> id   fn(result) returns a line, a list of lines, or nil
 --   QM.Debrief.remove(id)             stops one
 --   QM.Debrief.lines(result)          -> every handler's lines, in the order they were added
--- result is { won = true | false, how = <the battle_won or battle_lost reason, or nil> }. The
--- lines are asked for once as the screen opens and shown while it stays open: under the title
--- of the won battle's debrief (3 at most) and under the tip of the lost battle's screen (4 at
--- most), in the game's outlined white. Two hooks in drawFiles.lua call __qm_debrief_draw.
+-- result is { won = true | false, how = <the battle_won or battle_lost reason, or nil>,
+-- screen = "won" | "lost" | "classic" | "trench", mode = QM.Mode.name() as the battle began }.
+-- The lines are asked for once as the screen opens and shown while it stays open, in the
+-- game's outlined white: under the title of the Campaign's won debrief (3 at most), under the
+-- tip of its lost screen (4 at most), between the stats and the rule of Classic's end screen
+-- (2 at most, smaller), and on Trench mode's screen after a battle (3 at most). Four hooks in
+-- drawFiles.lua call __qm_debrief_draw.
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Debrief then
-    local D = { handlers = {}, MAX = { won = 3, lost = 4 }, WIDTH = 900 }
+    local D = { handlers = {}, MAX = { won = 3, lost = 4, classic = 2, trench = 3 }, WIDTH = 900 }
+    -- Where each screen's lines go: first line's y, line step, font.
+    D.PLACE = {
+      won = { 86, 22, "cardFont" }, lost = { 470, 28, "tpFont" },
+      classic = { 640, 17, "nonoFont" }, trench = { 470, 28, "tpFont" },
+    }
     _G.QM.Debrief = D
     local next_id = 0
     local how = nil            -- the last battle_won or battle_lost reason
+    local mode = nil           -- QM.Mode.name() as the last battle began (Classic's end goes
+                               -- back to the Campaign's profile, gameType 0, before its screen)
     local shown = nil          -- { kind, lines } of the screen now open
     local last_draw = -1
 
@@ -30,7 +40,10 @@ do
       listening = true
       E.on("battle_won", function(why) how = why shown = nil end, "qm:debrief")
       E.on("battle_lost", function(why) how = why shown = nil end, "qm:debrief")
-      E.on("battle_start", function() how = nil shown = nil end, "qm:debrief")
+      E.on("battle_start", function()
+        how, shown = nil, nil
+        mode = _G.QM.Mode and _G.QM.Mode.name() or nil
+      end, "qm:debrief")
     end
 
     function D.add(owner, fn)
@@ -85,7 +98,9 @@ do
     local function current(kind)
       local t = now()
       if shown == nil or shown.kind ~= kind or t - last_draw > 0.5 then
-        local lines = D.lines({ won = kind == "won", how = how })
+        local won = kind == "won" or (kind == "trench" and how == "held")
+        local m = mode or (_G.QM.Mode and _G.QM.Mode.name()) or nil
+        local lines = D.lines({ won = won, how = how, screen = kind, mode = m })
         local max = D.MAX[kind] or 3
         while #lines > max do table.remove(lines) end
         shown = { kind = kind, lines = lines }
@@ -96,17 +111,19 @@ do
 
     function _G.__qm_debrief_draw(kind)
       if #D.handlers == 0 then return end
+      -- Trench mode's screen is also its menu: lines only once a battle has ended.
+      if kind == "trench" and how == nil then return end
       local lines = current(kind)
       if #lines == 0 then return end
       local g = _G.love and love.graphics
       if not g then return end
-      local font = kind == "won" and rawget(_G, "cardFont") or rawget(_G, "tpFont")
+      local place = D.PLACE[kind] or D.PLACE.lost
+      local font = rawget(_G, place[3])
       local old = g.getFont()
       if font then g.setFont(font) end
       local a = (tonumber(rawget(_G, "uiFade")) or 255) / 255
       local x = (1280 - D.WIDTH) / 2
-      local y, step = 86, 22
-      if kind ~= "won" then y, step = 470, 28 end
+      local y, step = place[1], place[2]
       for i, line in ipairs(lines) do
         local ly = y + (i - 1) * step
         for _, o in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do

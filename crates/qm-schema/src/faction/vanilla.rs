@@ -351,6 +351,23 @@ pub const SECTORS: &[(&str, u32, Option<u32>)] = &[
     ("berlin", 333, None),
 ];
 
+/// The game modes by the names `QM.Mode.name()` gives: the Campaign and Classic's sub-games
+/// (`player.mnb2SubGame`, set by the deploy buttons in `urb_engine.lua`). A special event is
+/// `event:<name>`; `event` in a `where` block stands for every one.
+pub const MODES: &[&str] = &[
+    "campaign",
+    "classic",
+    "hasty",
+    "close_protection",
+    "special_operation",
+    "proper_planning",
+    "last_stand",
+    "airborne_challenge",
+    "trench",
+    "rush",
+    "event",
+];
+
 /// A sector's number (1 to 19) by its name.
 pub fn sector_number(name: &str) -> Option<u32> {
     SECTORS
@@ -1069,6 +1086,9 @@ pub const OBJECTIVES_FEATURE: &str = "objectives";
 
 /// The mod.json feature for `QM.Debrief`: a mod's lines on the screens after a battle.
 pub const DEBRIEF_FEATURE: &str = "debrief_lines";
+
+/// The mod.json feature for `QM.TP.cap`: the hook in the game's `giveTp` that reads the cap.
+pub const TP_CAP_FEATURE: &str = "tp_cap";
 
 /// The mod.json feature for `[[waves]]`, the enemy's soldiers and vehicles by wave and battle.
 pub const WAVES_FEATURE: &str = "wave_tables";

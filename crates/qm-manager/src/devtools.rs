@@ -2906,6 +2906,12 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         )));
     }
     out.extend(ai_hook_call_diagnostics(&lua));
+    let tp_cap_feature = qm_schema::faction::vanilla::TP_CAP_FEATURE;
+    if uses("QM.TP.cap") && !listed(tp_cap_feature) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua uses QM.TP.cap. Add \"{tp_cap_feature}\" to \"qm_features\" in mod.json: QuarterMaster adds the hook the cap is read through only for a mod that lists it, and one older than 2.6.0 has no QM.TP."
+        )));
+    }
     let debrief_feature = qm_schema::faction::vanilla::DEBRIEF_FEATURE;
     if uses("QM.Debrief.") && !listed(debrief_feature) {
         out.push(ManifestDiagnostic::warning(format!(

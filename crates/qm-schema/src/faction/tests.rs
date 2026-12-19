@@ -3623,6 +3623,47 @@ where = {{ steps = [1, 4], sectors = [17] }}
     let w = warnings(&check_faction(&never, dir.path()));
     assert!(w.iter().any(|m| m.contains("never holds")), "{w:?}");
 
+    // Game modes: by QM.Mode.name(), lowercased; unknown names and clashes are errors.
+    let modes = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ modes = [\"Classic\", \"trench\", \"event\", \"event:xmas\"], not_modes = [\"rush\"] }}
+"
+    );
+    let r = check_faction(&modes, dir.path());
+    assert!(errors(&r).is_empty() && warnings(&r).is_empty(), "{r:?}");
+    let w = r.faction.unwrap().conditions["x"].r#where.clone().unwrap();
+    assert_eq!(w.modes, ["classic", "trench", "event", "event:xmas"]);
+    assert_eq!(w.not_modes, ["rush"]);
+    let bad_modes = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ modes = [\"skirmish\", \"event:\", \"trench\"], not_modes = [\"trench\"] }}
+"
+    );
+    let e = errors(&check_faction(&bad_modes, dir.path()));
+    for want in [
+        "where.modes: \"skirmish\" is not a game mode",
+        "where.modes: \"event:\" is not a game mode",
+        "a mode is in both modes and not_modes",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    let lost = format!(
+        "{HEADER}
+[conditions.x]
+title = \"X\"
+where = {{ modes = [\"classic\"], sectors = [3] }}
+"
+    );
+    let w = warnings(&check_faction(&lost, dir.path()));
+    assert!(
+        w.iter().any(|m| m.contains("leaves the Campaign out")),
+        "{w:?}"
+    );
+
     // Four always in one sector, in qm.toml.
     let q: BTreeMap<String, ConditionDef> = toml::from_str(
         "[a]

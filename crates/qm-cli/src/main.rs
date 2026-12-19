@@ -209,24 +209,6 @@ fn handle_url_scheme(url: &str) -> ExitCode {
             }
         };
     }
-    if let Some(install_url) = url.strip_prefix("qm://install?url=") {
-        // A link on a web page can open this handler, so the address is never used as a
-        // file path: a local or network path here would install whatever it names (and
-        // looking at a network path alone hands out the Windows login).
-        if !install_url.starts_with("https://") {
-            eprintln!("Only https:// addresses can be installed from a link. Use `qm import <path>` for a file on this computer.");
-            return ExitCode::FAILURE;
-        }
-        // Nothing is downloaded from a link: the launcher installs mods, after its own checks.
-        println!(
-            "This link asks to install a mod from: {}",
-            shown(install_url, 200)
-        );
-        println!(
-            "Nothing was downloaded. Open QuarterMaster and install the mod from its Browse tab."
-        );
-        return ExitCode::SUCCESS;
-    }
     println!("This link is not one QuarterMaster knows. Nothing was done.");
     ExitCode::SUCCESS
 }

@@ -168,13 +168,13 @@ do
       return art
     end
 
-    -- Where a variant may come: everywhere outside a Campaign; in one, as its where block says
-    -- (nil: not here, true, "always", or a weight here).
+    -- Where a variant may come, as its where block says (nil: not here, true, "always", or a
+    -- weight here). Outside a Campaign only its modes count.
     local function here(v)
       if v.where == nil then return true end
       local W = _G.QM and _G.QM.Where
-      if not (W and W.campaign and W.campaign()) then return true end
-      return W.check(v.where)
+      if not (W and W.check) then return true end
+      return W.check(v.where, nil, true)
     end
 
     -- The soldier's variant, once: an "always" one first, else by weight (the unit itself by

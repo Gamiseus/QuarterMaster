@@ -75,7 +75,7 @@ pub trait Source {
 /// - `repos/<owner>/<name>/repo.json`: a `RepoInfo`;
 /// - `repos/<owner>/<name>/files/...`: the default branch's files;
 /// - `repos/<owner>/<name>/release.json`: the latest release, whose assets list the mods they
-///   hold as `"mods": [{ "id", "name", "version" }]`, and may add text files as
+///   hold as `"mods": [{ "id", "name", "version", "min_qm"?, "qm_features"? }]`, and may add text files as
 ///   `"files": { "path": "text" }`. The asset archives are made from those, byte for byte the
 ///   same every time;
 /// - `users/<login>.json`: an `Account`.
@@ -89,6 +89,8 @@ struct FixtureMod {
     id: String,
     name: String,
     version: String,
+    min_qm: Option<String>,
+    qm_features: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -148,7 +150,14 @@ fn fixture_zip(asset: &FixtureAsset) -> Vec<u8> {
         let opts =
             zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
         for m in mods {
-            let manifest = serde_json::json!({ "id": m.id, "name": m.name, "version": m.version });
+            let mut manifest =
+                serde_json::json!({ "id": m.id, "name": m.name, "version": m.version });
+            if let Some(v) = &m.min_qm {
+                manifest["min_qm"] = v.clone().into();
+            }
+            if !m.qm_features.is_empty() {
+                manifest["qm_features"] = m.qm_features.clone().into();
+            }
             zip.start_file(format!("{}/mod.json", m.id), opts)
                 .expect("zip entry");
             zip.write_all(manifest.to_string().as_bytes())

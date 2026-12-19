@@ -448,3 +448,45 @@ do
     end
   end
 end
+
+-- QuarterMaster: Classic's TP (QM.TP), the commander's points the game's buttons cost.
+--   QM.TP.get()      the TP now
+--   QM.TP.give(n)    n TP through the game's giveTp: its cap, its ribbons, none in Last stand
+--   QM.TP.cap(n)     the cap before ribbons add to it (the game's 20); nil puts the game's
+--                    back. Returns the cap now. Needs tp_cap in qm_features (the hook in giveTp).
+-- Trench mode has no cap, as in the game.
+do
+  _G.QM = _G.QM or {}
+  if not _G.QM.TP then
+    local T = { GAME_CAP = 20 }
+    _G.QM.TP = T
+    local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("TP", tostring(msg)) else print("[QM][TP] " .. tostring(msg)) end end
+
+    function T.get()
+      local p = rawget(_G, "player")
+      return type(p) == "table" and tonumber(p.tp) or 0
+    end
+
+    function T.give(n)
+      n = tonumber(n)
+      if not n then warn("give takes a number") return T.get() end
+      local give = rawget(_G, "giveTp")
+      if type(give) == "function" then give(n) end
+      return T.get()
+    end
+
+    function T.cap(n)
+      if n ~= nil then
+        n = tonumber(n)
+        if not n or n < 0 then warn("cap takes a number, 0 or more, or nil") return T.base() end
+        n = math.floor(n)
+      end
+      _G.__qm_tp_cap = n
+      return T.base()
+    end
+
+    function T.base()
+      return tonumber(rawget(_G, "__qm_tp_cap")) or T.GAME_CAP
+    end
+  end
+end

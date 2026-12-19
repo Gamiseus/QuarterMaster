@@ -149,8 +149,8 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-/// The mod ids an archive holds: every `mod.json` in it (a `.qmpack` keeps them under `mods/<id>/`).
-fn archive_mod_ids(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
+/// The mods an archive holds: every `mod.json` in it (a `.qmpack` keeps them under `mods/<id>/`).
+fn archive_mods(bytes: &[u8]) -> Result<Vec<ModManifest>, String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|e| format!("not a zip archive ({e})"))?;
     let mut out = Vec::new();
@@ -168,18 +168,18 @@ fn archive_mod_ids(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
         let mut raw = String::new();
         if f.read_to_string(&mut raw).is_ok() {
             if let Ok(m) = ModManifest::from_json_str(&raw) {
-                out.push((m.id, m.version));
+                out.push(m);
             }
         }
     }
     Ok(out)
 }
 
-/// A downloaded asset: its hash and size, the `(id, version)` of each mod in it, and its scan.
+/// A downloaded asset: its hash and size, the `mod.json` of each mod in it, and its scan.
 struct Archive {
     sha256: String,
     size: u64,
-    ids: Vec<(String, String)>,
+    ids: Vec<ModManifest>,
     scan: ArchiveScan,
 }
 
@@ -316,7 +316,7 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             Ok(Archive {
                 sha256: qm_schema::sha256_hex(&bytes),
                 size: bytes.len() as u64,
-                ids: archive_mod_ids(&bytes)?,
+                ids: archive_mods(&bytes)?,
                 scan: scan_archive(&bytes),
             })
         });
@@ -333,7 +333,7 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
                 continue;
             }
         };
-        let Some((_, version)) = ids.iter().find(|(id, _)| *id == manifest.id) else {
+        let Some(released) = ids.iter().find(|m| m.id == manifest.id) else {
             r.problems.push(format!(
                 "`{}` does not hold the mod `{}` (it holds {}).",
                 asset.name,
@@ -342,13 +342,14 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
                     "no mod.json".to_string()
                 } else {
                     ids.iter()
-                        .map(|(i, _)| format!("`{i}`"))
+                        .map(|m| format!("`{}`", m.id))
                         .collect::<Vec<_>>()
                         .join(", ")
                 }
             ));
             continue;
         };
+        let version = &released.version;
         let blocking = scan.blocking(&c.allow);
         if !blocking.is_empty() {
             let reject = blocking.iter().any(|f| f.action == Action::Reject);
@@ -415,6 +416,8 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             } else {
                 Listing::Discovered
             },
+            min_qm: released.min_qm.clone(),
+            qm_features: released.qm_features.clone(),
         };
         let image = publish.image.as_deref().and_then(|i| {
             card_image(src, &repo, &tree, &dir, i)

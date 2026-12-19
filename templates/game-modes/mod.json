@@ -10,6 +10,7 @@
   "description": "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in Trench mode, and more tactical points in Special operation.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
+  "min_qm": "2.6.0",
   "qm_features": [
     "events",
     "weapon_kinds",

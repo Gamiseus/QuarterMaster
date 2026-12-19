@@ -126,6 +126,45 @@ fn problems(b: &Build, full: &str) -> String {
 
 /// The launcher matches updates by mod id, so an id must never move to another repository:
 /// not to one whose name sorts first, and not while its owner's release is broken.
+/// The index names the QuarterMaster each release needs, from its mod.json.
+#[test]
+fn the_index_names_the_quartermaster_a_release_needs() {
+    let mut fx = Fx::new("min-qm");
+    fx.mod_repo(
+        "zed/guns",
+        "guns",
+        "1.0.0",
+        "2020-01-01T00:00:00Z",
+        true,
+        &[],
+    );
+    fx.mod_repo(
+        "zed/maps",
+        "maps",
+        "1.0.0",
+        "2020-01-01T00:00:00Z",
+        true,
+        &[],
+    );
+    fx.put(
+        "repos/zed/guns/release.json",
+        &json!({ "tag": "v1.0.0", "published_at": "2026-11-01T00:00:00Z",
+            "assets": [{ "name": "guns.zip", "mods": [{ "id": "guns", "name": "Mod guns", "version": "1.0.0",
+                "min_qm": "2.6.0", "qm_features": ["tp_cap"] }] }] })
+        .to_string(),
+    );
+    let b = fx.build(&State::default());
+    let entry = |id: &str| b.index.mods.iter().find(|m| m.id == id).unwrap().clone();
+    assert_eq!(entry("guns").min_qm.as_deref(), Some("2.6.0"));
+    assert_eq!(entry("guns").qm_features, ["tp_cap"]);
+    assert_eq!(entry("maps").min_qm, None);
+    let text = serde_json::to_string(&entry("maps")).unwrap();
+    assert!(
+        !text.contains("min_qm") && !text.contains("qm_features"),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_mod_id_stays_with_the_repository_that_listed_it_first() {
     let mut fx = Fx::new("owners");

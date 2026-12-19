@@ -1,7 +1,8 @@
-//! Debrief lines: a mod's own lines on the screens after a battle. One hook under the title of
-//! the won battle's debrief (`menuPage == 4`, "MISSION SUCCESSFUL") and one under the tip of the
-//! lost battle's screen (`menuPage == 5`) call `__qm_debrief_draw` (`debrief_runtime.lua`), which
-//! draws what `QM.Debrief` handlers return. Added when a loaded mod lists `debrief_lines`.
+//! Debrief lines: a mod's own lines on the screens after a battle. Hooks under the title of the
+//! Campaign's won debrief (`menuPage == 4`, "MISSION SUCCESSFUL"), under the tip of its lost
+//! screen (`menuPage == 5`), on Classic's end screen (`menuPage == 10`) and on Trench mode's
+//! screen (`menuPage == 20`) call `__qm_debrief_draw` (`debrief_runtime.lua`), which draws what
+//! `QM.Debrief` handlers return. Added when a loaded mod lists `debrief_lines`.
 
 use crate::patch::faction::regex_patch_times;
 use crate::patch::plan::ModMeta;
@@ -9,7 +10,7 @@ use crate::patch::Patch;
 use qm_schema::faction::vanilla::DEBRIEF_FEATURE;
 
 /// (id, target, pattern, payload, times) for each hook.
-pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
+pub const SITES: [(&str, &str, &str, &str, usize); 4] = [
     (
         "qm_debrief_won",
         "includes/drawFiles.lua",
@@ -22,6 +23,21 @@ pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
         "includes/drawFiles.lua",
         r#"(\n[ \t]*)(love\.graphics\.printf\(\{\{love\.math\.colorFromBytes\(101, 24, 24,uiFade\)\}, tipText\}, 0, 400, 1280, "center"\))"#,
         r#"${1}${2}${1}if __qm_debrief_draw then __qm_debrief_draw("lost") end"#,
+        1,
+    ),
+    (
+        "qm_debrief_classic",
+        "includes/drawFiles.lua",
+        r#"(\n[ \t]*)(love\.graphics\.printf\(\{\{love\.math\.colorFromBytes\(255,255,255,255\)\}, waveCountTxt\}, 50, 185, 1180, "center"\))"#,
+        r#"${1}${2}${1}if __qm_debrief_draw then __qm_debrief_draw("classic") end"#,
+        1,
+    ),
+    (
+        "qm_debrief_trench",
+        "includes/drawFiles.lua",
+        // (\x22 for the quotes: the launcher's message scan reads quoted text in raw strings too)
+        r#"(\n[ \t]*)(setPrintWithColor\(\x22Trench Warfare\x22,\{76, 0, 0, 255\}, 0, 20, 1280, \x22center\x22\))"#,
+        r#"${1}${2}${1}if __qm_debrief_draw then __qm_debrief_draw("trench") end"#,
         1,
     ),
 ];
@@ -57,7 +73,8 @@ mod tests {
     use std::path::Path;
 
     /// Each hook matches the game's code once: right after the won debrief's title on page 4,
-    /// and right after the lost screen's tip on page 5.
+    /// the lost screen's tip on page 5, Classic's wave count on page 10 and Trench mode's title
+    /// on page 20.
     #[test]
     fn hooks_fit_the_games_code() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
@@ -71,7 +88,7 @@ mod tests {
             ..ModMeta::default()
         };
         let patches = build_debrief_patches(&[meta]);
-        assert_eq!(patches.len(), 2);
+        assert_eq!(patches.len(), 4);
         let target = SITES[0].1;
         let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
         let mut rope = crop::Rope::from(text.as_str());
@@ -93,6 +110,16 @@ mod tests {
                 "lost",
                 "elseif(menuPage == 5) then",
                 "tipText}, 0, 400, 1280",
+            ),
+            (
+                "classic",
+                "elseif(menuPage == 10) then",
+                "waveCountTxt}, 50, 185, 1180",
+            ),
+            (
+                "trench",
+                "elseif(menuPage == 20) then",
+                "{76, 0, 0, 255}, 0, 20, 1280",
             ),
         ] {
             let hook = out

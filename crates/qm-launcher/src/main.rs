@@ -13,7 +13,7 @@ compile_error!("Build release with `cargo tauri build` (custom-protocol), not pl
 use qm_launcher_lib::commands::{run_startup, Startup};
 use qm_launcher_lib::{bindings, links, logging, navigation, sink::TauriSink, window_state};
 use qm_manager::QuarterMasterPaths;
-use qm_service::{EventSink, ProcessProbe, QmEvent, Service, Win32Probe};
+use qm_service::{EventSink, GameStage, LaunchRequest, ProcessProbe, QmEvent, Service, Win32Probe};
 use std::sync::Arc;
 use tauri::{Manager, RunEvent};
 
@@ -38,6 +38,50 @@ fn restore_game(paths: QuarterMasterPaths) -> i32 {
         Err(e) => {
             log::warn!("--restore-game: {}", e.message);
             1
+        }
+    }
+}
+
+/// `--launch <profile id>` with no launcher open on this data folder: starts the game with that
+/// profile's mods without opening a window, and stays in the background until the game closes
+/// and its folder is clean, as `qm launch` does. Returns the exit code: 0 the game ran and
+/// closed, 1 it could not start, 2 the game was already running.
+fn launch_windowless(paths: QuarterMasterPaths, profile: &str) -> i32 {
+    struct Quiet;
+    impl EventSink for Quiet {
+        fn emit(&self, _event: QmEvent) {}
+    }
+    let svc = Service::new(paths, Arc::new(Quiet), Arc::new(Win32Probe));
+    if svc.game_status().is_busy() {
+        log::warn!("--launch: the game is already running");
+        return 2;
+    }
+    match svc.recover() {
+        Ok(Some(msg)) => log::info!("--launch: {msg}"),
+        Ok(None) => {}
+        Err(e) => {
+            log::warn!("--launch: {}", e.message);
+            return 1;
+        }
+    }
+    let req = LaunchRequest {
+        profile_id: profile.to_string(),
+        method: None,
+        without_mods: false,
+    };
+    if let Err(e) = svc.game_launch(req) {
+        log::warn!("--launch {profile}: {}", e.message);
+        return 1;
+    }
+    log::info!("--launch {profile}: started");
+    loop {
+        match svc.game_status().stage {
+            GameStage::Idle => return 0,
+            GameStage::Failed { reason } => {
+                log::warn!("--launch {profile}: {reason}");
+                return 1;
+            }
+            _ => std::thread::sleep(std::time::Duration::from_millis(500)),
         }
     }
 }
@@ -86,22 +130,34 @@ fn main() {
     // One launcher per data folder: a second one (a link, a modpack file, the shortcut again)
     // hands what it was asked to open to the first and exits, before it touches the log.
     let asked = links::requests(std::env::args().skip(1));
+    let launch = links::launch_profile(&asked);
     let mut listener = None;
     if !has("--restore-game") {
         let pipe = links::pipe_name(&paths.root_dir);
-        listener = links::claim(&pipe);
-        if listener.is_none() && links::forward(&pipe, &asked) {
-            return;
+        if launch.is_some() {
+            // A shortcut's launch: the launcher open on this folder starts it, or it starts
+            // here without a window.
+            if links::forward(&pipe, &asked) {
+                return;
+            }
+        } else {
+            listener = links::claim(&pipe);
+            if listener.is_none() && links::forward(&pipe, &asked) {
+                return;
+            }
         }
     }
     logging::init(&paths.logs_dir);
     logging::install_panic_hook(paths.logs_dir.clone());
-    if listener.is_none() {
+    if listener.is_none() && launch.is_none() {
         log::warn!("links: another launcher holds this data folder but did not answer; this one runs without taking links");
     }
     log::info!("QuarterMaster {} starting", env!("CARGO_PKG_VERSION"));
     if has("--restore-game") {
         std::process::exit(restore_game(paths));
+    }
+    if let Some(profile) = launch {
+        std::process::exit(launch_windowless(paths, &profile));
     }
 
     let builder = bindings::specta_builder();

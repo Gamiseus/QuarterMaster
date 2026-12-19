@@ -48,8 +48,9 @@ pub struct ModpackPreviewMod {
     /// the one the mod index lists now.
     pub other_version: Option<String>,
     /// Why the game would skip it with this QuarterMaster (its `min_qm` or `qm_features`), as
-    /// "needs QuarterMaster 3.0.0 (this is 2.5.0)". Known for installed and carried mods; a
-    /// download is checked at launch.
+    /// "needs QuarterMaster 3.0.0 (this is 2.5.0)". Known for installed and carried mods, and
+    /// for a download of the version the mod index lists; any other download is checked at
+    /// launch.
     pub skipped: Option<String>,
 }
 
@@ -375,7 +376,8 @@ impl Service {
     }
 
     fn preview(&self, manifest: &ModpackManifest, bundled: &Bundled) -> ModpackPreview {
-        let plan = self.plan(manifest, bundled, &self.index_load(false).file);
+        let index = self.index_load(false).file;
+        let plan = self.plan(manifest, bundled, &index);
         let installed = self.paths().list_installed_mods();
         let mods = plan
             .iter()
@@ -387,6 +389,12 @@ impl Service {
                         .find(|i| i.manifest.id == m.id && i.manifest.version == p.version)
                         .and_then(|i| qm_core::features::gate_error(&i.manifest)),
                     ModpackSource::Bundled => bundled.get(&m.id).cloned().flatten(),
+                    ModpackSource::Download => index
+                        .find(&m.id)
+                        .filter(|e| e.latest_version == p.version)
+                        .and_then(|e| {
+                            qm_core::features::gate_error_for(e.min_qm.as_deref(), &e.qm_features)
+                        }),
                     _ => None,
                 };
                 m

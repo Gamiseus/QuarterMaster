@@ -1648,6 +1648,16 @@ fn layer_patches_with(
         ));
     }
 
+    // Classic's TP cap: giveTp reads the cap QM.TP.cap set.
+    for p in crate::patch::tp::build_tp_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/tp"),
+            HashMap::new(),
+        ));
+    }
+
     // Debrief lines: the screens after a battle draw what QM.Debrief's handlers return.
     for p in crate::patch::debrief::build_debrief_patches(&raw.mods) {
         out.push((

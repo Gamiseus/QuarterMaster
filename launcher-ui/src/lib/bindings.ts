@@ -3864,8 +3864,9 @@ version: string; source: ModpackSource;
 other_version: string | null; 
 /**
  * Why the game would skip it with this QuarterMaster (its `min_qm` or `qm_features`), as
- * "needs QuarterMaster 3.0.0 (this is 2.5.0)". Known for installed and carried mods; a
- * download is checked at launch.
+ * "needs QuarterMaster 3.0.0 (this is 2.5.0)". Known for installed and carried mods, and
+ * for a download of the version the mod index lists; any other download is checked at
+ * launch.
  */
 skipped: string | null }
 /**
@@ -3923,7 +3924,12 @@ export type OpenRequest =
 /**
  * A `qm://` link the launcher does not know (cut to 200 characters).
  */
-{ kind: "unknown"; link: string }
+{ kind: "unknown"; link: string } | 
+/**
+ * `--launch <profile id>` (a desktop shortcut): the game with that profile's mods. The
+ * launcher starts it itself; the window is only brought to the front.
+ */
+{ kind: "launch"; profile: string }
 /**
  * A profile rule: `patch` runs before every patch in `before` and after every patch in `after`.
  */

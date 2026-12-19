@@ -46,6 +46,7 @@ pub mod regex;
 mod runtime_tests;
 pub mod stack;
 pub mod table;
+pub mod tp;
 pub mod vars;
 pub mod vehicles;
 pub mod waves;

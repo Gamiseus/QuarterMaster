@@ -2,6 +2,19 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 2.6.0
+
+- Lua: `QM.Mode.name()` gives the game mode by name: `campaign`, or Classic's modes by the names on their buttons (`classic`, `rush`, `trench`, `hasty`, `close_protection`, `special_operation`, `proper_planning`, `last_stand`, `airborne_challenge`), or `event:<name>` for a special event
+- `where`: `modes` and `not_modes` keep an entry to some game modes, in every mode; `steps`, `sectors` and `not_in` still hold in the Campaign only
+- `where`: civilians, objects put down with `[map] place` and wave entries without `wave` can now come outside the Campaign, with a `where` of `modes` alone
+- Lua: `QM.Where.check` outside the Campaign answers no for a block giving `steps`, `sectors` or `not_in`, instead of checking Classic's own step count; a step passed to it still counts as the Campaign's
+- events: a Trench mode battle's end now raises `battle_won` (`"held"`) or `battle_lost` (`"overrun"`); the game puts its screen up before QuarterMaster looked, so neither came
+- `QM.Debrief`: lines also on Classic's end screen and on Trench mode's screen after a battle; `result.screen` and `result.mode` say which
+- Lua: `QM.TP` reads and gives Classic's TP through the game's `giveTp`; `QM.TP.cap` changes the cap of 20 that ribbons add to (needs `tp_cap` in `qm_features`)
+- launcher: `qm-launcher.exe --launch <profile id>` starts the game with that profile without opening the window, for a desktop shortcut; an open launcher starts it instead
+- launcher: importing a modpack or share code says when a mod it downloads needs a newer QuarterMaster, from the mod list
+- `qm`: `qm://install` links are no longer read; nothing was ever installed from them, and the launcher already treats them as links it does not know
+
 ## 2.5.0
 
 - launcher: a mod release that is out before the site's mod list names it is offered at once: the update check asks the repository of each listed mod you have for its latest release, and takes each mod's version, download and checksum from the release's `qm-release-index.json`, or a one-mod repository's version from its tag. Browse lists it too, and its Refresh runs the check

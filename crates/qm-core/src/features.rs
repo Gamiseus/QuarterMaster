@@ -101,6 +101,7 @@ pub const QM_FEATURES: &[&str] = &[
     "soldier_events",
     "config_text",
     "ribbons",
+    "tp_cap",
 ];
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the
@@ -109,14 +110,33 @@ pub fn gate_error(manifest: &ModManifest) -> Option<String> {
     gate_error_with(manifest, QM_VERSION, QM_FEATURES)
 }
 
+/// [`gate_error`] from a mod's `min_qm` and `qm_features` alone (a mod index entry).
+pub fn gate_error_for(min_qm: Option<&str>, qm_features: &[String]) -> Option<String> {
+    gate_error_from(min_qm, qm_features, QM_VERSION, QM_FEATURES)
+}
+
 /// [`gate_error`] for another QuarterMaster version and feature list (tests, older DLLs).
 pub fn gate_error_with(
     manifest: &ModManifest,
     qm_version: &str,
     features: &[&str],
 ) -> Option<String> {
+    gate_error_from(
+        manifest.min_qm.as_deref(),
+        &manifest.qm_features,
+        qm_version,
+        features,
+    )
+}
+
+fn gate_error_from(
+    min_qm: Option<&str>,
+    qm_features: &[String],
+    qm_version: &str,
+    features: &[&str],
+) -> Option<String> {
     let mut problems: Vec<String> = Vec::new();
-    if let Some(raw) = manifest.min_qm.as_deref() {
+    if let Some(raw) = min_qm {
         match min_qm_req(raw) {
             Err(e) => problems.push(format!(
                 "has a min_qm that is not a version ('{}': {e})",
@@ -134,7 +154,7 @@ pub fn gate_error_with(
         }
     }
     let mut missing: Vec<&str> = Vec::new();
-    for f in manifest.qm_features.iter().map(|f| f.trim()) {
+    for f in qm_features.iter().map(|f| f.trim()) {
         let known = f.is_empty() || features.iter().any(|have| have.eq_ignore_ascii_case(f));
         if !known && !missing.iter().any(|m| m.eq_ignore_ascii_case(f)) {
             missing.push(f);

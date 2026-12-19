@@ -34,6 +34,8 @@
       } else if (r.kind === "share_code") {
         importCode = r.code;
         importOpen = true;
+      } else if (r.kind === "launch") {
+        // The launcher starts the game itself; nothing to ask.
       } else {
         toasts.error(t("profiles.profile_picker.bad_link"), r.link);
       }

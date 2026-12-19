@@ -281,7 +281,7 @@ do
       for _, g in ipairs(C.groups) do
         local holds
         if g.where == nil then holds = true
-        else holds = W ~= nil and W.campaign() and W.check(g.where) ~= nil end
+        else holds = W ~= nil and W.check(g.where) ~= nil end
         if holds then out[#out + 1] = g end
       end
       return out

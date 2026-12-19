@@ -1,6 +1,6 @@
-//! The `where` block: where in the Campaign something happens, by the Campaign's step
-//! (`player.gainz`, one per battle won) and the sector that step is in. Shared by every table
-//! that takes it (battle conditions first).
+//! The `where` block: where something happens, by the game mode, and in the Campaign by its
+//! step (`player.gainz`, one per battle won) and the sector that step is in. Shared by every
+//! table that takes it (battle conditions first).
 
 use super::maps::Snow;
 use super::vanilla;
@@ -8,10 +8,19 @@ use crate::manifest::ManifestDiagnostic;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// `where = { steps, sectors, not_in }` as written.
+/// `where = { modes, not_modes, steps, sectors, not_in }` as written.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Where {
+    /// The game modes it holds in, by `QM.Mode.name()`: `campaign`, `classic`, `rush`, `trench`,
+    /// `hasty`, `close_protection`, `special_operation`, `proper_planning`, `last_stand`,
+    /// `airborne_challenge`, or `event` (any special event) and `event:<name>` (one). Leave it
+    /// out for every mode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    /// Game modes it never holds in, named as in `modes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_modes: Vec<String>,
     /// `[from, to]`: the Campaign steps it holds in, both included.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps: Option<[i64; 2]>,
@@ -62,6 +71,10 @@ pub enum SectorPick {
 /// A `where` block, checked: sectors by number.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ResolvedWhere {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_modes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps: Option<[u32; 2]>,
     /// Sector number (as a string, for Lua's table) -> what it does there. Empty: every sector.
@@ -116,6 +129,37 @@ pub fn resolve_where(
 ) -> Option<ResolvedWhere> {
     let mut ok = true;
     let mut out = ResolvedWhere::default();
+    for (key, list, to) in [
+        ("modes", &w.modes, &mut out.modes),
+        ("not_modes", &w.not_modes, &mut out.not_modes),
+    ] {
+        for m in list {
+            let lower = m.to_ascii_lowercase();
+            let known = vanilla::MODES.contains(&lower.as_str())
+                || lower.strip_prefix("event:").is_some_and(|e| !e.is_empty());
+            if !known {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.{key}: \"{m}\" is not a game mode: one of {}, or \"event:<name>\" for one special event.",
+                    vanilla::MODES.join(", ")
+                )));
+                ok = false;
+            } else {
+                to.push(lower);
+            }
+        }
+    }
+    if out.modes.iter().any(|m| out.not_modes.contains(m)) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}: a mode is in both modes and not_modes."
+        )));
+        ok = false;
+    }
+    let campaign_keys = w.steps.is_some() || w.sectors.is_some() || !w.not_in.is_empty();
+    if campaign_keys && !out.modes.is_empty() && !out.modes.iter().any(|m| m == "campaign") {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}: steps, sectors and not_in hold only in the Campaign, and modes leaves the Campaign out, so it never holds."
+        )));
+    }
     if let Some([from, to]) = w.steps {
         if from < 1 || to < from {
             diags.push(ManifestDiagnostic::error(format!(

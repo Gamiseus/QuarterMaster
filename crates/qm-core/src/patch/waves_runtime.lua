@@ -242,8 +242,10 @@ do
           local holds
           if wave then
             local a, b = wave_range(e.wave)
-            if a then holds = wave >= a and wave <= b
-            else holds = e.where == nil end
+            -- Outside the Campaign a where block counts by its modes alone; an entry with
+            -- no wave range holds only when it gives modes and no Campaign keys.
+            if a then holds = wave >= a and wave <= b and (e.where == nil or (W ~= nil and W.check(e.where, nil, true) ~= nil))
+            else holds = e.where == nil or (W ~= nil and W.check(e.where) ~= nil) end
           else
             if e.where ~= nil then holds = W ~= nil and W.check(e.where) ~= nil
             else holds = e.wave == nil end

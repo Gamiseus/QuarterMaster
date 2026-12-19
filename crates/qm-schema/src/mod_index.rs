@@ -49,6 +49,12 @@ pub struct IndexEntry {
     /// The mod's page on the site.
     pub page_url: String,
     pub listing: Listing,
+    /// The release's `min_qm`: the QuarterMaster it needs, when it names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_qm: Option<String>,
+    /// The release's `qm_features`: QuarterMaster features it needs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub qm_features: Vec<String>,
 }
 
 impl IndexFile {

@@ -19,6 +19,9 @@ pub enum OpenRequest {
     ShareCode { code: String },
     /// A `qm://` link the launcher does not know (cut to 200 characters).
     Unknown { link: String },
+    /// `--launch <profile id>` (a desktop shortcut): the game with that profile's mods. The
+    /// launcher starts it itself; the window is only brought to the front.
+    Launch { profile: String },
 }
 
 /// Requests not yet taken by the window.
@@ -32,10 +35,33 @@ pub const OPEN_EVENT: &str = "qm://open";
 /// instead of handing its arguments to this one.
 pub static CLOSING: AtomicBool = AtomicBool::new(false);
 
-/// What the command line asks to open; flags and anything else are ignored. Older
-/// registrations pass `--url <link>` or `--import-pack <file>`, which reads the same.
+/// What the command line asks to open; flags and anything else are ignored, but for
+/// `--launch <profile id>`. Older registrations pass `--url <link>` or `--import-pack <file>`,
+/// which reads the same.
 pub fn requests<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
-    args.into_iter().filter_map(|a| parse(&a)).collect()
+    let mut out = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        if a == "--launch" {
+            if let Some(profile) = args
+                .next()
+                .filter(|p| !p.trim().is_empty() && !p.starts_with('-'))
+            {
+                out.push(OpenRequest::Launch { profile });
+            }
+        } else if let Some(r) = parse(&a) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// The profile `--launch` names, if any.
+pub fn launch_profile(requests: &[OpenRequest]) -> Option<String> {
+    requests.iter().find_map(|r| match r {
+        OpenRequest::Launch { profile } => Some(profile.clone()),
+        _ => None,
+    })
 }
 
 fn parse(arg: &str) -> Option<OpenRequest> {
@@ -211,9 +237,33 @@ mod pipe {
     }
 }
 
-/// Adds requests and tells the window; used for a launcher started again and at startup.
+/// Adds requests and tells the window; used for a launcher started again and at startup. A
+/// launch is started here, not by the window.
 pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
     use tauri::{Emitter, Manager};
+    let (launches, requests): (Vec<_>, Vec<_>) = requests
+        .into_iter()
+        .partition(|r| matches!(r, OpenRequest::Launch { .. }));
+    if let Some(profile) = launch_profile(&launches) {
+        if let Some(svc) = app.try_state::<qm_service::Service>() {
+            let svc = svc.inner().clone();
+            let started = std::thread::Builder::new()
+                .name("qm-launch".into())
+                .spawn(move || {
+                    let req = qm_service::LaunchRequest {
+                        profile_id: profile.clone(),
+                        method: None,
+                        without_mods: false,
+                    };
+                    if let Err(e) = svc.game_launch(req) {
+                        log::warn!("--launch {profile}: {}", e.message);
+                    }
+                });
+            if let Err(e) = started {
+                log::warn!("--launch: {e}");
+            }
+        }
+    }
     if !requests.is_empty() {
         if let Some(pending) = app.try_state::<Pending>() {
             pending
@@ -258,6 +308,10 @@ mod tests {
             "qm://import-profile?code=",
             "--import-pack",
             "notes.txt",
+            "--launch",
+            "p2",
+            "--launch",
+            "--other",
         ];
         let got = requests(args.iter().map(|s| s.to_string()));
         assert_eq!(
@@ -278,8 +332,12 @@ mod tests {
                 OpenRequest::Unknown {
                     link: "qm://import-profile?code=".into()
                 },
+                OpenRequest::Launch {
+                    profile: "p2".into()
+                },
             ]
         );
+        assert_eq!(launch_profile(&got).as_deref(), Some("p2"));
         let long = format!("qm://{}", "x".repeat(500));
         assert!(matches!(&requests([long])[0], OpenRequest::Unknown { link } if link.len() == 200));
     }

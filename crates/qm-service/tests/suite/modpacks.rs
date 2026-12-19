@@ -470,6 +470,40 @@ fn a_carried_mod_this_quartermaster_would_skip_is_named() {
     assert_eq!(why("delta"), None);
 }
 
+/// A download the mod index lists is named too, from the index's `min_qm` and `qm_features`.
+#[test]
+fn a_download_this_quartermaster_would_skip_is_named() {
+    let server = release_server();
+    let c = net_ctx(&server);
+    let index = serde_json::json!({
+        "schema_version": 1, "generated_at": "t",
+        "mods": [{ "id": "alpha", "name": "Alpha", "repository": "o/r", "latest_version": "1.0.0",
+                   "release_tag": "v1", "asset_name": "alpha.zip",
+                   "download_url": format!("{}/o/r/releases/download/v1/alpha.zip", server.base),
+                   "sha256": sha(&mod_zip("alpha", "1.0.0")), "min_qm": "999.0.0",
+                   "qm_features": ["example_feature"] }]
+    });
+    std::fs::write(
+        c.fx.paths.cache_dir.join("mod-index.json"),
+        index.to_string(),
+    )
+    .unwrap();
+    let m = manifest_of(serde_json::json!([
+        { "id": "alpha", "name": "Alpha", "version": "1.0.0", "priority": 10, "update_keys": [] }
+    ]));
+    let pack = pack_of(c.fx.tmp.path(), m);
+    let preview = c.svc.modpack_inspect(&pack).unwrap();
+    assert_eq!(preview.mods[0].source, ModpackSource::Download);
+    let why = preview.mods[0]
+        .skipped
+        .clone()
+        .expect("alpha needs a newer QuarterMaster");
+    assert!(
+        why.contains("999.0.0") && why.contains("example_feature"),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_share_code_downloads_what_the_index_has_and_lists_the_rest() {
     let server = release_server();

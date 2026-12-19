@@ -269,7 +269,10 @@ do
         local p = rawget(_G, "player")
         local won, how
         if type(p) == "table" then
-          if (tonumber(p.ui_squadLostFade) or 0) > 255 then
+          -- Trench mode's end puts the fade back to 250 before it calls postMissionAdmin
+          -- (urb_engine.lua, the ui_squadLostFade branch of the battle's update).
+          local trench_end = p.gameType == 1 and p.mnb2SubGame == 8 and rawget(_G, "menuPage") == 20
+          if (tonumber(p.ui_squadLostFade) or 0) > 255 or trench_end then
             local miss = tonumber(p.mnb2Miss) or 0
             if p.mnb2SubGame == 8 and miss < 10 then won, how = true, "held"
             -- 10 enemies over the line end any Classic battle (the Campaign keeps an old count).

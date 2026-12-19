@@ -457,6 +457,33 @@
                 "additionalProperties": false,
                 "description": "Where in the Campaign the entry holds: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Without it, everywhere.",
                 "properties": {
+                  "modes": {
+                    "description": "The game modes it holds in, by QM.Mode.name(); event is any special event, event:<name> one. Checked in every mode.",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "campaign",
+                            "classic",
+                            "rush",
+                            "trench",
+                            "hasty",
+                            "close_protection",
+                            "special_operation",
+                            "proper_planning",
+                            "last_stand",
+                            "airborne_challenge",
+                            "event"
+                          ]
+                        },
+                        {
+                          "pattern": "^event:.+$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
                   "not_in": {
                     "items": {
                       "oneOf": [
@@ -487,6 +514,33 @@
                             "elbe_river",
                             "berlin"
                           ]
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "not_modes": {
+                    "description": "Game modes it never holds in.",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "campaign",
+                            "classic",
+                            "rush",
+                            "trench",
+                            "hasty",
+                            "close_protection",
+                            "special_operation",
+                            "proper_planning",
+                            "last_stand",
+                            "airborne_challenge",
+                            "event"
+                          ]
+                        },
+                        {
+                          "pattern": "^event:.+$",
+                          "type": "string"
                         }
                       ]
                     },
@@ -755,8 +809,35 @@
         },
         "where": {
           "additionalProperties": false,
-          "description": "The Campaign battles the civilians are in: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. An entry with where is the Campaign's only; without it, in every battle.",
+          "description": "The Campaign battles the civilians are in: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. An entry with steps, sectors or not_in is the Campaign's only; one with only modes and not_modes holds by them in any mode; without where, in every battle.",
           "properties": {
+            "modes": {
+              "description": "The game modes it holds in, by QM.Mode.name(); event is any special event, event:<name> one. Checked in every mode.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
             "not_in": {
               "items": {
                 "oneOf": [
@@ -787,6 +868,33 @@
                       "elbe_river",
                       "berlin"
                     ]
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "not_modes": {
+              "description": "Game modes it never holds in.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
                   }
                 ]
               },
@@ -2409,8 +2517,35 @@
               },
               "where": {
                 "additionalProperties": false,
-                "description": "Where in the Campaign the variant comes: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign it comes anywhere.",
+                "description": "Where in the Campaign the variant comes: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign only modes and not_modes count.",
                 "properties": {
+                  "modes": {
+                    "description": "The game modes it holds in, by QM.Mode.name(); event is any special event, event:<name> one. Checked in every mode.",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "campaign",
+                            "classic",
+                            "rush",
+                            "trench",
+                            "hasty",
+                            "close_protection",
+                            "special_operation",
+                            "proper_planning",
+                            "last_stand",
+                            "airborne_challenge",
+                            "event"
+                          ]
+                        },
+                        {
+                          "pattern": "^event:.+$",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
                   "not_in": {
                     "items": {
                       "oneOf": [
@@ -2441,6 +2576,33 @@
                             "elbe_river",
                             "berlin"
                           ]
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "not_modes": {
+                    "description": "Game modes it never holds in.",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "campaign",
+                            "classic",
+                            "rush",
+                            "trench",
+                            "hasty",
+                            "close_protection",
+                            "special_operation",
+                            "proper_planning",
+                            "last_stand",
+                            "airborne_challenge",
+                            "event"
+                          ]
+                        },
+                        {
+                          "pattern": "^event:.+$",
+                          "type": "string"
                         }
                       ]
                     },
@@ -3397,8 +3559,35 @@
         },
         "where": {
           "additionalProperties": false,
-          "description": "The Campaign battles it comes in: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. An entry with where and no wave is the Campaign's only.",
+          "description": "The Campaign battles it comes in: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign only modes and not_modes count, and an entry with steps, sectors or not_in and no wave is the Campaign's only.",
           "properties": {
+            "modes": {
+              "description": "The game modes it holds in, by QM.Mode.name(); event is any special event, event:<name> one. Checked in every mode.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
             "not_in": {
               "items": {
                 "oneOf": [
@@ -3429,6 +3618,33 @@
                       "elbe_river",
                       "berlin"
                     ]
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "not_modes": {
+              "description": "Game modes it never holds in.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
                   }
                 ]
               },
@@ -5614,8 +5830,35 @@
           },
           "where": {
             "additionalProperties": false,
-            "description": "Where in the Campaign: steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign it has no effect. Needs \"campaign_where\" in qm_features.",
+            "description": "Where it is drawn: modes and not_modes (game modes, by QM.Mode.name()), and in the Campaign steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign only modes and not_modes count. Needs \"campaign_where\" in qm_features.",
             "properties": {
+              "modes": {
+                "description": "The game modes it holds in; event is any special event, event:<name> one.",
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "campaign",
+                        "classic",
+                        "rush",
+                        "trench",
+                        "hasty",
+                        "close_protection",
+                        "special_operation",
+                        "proper_planning",
+                        "last_stand",
+                        "airborne_challenge",
+                        "event"
+                      ]
+                    },
+                    {
+                      "pattern": "^event:.+$",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
               "not_in": {
                 "items": {
                   "oneOf": [
@@ -5646,6 +5889,33 @@
                         "elbe_river",
                         "berlin"
                       ]
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "not_modes": {
+                "description": "Game modes it never holds in.",
+                "items": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "campaign",
+                        "classic",
+                        "rush",
+                        "trench",
+                        "hasty",
+                        "close_protection",
+                        "special_operation",
+                        "proper_planning",
+                        "last_stand",
+                        "airborne_challenge",
+                        "event"
+                      ]
+                    },
+                    {
+                      "pattern": "^event:.+$",
+                      "type": "string"
                     }
                   ]
                 },
@@ -6050,7 +6320,7 @@
                 "type": "number"
               },
               "where": {
-                "description": "Where in the Campaign it is put down: steps, sectors, not_in.",
+                "description": "Where it is put down: modes and not_modes (game modes, any mode), and in the Campaign steps, sectors, not_in.",
                 "type": "object"
               }
             },
@@ -7680,7 +7950,7 @@
                   "type": "number"
                 },
                 "where": {
-                  "description": "Where in the Campaign it can be picked: steps, sectors, not_in.",
+                  "description": "Where it can be picked: modes and not_modes (game modes, any mode), and in the Campaign steps, sectors, not_in.",
                   "type": "object"
                 }
               },

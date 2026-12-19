@@ -1173,7 +1173,8 @@ player = { gameState = 1, missionTime = 0, gameType = 0, mnb2SubGame = 0, tp = 0
 local set, cleared = {}, {}
 QM.Weapons = { set = function(tag, keys) set[tag] = keys end, clear = function(tag) set[tag] = nil cleared[tag] = true end }
 function giveTp(nbr) player.tp = player.tp + nbr end
-local M = dofile([[@FILE@]])
+dofile([[@FILE@]])
+local M = QM.Mode
 local function battle(gameType, sub)
   player.gameType, player.mnb2SubGame = gameType, sub
   player.gameState = 1 QM.Events.tick()
@@ -1181,22 +1182,22 @@ local function battle(gameType, sub)
 end
 local function stop() player.gameState = 1 QM.Events.tick() end
 battle(0, 8)
-check(M.mode() == "campaign", "the Campaign, whatever mnb2SubGame holds")
+check(M.name() == "campaign", "the Campaign, whatever mnb2SubGame holds")
 check(set.m1Carbine == nil, "the carbine as it was in the Campaign")
 stop()
 check(cleared.m1Carbine, "put back at battle_end")
 battle(1, 0)
-check(M.mode() == "classic" and set.m1Carbine == nil, "Classic: as it was")
+check(M.name() == "classic" and set.m1Carbine == nil, "Classic: as it was")
 stop()
 battle(1, 8)
-check(M.mode() == "trench", "Trench mode")
+check(M.name() == "trench", "Trench mode")
 check(set.m1Carbine and set.m1Carbine.suppressed == true, "quiet in Trench mode")
 stop()
 check(set.m1Carbine == nil, "and as it was after it")
-battle(1, 9) check(M.mode() == "rush", "rush") stop()
+battle(1, 9) check(M.name() == "rush", "rush") stop()
 specialEvent = "Aachen"
-battle(1, 99) local m, ev = M.mode() check(m == "event" and ev == "Aachen", "a special event, with its name") stop()
-battle(1, 3) check(M.mode() == "classic", "another Classic mode")
+battle(1, 99) check(M.name() == "event:aachen", "a special event, with its name") stop()
+battle(1, 3) check(M.name() == "close_protection", "another Classic mode")
 giveTp(1)
 check(player.tp == 1, "one point in another Classic mode")
 player.mnb2SubGame = 4
@@ -1208,7 +1209,7 @@ check(player.tp == 4, "one in the Campaign")
 done()
 "#
     .replace("@FILE@", &file.display().to_string());
-    run(&["events_runtime.lua"], &body);
+    run(&["events_runtime.lua", "where_runtime.lua"], &body);
 }
 
 /// QM.Conditions: new conditions in the draw (weights, the game's rules), like through
@@ -1531,6 +1532,88 @@ check(#fired == before, "stopped at bcReset: " .. #fired)
 G.callIn("t:stuka", 100, 100)
 tick(3)
 check(fired[#fired] == "t:stuka:allied" and player.explosions[#player.explosions].qmSide == "allied", "allied")
+done()
+"#,
+    );
+}
+
+/// QM.TP over the game's own giveTp with the cap hook in: the cap before ribbons, ribbons still
+/// adding, none in Last stand, no cap in Trench mode, and nil putting the game's 20 back.
+#[test]
+fn tp_cap() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/mnb2.lua");
+    let Ok(game) = std::fs::read_to_string(&path) else {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    };
+    let start = game.find("function giveTp(nbr)").unwrap();
+    let end = game[start..].find("function giveGermansTP").unwrap() + start;
+    let give = game[start..end].replace("tpMax = 20 ", "tpMax = __qm_tp_cap or 20 ");
+    assert!(give.contains("__qm_tp_cap"), "the hook's line");
+    let body = r#"
+ribs = {}
+function hasRib(n) return ribs[n] == true end
+function checkRibCondition() end
+player = { tp = 0, tpGiven = 0, tpGivenCheck = 1, sessionTPSpent = 0, mnb2SubGame = 0, gameType = 1 }
+--GIVE--
+--RUNTIMES--
+local T = QM.TP
+check(T.give(25) == 20 and T.base() == 20, "the game's cap: 20")
+check(T.cap(30) == 30, "a cap of 30")
+check(T.give(25) == 30, "TP up to 30")
+ribs[82] = true
+check(T.give(5) == 33, "a ribbon still adds to it")
+check(T.cap(10) == 10 and T.give(0) == 13, "a lower cap cuts TP at the next give")
+player.mnb2SubGame = 8
+check(T.give(20) == 33, "no cap in Trench mode")
+player.mnb2SubGame, player.tp = 6, 0
+check(T.give(5) == 0, "none in Last stand")
+player.mnb2SubGame = 0
+check(T.cap(nil) == 20 and T.give(30) == 23, "nil: the game's 20 back, the ribbon still adding")
+check(T.cap(-1) == 20, "a wrong cap is refused")
+done()
+"#
+    .replace("--GIVE--", &give);
+    run(&["resources_runtime.lua"], &body);
+}
+
+/// QM.Mode by gameType and mnb2SubGame; where blocks by mode everywhere, and their Campaign
+/// keys only in the Campaign (or for a step given), or as the caller says outside it.
+#[test]
+fn mode_where() {
+    run(
+        &["events_runtime.lua", "where_runtime.lua"],
+        r#"
+--RUNTIMES--
+local M, W = QM.Mode, QM.Where
+check(M.name() == nil, "no player: no mode")
+player = { gameType = 0, mnb2SubGame = 8, gainz = 30 }
+check(M.name() == "campaign", "the Campaign, whatever sub-game was set last")
+player.gameType = 1
+local names = { [0] = "classic", [2] = "hasty", [3] = "close_protection", [4] = "special_operation",
+  [5] = "proper_planning", [6] = "last_stand", [7] = "airborne_challenge", [8] = "trench", [9] = "rush" }
+for s, n in pairs(names) do
+  player.mnb2SubGame = s
+  check(M.name() == n, s .. ": " .. tostring(M.name()))
+end
+player.mnb2SubGame, specialEvent = 99, "Xmas"
+check(M.name() == "event:xmas", "a special event by its name")
+
+-- Modes hold everywhere.
+check(W.check({ modes = { "event" } }) == true, "event: any special event")
+check(W.check({ modes = { "event:brest" } }) == nil, "another event")
+check(W.check({ not_modes = { "event:xmas" } }) == nil, "not_modes")
+player.mnb2SubGame = 8
+check(W.check({ modes = { "classic", "trench" } }) == true, "listed")
+check(W.check({ modes = { "Classic" } }) == nil, "not listed (names lowercased)")
+-- Campaign keys outside the Campaign: no, unless the caller says yes; a step given counts.
+check(W.check({ sectors = { 3 } }) == nil, "steps and sectors do not hold in Classic")
+check(W.check({ sectors = { 3 } }, nil, true) == true, "or are skipped when the caller asks")
+check(W.check({ modes = { "classic" }, sectors = { 3 } }, nil, true) == nil, "but the modes still count")
+check(W.check({ sectors = { 3 } }, 10) == true and W.check({ sectors = { 3 } }, 50) == nil, "a step given is the Campaign's")
+player.gameType = 0
+check(W.check({ modes = { "campaign" }, sectors = { 4 } }) == true, "in the Campaign: both")
+check(W.check({ modes = { "classic" }, sectors = { 4 } }) == nil, "a Campaign block left out by its modes")
 done()
 "#,
     );
@@ -2955,6 +3038,14 @@ check(results[#results] == "won held", "trench held")
 player.mnb2Miss = 12
 postMissionAdmin()
 check(results[#results] == "lost overrun", "trench overrun")
+-- As the game ends Trench mode: its screen open and the fade put back to 250 first.
+player.gameType, player.ui_squadLostFade, player.mnb2Miss, menuPage = 1, 250, 4, 20
+postMissionAdmin()
+check(results[#results] == "won held", "trench held, as the game ends it: " .. tostring(results[#results]))
+local n_results = #results
+menuPage = 10
+postMissionAdmin()
+check(results[#results] == "won held" and #results == n_results, "not another end on another page")
 
 local ok = pcall(soldierHit, 1, 4242)
 check(not ok and QM.Events.combat.cause == nil, "an error passes through and clears the cause")
@@ -4469,7 +4560,7 @@ player.groundType[#player.groundType + 1] = { name = "wood", cover = 40, x = 350
 check(#C.houses() == 2, "a ruin's floor (wood of 40, no boxcar) is a building")
 table.remove(player.groundType)
 campaign = false
-QM.Where = { campaign = function() return campaign end, check = function(w) return w.ok and true or nil end }
+QM.Where = { campaign = function() return campaign end, check = function(w) return campaign and w.ok and true or nil end }
 local made = {}
 QM.Waves = { soldier = function(unit, x, y, class) local s = { unit = unit, x = x, y = y, class = class } made[#made + 1] = s return s end }
 local events = {}
@@ -5905,7 +5996,7 @@ love = {
     printf = function(t, x, y, w, align) printed[#printed + 1] = { text = t[2], col = t[1], x = x, y = y, font = font } end,
   },
 }
-cardFont, tpFont, uiFade = "card", "tp", 102
+cardFont, tpFont, nonoFont, uiFade = "card", "tp", "nono", 102
 --RUNTIMES--
 local D = QM.Debrief
 check(D ~= nil and type(__qm_debrief_draw) == "function", "loaded")
@@ -5942,6 +6033,29 @@ __qm_debrief_draw("lost")
 check(asked == 2 and seen.won == false and seen.how == "squad_lost", "a new screen asks again")
 check(#printed == 20 and printed[5].y == 470 and printed[5].font == "tp", "four lines on the lost screen")
 check(D.remove(bad) == false, "removed once")
+
+-- Classic's end screen and Trench mode's: their places, the mode as the battle began, and
+-- Trench mode's screen (also its menu) only after a battle.
+clock = 4
+printed = {}
+QM.Mode = { name = function() return player_mode end }
+player_mode = "rush"
+QM.Events.emit("battle_start")
+player_mode = "campaign"   -- the game's end of a Classic game goes back to the Campaign's profile
+QM.Events.emit("battle_lost", "overrun")
+__qm_debrief_draw("classic")
+check(seen.screen == "classic" and seen.won == false and seen.how == "overrun", "Classic's end screen")
+check(seen.mode == "rush", "the mode the battle began in: " .. tostring(seen.mode))
+check(#printed == 10 and printed[5].y == 640 and printed[10].y == 657 and printed[5].font == "nono", "two lines under its stats")
+clock = 6
+printed = {}
+QM.Events.emit("battle_start")
+__qm_debrief_draw("trench")
+check(#printed == 0, "Trench mode's screen before a battle ends: nothing")
+QM.Events.emit("battle_won", "held")
+__qm_debrief_draw("trench")
+check(seen.screen == "trench" and seen.won == true and seen.how == "held", "the line held: won")
+check(#printed == 15 and printed[5].y == 470, "three lines on Trench mode's screen")
 done()
 "#,
     );

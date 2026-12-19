@@ -200,13 +200,13 @@ do
       return math.random()
     end
 
-    -- Where a variant may come: everywhere outside a Campaign; in one, as its where block says
-    -- (nil: not here, true, "always", or a weight here).
+    -- Where a variant may come, as its where block says (nil: not here, true, "always", or a
+    -- weight here). Outside a Campaign only its modes count.
     local function here(v)
       if v.where == nil then return true end
       local W = _G.QM and _G.QM.Where
-      if not (W and W.campaign and W.campaign() and W.check) then return true end
-      return W.check(v.where)
+      if not (W and W.check) then return true end
+      return W.check(v.where, nil, true)
     end
 
     local function take(o, v)
@@ -861,9 +861,10 @@ do
       ctx = ctx or {}
       if type(pl) ~= "table" then return 0 end
       if pl.where ~= nil then
-        -- A where block is the Campaign's: Classic keeps a step count of its own (player.gainz).
+        -- Steps and sectors are the Campaign's (Classic keeps a step count of its own,
+        -- player.gainz): outside it only a block of modes alone can hold.
         local W = _G.QM and _G.QM.Where
-        if not (W and W.campaign and W.campaign() and W.check and W.check(pl.where)) then return 0 end
+        if not (W and W.check and W.check(pl.where)) then return 0 end
       end
       local object = pl.object or "prop"
       local def = M.OBJECTS[object]
