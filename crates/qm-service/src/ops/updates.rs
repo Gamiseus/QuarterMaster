@@ -81,6 +81,22 @@ impl Service {
     /// Download and import a catalog mod in a `CatalogInstall` job (not cancellable); the
     /// output is the imported ids. The download finishes before the install lock is taken.
     pub fn catalog_install(&self, download_url: &str, mod_id: Option<String>) -> QmResult<JobId> {
+        self.catalog_install_with(download_url, mod_id, false)
+    }
+
+    /// One of a catalog mod's other versions (an older release, a beta), picked from its
+    /// Versions: installed beside the version there is, and used by the active profile only.
+    /// The other profiles keep the version they had.
+    pub fn catalog_install_version(&self, download_url: &str) -> QmResult<JobId> {
+        self.catalog_install_with(download_url, None, true)
+    }
+
+    fn catalog_install_with(
+        &self,
+        download_url: &str,
+        mod_id: Option<String>,
+        picked: bool,
+    ) -> QmResult<JobId> {
         self.check_download(download_url)?;
         self.ensure_not_running()?;
         let url = download_url.trim().to_string();
@@ -99,17 +115,25 @@ impl Service {
                 return Err(e);
             }
             ctx.progress(0.6, "Installing");
-            let v = community::install_downloaded(
-                svc.paths(),
-                &zip,
-                &url,
-                mod_id.as_deref(),
-                svc.update_policy(),
-            )
-            .map_err(download_error)?;
+            let policy = if picked {
+                "alongside"
+            } else {
+                svc.update_policy()
+            };
+            let v =
+                community::install_downloaded(svc.paths(), &zip, &url, mod_id.as_deref(), policy)
+                    .map_err(download_error)?;
             let ids = imported_ids(&v);
             ctx.progress(0.9, "Updating mod index");
             svc.after_mod_import(&ids)?;
+            if picked {
+                // The active profile uses the picked version (no pin when it is the newest).
+                for id in &ids {
+                    if let Some(version) = imported_version(&v, id) {
+                        svc.mod_version_set(id, Some(version))?;
+                    }
+                }
+            }
             svc.notify(Scope::Catalog);
             if svc.inner.caches.updates.get().is_some() {
                 svc.updates_refresh();
@@ -653,6 +677,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
         released_at: e.released_at.clone(),
         prerelease: is_beta(&e.latest_version),
         download_url: e.download_url.clone(),
+        skipped: qm_core::features::gate_error_for(e.min_qm.as_deref(), &e.qm_features),
     }];
     for v in &e.versions {
         if out.iter().any(|o| o.download_url == v.download_url) {
@@ -664,6 +689,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
             released_at: v.released_at.clone(),
             prerelease: v.prerelease || is_beta(&v.version),
             download_url: v.download_url.clone(),
+            skipped: qm_core::features::gate_error_for(v.min_qm.as_deref(), &v.qm_features),
         });
     }
     // Newest first; a version that does not parse keeps its place after the ones that do.
@@ -686,8 +712,8 @@ fn is_beta(version: &str) -> bool {
 }
 
 /// The version an installed mod is offered from its index entry, and where to get it. A player
-/// on a beta follows the betas: the newest version the index lists, beta or not. Everyone else
-/// is offered the latest release, which is never a beta.
+/// on a beta follows the betas: the newest version the index lists that this QuarterMaster
+/// runs, beta or not. Everyone else is offered the latest release, which is never a beta.
 fn offered<'a>(entry: &'a IndexEntry, installed: &str) -> (&'a str, &'a str) {
     let latest = (entry.latest_version.as_str(), entry.download_url.as_str());
     if !is_beta(installed) {
@@ -696,6 +722,9 @@ fn offered<'a>(entry: &'a IndexEntry, installed: &str) -> (&'a str, &'a str) {
     entry
         .versions
         .iter()
+        .filter(|v| {
+            qm_core::features::gate_error_for(v.min_qm.as_deref(), &v.qm_features).is_none()
+        })
         .map(|v| (v.version.as_str(), v.download_url.as_str()))
         .fold(
             latest,
@@ -963,6 +992,15 @@ mod tests {
         assert!(offered(&e, "1.7.0-beta.1")
             .1
             .ends_with("/v1.7.0-beta.2/m.zip"));
+        // Never a beta this QuarterMaster can't run.
+        let mut ahead = e.clone();
+        ahead.versions[0].min_qm = Some("99.0.0".into());
+        assert_eq!(offered(&ahead, "1.7.0-beta.1").0, "1.7.0-beta.1");
+        assert!(catalog_versions(&ahead)[0]
+            .skipped
+            .as_deref()
+            .is_some_and(|s| s.contains("99.0.0")));
+        assert!(catalog_versions(&e).iter().all(|v| v.skipped.is_none()));
         // Once the stable release is out, the beta player is offered it.
         let mut out = e.clone();
         out.latest_version = "1.7.0".into();

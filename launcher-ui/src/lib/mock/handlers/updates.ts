@@ -87,7 +87,7 @@ function catalogGet(query: CatalogQuery) {
   return ready(result);
 }
 
-function catalogInstall(downloadUrl: string) {
+function catalogInstall(downloadUrl: string, alongside = false) {
   ensureNotRunning();
   const item = catalogFixture.find((c) => c.entry.download_url === downloadUrl || c.entry.versions.some((v) => v.download_url === downloadUrl));
   if (!item) fail("invalid_input", "This download is not in the catalog.");
@@ -100,7 +100,8 @@ function catalogInstall(downloadUrl: string) {
     const version = picked ? picked.version : item.manifest.version;
     const existing = mods.find((m) => m.id === id);
     if (existing) {
-      existing.version = version;
+      // A picked version goes beside the one there is, for the active profile.
+      if (!alongside) existing.version = version;
       existing.installed_versions = [...new Set([...existing.installed_versions, version])];
     } else {
       mods.push({
@@ -163,4 +164,5 @@ export const handlers: Handlers = {
       return {};
     }),
   catalog_install: (args) => catalogInstall(String(args.downloadUrl)),
+  catalog_install_version: (args) => catalogInstall(String(args.downloadUrl), true),
 };

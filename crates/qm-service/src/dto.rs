@@ -771,6 +771,9 @@ pub struct CatalogVersion {
     /// A beta: marked as a prerelease on GitHub, or its version says so (`1.2.0-beta.1`).
     pub prerelease: bool,
     pub download_url: String,
+    /// Why the game would skip it with this QuarterMaster (its `min_qm` or `qm_features`), as
+    /// "needs QuarterMaster 2.7.0 or newer (this is 2.6.0)"; none when it runs.
+    pub skipped: Option<String>,
 }
 
 /// Local filter over the cached default catalog. `None`, empty, or `"all"` means no filter.

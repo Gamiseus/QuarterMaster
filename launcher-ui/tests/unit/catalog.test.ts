@@ -8,6 +8,7 @@ vi.mock("../../src/lib/bindings", () => ({
     catalogGet: vi.fn(),
     catalogRefresh: vi.fn(),
     catalogInstall: vi.fn(),
+    catalogInstallVersion: vi.fn(),
   },
 }));
 
@@ -160,10 +161,11 @@ describe("catalog store", () => {
   });
 
   it("installs a picked version (a beta) by its own download url", async () => {
-    vi.mocked(commands.catalogInstall).mockImplementation(() => new Promise(() => {}));
-    const beta = { version: "2.0.0-beta.1", release_tag: "v2.0.0-beta.1", released_at: "", prerelease: true, download_url: "https://github.com/owner/hud/releases/download/v2.0.0-beta.1/hud.zip" };
+    vi.mocked(commands.catalogInstallVersion).mockImplementation(() => new Promise(() => {}));
+    const beta = { version: "2.0.0-beta.1", release_tag: "v2.0.0-beta.1", released_at: "", prerelease: true, download_url: "https://github.com/owner/hud/releases/download/v2.0.0-beta.1/hud.zip", skipped: null };
     void catalog.installVersion({ ...entry("owner_hud"), download_url: "https://github.com/owner/hud/releases/download/v1/hud.zip", versions: [beta] }, beta);
     await flush();
-    expect(commands.catalogInstall).toHaveBeenCalledWith(beta.download_url, null);
+    expect(commands.catalogInstallVersion).toHaveBeenCalledWith(beta.download_url);
+    expect(commands.catalogInstall).not.toHaveBeenCalled();
   });
 });

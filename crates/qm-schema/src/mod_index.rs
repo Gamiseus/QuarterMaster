@@ -81,6 +81,13 @@ pub struct IndexVersion {
     pub min_qm: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub qm_features: Vec<String>,
+    /// The site builder version whose safety scan passed it. A later builder scans it again.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scanned_with: String,
+    /// The scan's findings it was listed with only because the repository is allowed them
+    /// (`allow` in the registry): taken away again if the allowance is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_findings: Vec<String>,
 }
 
 fn is_sha256_hex(s: &str) -> bool {

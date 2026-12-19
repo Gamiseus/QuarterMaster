@@ -347,6 +347,15 @@ fn run(src: &dyn Source, input: &ReviewInput, out: &mut Lists) {
                 ));
             }
         }
+        // Another release the scan keeps out doesn't hold the registration: the latest is listed.
+        out.notes.extend(report.held_versions.iter().map(|h| {
+            format!(
+                "`{repo}`: **{}** {} is not offered among its versions: the safety check finds {}.",
+                clean(&h.name),
+                clean(&h.version),
+                h.kinds.join(", ")
+            )
+        }));
         out.notes.extend(
             report
                 .problems

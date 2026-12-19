@@ -113,6 +113,9 @@ pub struct RepoReport {
     pub problems: Vec<String>,
     /// Mods the safety scan keeps off the list. Each also has a line in `problems`.
     pub held: Vec<Held>,
+    /// Other releases (`versions`) the safety scan keeps out, the latest still listed: the
+    /// site's owner hears of them, and a registration is not held for them.
+    pub held_versions: Vec<Held>,
 }
 
 #[derive(Deserialize)]
@@ -186,6 +189,42 @@ struct Archive {
     scan: ArchiveScan,
 }
 
+/// The site builder that wrote an index: a listed version scanned by another is scanned again.
+pub const BUILDER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// A release the scan keeps out, with the findings that do it.
+fn held(
+    id: &str,
+    name: &str,
+    version: &str,
+    asset: &str,
+    sha256: &str,
+    blocking: &[&crate::scan::Finding],
+) -> Held {
+    let reject = blocking.iter().any(|f| f.action == Action::Reject);
+    let mut reasons: Vec<String> = blocking
+        .iter()
+        .take(MAX_REASONS)
+        .map(|f| f.text())
+        .collect();
+    if blocking.len() > MAX_REASONS {
+        reasons.push(format!("and {} more.", blocking.len() - MAX_REASONS));
+    }
+    let mut kinds: Vec<String> = blocking.iter().map(|f| f.kind.to_string()).collect();
+    kinds.sort();
+    kinds.dedup();
+    Held {
+        id: id.to_string(),
+        name: name.to_string(),
+        version: version.to_string(),
+        asset: asset.to_string(),
+        sha256: sha256.to_string(),
+        reject,
+        reasons,
+        kinds,
+    }
+}
+
 fn fetch_archive(src: &dyn Source, url: &str) -> Result<Archive, String> {
     let bytes = src.download(url)?;
     Ok(Archive {
@@ -212,9 +251,11 @@ fn pick_asset<'a>(release: &'a Release, publish: &PublishInfo) -> Option<&'a Ass
 pub const MAX_RELEASES: usize = 10;
 
 /// The releases besides `latest` that a player can pick for `id`, newest first: each one's asset
-/// must hold the mod and pass the safety scan. One the previous index already listed, with the
-/// same download, is taken from it without downloading again. A release that does not qualify
-/// is left out quietly: the mod is listed by its latest release either way.
+/// must hold the mod and pass the safety scan. One the previous index already listed is taken
+/// from it without downloading again, but only when this builder scanned it, its asset is the
+/// same size, and the repository is still allowed every finding it was listed with; otherwise
+/// it is downloaded and scanned again. A release the scan keeps out goes to `held`; one that
+/// lacks the mod is left out quietly. The mod is listed by its latest release either way.
 #[allow(clippy::too_many_arguments)]
 fn other_versions(
     src: &dyn Source,
@@ -225,6 +266,7 @@ fn other_versions(
     id: &str,
     previous: Option<&IndexEntry>,
     downloaded: &mut std::collections::HashMap<String, Result<Archive, String>>,
+    held_out: &mut Vec<Held>,
 ) -> Vec<IndexVersion> {
     let mut out = Vec::new();
     for rel in releases.iter().filter(|r| r.tag != latest.tag) {
@@ -234,25 +276,16 @@ fn other_versions(
         let known = previous.and_then(|p| {
             p.versions
                 .iter()
-                .find(|v| v.release_tag == rel.tag && v.download_url == asset.url)
-                .cloned()
-                .or_else(|| {
-                    // The previous index's own release, before this one took its place.
-                    (p.release_tag == rel.tag && p.download_url == asset.url).then(|| {
-                        IndexVersion {
-                            version: p.latest_version.clone(),
-                            release_tag: p.release_tag.clone(),
-                            released_at: p.released_at.clone(),
-                            prerelease: rel.prerelease,
-                            asset_name: p.asset_name.clone(),
-                            download_url: p.download_url.clone(),
-                            sha256: p.sha256.clone(),
-                            size_bytes: p.size_bytes,
-                            min_qm: p.min_qm.clone(),
-                            qm_features: p.qm_features.clone(),
-                        }
-                    })
+                .find(|v| {
+                    v.release_tag == rel.tag
+                        && v.download_url == asset.url
+                        && v.scanned_with == BUILDER_VERSION
+                        && (asset.size == 0 || v.size_bytes == asset.size)
+                        && v.allowed_findings
+                            .iter()
+                            .all(|k| c.allow.iter().any(|a| a.eq_ignore_ascii_case(k)))
                 })
+                .cloned()
         });
         if let Some(v) = known {
             out.push(v);
@@ -265,9 +298,26 @@ fn other_versions(
         let Some(released) = archive.ids.iter().find(|m| m.id == id) else {
             continue;
         };
-        if !archive.scan.blocking(&c.allow).is_empty() {
+        let blocking = archive.scan.blocking(&c.allow);
+        if !blocking.is_empty() {
+            held_out.push(held(
+                id,
+                &released.name,
+                &released.version,
+                &asset.name,
+                &archive.sha256,
+                &blocking,
+            ));
             continue;
         }
+        let mut allowed_findings: Vec<String> = archive
+            .scan
+            .findings
+            .iter()
+            .map(|f| f.kind.to_string())
+            .collect();
+        allowed_findings.sort();
+        allowed_findings.dedup();
         let beta = rel.prerelease
             || ParsedVersion::parse(&released.version).is_ok_and(|v| v.is_prerelease());
         out.push(IndexVersion {
@@ -281,6 +331,8 @@ fn other_versions(
             size_bytes: archive.size,
             min_qm: released.min_qm.clone(),
             qm_features: released.qm_features.clone(),
+            scanned_with: BUILDER_VERSION.to_string(),
+            allowed_findings,
         });
     }
     out
@@ -457,35 +509,22 @@ pub fn verify_with(
         let version = &released.version;
         let blocking = scan.blocking(&c.allow);
         if !blocking.is_empty() {
-            let reject = blocking.iter().any(|f| f.action == Action::Reject);
-            let mut reasons: Vec<String> = blocking
-                .iter()
-                .take(MAX_REASONS)
-                .map(|f| f.text())
-                .collect();
-            if blocking.len() > MAX_REASONS {
-                reasons.push(format!("and {} more.", blocking.len() - MAX_REASONS));
-            }
-            let mut kinds: Vec<String> = blocking.iter().map(|f| f.kind.to_string()).collect();
-            kinds.sort();
-            kinds.dedup();
+            let h = held(
+                &manifest.id,
+                &manifest.name,
+                version,
+                &asset.name,
+                sha256,
+                &blocking,
+            );
             r.problems.push(format!(
                 "`{}` {} {} the safety check ({}), so it is not listed.",
                 manifest.id,
                 version,
-                if reject { "fails" } else { "is held by" },
-                kinds.join(", ")
+                if h.reject { "fails" } else { "is held by" },
+                h.kinds.join(", ")
             ));
-            r.held.push(Held {
-                id: manifest.id.clone(),
-                name: manifest.name.clone(),
-                version: version.clone(),
-                asset: asset.name.clone(),
-                sha256: sha256.clone(),
-                reject,
-                reasons,
-                kinds,
-            });
+            r.held.push(h);
             continue;
         }
         let mut entry = IndexEntry {
@@ -538,6 +577,7 @@ pub fn verify_with(
             &manifest.id,
             earlier,
             &mut downloaded,
+            &mut r.held_versions,
         );
         let image = publish.image.as_deref().and_then(|i| {
             card_image(src, &repo, &tree, &dir, i)

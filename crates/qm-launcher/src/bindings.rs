@@ -137,6 +137,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             catalog_get,
             catalog_refresh,
             catalog_install,
+            catalog_install_version,
             mod_update_install,
             launcher_update_install,
             launcher_update_apply,

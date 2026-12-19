@@ -1796,7 +1796,7 @@
   "mods.catalog_card.updated": "Updated",
   "mods.catalog_card.versions": "Versions",
   "mods.catalog_card.versions_beta": "Beta",
-  "mods.catalog_card.versions_body": "Pick the version to install. A beta is a test release its author has not called finished: it can have new problems. On a beta, updates bring the next beta or the finished release.",
+  "mods.catalog_card.versions_body": "Pick the version to install. It goes beside the version you have, and only this profile uses it. A beta is a test release its author has not called finished: it can have new problems. On a beta, updates bring the next beta or the finished release.",
   "mods.catalog_card.versions_latest": "Latest",
   "mods.catalog_card.versions_list": "Versions of {name}",
   "mods.catalog_card.versions_title": "{name}: versions",

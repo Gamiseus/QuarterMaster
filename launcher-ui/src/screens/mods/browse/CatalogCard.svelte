@@ -22,6 +22,8 @@
   // The other releases the mod list names (older ones, betas): picked in a dialog.
   let versionsOpen = $state(false);
   const versions = $derived(entry.versions ?? []);
+  // Why the game would skip the latest with this QuarterMaster (its min_qm or qm_features).
+  const latestSkip = $derived(versions.find((v) => v.download_url === entry.download_url)?.skipped ?? null);
   const installVersion = (v: CatalogVersion) => {
     versionsOpen = false;
     catalog.installVersion(entry, v).catch(() => {});
@@ -76,6 +78,8 @@
       {/if}
       {#if reason}
         <span class="qm-muted reason">{reason}</span>
+      {:else if latestSkip}
+        <span class="qm-muted reason">{latestSkip}</span>
       {/if}
     {/if}
   </footer>
@@ -103,10 +107,10 @@
           {#if v.download_url === entry.download_url}<Badge>{t("mods.catalog_card.versions_latest")}</Badge>{/if}
           {#if entry.installed && v.version === entry.installed_version}<Badge tone="ok">{t("mods.catalog_card.versions_yours")}</Badge>{/if}
         </span>
-        {#if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
-        <!-- A beta's is a plain framed button, not filled: there, but not the one recommended. -->
-        <Button size="sm" variant={v.prerelease ? "secondary" : "primary"} disabled={reason !== null} onclick={() => installVersion(v)}>
-          {t("mods.catalog_card.install_version", { version: v.version })}
+        {#if v.skipped}<span class="qm-muted when">{v.skipped}</span>{:else if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
+        <!-- Only the latest is filled: the one recommended. Older ones and betas are framed. -->
+        <Button size="sm" variant={v.download_url === entry.download_url ? "primary" : "secondary"} disabled={reason !== null} onclick={() => installVersion(v)}>
+          {entry.installed && v.version === entry.installed_version ? t("plan.reinstall") : t("mods.catalog_card.install_version", { version: v.version })}
         </Button>
       </li>
     {/each}

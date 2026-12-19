@@ -565,3 +565,55 @@ fn a_cache_miss_reads_stored_results_without_the_network() {
         "v1.1.0"
     );
 }
+
+/// A version picked from a mod's Versions installs beside the one there is, and only the
+/// active profile uses it: here an older release, picked while on the beta.
+#[test]
+fn a_picked_version_installs_alongside_for_the_active_profile() {
+    let sha = qm_schema::sha256_hex(&mod_zip("hud", "1.6.0-beta.1"));
+    let server = beta_server(sha);
+    let c = ctx(&server);
+    c.catalog();
+    let beta = format!("{}/dl/beta/hud.zip", server.base);
+    assert!(install_result(&c, &beta).is_none());
+
+    c.svc
+        .catalog_install_version(&format!("{}/dl/hud.zip", server.base))
+        .unwrap();
+    assert!(c.svc.jobs().wait_idle(Duration::from_secs(30)));
+    let failed = c.sink.events().into_iter().any(|e| {
+        matches!(
+            e,
+            QmEvent::JobFinished {
+                kind: JobKind::CatalogInstall,
+                error: Some(_),
+                ..
+            }
+        )
+    });
+    assert!(!failed, "the picked version installs");
+    let hud =
+        c.fx.paths
+            .list_installed_mods()
+            .into_iter()
+            .find(|m| m.manifest.id == "hud")
+            .expect("installed");
+    assert!(
+        hud.installed_versions.iter().any(|v| v == "1.5.0")
+            && hud.installed_versions.iter().any(|v| v == "1.6.0-beta.1"),
+        "both kept: {:?}",
+        hud.installed_versions
+    );
+    let active = c.fx.paths.load_settings().active_profile_id;
+    let profile =
+        c.fx.paths
+            .list_profiles()
+            .into_iter()
+            .find(|p| p.id == active)
+            .expect("active profile");
+    assert_eq!(
+        profile.pinned_versions.get("hud").map(String::as_str),
+        Some("1.5.0"),
+        "the active profile uses the picked version"
+    );
+}

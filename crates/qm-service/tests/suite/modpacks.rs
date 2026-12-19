@@ -557,3 +557,37 @@ fn base64url(bytes: &[u8]) -> String {
     }
     out
 }
+
+/// A pack or share code pinned to an older release downloads it from the index's other
+/// versions, with that release's own checksum, and names what it needs.
+#[test]
+fn an_older_version_comes_from_the_index_versions() {
+    let server = release_server();
+    let c = net_ctx(&server);
+    let index = serde_json::json!({
+        "schema_version": 1, "generated_at": "t",
+        "mods": [{ "id": "alpha", "name": "Alpha", "repository": "o/r", "latest_version": "2.0.0",
+                   "release_tag": "v2", "asset_name": "alpha.zip",
+                   "download_url": format!("{}/o/r/releases/download/v2/alpha.zip", server.base),
+                   "sha256": "a".repeat(64),
+                   "versions": [{ "version": "1.0.0", "release_tag": "v1", "asset_name": "alpha.zip",
+                                  "download_url": format!("{}/o/r/releases/download/v1/alpha.zip", server.base),
+                                  "sha256": sha(&mod_zip("alpha", "1.0.0")), "min_qm": "999.0.0" }] }]
+    });
+    std::fs::write(
+        c.fx.paths.cache_dir.join("mod-index.json"),
+        index.to_string(),
+    )
+    .unwrap();
+    let m = manifest_of(serde_json::json!([
+        { "id": "alpha", "name": "Alpha", "version": "1.0.0", "priority": 10, "update_keys": [] }
+    ]));
+    let pack = pack_of(c.fx.tmp.path(), m);
+    let preview = c.svc.modpack_inspect(&pack).unwrap();
+    assert_eq!(preview.mods[0].source, ModpackSource::Download);
+    let why = preview.mods[0]
+        .skipped
+        .clone()
+        .expect("1.0.0 needs a newer QuarterMaster");
+    assert!(why.contains("999.0.0"), "{why}");
+}

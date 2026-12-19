@@ -1269,6 +1269,13 @@ pub async fn catalog_install(
     run(&svc, move |s| s.catalog_install(&download_url, mod_id)).await
 }
 
+/// One of a catalog mod's other versions, beside the one installed, for the active profile.
+#[tauri::command]
+#[specta::specta]
+pub async fn catalog_install_version(svc: Svc<'_>, download_url: String) -> Result<JobId, QmError> {
+    run(&svc, move |s| s.catalog_install_version(&download_url)).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn mod_update_install(svc: Svc<'_>, mod_id: String) -> Result<JobId, QmError> {

@@ -389,12 +389,24 @@ impl Service {
                         .find(|i| i.manifest.id == m.id && i.manifest.version == p.version)
                         .and_then(|i| qm_core::features::gate_error(&i.manifest)),
                     ModpackSource::Bundled => bundled.get(&m.id).cloned().flatten(),
-                    ModpackSource::Download => index
-                        .find(&m.id)
-                        .filter(|e| e.latest_version == p.version)
-                        .and_then(|e| {
-                            qm_core::features::gate_error_for(e.min_qm.as_deref(), &e.qm_features)
-                        }),
+                    // The listed release of that version: the latest or one of the others.
+                    ModpackSource::Download => index.find(&m.id).and_then(|e| {
+                        if e.latest_version == p.version {
+                            return qm_core::features::gate_error_for(
+                                e.min_qm.as_deref(),
+                                &e.qm_features,
+                            );
+                        }
+                        e.versions
+                            .iter()
+                            .find(|v| v.version == p.version)
+                            .and_then(|v| {
+                                qm_core::features::gate_error_for(
+                                    v.min_qm.as_deref(),
+                                    &v.qm_features,
+                                )
+                            })
+                    }),
                     _ => None,
                 };
                 m
@@ -408,9 +420,9 @@ impl Service {
     }
 
     /// Where each mod comes from: the pack's version installed already; the pack's files;
-    /// that version's release (the mod index's, or the pack's when it is a release of the
-    /// repository the index lists for the mod); another installed version; the version the
-    /// index lists now; else missing.
+    /// that version's release (the mod index's latest or one of its other versions, or the
+    /// pack's when it is a release of the repository the index lists for the mod); another
+    /// installed version; the version the index lists now; else missing.
     fn plan(
         &self,
         manifest: &ModpackManifest,
@@ -442,6 +454,13 @@ impl Service {
                 if let Some(e) = listed {
                     if e.latest_version == m.version {
                         return at(ModpackSource::Download, &m.version, Some(index_asset(e)));
+                    }
+                    // An older release or a beta the index lists, with its own checksum: what a
+                    // share code, which names only versions, needs.
+                    if let Some(v) = e.versions.iter().find(|v| v.version == m.version) {
+                        let sha = is_sha256(&v.sha256).then(|| v.sha256.to_ascii_lowercase());
+                        let asset = (v.download_url.trim().to_string(), sha);
+                        return at(ModpackSource::Download, &m.version, Some(asset));
                     }
                     let pack_asset =
                         m.download_url

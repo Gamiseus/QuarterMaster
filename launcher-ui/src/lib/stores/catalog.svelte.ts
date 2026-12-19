@@ -86,15 +86,16 @@ class CatalogStore {
     await this.#installFrom(entry, url);
   }
 
-  /** One of `entry.versions` (an older release or a beta) instead of the latest. */
+  /** One of `entry.versions` (an older release or a beta) instead of the latest: installed
+   *  beside the version there is, and used by the active profile only. */
   async installVersion(entry: CatalogEntry, version: CatalogVersion): Promise<void> {
     if (!version.download_url) return;
-    await this.#installFrom(entry, version.download_url);
+    await this.#installFrom(entry, version.download_url, true);
   }
 
-  async #installFrom(entry: CatalogEntry, url: string): Promise<void> {
-    const retry = () => this.#installFrom(entry, url).catch(() => {});
-    const id = await call(commands.catalogInstall(url, null), { retry });
+  async #installFrom(entry: CatalogEntry, url: string, picked = false): Promise<void> {
+    const retry = () => this.#installFrom(entry, url, picked).catch(() => {});
+    const id = await call(picked ? commands.catalogInstallVersion(url) : commands.catalogInstall(url, null), { retry });
     await jobs.track(id, { label: t("installs.installing", { name: entry.name }), success: () => t("installs.installed", { name: entry.name }), retry });
   }
 

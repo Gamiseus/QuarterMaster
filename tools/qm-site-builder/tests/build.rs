@@ -868,3 +868,79 @@ fn an_empty_mod_list_says_so() {
         "{home}"
     );
 }
+
+/// A release the safety scan holds is not offered, and the site's owner hears of it; a listed
+/// version is scanned again when another builder, a changed allowance or a re-uploaded asset
+/// could change the answer.
+#[test]
+fn other_versions_are_scanned_again_when_it_could_matter() {
+    let mut fx = Fx::new("versions-rescan");
+    fx.repo("alice/guns", &["quartermaster-mod"], false);
+    fx.mod_dir("alice/guns", "", "guns", Some("alice/guns"));
+    fx.release(
+        "alice/guns",
+        "v1.0.0",
+        "2026-11-01T00:00:00Z",
+        &[("guns.zip", &["guns"])],
+    );
+    let mods = |v: &str| json!([{ "id": "guns", "name": "Mod guns", "version": v }]);
+    let rels = json!([
+        { "tag": "v1.1.0-beta.1", "published_at": "2026-11-03T00:00:00Z", "prerelease": true,
+          "assets": [{ "name": "guns.zip", "mods": mods("1.1.0-beta.1"),
+                       "files": { "guns/main.lua": "os.execute('calc')\n" } }] },
+        { "tag": "v0.9.0", "published_at": "2026-10-01T00:00:00Z",
+          "assets": [{ "name": "guns.zip", "mods": mods("0.9.0") }] }
+    ]);
+    fx.put("repos/alice/guns/releases.json", &rels.to_string());
+    let b = build(&fx.src(), &Registry::new(), &none(), SITE, NOW).unwrap();
+    let e = &b.index.mods[0];
+    let got: Vec<&str> = e.versions.iter().map(|v| v.version.as_str()).collect();
+    assert_eq!(got, ["0.9.0"], "the held beta is not offered");
+    let h = b
+        .held
+        .iter()
+        .find(|h| h.held.version == "1.1.0-beta.1")
+        .expect("the owner hears of the held beta");
+    assert_eq!(h.held.kinds, ["process_execution"]);
+    assert_eq!(
+        h.kept_version.as_deref(),
+        Some("1.0.0"),
+        "the latest stays listed"
+    );
+    assert_eq!(
+        e.versions[0].scanned_with,
+        qm_site_builder::verify::BUILDER_VERSION
+    );
+
+    // Reused as listed only when this builder scanned it, its asset is the same size, and every
+    // finding it was allowed is still allowed; otherwise downloaded and scanned again.
+    let rebuild = |edit: &dyn Fn(&mut qm_schema::IndexVersion)| {
+        let mut previous = b.index.clone();
+        previous.mods[0].versions[0].sha256 = "c".repeat(64);
+        edit(&mut previous.mods[0].versions[0]);
+        let state = qm_site_builder::State {
+            owners: None,
+            previous: Some(&previous),
+        };
+        qm_site_builder::build_with(&fx.src(), &Registry::new(), &none(), SITE, NOW, &state)
+            .unwrap()
+            .index
+            .mods[0]
+            .versions[0]
+            .sha256
+            .clone()
+    };
+    let real = e.versions[0].sha256.clone();
+    assert_eq!(rebuild(&|_| {}), "c".repeat(64), "reused as listed");
+    assert_eq!(
+        rebuild(&|v| v.scanned_with = "0.0.1".into()),
+        real,
+        "another builder"
+    );
+    assert_eq!(rebuild(&|v| v.size_bytes += 1), real, "a re-uploaded asset");
+    assert_eq!(
+        rebuild(&|v| v.allowed_findings = vec!["native_ffi".into()]),
+        real,
+        "an allowance taken away"
+    );
+}

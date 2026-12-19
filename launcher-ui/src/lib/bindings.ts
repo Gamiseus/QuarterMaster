@@ -1085,6 +1085,17 @@ async catalogInstall(downloadUrl: string, modId: string | null) : Promise<Result
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * One of a catalog mod's other versions, beside the one installed, for the active profile.
+ */
+async catalogInstallVersion(downloadUrl: string) : Promise<Result<JobId, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("catalog_install_version", { downloadUrl }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async modUpdateInstall(modId: string) : Promise<Result<JobId, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("mod_update_install", { modId }) };
@@ -2018,7 +2029,12 @@ export type CatalogVersion = { version: string; release_tag: string; released_at
 /**
  * A beta: marked as a prerelease on GitHub, or its version says so (`1.2.0-beta.1`).
  */
-prerelease: boolean; download_url: string }
+prerelease: boolean; download_url: string; 
+/**
+ * Why the game would skip it with this QuarterMaster (its `min_qm` or `qm_features`), as
+ * "needs QuarterMaster 2.7.0 or newer (this is 2.6.0)"; none when it runs.
+ */
+skipped: string | null }
 /**
  * One source's file for a slot.
  */

@@ -345,6 +345,18 @@ pub fn build_with(
                 kept_version: earlier.map(|e| e.latest_version.clone()),
             });
         }
+        // Another release of a listed mod (an older one, a beta): the latest stays listed.
+        for h in &report.held_versions {
+            held.push(HeldMod {
+                repository: report.full_name.clone(),
+                held: h.clone(),
+                kept_version: report
+                    .mods
+                    .iter()
+                    .find(|m| m.entry.id == h.id)
+                    .map(|m| m.entry.latest_version.clone()),
+            });
+        }
     }
 
     pages.sort_by(|a, b| a.entry.id.cmp(&b.entry.id));

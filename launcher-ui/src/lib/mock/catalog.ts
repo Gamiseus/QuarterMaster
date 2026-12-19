@@ -29,6 +29,7 @@ function github(
     released_at: at,
     prerelease: beta,
     download_url: `https://github.com/${repo}/releases/download/v${version}/${asset}`,
+    skipped: null,
   });
   // Newest first, as the backend sorts them (the fixtures list them that way).
   const versions = asset ? [...others.filter((o) => o[1] > updated), [manifest.version, updated, false] as Other, ...others.filter((o) => o[1] <= updated)].map((o) => release(...o)) : [];

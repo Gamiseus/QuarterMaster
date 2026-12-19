@@ -56,6 +56,12 @@ test("a beta can be picked from a mod's versions on Browse", async ({ page }) =>
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Installed HUD Compass.")).toBeVisible();
   await expect(card.getByText("Installed 1.5.0-beta.1")).toBeVisible();
+  // Reopened: the version there is reads Reinstall, and the dialog says a pick goes beside it.
+  await card.getByRole("button", { name: "Versions" }).click();
+  await expect(dialog.getByText("It goes beside the version you have")).toBeVisible();
+  await expect(rows.nth(0).getByRole("button", { name: "Reinstall" })).toBeVisible();
+  await expect(rows.nth(1).getByRole("button", { name: "Install 1.4.0" })).toBeVisible();
+  if (process.env.QM_PREVIEW_AFTER) await page.screenshot({ path: process.env.QM_PREVIEW_AFTER });
 });
 
 test("Browse asks before putting an older version in place of a newer one", async ({ page }) => {
