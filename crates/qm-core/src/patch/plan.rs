@@ -1678,6 +1678,23 @@ fn layer_patches_with(
         ));
     }
 
+    // Campaign length: the war's end at another step, and the game's checks by step on its scale.
+    // The step map runs after every other patch (its own priority).
+    for p in crate::patch::campaign::build_length_patches(&raw.mods, &active) {
+        let priority = match &p {
+            Patch::Regex(r) => r
+                .priority
+                .unwrap_or(crate::patch::faction::FACTION_PATCH_PRIORITY),
+            _ => crate::patch::faction::FACTION_PATCH_PRIORITY,
+        };
+        out.push((
+            p,
+            priority,
+            PathBuf::from("qm/campaign"),
+            HashMap::new(),
+        ));
+    }
+
     // Snow: a map's snow falls at any step, and goes with the map.
     for p in crate::patch::campaign::build_snow_patches(&raw.mods, &active) {
         out.push((

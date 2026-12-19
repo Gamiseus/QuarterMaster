@@ -334,8 +334,20 @@
     },
     "campaign": {
       "additionalProperties": false,
-      "description": "The Campaign's maps: which of the game's map builders makes the battle at a step, whether it snows, and images shown while a map holds. Needs \"campaign_maps\" in qm_features.",
+      "description": "The Campaign's maps: which of the game's map builders makes the battle at a step, whether it snows, and images shown while a map holds. Needs \"campaign_maps\" in qm_features. Its length and days: \"campaign_length\" as well.",
       "properties": {
+        "days": {
+          "description": "The day the war is lost on (the game's: 333; one day per battle, more after a missed link-up). Unset: the same as length. Needs \"campaign_length\" in qm_features.",
+          "maximum": 3330,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "length": {
+          "description": "The step that wins the war (the game's: 333). The game's checks by step (weapons, vehicles, events, ribbons, snow, sectors) then read the matching step of the game's Campaign, so a shorter Campaign passes through every sector. Needs \"campaign_length\" in qm_features.",
+          "maximum": 3330,
+          "minimum": 2,
+          "type": "integer"
+        },
         "maps": {
           "items": {
             "additionalProperties": false,
@@ -4428,7 +4440,7 @@
     },
     "campaign": {
       "$ref": "#/definitions/campaign",
-      "description": "The Campaign's maps, for any mod: snow (true, \"patchy\" or false), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/"
+      "description": "The Campaign's maps, for any mod: snow (true, \"patchy\" or false), and maps, a list of entries with where (Campaign steps and sectors), builder (one of the game's map builders: beach, swamp, hedgerow, town, ruined, mortain, rural_brest, new_brest, aachen, forest, rhine, ardenne, roer, cologne, heart_of_germany), weight, snow and sprites (game image -> an image file in the mod, shown while the map holds). Step 1 on another builder than beach starts as any other battle. Needs \"campaign_maps\" in qm_features. length (the step that wins the war) and days (the day it is lost on) make a Campaign of another length, with the game's checks by step read on its scale; they need \"campaign_length\" as well. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/"
     },
     "civilians": {
       "description": "People of neither side on the battle map, for any mod: groups by count and Campaign battle (where), starting in and around the map's buildings, each drawn with one of its looks (a folder of frames). They wander, run from gunfire and blasts, and can be hit by stray shots and explosions; killing one can cost the shooter experience (penalty), and some can be enemy fighters in hiding (hidden). Files are relative to the mod folder. Needs \"civilians\" in qm_features. See the modding wiki's Civilians page: https://gamiseus.github.io/wiki/civilians/",

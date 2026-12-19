@@ -2616,6 +2616,19 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "faction.toml has [campaign]. Add \"campaign_maps\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 cannot read it and would leave the whole faction out.".to_string(),
         ));
     }
+    // A Campaign of another length: its own feature, for the step hooks.
+    let sets_length = |t: Option<&toml::Value>| {
+        t.and_then(|c| c.as_table())
+            .is_some_and(|c| c.contains_key("length") || c.contains_key("days"))
+    };
+    if (sets_length(qm_table.as_ref().and_then(|q| q.get("campaign")))
+        || sets_length(faction.as_ref().and_then(|f| f.get("campaign"))))
+        && !listed("campaign_length")
+    {
+        out.push(ManifestDiagnostic::warning(
+            "[campaign] sets length or days. Add \"campaign_length\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that end the war at another step only for a mod that lists it, and a QuarterMaster older than 2.6.0 ignores them.".to_string(),
+        ));
+    }
     if (uses("QM.Campaign") || uses("map_built")) && !listed("campaign_maps") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Campaign or the map_built event. Add \"campaign_maps\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 has neither.".to_string(),
@@ -4857,6 +4870,31 @@ snow = false
         assert!(lua_feature_diagnostics(m.path(), &with)
             .iter()
             .all(|x| !x.message.contains("Add \"campaign_maps\"")));
+        // No length: campaign_length isn't asked for.
+        assert!(!text.iter().any(|t| t.contains("campaign_length")));
+    }
+
+    #[test]
+    fn campaign_length_lint() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n\n[campaign]\nlength = 200\ndays = 150\n",
+        )
+        .unwrap();
+        let maps = ["campaign_maps".to_string()];
+        let d = lua_feature_diagnostics(m.path(), &maps);
+        let text: Vec<&str> = d.iter().map(|x| x.message.as_str()).collect();
+        assert!(
+            text.iter()
+                .any(|t| t.starts_with("[campaign] sets length or days. Add \"campaign_length\"")),
+            "{text:?}"
+        );
+        assert!(text.iter().any(|t| t.contains("can't be won")), "{text:?}");
+        let both = ["campaign_maps".to_string(), "campaign_length".to_string()];
+        assert!(lua_feature_diagnostics(m.path(), &both)
+            .iter()
+            .all(|x| !x.message.contains("Add \"campaign_length\"")));
     }
 
     #[test]

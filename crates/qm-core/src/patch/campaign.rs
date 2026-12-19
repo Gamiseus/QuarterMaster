@@ -154,6 +154,126 @@ pub const SNOW_SITES: &[(&str, &str, &str, &str, usize)] = &[
     ),
 ];
 
+/// The feature name a mod lists for `[campaign]` `length` and `days`.
+pub const LENGTH_FEATURE: &str = "campaign_length";
+
+/// The war's end, by `[campaign]` `length` and `days` (`QM.Campaign.length`, `days`): the
+/// Campaign menu's checks for a won war (step 333) and a lost one (day 333).
+pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
+    (
+        "qm_campaign_won",
+        "includes/urb_engine.lua",
+        r#"player\.gainz >= 333"#,
+        r#"player.gainz >= __qm_campaign_length()"#,
+        2,
+    ),
+    (
+        "qm_campaign_lost",
+        "includes/urb_engine.lua",
+        r#"player\.dayz >= 333"#,
+        r#"player.dayz >= __qm_campaign_days()"#,
+        2,
+    ),
+    // The map the game builds goes by the step of the game's Campaign.
+    (
+        "qm_campaign_step_biome",
+        "includes/mapBuild.lua",
+        r#"(?m)^([ \t]*)foo = player\.gainz[ \t]*$"#,
+        r#"${1}foo = __qm_vstep()"#,
+        1,
+    ),
+    // The debrief's sector, by the step the battle started at.
+    (
+        "qm_campaign_step_debrief",
+        "includes/urb_engine.lua",
+        r#"player\.gainStart(\s*)(==|~=|<=|>=|<|>)(\s*)(\d+)"#,
+        r#"__qm_vstep(player.gainStart)${1}${2}${3}${4}"#,
+        18,
+    ),
+    // The chance of a German counter-attack grows with the step.
+    (
+        "qm_campaign_step_counter",
+        "includes/bcChecks.lua",
+        r#"\(player\.gainz/3\)"#,
+        r#"(__qm_vstep()/3)"#,
+        1,
+    ),
+];
+
+/// The step map: every check of the Campaign's step against a number, in the files the game
+/// loads, reads the matching step of the game's Campaign (`QM.Campaign.vanillaStep`, the step
+/// itself outside the Campaign or at the game's length). (target, matches in the game's code.)
+pub const STEP_MAP_FILES: &[(&str, usize)] = &[
+    ("main.lua", 1),
+    ("includes/ai.lua", 34),
+    ("includes/bcChecks.lua", 28),
+    ("includes/drawFiles.lua", 4),
+    ("includes/mapBuild.lua", 138),
+    ("includes/mnb2.lua", 22),
+    ("includes/urb_engine.lua", 163),
+];
+
+/// A check of the step against a number.
+pub const STEP_MAP_PATTERN: &str = r#"player\.gainz(\s*)(==|~=|<=|>=|<|>)(\s*)(\d+)"#;
+pub const STEP_MAP_PAYLOAD: &str = r#"__qm_vstep()${1}${2}${3}${4}"#;
+
+/// After every other patch, QuarterMaster's own included: the checks they write or keep (the
+/// Roer's, the snow's) are read on the Campaign's scale too.
+const STEP_MAP_PRIORITY: crate::patch::Priority = crate::patch::faction::FACTION_PATCH_PRIORITY + 5;
+
+/// Whether a loaded mod lists `campaign_length` or an active faction sets `length` or `days`.
+pub fn length_wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
+    mods.iter().any(|m| m.features.contains(LENGTH_FEATURE))
+        || active.iter().any(|lf| {
+            lf.faction
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.length.is_some() || c.days.is_some())
+        })
+}
+
+/// The war's end and the step map, for a mod that lists `campaign_length` or an active
+/// faction whose `[campaign]` sets `length` or `days`.
+pub fn build_length_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
+    if !length_wanted(mods, active) {
+        return Vec::new();
+    }
+    let mut out: Vec<Patch> = LENGTH_SITES
+        .iter()
+        .map(|(id, target, pattern, payload, times)| {
+            regex_patch_times(
+                id,
+                "QuarterMaster Campaign: the war's length",
+                target,
+                pattern,
+                payload,
+                *times,
+            )
+        })
+        .collect();
+    for (target, _) in STEP_MAP_FILES {
+        let id = format!(
+            "qm_campaign_step_map_{}",
+            target.trim_start_matches("includes/").trim_end_matches(".lua")
+        );
+        let mut p = regex_patch_times(
+            &id,
+            "QuarterMaster Campaign: the game's checks by step, on the Campaign's scale",
+            target,
+            STEP_MAP_PATTERN,
+            STEP_MAP_PAYLOAD,
+            1,
+        );
+        if let Patch::Regex(r) = &mut p {
+            // Every check there is, however many the game has.
+            r.times = None;
+            r.priority = Some(STEP_MAP_PRIORITY);
+        }
+        out.push(p);
+    }
+    out
+}
+
 fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
     mods.iter().any(|m| m.features.contains(FEATURE))
         || active.iter().any(|lf| lf.faction.campaign.is_some())
@@ -256,6 +376,69 @@ mod tests {
     fn no_hooks_unless_asked() {
         assert!(build_campaign_patches(&[ModMeta::default()], &[]).is_empty());
         assert!(build_snow_patches(&[ModMeta::default()], &[]).is_empty());
+        assert!(build_length_patches(&[ModMeta::default()], &[]).is_empty());
+        // campaign_maps alone leaves the game's steps alone.
+        let maps = ModMeta {
+            id: "example_mod".into(),
+            features: [FEATURE.to_string()].into_iter().collect(),
+            ..ModMeta::default()
+        };
+        assert!(build_length_patches(&[maps], &[]).is_empty());
+    }
+
+    /// The war's end and the step map fit the game's code: each hook matches as often as it
+    /// says, the step map finds as many checks as it says, and afterwards no check of the step
+    /// against a number is left in the files the game loads.
+    #[test]
+    fn length_hooks_fit_the_games_code() {
+        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        let meta = ModMeta {
+            id: "example_mod".into(),
+            features: [LENGTH_FEATURE.to_string()].into_iter().collect(),
+            ..ModMeta::default()
+        };
+        let patches = build_length_patches(&[meta], &[]);
+        assert_eq!(patches.len(), LENGTH_SITES.len() + STEP_MAP_FILES.len());
+        let mut files: std::collections::BTreeMap<String, crop::Rope> = Default::default();
+        let expected: Vec<(&str, usize)> = LENGTH_SITES
+            .iter()
+            .map(|(_, t, _, _, n)| (*t, *n))
+            .chain(STEP_MAP_FILES.iter().copied())
+            .collect();
+        for (patch, (target, times)) in patches.iter().zip(&expected) {
+            let Patch::Regex(p) = patch else {
+                panic!("{target}: a regex patch")
+            };
+            let rope = files.entry(target.to_string()).or_insert_with(|| {
+                crop::Rope::from(
+                    String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).as_ref(),
+                )
+            });
+            let entry = p.apply(target, rope, Path::new("test")).unwrap();
+            assert_eq!(
+                entry.matched_count, *times,
+                "{:?} on {target}: {:?}",
+                p.id, entry.warnings
+            );
+        }
+        let left = regex::Regex::new(STEP_MAP_PATTERN).unwrap();
+        for (target, rope) in &files {
+            let text = rope.to_string();
+            assert!(!left.is_match(&text), "{target}: a check of the step left");
+        }
+        let urb = files["includes/urb_engine.lua"].to_string();
+        assert_eq!(urb.matches("player.gainz >= __qm_campaign_length()").count(), 2);
+        assert_eq!(urb.matches("player.dayz >= __qm_campaign_days()").count(), 2);
+        assert!(urb.contains("__qm_vstep() >= 330 and __qm_vstep() < 333"));
+        // Steps counted against days stay the Campaign's own.
+        assert!(urb.contains("if(player.gainz >= player.dayz)then"));
+        assert!(files["includes/mapBuild.lua"]
+            .to_string()
+            .contains("foo = __qm_vstep()"));
     }
 
     /// The snow hooks match the game's code as often as they say.

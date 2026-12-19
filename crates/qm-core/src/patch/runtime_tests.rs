@@ -1727,6 +1727,65 @@ done()
     );
 }
 
+/// Campaign length: the war's end and the day it is lost on, the last source's; the step of the
+/// game's Campaign each step stands for (both ends fixed, evenly between, nothing outside the
+/// Campaign or at the game's length); sectors and the top bar's count by it.
+#[test]
+fn campaign_length() {
+    run(
+        &[
+            "events_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "data_runtime.lua",
+            "campaign_runtime.lua",
+        ],
+        r#"
+function generateBiome() end
+function progressTell() return "game" end
+player = { gameType = 0, gainz = 1, dayz = 1, shuffleMaps = 0 }
+--RUNTIMES--
+local M, W = QM.Campaign, QM.Where
+check(M.length() == 333 and M.days() == 333 and __qm_campaign_length() == 333, "the game's war")
+player.gainz = 120
+check(__qm_vstep() == 120 and M.vanillaStep(7) == 7, "at the game's length, the step itself")
+check(progressTell() == "game", "the game's count at its length")
+
+M.add("faction", { length = 300 }, true)
+M.add("m", { length = 200, maps = {} }, false)
+check(M.length() == 200 and M.days() == 200, "the last source's length; days follow it")
+M.add("n", { days = 250 }, false)
+check(M.length() == 200 and M.days() == 250 and __qm_campaign_days() == 250, "days of their own")
+
+check(M.vanillaStep(1) == 1 and M.vanillaStep(200) == 333, "both ends: " .. M.vanillaStep(200))
+check(M.vanillaStep(100) == 166, "evenly between: " .. M.vanillaStep(100))
+check(M.vanillaStep(201) == 334, "past the end, one for one")
+local last = 0
+for s = 1, 200 do
+  local v = M.vanillaStep(s)
+  check(v > last, "the steps keep their order at " .. s)
+  check(M.vanillaStep(M.stepOf(v)) == v and M.stepOf(v) == s, "stepOf finds " .. s)
+  last = v
+end
+-- The ribbon for the Elbe (steps 330 to 332) still comes before the war is won.
+check(M.vanillaStep(199) >= 330 and M.vanillaStep(199) < 333, "the Elbe's step: " .. M.vanillaStep(199))
+player.gainz = 100
+check(__qm_vstep() == 166 and __qm_vstep(player.gainz) == 166, "the step now")
+check(W.sector() == 12 and W.sector(1) == 1 and W.sector(200) == 19, "sectors by the game's step: " .. W.sector())
+-- The top bar: through the Rhine (163 to 184) in this Campaign's steps.
+local first, after = M.stepOf(163), M.stepOf(185)
+check(progressTell() == (100 - first) .. "/" .. (after - first), "the top bar's count: " .. progressTell())
+player.gainz = 1
+check(progressTell() == "1/1", "the beach")
+
+-- Classic keeps its own count.
+player.gameType, player.gainz = 1, 8
+check(__qm_vstep() == 8 and progressTell() == "game", "Classic's steps untouched")
+done()
+"#,
+    );
+}
+
 /// Campaign maps: the builder of a step (always, weights, sector weights), Shuffle Maps left to
 /// the game, step 1 off the beach (no landing), snow, the map's images under a condition's, a
 /// save's images again, the Roer's river by the builder, outside a Campaign nothing, and a

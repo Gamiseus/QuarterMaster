@@ -241,10 +241,25 @@ pub fn check_always<'a>(
         .collect()
 }
 
+/// The game's Campaign: the step that wins the war, and the day it is lost on.
+pub const VANILLA_LENGTH: i64 = 333;
+
+/// The longest Campaign `length` and `days` take.
+pub const MAX_LENGTH: i64 = 3330;
+
+/// How far ahead of the days the game lets the steps run (`postMissionAdmin`: at most 10 days
+/// ahead, and the step won on the battle's day).
+pub const STEPS_AHEAD: i64 = 11;
+
 /// `[campaign]`: the Campaign's maps, and its snow.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CampaignDef {
+    /// The step that wins the war (the game's: 333). The game's checks by step then read the
+    /// matching step of the game's Campaign.
+    pub length: Option<i64>,
+    /// The day the war is lost on (the game's: 333). Unset: the same as `length`.
+    pub days: Option<i64>,
     /// Every map's snow ([`Snow`]). Unset: the game's chance (some Hurtgen Forest maps, half
     /// the Ardennes').
     pub snow: Option<Snow>,
@@ -272,6 +287,10 @@ pub struct MapDef {
 /// `[campaign]`, checked. Sprite files as written (a faction's become full paths).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ResolvedCampaign {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub length: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snow: Option<Snow>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -305,7 +324,16 @@ pub fn resolve_campaign(
     diags: &mut Vec<ManifestDiagnostic>,
 ) -> Option<ResolvedCampaign> {
     let mut ok = true;
+    let (length, days) = match resolve_length(label, def, diags) {
+        Some(v) => v,
+        None => {
+            ok = false;
+            (None, None)
+        }
+    };
     let mut out = ResolvedCampaign {
+        length,
+        days,
         snow: def.snow,
         maps: Vec::new(),
     };
@@ -382,6 +410,52 @@ pub fn resolve_campaign(
     ok.then_some(out)
 }
 
+/// `length` and `days`, checked: (length, days) as written, or None on an error.
+#[allow(clippy::type_complexity)]
+fn resolve_length(
+    label: &str,
+    def: &CampaignDef,
+    diags: &mut Vec<ManifestDiagnostic>,
+) -> Option<(Option<u32>, Option<u32>)> {
+    let mut ok = true;
+    if let Some(l) = def.length {
+        if !(2..=MAX_LENGTH).contains(&l) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.length: the step that wins the war, from 2 to {MAX_LENGTH} (the game's is {VANILLA_LENGTH})."
+            )));
+            ok = false;
+        }
+    }
+    if let Some(d) = def.days {
+        if !(1..=MAX_LENGTH).contains(&d) {
+            diags.push(ManifestDiagnostic::error(format!(
+                "{label}.days: the day the war is lost on, from 1 to {MAX_LENGTH} (the game's is {VANILLA_LENGTH})."
+            )));
+            ok = false;
+        }
+    }
+    if !ok {
+        return None;
+    }
+    let length = def.length.unwrap_or(VANILLA_LENGTH);
+    let days = def.days.unwrap_or(length);
+    if def.days.is_some() && days + STEPS_AHEAD <= length {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}.days: the war can't be won: the steps run at most {} ahead of the days, so step {length} comes after day {days}.",
+            STEPS_AHEAD - 1
+        )));
+    }
+    if def.length.is_some_and(|l| l < 19) {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}.length: shorter than the game's 19 sectors, so some sectors never come."
+        )));
+    }
+    Some((
+        def.length.map(|l| l as u32),
+        def.days.map(|d| d as u32),
+    ))
+}
+
 /// Two entries with a builder that are both "always" in one sector: the later one is taken.
 fn check_map_overlaps(label: &str, maps: &[ResolvedMap]) -> Vec<ManifestDiagnostic> {
     let mut by_sector: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
@@ -409,4 +483,53 @@ fn check_map_overlaps(label: &str, maps: &[ResolvedMap]) -> Vec<ManifestDiagnost
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+    use crate::manifest::DiagnosticSeverity;
+
+    fn check(toml_text: &str) -> (Option<ResolvedCampaign>, Vec<ManifestDiagnostic>) {
+        let def: CampaignDef = toml::from_str(toml_text).unwrap();
+        let mut diags = Vec::new();
+        let r = resolve_campaign("[campaign]", &def, Some(&[]), &[], &mut diags);
+        (r, diags)
+    }
+
+    #[test]
+    fn length_and_days() {
+        let (r, d) = check("length = 200\ndays = 220");
+        let r = r.unwrap();
+        assert_eq!((r.length, r.days), (Some(200), Some(220)));
+        assert!(d.is_empty(), "{d:?}");
+        // Unset: nothing written, the game's.
+        let (r, _) = check("snow = true");
+        let r = r.unwrap();
+        assert_eq!((r.length, r.days), (None, None));
+    }
+
+    #[test]
+    fn out_of_range_is_an_error() {
+        for bad in ["length = 1", "length = 99999", "days = 0"] {
+            let (r, d) = check(bad);
+            assert!(r.is_none(), "{bad}");
+            assert!(
+                d.iter().any(|x| x.severity == DiagnosticSeverity::Error),
+                "{bad}: {d:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_war_that_cant_be_won_and_a_short_one_warn() {
+        let (r, d) = check("length = 200\ndays = 150");
+        assert!(r.is_some());
+        assert!(d.iter().any(|x| x.message.contains("can't be won")), "{d:?}");
+        // Ten days ahead and the battle's own step: just winnable.
+        let (_, d) = check("length = 200\ndays = 190");
+        assert!(d.is_empty(), "{d:?}");
+        let (_, d) = check("length = 10");
+        assert!(d.iter().any(|x| x.message.contains("19 sectors")), "{d:?}");
+    }
 }

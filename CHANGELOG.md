@@ -2,6 +2,12 @@
 
 Versions are `Major.Minor.Patch`.
 
+## Unreleased
+
+- `[campaign]` `length` (feature `campaign_length`): the step that wins the war, 2 to 3330 (the game's is 333). The game's checks of the step against a number (about 390 in seven files: weapons, vehicles, events, ribbons, snow, sectors, the map built) then read the step of the game's Campaign it stands for, spread evenly from step 1 to the last, so a 200-step Campaign passes through every sector and gets the game's content at the same points. The top bar's count through a sector, the debrief's sector, QuarterMaster's `where` sectors and the snowy ground go by it too; steps counted against days stay the Campaign's own. `QM.Campaign.length()`, `QM.Campaign.vanillaStep(step)` and `QM.Campaign.stepOf(vanilla_step)` in Lua
+- `[campaign]` `days`: the day the war is lost on (the game's is 333); unset, the same as `length`. Lint warns when the war can't be won (the steps run at most 10 days ahead). `QM.Campaign.days()` in Lua
+- lint asks for `campaign_length` where `[campaign]` sets `length` or `days`
+
 ## 2.5.0
 
 - launcher: a mod release that is out before the site's mod list names it is offered at once: the update check asks the repository of each listed mod you have for its latest release, and takes each mod's version, download and checksum from the release's `qm-release-index.json`, or a one-mod repository's version from its tag. Browse lists it too, and its Refresh runs the check
