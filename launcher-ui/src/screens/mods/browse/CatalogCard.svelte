@@ -104,7 +104,8 @@
           {#if entry.installed && v.version === entry.installed_version}<Badge tone="ok">{t("mods.catalog_card.versions_yours")}</Badge>{/if}
         </span>
         {#if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
-        <Button size="sm" variant={v.prerelease ? "ghost" : "primary"} disabled={reason !== null} onclick={() => installVersion(v)}>
+        <!-- A beta's is framed in the accent, not filled: there, but not the one recommended. -->
+        <Button size="sm" variant={v.prerelease ? "secondary" : "primary"} class={v.prerelease ? "beta-install" : ""} disabled={reason !== null} onclick={() => installVersion(v)}>
           {t("mods.catalog_card.install_version", { version: v.version })}
         </Button>
       </li>
@@ -144,6 +145,12 @@
 
   .when {
     font-size: var(--qm-text-12);
+  }
+
+  .version :global(.beta-install) {
+    border-color: var(--qm-accent);
+    color: var(--qm-accent);
+    font-weight: 600;
   }
 
   .card {
