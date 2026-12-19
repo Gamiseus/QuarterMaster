@@ -34,7 +34,7 @@ pub const SITES: &[Site] = &[
         pattern: r#"\(\(player\.deployedTroops\[idz\]\.weapon\.ammo > 0 and player\.deployedTroops\[idz\]\.weapon\.class ~= "atRifle"\) or \(player\.deployedTroops\[idz\]\.weapon\.class == "atRifle" and player\.deployedTroops\[idz\]\.atRifleShot > 0\)\)"#,
         payload: r#"(__qm_wk_can_fire(player.deployedTroops[idz]))"#,
         times: 1,
-        keys: &["ammo", "when_empty"],
+        keys: &["ammo", "when_empty", "ranged"],
     },
     Site {
         id: "qm_weapons_ammo_shot_player",
@@ -106,7 +106,7 @@ pub const SITES: &[Site] = &[
         pattern: r#"\(\(player\.deployedTroops\[idz\]\.weapon\.ammo > 0 and player\.deployedTroops\[idz\]\.weapon\.class ~= "atRifle"\) or \(player\.deployedTroops\[idz\]\.weapon\.class == "atRifle" and player\.deployedTroops\[idz\]\.atRifleShot > 0\)\)"#,
         payload: r#"(__qm_wk_can_fire(player.deployedTroops[idz]))"#,
         times: 1,
-        keys: &["ammo", "when_empty"],
+        keys: &["ammo", "when_empty", "ranged"],
     },
     Site {
         id: "qm_weapons_ammo_shot_ai",
@@ -344,7 +344,61 @@ pub const SITES: &[Site] = &[
         times: 1,
         keys: &["vehicle_damage"],
     },
+    Site {
+        // combatDecision, after the grenades, launchers and calls it may use instead: where
+        // the game aims and fires, a hand-to-hand weapon doesn't (and charges, with charge).
+        id: "qm_weapons_melee_only",
+        name: "QuarterMaster Weapons: a hand-to-hand weapon is never fired (ranged, charge)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)else(\s+-- we do a check to see if the mortar man will enage with his rifle)"#,
+        payload: r#"${1}elseif(__qm_wk_melee_only(dude, target)) then${1}else${2}"#,
+        times: 1,
+        keys: &["ranged", "charge"],
+    },
+    Site {
+        // The reload's nine timed steps (reload2 to reload10), scaled together.
+        id: "qm_weapons_reload_time",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/ai.lua",
+        pattern: r#"(player\.deployedTroops\[i\]\.state = "reload\d+"\s+player\.deployedTroops\[i\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[i])"#,
+        times: 9,
+        keys: &["reload_time"],
+    },
+    Site {
+        // A shot at a soldier, once the game has rolled it: soldier_fired, muzzle smoke.
+        id: "qm_weapons_fired_soldier",
+        name: "QuarterMaster Weapons: a soldier fired (soldier_fired, muzzle_smoke)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(\n[ \t]*)(if\(player\.deployedTroops\[idz\]\.weapon\.action == "semi"\) then\s+player\.deployedTroops\[idz\]\.consShot)"#,
+        payload: r#"${1}__qm_wk_fired(player.deployedTroops[idz], player.deployedTroops[tgt], dicez < baseBonus)${1}${2}"#,
+        times: 1,
+        keys: &[FIRED_KEY],
+    },
+    Site {
+        // A shot at a vehicle (the game rolls its hit later).
+        id: "qm_weapons_fired_vehicle",
+        name: "QuarterMaster Weapons: a soldier fired (soldier_fired, muzzle_smoke)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)(local shotDistance\s+--[^\n]*\s+if\(player\.deployedTroops\[idz\]\.targetPointer > 0\) then\s+shotDistance = distanceCheck2\(player\.deployedTroops\[idz\], player\.deployedVehicles\[tgt\]\))"#,
+        payload: r#"${1}__qm_wk_fired(player.deployedTroops[idz], player.deployedVehicles[tgt])${1}${2}"#,
+        times: 1,
+        keys: &[FIRED_KEY],
+    },
 ];
+
+/// The key whose hooks also raise `soldier_fired`: they go in for a mod that lists
+/// `combat_events` too.
+pub const FIRED_KEY: &str = "muzzle_smoke";
+
+/// The feature whose events include `soldier_fired`.
+pub const EVENTS_FEATURE: &str = "combat_events";
+
+/// The feature for hand-to-hand weapons, reloads, muzzle smoke, volleys and impact explosions.
+pub const ERA_FEATURE: &str = "era_weapons";
+
+/// The weapon keys of `era_weapons` that need hooks.
+pub const ERA_KEYS: [&str; 4] = ["ranged", "charge", "reload_time", "muzzle_smoke"];
 
 /// The behaviour keys a faction's weapons set.
 fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
@@ -370,7 +424,14 @@ fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
 /// need; nothing otherwise.
 pub fn build_weapon_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
     let all = mods.iter().any(|m| m.features.contains(FEATURE));
-    let keys = faction_keys(active);
+    let mut keys = faction_keys(active);
+    if mods.iter().any(|m| m.features.contains(EVENTS_FEATURE)) {
+        keys.insert(FIRED_KEY);
+    }
+    // A mod's Lua may set the era keys on any weapon.
+    if mods.iter().any(|m| m.features.contains(ERA_FEATURE)) {
+        keys.extend(ERA_KEYS);
+    }
     SITES
         .iter()
         .filter(|s| all || s.keys.iter().any(|k| keys.contains(k)))

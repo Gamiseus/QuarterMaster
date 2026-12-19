@@ -2,6 +2,18 @@
 
 Versions are `Major.Minor.Patch`.
 
+## Unreleased
+
+- weapons of another era (feature `era_weapons`), in `[[weapons]]`, `[weapon_kinds]` and `QM.Weapons`:
+  - `ranged = false`: a hand-to-hand weapon. Its soldier never aims or fires it and fights in the game's hand-to-hand within 30 pixels; he still throws grenades and uses launchers. `charge = true` sends him at the enemy he would have fired at, as the game's zombies go
+  - `reload_time`: the seconds a reload takes (the game's are 5.4 for every gun); its nine steps are scaled together
+  - `muzzle_smoke`: the seconds each shot's smoke hangs in front of the muzzle, blocking sight as a smoke grenade's does. A shot by smoke already there thickens it, and there are never more than 48 clouds at once
+  - `volley_stagger`: a volley weapon. An ability with `volley = true` (or `{ weapons = [...], stagger = s }`) fires every one of the player's that has an enemy in reach at the nearest one, the shots spread over that many seconds. `QM.Weapons.volley(opts)` in Lua
+- `[[explosions]]` `impact = true`: no blast, smoke, sparks, fire or crater; only the soldier within `frag_radius` (8 unless set) of where it lands takes `frag_damage`, for arrows and musket balls. With `solid_shot = true` every soldier within `frag_radius` of the line from the one who fired it to where it lands is hit, for round shot. A bow is a weapon whose `fires` is an arrow ordnance with such an explosion. `QM.Explosions.register` takes both keys
+- events: `soldier_fired` (shooter, target, hit, x, y) for each shot a soldier fires at a soldier or a vehicle; `hit` is nil where the game rolls it later or the shot left as ordnance. It comes with `combat_events` or `era_weapons`
+- templates: `faction-era-weapons`, a sabre that charges, a bow, a musket that is slow to load, smokes and fires in volleys, a cannon ball, and "Fire by rank"
+- lint asks for `era_weapons` where a faction or the mod's Lua uses these keys or `soldier_fired`
+
 ## 2.5.0
 
 - launcher: a mod release that is out before the site's mod list names it is offered at once: the update check asks the repository of each listed mod you have for its latest release, and takes each mod's version, download and checksum from the release's `qm-release-index.json`, or a one-mod repository's version from its tag. Browse lists it too, and its Refresh runs the check

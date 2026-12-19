@@ -1355,7 +1355,7 @@ function R.load_ordnance(f)
     return
   end
   for _, e in ipairs(f.explosions or {}) do
-    local def = { id = e.id, based_on = e.based_on }
+    local def = { id = e.id, based_on = e.based_on, impact = e.impact, solid_shot = e.solid_shot }
     for k, v in pairs(e.numbers or {}) do def[k] = v end
     X.register(def)
   end

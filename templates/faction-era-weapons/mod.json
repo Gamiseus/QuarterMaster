@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Weapons of another era: a sabre that charges, a bow that shoots arrows, a musket that is slow to load, smokes and fires in volleys, and a cannon ball.",
+  "category": "Content",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "ordnance",
+    "weapon_kinds",
+    "weapon_melee",
+    "abilities",
+    "ability_kinds",
+    "era_weapons"
+  ]
+}

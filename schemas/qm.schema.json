@@ -1056,6 +1056,10 @@
           "$ref": "#/definitions/local_id",
           "description": "Its name in this faction."
         },
+        "impact": {
+          "description": "No blast, smoke, fire or crater: only the soldier within frag_radius (8 unless set) of where it lands takes frag_damage, with morale_hit if set (an arrow, a musket ball). Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
+        },
         "morale_hit": {
           "description": "Morale lost nearby.",
           "minimum": 0,
@@ -1065,6 +1069,10 @@
           "description": "How big it is drawn.",
           "minimum": 0,
           "type": "number"
+        },
+        "solid_shot": {
+          "description": "With impact: every soldier within frag_radius of the line from the one who fired it to where it lands is hit (a cannon's round shot). Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
         },
         "stun_range": {
           "description": "Reach of the stun.",
@@ -3575,6 +3583,10 @@
         "casing": {
           "$ref": "#/definitions/casing"
         },
+        "charge": {
+          "description": "With ranged = false: the soldier runs at the enemy he would have fired at, as the game's zombies do. Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
+        },
         "close_range": {
           "description": "A shotgun's range: much more accurate and twice the damage up close, weaker far off. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
@@ -3646,6 +3658,12 @@
           "description": "Three misses in four shake the target's morale once more. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
+        "muzzle_smoke": {
+          "description": "Seconds each shot's smoke hangs in front of the muzzle, blocking sight as a smoke grenade's does (a shot by smoke already there thickens it). Needs \"era_weapons\" in qm_features.",
+          "maximum": 30,
+          "minimum": 0,
+          "type": "number"
+        },
         "name": {
           "description": "Used as the squad UI text when there is no description.",
           "type": "string"
@@ -3668,6 +3686,16 @@
         "prone": {
           "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
           "type": "boolean"
+        },
+        "ranged": {
+          "description": "false: a hand-to-hand weapon (a sword, a spear). Its soldier never aims or fires it; he fights in the game's hand-to-hand within 30 pixels, and still throws grenades and uses launchers. Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
+        },
+        "reload_time": {
+          "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
+          "maximum": 120,
+          "minimum": 0.1,
+          "type": "number"
         },
         "replaces_pickup": {
           "description": "A new weapon: the faction's soldiers get it when they pick up that game AT rifle as loot, in its place. Give it a kind like the AT rifle it replaces, so it keeps the game's AT rifle behaviour. Needs \"weapon_kinds\" in qm_features.",
@@ -3736,6 +3764,12 @@
           },
           "type": "object"
         },
+        "volley_stagger": {
+          "description": "Makes it a volley weapon: an ability with volley fires every one at once, the shots spread over this many seconds. Needs \"era_weapons\" in qm_features.",
+          "maximum": 10,
+          "minimum": 0,
+          "type": "number"
+        },
         "when_empty": {
           "$ref": "#/definitions/when_empty"
         }
@@ -3762,6 +3796,10 @@
         },
         "casing": {
           "$ref": "#/definitions/casing"
+        },
+        "charge": {
+          "description": "With ranged = false: the soldier runs at the enemy he would have fired at, as the game's zombies do. Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
         },
         "close_range": {
           "description": "A shotgun's range: much more accurate and twice the damage up close, weaker far off. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features.",
@@ -3816,6 +3854,12 @@
           "description": "Three misses in four shake the target's morale once more. The game's: AT rifles. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
+        "muzzle_smoke": {
+          "description": "Seconds each shot's smoke hangs in front of the muzzle, blocking sight as a smoke grenade's does (a shot by smoke already there thickens it). Needs \"era_weapons\" in qm_features.",
+          "maximum": 30,
+          "minimum": 0,
+          "type": "number"
+        },
         "night_sight": {
           "description": "The IR StG 44's sight: sees through smoke, spots at night and spots hidden enemies and vehicles. The game's: the IR StG 44. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
@@ -3827,6 +3871,16 @@
         "prone": {
           "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
           "type": "boolean"
+        },
+        "ranged": {
+          "description": "false: a hand-to-hand weapon (a sword, a spear). Its soldier never aims or fires it; he fights in the game's hand-to-hand within 30 pixels, and still throws grenades and uses launchers. Needs \"era_weapons\" in qm_features.",
+          "type": "boolean"
+        },
+        "reload_time": {
+          "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
+          "maximum": 120,
+          "minimum": 0.1,
+          "type": "number"
         },
         "reveal_chance": {
           "$ref": "#/definitions/reveal_chance"
@@ -3857,6 +3911,12 @@
             ]
           },
           "type": "object"
+        },
+        "volley_stagger": {
+          "description": "Makes it a volley weapon: an ability with volley fires every one at once, the shots spread over this many seconds. Needs \"era_weapons\" in qm_features.",
+          "maximum": 10,
+          "minimum": 0,
+          "type": "number"
         },
         "when_empty": {
           "$ref": "#/definitions/when_empty"

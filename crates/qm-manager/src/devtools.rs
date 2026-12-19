@@ -2621,6 +2621,55 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's Lua uses QM.Campaign or the map_built event. Add \"campaign_maps\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 has neither.".to_string(),
         ));
     }
+    // Era weapons: hand-to-hand weapons, reloads, muzzle smoke, volleys, impact explosions.
+    const ERA_KEYS: &[&str] = &[
+        "ranged",
+        "charge",
+        "reload_time",
+        "muzzle_smoke",
+        "volley_stagger",
+        "impact",
+        "solid_shot",
+        "volley",
+    ];
+    let era_weapon = |t: &toml::Value| ERA_KEYS[..5].iter().any(|k| t.get(*k).is_some());
+    let era_faction = faction.as_ref().is_some_and(|f| {
+        sides(f).iter().any(|h| {
+            h.get("weapons")
+                .and_then(|w| w.as_array())
+                .is_some_and(|a| a.iter().any(era_weapon))
+                || h.get("weapon_kinds")
+                    .and_then(|w| w.as_table())
+                    .is_some_and(|t| t.values().any(era_weapon))
+                || h.get("explosions")
+                    .and_then(|e| e.as_array())
+                    .is_some_and(|a| {
+                        a.iter()
+                            .any(|e| e.get("impact").is_some() || e.get("solid_shot").is_some())
+                    })
+                || h.get("abilities")
+                    .and_then(|a| a.as_table())
+                    .is_some_and(|t| t.values().any(|a| a.get("volley").is_some()))
+        })
+    });
+    if era_faction && !listed("era_weapons") {
+        out.push(ManifestDiagnostic::warning(
+            "faction.toml has a weapon with ranged, charge, reload_time, muzzle_smoke or volley_stagger, an impact explosion or a volley ability. Add \"era_weapons\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read them and would leave the whole faction out.".to_string(),
+        ));
+    }
+    // impact is an impact grenade's key too; an impact explosion is solid_shot's or a weapon's.
+    let era_lua = ERA_KEYS[..5].iter().any(|k| uses(&format!("{k} =")))
+        || uses("solid_shot")
+        || uses("soldier_fired")
+        || uses("Weapons.volley");
+    if era_lua
+        && (uses("QM.Weapons") || uses("QM.Explosions") || uses("soldier_fired"))
+        && !listed("era_weapons")
+    {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses a hand-to-hand weapon, reload_time, muzzle_smoke, a volley, an impact explosion or the soldier_fired event. Add \"era_weapons\" to \"qm_features\" in mod.json: QuarterMaster adds their hooks only for a mod that lists it.".to_string(),
+        ));
+    }
     if (uses("QM.Conditions") || uses("condition_start")) && !listed("conditions") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Conditions or the condition_start event. Add \"conditions\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.3.0 has neither.".to_string(),

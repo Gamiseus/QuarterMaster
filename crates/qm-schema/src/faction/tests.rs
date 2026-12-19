@@ -1849,6 +1849,82 @@ stats = {{ class = \"atRifle\" }}
 }
 
 #[test]
+fn era_weapon_keys() {
+    let dir = mod_with(&[]);
+    let ok = format!(
+        "{HEADER}
+[weapon_kinds.blade]
+ranged = false
+charge = true
+
+[[weapons]]
+tag = \"sabre\"
+based_on = \"m1\"
+kind = \"blade\"
+
+[[weapons]]
+tag = \"musket\"
+based_on = \"springfield\"
+reload_time = 20
+muzzle_smoke = 4
+volley_stagger = 1.5
+
+[[explosions]]
+id = \"ball\"
+impact = true
+solid_shot = true
+frag_damage = 90
+
+[abilities.fire_by_rank]
+name = \"Fire by rank\"
+volley = {{ weapons = [\"musket\"], stagger = 2 }}
+"
+    );
+    let r = check_faction(&ok, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", r.diagnostics);
+    let f = r.faction.clone().unwrap();
+    let w = |t: &str| f.weapons.iter().find(|w| w.tag == t).unwrap().clone();
+    assert_eq!(
+        (w("sabre").behaviour.ranged, w("sabre").behaviour.charge),
+        (Some(false), Some(true))
+    );
+    let m = w("musket").behaviour;
+    assert_eq!(
+        (m.reload_time, m.muzzle_smoke, m.volley_stagger),
+        (Some(20.0), Some(4.0), Some(1.5))
+    );
+    let e = &f.explosions[0];
+    assert!(e.impact && e.solid_shot);
+    assert!(f.abilities.values().any(|a| a.volley.is_some()));
+
+    let bad = format!(
+        "{HEADER}
+[[weapons]]
+tag = \"slow\"
+based_on = \"m1\"
+reload_time = 0
+muzzle_smoke = 99
+charge = true
+
+[[explosions]]
+id = \"odd\"
+solid_shot = true
+"
+    );
+    let r = check_faction(&bad, dir.path());
+    let e = errors(&r);
+    let wn = warnings(&r);
+    let has = |l: &[String], s: &str| l.iter().any(|m| m.contains(s));
+    assert!(has(&e, "reload_time: seconds a reload takes"), "{e:?}");
+    assert!(has(&e, "muzzle_smoke: seconds the smoke hangs"), "{e:?}");
+    assert!(has(&e, "set impact = true too"), "{e:?}");
+    assert!(
+        has(&wn, "only a hand-to-hand weapon (ranged = false) charges"),
+        "{wn:?}"
+    );
+}
+
+#[test]
 fn weapon_kinds() {
     let dir = mod_with(&[]);
     let ok = format!(
