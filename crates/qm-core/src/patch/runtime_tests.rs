@@ -362,6 +362,98 @@ done()
 
 /// Ordnance and walls: wall_immune at the throw, wall_pass (in, no bounce while inside, back
 /// in on the way out), wall_pass_range by distance, and scatter by share and experience.
+/// Era weapons: a hand-to-hand weapon is never fired and charges; reload_time scales the
+/// reload; each shot raises soldier_fired and leaves muzzle smoke that thickens and clears; a
+/// volley fires every volley weapon in reach, spread over its stagger; an impact explosion
+/// hurts only the nearest soldier, solid shot every one along its line.
+#[test]
+fn era_weapons() {
+    run(
+        &[
+            "events_runtime.lua",
+            "ordnance_runtime.lua",
+            "weapons_runtime.lua",
+        ],
+        r#"
+local t = 0
+love = { timer = { getTime = function() return t end } }
+function randNbr(n) return n end
+function addParticle(p, typez, x, y, rot) p.typez = typez end
+function spawnBlood() end
+deaths = {}
+function death(d) d.dead = 1 deaths[#deaths + 1] = d end
+function dropLoot() end
+fired = {}
+function weaponFiring(idz) fired[#fired + 1] = { idz = idz, at = t, target = player.deployedTroops[idz].targetPointer } end
+player = { losBlockers = {}, particles = {}, topParticles = {}, deployedTroops = {}, explosions = {} }
+--RUNTIMES--
+local W, X = QM.Weapons, QM.Explosions
+W.set("sword", { ranged = false, charge = true })
+W.set("musket", { reload_time = 10.8, muzzle_smoke = 3, volley_stagger = 1 })
+local swordsman = { weapon = { tag = "sword", ammo = 5 }, x = 0, y = 0 }
+local enemy = { x = 300, y = 40 }
+check(not __qm_wk_can_fire(swordsman), "a sword is never fired")
+check(__qm_wk_melee_only(swordsman, enemy) and swordsman.targetx == 300 and swordsman.targety == 40, "he charges")
+local rifle = { weapon = { tag = "m1", ammo = 5 }, x = 0, y = 0 }
+check(not __qm_wk_melee_only(rifle, enemy) and __qm_wk_can_fire(rifle), "a rifle fires as the game's")
+check(math.abs(__qm_wk_reload({ weapon = { tag = "musket" } }) - 2) < 1e-9 and __qm_wk_reload(rifle) == 1, "reload_time scales the steps")
+
+-- soldier_fired and muzzle smoke.
+local shots = {}
+QM.Events.on("soldier_fired", function(s, target, hit, x, y) shots[#shots + 1] = { s, target, hit, x, y } end)
+local m1 = { id = 1, faction = "allied", health = 100, weapon = { tag = "musket", ammo = 1, range = 200 }, x = 0, y = 0, rotation = 0 }
+__qm_wk_fired(m1, enemy, true)
+check(#shots == 1 and shots[1][1] == m1 and shots[1][3] == true and shots[1][4] == 300, "soldier_fired")
+check(#player.losBlockers == 1 and player.losBlockers[1].type == "qmMuzzle", "the smoke blocks sight")
+t = 2
+__qm_wk_fired(m1, enemy, false)
+check(#player.losBlockers == 1, "a shot by smoke already there thickens it")
+t = 4.9
+W.frame()
+check(#player.losBlockers == 1, "it hangs from the last shot")
+t = 5.1
+W.frame()
+check(#player.losBlockers == 0, "then clears")
+__qm_wk_fired(rifle, enemy, false)
+check(#player.losBlockers == 0 and #shots == 3, "a gun with no muzzle_smoke leaves none")
+
+-- A volley: two muskets, one rifle; one enemy in reach.
+local m2 = { id = 2, faction = "allied", health = 100, weapon = { tag = "musket", ammo = 1, range = 200 }, x = 0, y = 50 }
+local r1 = { id = 3, faction = "allied", health = 100, weapon = { tag = "m1", ammo = 5, range = 200 }, x = 0, y = 90 }
+local foe = { id = 9, faction = "axis", health = 100, x = 300, y = 0 }
+player.deployedTroops = { m1, m2, r1, foe }
+t = 10
+check(W.volley() == 2, "the two muskets")
+check(#fired == 1 and fired[1].idz == 1 and fired[1].target == 9, "the first at once, at the enemy")
+t = 10.5
+W.frame()
+check(#fired == 1, "the second waits")
+t = 11
+W.frame()
+check(#fired == 2 and fired[2].idz == 2, "and fires at the stagger's end")
+check(W.volley({ weapons = { "m1" } }) == 1, "the weapons listed")
+
+-- Impact explosions.
+X.register({ id = "arrow", impact = true, fragDamage = 40 })
+local near = { faction = "axis", health = 100, x = 102, y = 100, damageResist = 0 }
+local far = { faction = "axis", health = 100, x = 130, y = 100, damageResist = 0 }
+player.deployedTroops = { near, far }
+check(__qm_impact("arrow", 100, 100, nil) and near.health == 60 and far.health == 100, "only the soldier where it lands")
+check(#player.explosions == 0 and not __qm_impact("mineExplosion", 0, 0), "nothing of the game's; the game's own explosions pass")
+X.register({ id = "ball", impact = true, solid_shot = true, fragDamage = 95, fragRadius = 10 })
+local gun = { x = 0, y = 100 }
+local a1 = { health = 100, x = 50, y = 104, damageResist = 0 }
+local a2 = { health = 100, x = 80, y = 97, damageResist = 0 }
+local off = { health = 100, x = 60, y = 140, damageResist = 0 }
+player.deployedTroops = { gun, a1, a2, off }
+__qm_impact("ball", 120, 100, gun)
+check(a1.health == 5 and a2.health == 5 and off.health == 100 and gun.health == nil, "solid shot down its line")
+check(#deaths == 2, "the dead die")
+done()
+"#,
+    );
+}
+
 /// A launcher's round: armed as the game's bazooka, fired with the game's shot but without its
 /// rocket, flying flat with its own sprite; it strays as the game's rocket does unless it has
 /// its own scatter; out of range, nothing is fired.

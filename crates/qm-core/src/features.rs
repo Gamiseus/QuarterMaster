@@ -103,6 +103,7 @@ pub const QM_FEATURES: &[&str] = &[
     "ribbons",
     "campaign_length",
     "crews",
+    "era_weapons",
 ];
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the

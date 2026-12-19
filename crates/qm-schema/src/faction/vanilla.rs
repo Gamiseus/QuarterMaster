@@ -1992,6 +1992,7 @@ pub fn game_behaviour(tag: &str) -> super::WeaponBehaviour {
         vehicle_damage: None,
         buff: None,
         cost: None,
+        ..Default::default()
     }
 }
 

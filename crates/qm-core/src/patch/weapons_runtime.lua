@@ -44,6 +44,8 @@ do
       reveal_chance = "number", vehicle_burst = "string", fires = "string", fires_chance = "number",
       fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
       melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
+      ranged = "boolean", charge = "boolean", reload_time = "number", muzzle_smoke = "number",
+      volley_stagger = "number",
     }
 
     -- A number, or { min, max }.
@@ -217,8 +219,201 @@ do
     end
 
     function _G.__qm_wk_can_fire(d)
+      local b = of(d.weapon)
+      if b and b.ranged == false then return false end
       if __qm_wk_charges(d.weapon) then return d.atRifleShot > 0 end
       return d.weapon.ammo > 0
+    end
+
+    -- A hand-to-hand weapon (ranged = false): where the game would aim and fire at an enemy
+    -- (combatDecision, after its grenades and launchers), the soldier doesn't; with charge he
+    -- runs at him, as the game's zombies do. The game's hand-to-hand takes over within reach.
+    function _G.__qm_wk_melee_only(d, target)
+      local b = type(d) == "table" and of(d.weapon)
+      if not (b and b.ranged == false) then return false end
+      if b.charge and type(target) == "table" and tonumber(target.x) and tonumber(target.y) then
+        d.targetx, d.targety = target.x, target.y
+        d.aim = 0
+      end
+      return true
+    end
+
+    -- A reload's steps: the game's take 5.4 seconds for every gun; reload_time scales them.
+    W.GAME_RELOAD = 5.4
+    function _G.__qm_wk_reload(d)
+      local b = type(d) == "table" and of(d.weapon)
+      local t = b and tonumber(b.reload_time)
+      if not t or t <= 0 then return 1 end
+      return t / W.GAME_RELOAD
+    end
+
+    -- Muzzle smoke (muzzle_smoke = seconds): a small sight-blocker in front of the muzzle per
+    -- shot, as the game's smoke grenades put down (player.losBlockers, type "qmMuzzle"). A
+    -- shot near smoke already hanging there thickens it (its time starts again) instead of
+    -- adding another, and there are never more than W.MAX_MUZZLE_SMOKE: the game walks every
+    -- blocker for each line of sight it checks.
+    W.MUZZLE_RADIUS, W.MAX_MUZZLE_SMOKE = 18, 48
+    W.muzzle = {}
+    local function now()
+      local t = rawget(_G, "love") and love.timer
+      if t and t.getTime then return t.getTime() end
+      return os.clock()
+    end
+    local function drop_blocker(s)
+      local list = type(player) == "table" and player.losBlockers
+      if type(list) ~= "table" then return end
+      for i = #list, 1, -1 do
+        if list[i] == s.blocker then table.remove(list, i) return end
+      end
+    end
+    function W.tick_smoke()
+      local t = now()
+      for i = #W.muzzle, 1, -1 do
+        local s = W.muzzle[i]
+        if t >= s.until_ then
+          drop_blocker(s)
+          table.remove(W.muzzle, i)
+        end
+      end
+    end
+    function W.smoke(d, seconds)
+      if type(player) ~= "table" or type(player.losBlockers) ~= "table" then return end
+      -- The game turns a soldier to face rotation - 90 degrees from his target's bearing.
+      local rot = (tonumber(d.rotation) or 0) + math.pi / 2
+      local x, y = d.x + math.cos(rot) * 24, d.y + math.sin(rot) * 24
+      local t = now()
+      W.tick_smoke()
+      for _, s in ipairs(W.muzzle) do
+        local b = s.blocker
+        if (b.x - x) ^ 2 + (b.y - y) ^ 2 < (W.MUZZLE_RADIUS * 1.5) ^ 2 then
+          s.until_ = math.max(s.until_, t + seconds)
+          return s
+        end
+      end
+      if #W.muzzle >= W.MAX_MUZZLE_SMOKE then
+        local old = table.remove(W.muzzle, 1)
+        drop_blocker(old)
+      end
+      local b = { x = x, y = y, radius = W.MUZZLE_RADIUS, type = "qmMuzzle" }
+      table.insert(player.losBlockers, b)
+      local s = { blocker = b, until_ = t + seconds }
+      W.muzzle[#W.muzzle + 1] = s
+      if type(rawget(_G, "addParticle")) == "function" and type(player.particles) == "table" then
+        local part = {}
+        local ok = pcall(addParticle, part, "smoke" .. randNbr(3), x, y, math.rad(randNbr(360)))
+        if ok and type(player.topParticles) == "table" then table.insert(player.topParticles, part) end
+      end
+      return s
+    end
+
+    -- A soldier fired a small arm (each of the game's shots at a soldier or a vehicle, the
+    -- weapon's own ordnance included): the soldier_fired event (shooter, target, hit, x, y),
+    -- hit nil where the game decides it later or the shot left as ordnance; then its smoke.
+    function _G.__qm_wk_fired(d, target, hit)
+      if type(d) ~= "table" then return end
+      local b = of(d.weapon)
+      if b and b.fires then hit = nil end
+      local events = _G.QM.Events
+      if events and events.emit then
+        local x, y
+        if type(target) == "table" then x, y = target.x, target.y end
+        events.emit("soldier_fired", d, target, hit, x, y)
+      end
+      local s = b and tonumber(b.muzzle_smoke)
+      if s and s > 0 then W.smoke(d, s) end
+    end
+
+    -- A volley: every soldier picked (the player's side unless `side` says, each with a weapon
+    -- that has volley_stagger, or the weapons listed), able to fire and with an enemy in his
+    -- weapon's range (four times its range, as the game's aim reaches), fires at the nearest
+    -- one, the shots spread over the longest volley_stagger among them. The game's own shot
+    -- (weaponFiring) is fired for each, so it hits, misses and costs a round as any other.
+    -- Returns how many fire.
+    W.pending = {}
+    function W.volley(opts)
+      opts = type(opts) == "table" and opts or {}
+      if type(player) ~= "table" or type(player.deployedTroops) ~= "table" then return 0 end
+      local side = opts.side or "allied"
+      local only
+      if type(opts.weapons) == "table" and #opts.weapons > 0 then
+        only = {}
+        for _, t in ipairs(opts.weapons) do only[t] = true end
+      end
+      local troops = player.deployedTroops
+      local shooters, stagger = {}, 0
+      for _, d in ipairs(troops) do
+        local w = type(d) == "table" and d.weapon or nil
+        local b = w and of(w) or nil
+        local picked = false
+        if type(w) ~= "table" then picked = false
+        elseif only then picked = only[w.tag] == true
+        else picked = b ~= nil and b.volley_stagger ~= nil end
+        if picked and d.faction == side and d.state ~= "dead" and (tonumber(d.health) or 0) > 10
+          and __qm_wk_can_fire(d) then
+          local best, bd
+          local reach = (tonumber(w.range) or 600) * 4
+          for _, e in ipairs(troops) do
+            if type(e) == "table" and e.faction ~= side and e.state ~= "dead" and (tonumber(e.health) or 0) > 10 then
+              local dist = math.sqrt((e.x - d.x) ^ 2 + (e.y - d.y) ^ 2)
+              if dist < reach and (not bd or dist < bd) then best, bd = e, dist end
+            end
+          end
+          if best then
+            shooters[#shooters + 1] = { d = d, e = best }
+            stagger = math.max(stagger, tonumber(b and b.volley_stagger) or tonumber(opts.stagger) or 0)
+          end
+        end
+      end
+      local t = now()
+      for n, s in ipairs(shooters) do
+        local at = #shooters > 1 and stagger * (n - 1) / (#shooters - 1) or 0
+        W.pending[#W.pending + 1] = { d = s.d, e = s.e, at = t + at }
+      end
+      W.fire_pending()
+      return #shooters
+    end
+
+    -- The volley's shots whose moment has come: each soldier turns to his enemy and the game
+    -- fires his gun.
+    function W.fire_pending()
+      local t = now()
+      for i = #W.pending, 1, -1 do
+        local p = W.pending[i]
+        if t >= p.at then
+          table.remove(W.pending, i)
+          local d, e = p.d, p.e
+          local troops = type(player) == "table" and player.deployedTroops or {}
+          local idz
+          for j, x in ipairs(troops) do if x == d then idz = j break end end
+          if idz and d.state ~= "dead" and e.state ~= "dead" and __qm_wk_can_fire(d) then
+            d.targetPointer = e.id
+            d.rotation = math.atan2(d.y - e.y, d.x - e.x) + math.pi / 2
+            d.aim = 1
+            local fire = rawget(_G, "weaponFiring")
+            if type(fire) == "function" then
+              local ok, err = pcall(fire, idz)
+              if not ok then warn("volley: " .. tostring(err)) end
+            end
+          end
+        end
+      end
+    end
+
+    -- Smoke clears and a volley's later shots go off once a frame, while there are any.
+    function W.frame()
+      if #W.muzzle > 0 then W.tick_smoke() end
+      if #W.pending > 0 then W.fire_pending() end
+    end
+    local E = _G.QM.Events
+    if E and type(E.tick) == "function" then
+      local tick = E.tick
+      E.tick = function(...)
+        local r = { pcall(tick, ...) }
+        pcall(W.frame)
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end
+      E.on("battle_end", function() W.muzzle, W.pending = {}, {} end, "qm:weapons")
     end
 
     function _G.__qm_wk_empty(d)
