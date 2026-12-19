@@ -450,10 +450,7 @@ fn resolve_length(
             "{label}.length: shorter than the game's 19 sectors, so some sectors never come."
         )));
     }
-    Some((
-        def.length.map(|l| l as u32),
-        def.days.map(|d| d as u32),
-    ))
+    Some((def.length.map(|l| l as u32), def.days.map(|d| d as u32)))
 }
 
 /// Two entries with a builder that are both "always" in one sector: the later one is taken.
@@ -525,7 +522,10 @@ mod length_tests {
     fn a_war_that_cant_be_won_and_a_short_one_warn() {
         let (r, d) = check("length = 200\ndays = 150");
         assert!(r.is_some());
-        assert!(d.iter().any(|x| x.message.contains("can't be won")), "{d:?}");
+        assert!(
+            d.iter().any(|x| x.message.contains("can't be won")),
+            "{d:?}"
+        );
         // Ten days ahead and the battle's own step: just winnable.
         let (_, d) = check("length = 200\ndays = 190");
         assert!(d.is_empty(), "{d:?}");

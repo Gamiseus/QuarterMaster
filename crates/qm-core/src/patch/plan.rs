@@ -1687,12 +1687,7 @@ fn layer_patches_with(
                 .unwrap_or(crate::patch::faction::FACTION_PATCH_PRIORITY),
             _ => crate::patch::faction::FACTION_PATCH_PRIORITY,
         };
-        out.push((
-            p,
-            priority,
-            PathBuf::from("qm/campaign"),
-            HashMap::new(),
-        ));
+        out.push((p, priority, PathBuf::from("qm/campaign"), HashMap::new()));
     }
 
     // Snow: a map's snow falls at any step, and goes with the map.

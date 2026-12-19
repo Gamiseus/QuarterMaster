@@ -254,7 +254,9 @@ pub fn build_length_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<P
     for (target, _) in STEP_MAP_FILES {
         let id = format!(
             "qm_campaign_step_map_{}",
-            target.trim_start_matches("includes/").trim_end_matches(".lua")
+            target
+                .trim_start_matches("includes/")
+                .trim_end_matches(".lua")
         );
         let mut p = regex_patch_times(
             &id,
@@ -431,8 +433,15 @@ mod tests {
             assert!(!left.is_match(&text), "{target}: a check of the step left");
         }
         let urb = files["includes/urb_engine.lua"].to_string();
-        assert_eq!(urb.matches("player.gainz >= __qm_campaign_length()").count(), 2);
-        assert_eq!(urb.matches("player.dayz >= __qm_campaign_days()").count(), 2);
+        assert_eq!(
+            urb.matches("player.gainz >= __qm_campaign_length()")
+                .count(),
+            2
+        );
+        assert_eq!(
+            urb.matches("player.dayz >= __qm_campaign_days()").count(),
+            2
+        );
         assert!(urb.contains("__qm_vstep() >= 330 and __qm_vstep() < 333"));
         // Steps counted against days stay the Campaign's own.
         assert!(urb.contains("if(player.gainz >= player.dayz)then"));
