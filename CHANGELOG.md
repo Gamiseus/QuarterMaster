@@ -4,6 +4,8 @@ Versions are `Major.Minor.Patch`.
 
 ## 2.6.0
 
+- launcher: a Browse card has **Versions** when the mod list names more than one release of the mod: older releases and betas install from there, each checked against its own SHA-256 like the latest. A beta is a release marked as a prerelease on GitHub, or one whose version says so (`1.2.0-beta.1`). A player on a beta is offered the next beta or the finished release as updates; everyone else is offered finished releases only, as before
+- mod index: each entry's `versions` lists the mod's other recent releases (from the last 10, betas included), scanned and hashed like the latest. The site builder takes a release the previous index listed from it instead of downloading it again. Launchers that don't know the field ignore it
 - Lua: `QM.Mode.name()` gives the game mode by name: `campaign`, or Classic's modes by the names on their buttons (`classic`, `rush`, `trench`, `hasty`, `close_protection`, `special_operation`, `proper_planning`, `last_stand`, `airborne_challenge`), or `event:<name>` for a special event
 - `where`: `modes` and `not_modes` keep an entry to some game modes, in every mode; `steps`, `sectors` and `not_in` still hold in the Campaign only
 - `where`: civilians, objects put down with `[map] place` and wave entries without `wave` can now come outside the Campaign, with a `where` of `modes` alone

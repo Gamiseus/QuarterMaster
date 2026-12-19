@@ -1,10 +1,13 @@
-import type { CatalogEntry } from "../bindings";
+import type { CatalogEntry, CatalogVersion } from "../bindings";
 
 /** What installing a catalog entry adds (the manifest inside its download). */
 export interface CatalogFixture {
   entry: CatalogEntry;
   manifest: { id: string; version: string };
 }
+
+/** Other releases besides the latest: `[version, released_at, beta]`. */
+type Other = [string, string, boolean];
 
 function github(
   repo: string,
@@ -16,9 +19,19 @@ function github(
   license: string | null,
   manifest: { id: string; version: string },
   asset: string | null,
+  others: Other[] = [],
 ): CatalogFixture {
   const [owner] = repo.split("/");
   const tag = `v${manifest.version}`;
+  const release = (version: string, at: string, beta: boolean): CatalogVersion => ({
+    version,
+    release_tag: `v${version}`,
+    released_at: at,
+    prerelease: beta,
+    download_url: `https://github.com/${repo}/releases/download/v${version}/${asset}`,
+  });
+  // Newest first, as the backend sorts them (the fixtures list them that way).
+  const versions = asset ? [...others.filter((o) => o[1] > updated), [manifest.version, updated, false] as Other, ...others.filter((o) => o[1] <= updated)].map((o) => release(...o)) : [];
   return {
     manifest,
     entry: {
@@ -43,6 +56,7 @@ function github(
       installed_newer: false,
       listing: "registered",
     update_key: `GitHub:${repo}`,
+      versions,
     },
   };
 }
@@ -70,6 +84,10 @@ export const catalogFixture: CatalogFixture[] = [
     "Apache-2.0",
     { id: "hud-compass", version: "1.4.0" },
     "HudCompass.zip",
+    [
+      ["1.5.0-beta.1", "2026-10-20T12:00:00Z", true],
+      ["1.3.0", "2026-08-30T12:00:00Z", false],
+    ],
   ),
   github(
     "quartermaster-mods/field-rations",
@@ -117,6 +135,7 @@ export const catalogFixture: CatalogFixture[] = [
       installed_newer: false,
       listing: "registered",
     update_key: "Nexus:mudandblood",
+      versions: [],
     },
   },
 ];

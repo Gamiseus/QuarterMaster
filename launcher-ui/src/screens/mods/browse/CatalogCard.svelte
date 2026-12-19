@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { Badge, Button, ConfirmDialog } from "../../../components/ui";
-  import type { CatalogEntry } from "../../../lib/bindings";
+  import { Badge, Button, ConfirmDialog, Dialog } from "../../../components/ui";
+  import type { CatalogEntry, CatalogVersion } from "../../../lib/bindings";
   import { formatLicense, formatUpdated } from "../../../lib/catalog/format";
   import { openExternal } from "../../../lib/external";
   import { catalog } from "../../../lib/stores/catalog.svelte";
@@ -19,6 +19,13 @@
   // The list can name an older release than the one installed (the site has not caught up yet).
   let olderOpen = $state(false);
   const install = () => catalog.install(entry).catch(() => {});
+  // The other releases the mod list names (older ones, betas): picked in a dialog.
+  let versionsOpen = $state(false);
+  const versions = $derived(entry.versions ?? []);
+  const installVersion = (v: CatalogVersion) => {
+    versionsOpen = false;
+    catalog.installVersion(entry, v).catch(() => {});
+  };
 </script>
 
 <article class="card" aria-labelledby="{uid}-name">
@@ -57,6 +64,9 @@
       <Button size="sm" variant="primary" onclick={() => openExternal(entry.html_url)}>{t("mods.catalog_card.open_page")}</Button>
     {:else}
       <Button size="sm" variant="ghost" onclick={() => openExternal(entry.html_url)}>{t("mods.catalog_card.open_page")}</Button>
+      {#if versions.length > 1}
+        <Button size="sm" variant="ghost" onclick={() => (versionsOpen = true)}>{t("mods.catalog_card.versions")}</Button>
+      {/if}
       {#if entry.installed_newer}
         <Button size="sm" variant="ghost" disabled={reason !== null} onclick={() => (olderOpen = true)}>{t("mods.catalog_card.install_older_version")}</Button>
       {:else}
@@ -79,7 +89,63 @@
   onconfirm={install}
 />
 
+<Dialog
+  bind:open={versionsOpen}
+  title={t("mods.catalog_card.versions_title", { name: entry.name })}
+  description={t("mods.catalog_card.versions_body")}
+>
+  <ul class="versions" aria-label={t("mods.catalog_card.versions_list", { name: entry.name })}>
+    {#each versions as v (v.download_url)}
+      <li class="version">
+        <span class="label">
+          <span class="number">{v.version}</span>
+          {#if v.prerelease}<Badge tone="warn">{t("mods.catalog_card.versions_beta")}</Badge>{/if}
+          {#if v.download_url === entry.download_url}<Badge>{t("mods.catalog_card.versions_latest")}</Badge>{/if}
+          {#if entry.installed && v.version === entry.installed_version}<Badge tone="ok">{t("mods.catalog_card.versions_yours")}</Badge>{/if}
+        </span>
+        {#if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
+        <Button size="sm" variant={v.prerelease ? "ghost" : "primary"} disabled={reason !== null} onclick={() => installVersion(v)}>
+          {t("mods.catalog_card.install_version", { version: v.version })}
+        </Button>
+      </li>
+    {/each}
+  </ul>
+</Dialog>
+
 <style>
+  .versions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qm-space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .version {
+    display: flex;
+    align-items: center;
+    gap: var(--qm-space-3);
+    padding: var(--qm-space-2) 0;
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .version .label {
+    display: flex;
+    align-items: center;
+    gap: var(--qm-space-2);
+    flex: 1;
+    min-width: 0;
+  }
+
+  .number {
+    font-weight: 600;
+  }
+
+  .when {
+    font-size: var(--qm-text-12);
+  }
+
   .card {
     display: flex;
     flex-direction: column;

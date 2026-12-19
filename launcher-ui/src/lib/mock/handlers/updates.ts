@@ -89,12 +89,15 @@ function catalogGet(query: CatalogQuery) {
 
 function catalogInstall(downloadUrl: string) {
   ensureNotRunning();
-  const item = catalogFixture.find((c) => c.entry.download_url === downloadUrl);
+  const item = catalogFixture.find((c) => c.entry.download_url === downloadUrl || c.entry.versions.some((v) => v.download_url === downloadUrl));
   if (!item) fail("invalid_input", "This download is not in the catalog.");
   log.catalogInstalls.push(downloadUrl);
+  // One of the entry's other versions (an older release or a beta) installs that version.
+  const picked = item.entry.versions.find((v) => v.download_url === downloadUrl);
   return runMockJob("catalog_install", `Installing ${item.entry.name}`, () => {
     ensureNotRunning();
-    const { id, version } = item.manifest;
+    const id = item.manifest.id;
+    const version = picked ? picked.version : item.manifest.version;
     const existing = mods.find((m) => m.id === id);
     if (existing) {
       existing.version = version;

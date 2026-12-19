@@ -33,6 +33,31 @@ test("installing from Browse adds the mod to the Installed tab", async ({ page }
   await expect(page.getByRole("row", { name: "HUD Compass" })).toBeVisible();
 });
 
+test("a beta can be picked from a mod's versions on Browse", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("row", { name: "GCore" })).toBeVisible();
+  await page.getByRole("tab", { name: "Browse" }).click();
+  const card = page.getByRole("article", { name: "HUD Compass" });
+  // Field Rations has one release: no Versions button.
+  await expect(page.getByRole("article", { name: "Field Rations" }).getByRole("button", { name: "Versions" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Versions" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "HUD Compass: versions" });
+  const rows = dialog.getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("1.5.0-beta.1");
+  await expect(rows.nth(0)).toContainText("Beta");
+  await expect(rows.nth(1)).toContainText("1.4.0");
+  await expect(rows.nth(1)).toContainText("Latest");
+  await expect(rows.nth(2)).toContainText("1.3.0");
+  if (process.env.QM_PREVIEW) await page.screenshot({ path: process.env.QM_PREVIEW });
+
+  await rows.nth(0).getByRole("button", { name: "Install 1.5.0-beta.1" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Installed HUD Compass.")).toBeVisible();
+  await expect(card.getByText("Installed 1.5.0-beta.1")).toBeVisible();
+});
+
 test("Browse asks before putting an older version in place of a newer one", async ({ page }) => {
   await page.addInitScript(() => (window.__qmMockInit = { newerInstalled: true }));
   await page.goto("/");

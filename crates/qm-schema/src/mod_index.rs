@@ -55,22 +55,55 @@ pub struct IndexEntry {
     /// The release's `qm_features`: QuarterMaster features it needs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub qm_features: Vec<String>,
+    /// Other releases a player can pick instead of this one, newest first: the repository's
+    /// recent releases, betas (GitHub prereleases) included, each scanned and hashed like the
+    /// latest. Indexes written before this field have none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<IndexVersion>,
+}
+
+/// One more release of a mod (`IndexEntry::versions`).
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IndexVersion {
+    pub version: String,
+    pub release_tag: String,
+    pub released_at: String,
+    /// The release is marked as a prerelease on GitHub: a beta.
+    pub prerelease: bool,
+    pub asset_name: String,
+    pub download_url: String,
+    /// Lowercase hex SHA-256 of the asset; installs are refused when the download differs.
+    pub sha256: String,
+    pub size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_qm: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub qm_features: Vec<String>,
+}
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl IndexFile {
     /// Parses and checks an index: a known schema, and every entry with an id, a download URL
-    /// and a 64-character hex SHA-256.
+    /// and a 64-character hex SHA-256. A listed version without a download URL or a checksum
+    /// is dropped, not an error: the entry's own release still installs.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let f: IndexFile = serde_json::from_slice(bytes)
+        let mut f: IndexFile = serde_json::from_slice(bytes)
             .map_err(|e| format!("The mod index is not valid JSON: {e}"))?;
         if f.schema_version != INDEX_SCHEMA_VERSION {
             return Err(format!("Unknown mod index schema {}.", f.schema_version));
         }
-        for m in &f.mods {
-            let hex = m.sha256.len() == 64 && m.sha256.bytes().all(|b| b.is_ascii_hexdigit());
-            if m.id.is_empty() || m.download_url.is_empty() || !hex {
+        for m in &mut f.mods {
+            if m.id.is_empty() || m.download_url.is_empty() || !is_sha256_hex(&m.sha256) {
                 return Err(format!("The mod index entry '{}' is incomplete.", m.id));
             }
+            m.versions.retain(|v| {
+                !v.version.is_empty() && !v.download_url.is_empty() && is_sha256_hex(&v.sha256)
+            });
         }
         Ok(f)
     }
@@ -104,5 +137,29 @@ mod tests {
         assert!(IndexFile::parse(doc.to_string().as_bytes()).is_err());
         let future = serde_json::json!({ "schema_version": 2, "generated_at": "t", "mods": [] });
         assert!(IndexFile::parse(future.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn versions_are_optional_and_checked() {
+        let mut e = entry();
+        e["versions"] = serde_json::json!([
+            { "version": "1.1.0-beta.1", "release_tag": "v1.1.0-beta.1", "prerelease": true,
+              "download_url": "https://github.com/a/b/releases/download/v1.1.0-beta.1/night.zip",
+              "sha256": "b".repeat(64) },
+            { "version": "0.9.0", "download_url": "https://github.com/a/b/releases/download/v0.9.0/night.zip",
+              "sha256": "not a hash" }
+        ]);
+        let doc = serde_json::json!({ "schema_version": 1, "generated_at": "t", "mods": [e] });
+        let f = IndexFile::parse(doc.to_string().as_bytes()).unwrap();
+        let v = &f.find("night-ops").unwrap().versions;
+        assert_eq!(v.len(), 1, "the version without a checksum is dropped");
+        assert!(v[0].prerelease && v[0].version == "1.1.0-beta.1");
+        // An entry without versions writes none, as before.
+        let plain = serde_json::to_value(f.find("night-ops").map(|m| IndexEntry {
+            versions: Vec::new(),
+            ..m.clone()
+        }))
+        .unwrap();
+        assert!(plain.get("versions").is_none());
     }
 }
