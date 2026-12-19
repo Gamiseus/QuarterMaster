@@ -437,6 +437,76 @@ fn index_hash_match_installs() {
         .any(|m| m.manifest.id == "hud"));
 }
 
+/// The index lists `hud` 1.5.0 and a beta, 1.6.0-beta.1, published with `beta_sha`.
+fn beta_server(beta_sha: String) -> Server {
+    let stable = qm_schema::sha256_hex(&mod_zip("hud", "1.5.0"));
+    Server::start(move |base, r| match r.path.as_str() {
+        "/api/v1/index.json" => {
+            let mut doc: serde_json::Value =
+                serde_json::from_str(&index_json(base, &[("hud", "1.5.0", &stable)])).unwrap();
+            doc["mods"][0]["versions"] = serde_json::json!([{
+                "version": "1.6.0-beta.1", "release_tag": "v1.6.0-beta.1", "prerelease": true,
+                "asset_name": "hud.zip", "download_url": format!("{base}/dl/beta/hud.zip"),
+                "sha256": beta_sha
+            }]);
+            Some(http(
+                "200 OK",
+                "application/json",
+                doc.to_string().as_bytes(),
+            ))
+        }
+        "/dl/hud.zip" => Some(http("200 OK", "application/zip", &mod_zip("hud", "1.5.0"))),
+        "/dl/beta/hud.zip" => Some(http(
+            "200 OK",
+            "application/zip",
+            &mod_zip("hud", "1.6.0-beta.1"),
+        )),
+        _ => Some(status("404 Not Found")),
+    })
+}
+
+#[test]
+fn a_beta_from_the_list_installs_when_it_matches_its_own_checksum() {
+    let sha = qm_schema::sha256_hex(&mod_zip("hud", "1.6.0-beta.1"));
+    let server = beta_server(sha);
+    let c = ctx(&server);
+    let card = c
+        .catalog()
+        .catalog
+        .into_iter()
+        .find(|e| e.name == "hud")
+        .expect("listed");
+    let versions: Vec<(String, bool)> = card
+        .versions
+        .iter()
+        .map(|v| (v.version.clone(), v.prerelease))
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("1.6.0-beta.1".to_string(), true),
+            ("1.5.0".to_string(), false)
+        ]
+    );
+    let err = install_result(&c, &card.versions[0].download_url);
+    assert!(err.is_none(), "install failed: {err:?}");
+    assert!(c
+        .fx
+        .paths
+        .list_installed_mods()
+        .iter()
+        .any(|m| m.manifest.id == "hud" && m.manifest.version == "1.6.0-beta.1"));
+}
+
+#[test]
+fn a_beta_that_differs_from_its_checksum_is_refused() {
+    let server = beta_server("b".repeat(64));
+    let c = ctx(&server);
+    c.catalog();
+    let err = install_result(&c, &format!("{}/dl/beta/hud.zip", server.base)).expect("refused");
+    assert_eq!(err.kind, ErrorKind::Integrity);
+}
+
 #[test]
 fn no_api_requests_ever() {
     let sha = qm_schema::sha256_hex(&mod_zip("hud", "1.5.0"));

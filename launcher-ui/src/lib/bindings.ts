@@ -1992,7 +1992,12 @@ installed_newer: boolean; update_key: string | null;
 /**
  * `registered` (submitted to the site) or `discovered` (found by topic); empty for Nexus.
  */
-listing: string }
+listing: string; 
+/**
+ * Every version that can be installed from here, newest first: the latest and the other
+ * releases the mod index lists, betas included. Empty for Nexus.
+ */
+versions: CatalogVersion[] }
 /**
  * Local filter over the cached default catalog. `None`, empty, or `"all"` means no filter.
  */
@@ -2006,6 +2011,14 @@ offline: boolean;
  * When the copy in use was last confirmed current.
  */
 copy_from: string | null }
+/**
+ * One installable version of a catalog mod (`CatalogEntry::versions`).
+ */
+export type CatalogVersion = { version: string; release_tag: string; released_at: string; 
+/**
+ * A beta: marked as a prerelease on GitHub, or its version says so (`1.2.0-beta.1`).
+ */
+prerelease: boolean; download_url: string }
 /**
  * One source's file for a slot.
  */

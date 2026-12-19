@@ -1,5 +1,5 @@
 import { call } from "../api";
-import { commands, type CatalogEntry, type CatalogQuery, type CatalogResult, type Loadable, type QmEvent } from "../bindings";
+import { commands, type CatalogEntry, type CatalogQuery, type CatalogResult, type CatalogVersion, type Loadable, type QmEvent } from "../bindings";
 import { topicOptions } from "../catalog/format";
 import { jobs } from "./jobs.svelte";
 import { t } from "../i18n.svelte";
@@ -83,7 +83,17 @@ class CatalogStore {
   async install(entry: CatalogEntry): Promise<void> {
     const url = entry.download_url;
     if (!url) return;
-    const retry = () => this.install(entry).catch(() => {});
+    await this.#installFrom(entry, url);
+  }
+
+  /** One of `entry.versions` (an older release or a beta) instead of the latest. */
+  async installVersion(entry: CatalogEntry, version: CatalogVersion): Promise<void> {
+    if (!version.download_url) return;
+    await this.#installFrom(entry, version.download_url);
+  }
+
+  async #installFrom(entry: CatalogEntry, url: string): Promise<void> {
+    const retry = () => this.#installFrom(entry, url).catch(() => {});
     const id = await call(commands.catalogInstall(url, null), { retry });
     await jobs.track(id, { label: t("installs.installing", { name: entry.name }), success: () => t("installs.installed", { name: entry.name }), retry });
   }

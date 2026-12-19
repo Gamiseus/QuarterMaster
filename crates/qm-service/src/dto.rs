@@ -756,6 +756,21 @@ pub struct CatalogEntry {
     pub update_key: Option<String>,
     /// `registered` (submitted to the site) or `discovered` (found by topic); empty for Nexus.
     pub listing: String,
+    /// Every version that can be installed from here, newest first: the latest and the other
+    /// releases the mod index lists, betas included. Empty for Nexus.
+    pub versions: Vec<CatalogVersion>,
+}
+
+/// One installable version of a catalog mod (`CatalogEntry::versions`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct CatalogVersion {
+    pub version: String,
+    pub release_tag: String,
+    pub released_at: String,
+    /// A beta: marked as a prerelease on GitHub, or its version says so (`1.2.0-beta.1`).
+    pub prerelease: bool,
+    pub download_url: String,
 }
 
 /// Local filter over the cached default catalog. `None`, empty, or `"all"` means no filter.

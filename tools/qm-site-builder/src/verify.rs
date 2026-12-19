@@ -3,8 +3,11 @@
 //! archive with that mod's id.
 use crate::scan::{scan_archive, Action, ArchiveScan};
 use crate::site::{image_type, CardImage};
-use crate::source::{RepoInfo, Source};
-use qm_schema::{IndexEntry, Listing, ModManifest, PublishInfo, SecurityCapability};
+use crate::source::{Asset, Release, RepoInfo, Source};
+use qm_schema::{
+    IndexEntry, IndexFile, IndexVersion, Listing, ModManifest, ParsedVersion, PublishInfo,
+    SecurityCapability,
+};
 use serde::Deserialize;
 use std::io::Read;
 
@@ -183,7 +186,117 @@ struct Archive {
     scan: ArchiveScan,
 }
 
+fn fetch_archive(src: &dyn Source, url: &str) -> Result<Archive, String> {
+    let bytes = src.download(url)?;
+    Ok(Archive {
+        sha256: qm_schema::sha256_hex(&bytes),
+        size: bytes.len() as u64,
+        ids: archive_mods(&bytes)?,
+        scan: scan_archive(&bytes),
+    })
+}
+
+/// The asset of `release` that holds the mod: the one `[publish] asset` names, else the first
+/// .zip or .qmpack.
+fn pick_asset<'a>(release: &'a Release, publish: &PublishInfo) -> Option<&'a Asset> {
+    match &publish.asset {
+        Some(name) => release.assets.iter().find(|a| &a.name == name),
+        None => release.assets.iter().find(|a| {
+            let n = a.name.to_ascii_lowercase();
+            n.ends_with(".zip") || n.ends_with(".qmpack")
+        }),
+    }
+}
+
+/// The most releases a mod's `versions` are taken from (the latest stable one included).
+pub const MAX_RELEASES: usize = 10;
+
+/// The releases besides `latest` that a player can pick for `id`, newest first: each one's asset
+/// must hold the mod and pass the safety scan. One the previous index already listed, with the
+/// same download, is taken from it without downloading again. A release that does not qualify
+/// is left out quietly: the mod is listed by its latest release either way.
+#[allow(clippy::too_many_arguments)]
+fn other_versions(
+    src: &dyn Source,
+    c: &Candidate,
+    releases: &[Release],
+    latest: &Release,
+    publish: &PublishInfo,
+    id: &str,
+    previous: Option<&IndexEntry>,
+    downloaded: &mut std::collections::HashMap<String, Result<Archive, String>>,
+) -> Vec<IndexVersion> {
+    let mut out = Vec::new();
+    for rel in releases.iter().filter(|r| r.tag != latest.tag) {
+        let Some(asset) = pick_asset(rel, publish) else {
+            continue;
+        };
+        let known = previous.and_then(|p| {
+            p.versions
+                .iter()
+                .find(|v| v.release_tag == rel.tag && v.download_url == asset.url)
+                .cloned()
+                .or_else(|| {
+                    // The previous index's own release, before this one took its place.
+                    (p.release_tag == rel.tag && p.download_url == asset.url).then(|| {
+                        IndexVersion {
+                            version: p.latest_version.clone(),
+                            release_tag: p.release_tag.clone(),
+                            released_at: p.released_at.clone(),
+                            prerelease: rel.prerelease,
+                            asset_name: p.asset_name.clone(),
+                            download_url: p.download_url.clone(),
+                            sha256: p.sha256.clone(),
+                            size_bytes: p.size_bytes,
+                            min_qm: p.min_qm.clone(),
+                            qm_features: p.qm_features.clone(),
+                        }
+                    })
+                })
+        });
+        if let Some(v) = known {
+            out.push(v);
+            continue;
+        }
+        let got = downloaded
+            .entry(asset.url.clone())
+            .or_insert_with(|| fetch_archive(src, &asset.url));
+        let Ok(archive) = got else { continue };
+        let Some(released) = archive.ids.iter().find(|m| m.id == id) else {
+            continue;
+        };
+        if !archive.scan.blocking(&c.allow).is_empty() {
+            continue;
+        }
+        let beta = rel.prerelease
+            || ParsedVersion::parse(&released.version).is_ok_and(|v| v.is_prerelease());
+        out.push(IndexVersion {
+            version: released.version.clone(),
+            release_tag: rel.tag.clone(),
+            released_at: rel.published_at.clone(),
+            prerelease: beta,
+            asset_name: asset.name.clone(),
+            download_url: asset.url.clone(),
+            sha256: archive.sha256.clone(),
+            size_bytes: archive.size,
+            min_qm: released.min_qm.clone(),
+            qm_features: released.qm_features.clone(),
+        });
+    }
+    out
+}
+
 pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
+    verify_with(src, c, page_base, None)
+}
+
+/// `verify`, with the previous build's index: releases it listed are not downloaded again.
+pub fn verify_with(
+    src: &dyn Source,
+    c: &Candidate,
+    page_base: &str,
+    previous: Option<&IndexFile>,
+) -> RepoReport {
     let mut r = RepoReport {
         full_name: c.full_name.clone(),
         ..Default::default()
@@ -293,14 +406,12 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
     };
     let mut downloaded: std::collections::HashMap<String, Result<Archive, String>> =
         Default::default();
+    // The other releases a player can pick; none when GitHub cannot list them this time.
+    let releases = src
+        .releases(&repo.full_name, MAX_RELEASES)
+        .unwrap_or_default();
     for (dir, publish, manifest) in claims {
-        let asset = match &publish.asset {
-            Some(name) => release.assets.iter().find(|a| &a.name == name),
-            None => release.assets.iter().find(|a| {
-                let n = a.name.to_ascii_lowercase();
-                n.ends_with(".zip") || n.ends_with(".qmpack")
-            }),
-        };
+        let asset = pick_asset(&release, &publish);
         let Some(asset) = asset else {
             r.problems.push(match &publish.asset {
                 Some(n) => format!("The release `{}` has no asset named `{n}`.", release.tag),
@@ -311,15 +422,9 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             });
             continue;
         };
-        let got = downloaded.entry(asset.url.clone()).or_insert_with(|| {
-            let bytes = src.download(&asset.url)?;
-            Ok(Archive {
-                sha256: qm_schema::sha256_hex(&bytes),
-                size: bytes.len() as u64,
-                ids: archive_mods(&bytes)?,
-                scan: scan_archive(&bytes),
-            })
-        });
+        let got = downloaded
+            .entry(asset.url.clone())
+            .or_insert_with(|| fetch_archive(src, &asset.url));
         let Archive {
             sha256,
             size,
@@ -383,7 +488,7 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             });
             continue;
         }
-        let entry = IndexEntry {
+        let mut entry = IndexEntry {
             id: manifest.id.clone(),
             name: manifest.name.clone(),
             repository: repo.full_name.clone(),
@@ -418,7 +523,22 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             },
             min_qm: released.min_qm.clone(),
             qm_features: released.qm_features.clone(),
+            versions: Vec::new(),
         };
+        let capabilities = scan.capabilities.clone();
+        let earlier = previous
+            .and_then(|p| p.find(&manifest.id))
+            .filter(|e| e.repository.eq_ignore_ascii_case(&repo.full_name));
+        entry.versions = other_versions(
+            src,
+            c,
+            &releases,
+            &release,
+            &publish,
+            &manifest.id,
+            earlier,
+            &mut downloaded,
+        );
         let image = publish.image.as_deref().and_then(|i| {
             card_image(src, &repo, &tree, &dir, i)
                 .map_err(|e| r.problems.push(e))
@@ -428,7 +548,7 @@ pub fn verify(src: &dyn Source, c: &Candidate, page_base: &str) -> RepoReport {
             entry,
             dir,
             image,
-            capabilities: scan.capabilities.clone(),
+            capabilities,
             requires: sorted_pairs(&manifest.relationships.requires),
             conflicts: sorted_pairs(&manifest.relationships.conflicts),
         });

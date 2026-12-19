@@ -20,7 +20,7 @@ pub use manifest::{
     ModManifest, ModRelationships, ParsedUpdateKey, ReleaseIndex, ReleaseModEntry, SaveContentDecl,
     CURRENT_SCHEMA_VERSION,
 };
-pub use mod_index::{IndexEntry, IndexFile, Listing, INDEX_SCHEMA_VERSION};
+pub use mod_index::{IndexEntry, IndexFile, IndexVersion, Listing, INDEX_SCHEMA_VERSION};
 pub use publish::{is_repo_name, PublishInfo};
 pub use save_parser::{
     campaign_rank_title, classic_rank_title, compare_saves, mod_save_field, soldier_rank_title,

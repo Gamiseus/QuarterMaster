@@ -238,7 +238,7 @@ pub fn build_with(
                     ..Default::default()
                 }
             } else {
-                verify::verify(src, c, site_url)
+                verify::verify_with(src, c, site_url, state.previous)
             }
         })
         .collect();

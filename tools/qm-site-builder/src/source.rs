@@ -49,6 +49,8 @@ pub struct Release {
     /// The release description (Markdown), shown as the mod page's changelog.
     pub notes: String,
     pub assets: Vec<Asset>,
+    /// Marked as a prerelease on GitHub: a beta. GitHub's latest release is never one.
+    pub prerelease: bool,
 }
 
 pub trait Source {
@@ -61,6 +63,9 @@ pub trait Source {
     /// A file that is not text, such as a card picture. An error when it is larger than `max`.
     fn bytes(&self, repo: &RepoInfo, path: &str, max: usize) -> Result<Option<Vec<u8>>>;
     fn latest_release(&self, full_name: &str) -> Result<Option<Release>>;
+    /// The repository's most recent releases, newest first, prereleases included, drafts not;
+    /// at most `max`.
+    fn releases(&self, full_name: &str, max: usize) -> Result<Vec<Release>>;
     fn download(&self, url: &str) -> Result<Vec<u8>>;
     fn account(&self, login: &str) -> Result<Option<Account>>;
     /// `login` is a public member of the organization `org`.
@@ -78,6 +83,8 @@ pub trait Source {
 ///   hold as `"mods": [{ "id", "name", "version", "min_qm"?, "qm_features"? }]`, and may add text files as
 ///   `"files": { "path": "text" }`. The asset archives are made from those, byte for byte the
 ///   same every time;
+/// - `repos/<owner>/<name>/releases.json` (optional): the other releases, a list of the same,
+///   each with `"prerelease": true` when it is a beta. Without it the latest is the only one;
 /// - `users/<login>.json`: an `Account`.
 pub struct FixtureSource {
     root: PathBuf,
@@ -109,6 +116,7 @@ struct FixtureRelease {
     published_at: String,
     notes: String,
     assets: Vec<FixtureAsset>,
+    prerelease: bool,
 }
 
 impl FixtureSource {
@@ -125,8 +133,37 @@ impl FixtureSource {
         read_json(&self.repo_dir(full_name).join("release.json"))
     }
 
+    /// The latest release and the others, newest first.
+    fn all_releases(&self, full_name: &str) -> Result<Vec<FixtureRelease>> {
+        let mut out: Vec<FixtureRelease> = self.release(full_name)?.into_iter().collect();
+        let others: Vec<FixtureRelease> =
+            read_json(&self.repo_dir(full_name).join("releases.json"))?.unwrap_or_default();
+        out.extend(others);
+        out.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+        Ok(out)
+    }
+
     fn asset_url(full_name: &str, tag: &str, name: &str) -> String {
         format!("https://github.com/{full_name}/releases/download/{tag}/{name}")
+    }
+
+    fn release_of(full_name: &str, r: FixtureRelease) -> Release {
+        let assets = r
+            .assets
+            .iter()
+            .map(|a| Asset {
+                name: a.name.clone(),
+                url: Self::asset_url(full_name, &r.tag, &a.name),
+                size: fixture_zip(a).len() as u64,
+            })
+            .collect();
+        Release {
+            tag: r.tag,
+            published_at: r.published_at,
+            notes: r.notes,
+            assets,
+            prerelease: r.prerelease,
+        }
     }
 }
 
@@ -221,23 +258,18 @@ impl Source for FixtureSource {
     }
 
     fn latest_release(&self, full_name: &str) -> Result<Option<Release>> {
-        Ok(self.release(full_name)?.map(|r| {
-            let assets = r
-                .assets
-                .iter()
-                .map(|a| Asset {
-                    name: a.name.clone(),
-                    url: Self::asset_url(full_name, &r.tag, &a.name),
-                    size: fixture_zip(a).len() as u64,
-                })
-                .collect();
-            Release {
-                tag: r.tag,
-                published_at: r.published_at,
-                notes: r.notes,
-                assets,
-            }
-        }))
+        Ok(self
+            .release(full_name)?
+            .map(|r| Self::release_of(full_name, r)))
+    }
+
+    fn releases(&self, full_name: &str, max: usize) -> Result<Vec<Release>> {
+        Ok(self
+            .all_releases(full_name)?
+            .into_iter()
+            .take(max)
+            .map(|r| Self::release_of(full_name, r))
+            .collect())
     }
 
     fn download(&self, url: &str) -> Result<Vec<u8>> {
@@ -251,8 +283,10 @@ impl Source for FixtureSource {
         }
         let full = format!("{}/{}", parts[0], parts[1]);
         let release = self
-            .release(&full)?
-            .ok_or_else(|| format!("no release for {full}"))?;
+            .all_releases(&full)?
+            .into_iter()
+            .find(|r| r.tag == parts[4])
+            .ok_or_else(|| format!("no release {} for {full}", parts[4]))?;
         let asset = release
             .assets
             .iter()
@@ -411,25 +445,22 @@ impl Source for GitHubSource {
     fn latest_release(&self, full_name: &str) -> Result<Option<Release>> {
         Ok(self
             .json(&format!("{API}/repos/{full_name}/releases/latest"))?
-            .map(|v| Release {
-                tag: v["tag_name"].as_str().unwrap_or_default().to_string(),
-                published_at: v["published_at"].as_str().unwrap_or_default().to_string(),
-                notes: v["body"].as_str().unwrap_or_default().to_string(),
-                assets: v["assets"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|a| Asset {
-                        name: a["name"].as_str().unwrap_or_default().to_string(),
-                        url: a["browser_download_url"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_string(),
-                        size: a["size"].as_u64().unwrap_or(0),
-                    })
-                    .collect(),
-            }))
+            .map(|v| github_release(&v)))
+    }
+
+    fn releases(&self, full_name: &str, max: usize) -> Result<Vec<Release>> {
+        let per_page = max.clamp(1, 100);
+        Ok(self
+            .json(&format!(
+                "{API}/repos/{full_name}/releases?per_page={per_page}"
+            ))?
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|v| !v["draft"].as_bool().unwrap_or(false))
+            .take(max)
+            .map(github_release)
+            .collect())
     }
 
     fn download(&self, url: &str) -> Result<Vec<u8>> {
@@ -467,6 +498,30 @@ impl Source for GitHubSource {
                 "application/vnd.github+json",
             )?
             .is_some_and(|r| r.status() == 204))
+    }
+}
+
+/// One release as the GitHub API gives it.
+fn github_release(v: &serde_json::Value) -> Release {
+    Release {
+        tag: v["tag_name"].as_str().unwrap_or_default().to_string(),
+        published_at: v["published_at"].as_str().unwrap_or_default().to_string(),
+        notes: v["body"].as_str().unwrap_or_default().to_string(),
+        assets: v["assets"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|a| Asset {
+                name: a["name"].as_str().unwrap_or_default().to_string(),
+                url: a["browser_download_url"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                size: a["size"].as_u64().unwrap_or(0),
+            })
+            .collect(),
+        prerelease: v["prerelease"].as_bool().unwrap_or(false),
     }
 }
 

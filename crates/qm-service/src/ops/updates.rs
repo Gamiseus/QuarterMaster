@@ -1,6 +1,8 @@
 //! Update checks, the community catalog, catalog installs and launcher self-update.
 use crate::cache::Loadable;
-use crate::dto::{CatalogEntry, CatalogQuery, CatalogResult, ModUpdateInfo, UpdatesReport};
+use crate::dto::{
+    CatalogEntry, CatalogQuery, CatalogResult, CatalogVersion, ModUpdateInfo, UpdatesReport,
+};
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
 use crate::events::Scope;
 use crate::github::{self, CheckError};
@@ -365,8 +367,9 @@ impl Service {
                 .find(&m.mod_id)
                 .filter(|e| same_source(&m.update_key, &e.repository));
             if let Some(entry) = listed {
-                m.latest_version = entry.latest_version.clone();
-                m.download_url = Some(entry.download_url.clone());
+                let (version, url) = offered(entry, &m.installed_version);
+                m.latest_version = version.to_string();
+                m.download_url = Some(url.to_string());
                 m.update_available = is_newer(&m.latest_version, &m.installed_version);
                 continue;
             }
@@ -474,20 +477,25 @@ impl Service {
     /// that came without a checksum, are not checked here.
     fn verify_against_index(&self, url: &str, file: &Path) -> QmResult<()> {
         let index = self.index_load(false);
-        let Some(entry) = index
-            .file
-            .mods
-            .iter()
-            .find(|m| m.download_url.trim() == url.trim())
-        else {
+        let url = url.trim();
+        // The entry's own release, or one of the other versions it lists.
+        let Some(sha256) = index.file.mods.iter().find_map(|m| {
+            if m.download_url.trim() == url {
+                return Some(m.sha256.clone());
+            }
+            m.versions
+                .iter()
+                .find(|v| v.download_url.trim() == url)
+                .map(|v| v.sha256.clone())
+        }) else {
             return Ok(());
         };
         // A release newer than the site's index, of a mod without a release index: no checksum.
-        if entry.sha256.is_empty() {
+        if sha256.is_empty() {
             return Ok(());
         }
         let matches = std::fs::read(file)
-            .map(|b| qm_schema::sha256_hex(&b).eq_ignore_ascii_case(&entry.sha256))
+            .map(|b| qm_schema::sha256_hex(&b).eq_ignore_ascii_case(&sha256))
             .unwrap_or(false);
         if matches {
             return Ok(());
@@ -633,7 +641,66 @@ fn catalog_entry(e: &IndexEntry) -> CatalogEntry {
             qm_schema::Listing::Discovered => "discovered",
         }
         .to_string(),
+        versions: catalog_versions(e),
     }
+}
+
+/// The latest release and the index's other releases of `e`, newest version first.
+fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
+    let mut out = vec![CatalogVersion {
+        version: e.latest_version.clone(),
+        release_tag: e.release_tag.clone(),
+        released_at: e.released_at.clone(),
+        prerelease: is_beta(&e.latest_version),
+        download_url: e.download_url.clone(),
+    }];
+    for v in &e.versions {
+        if out.iter().any(|o| o.download_url == v.download_url) {
+            continue;
+        }
+        out.push(CatalogVersion {
+            version: v.version.clone(),
+            release_tag: v.release_tag.clone(),
+            released_at: v.released_at.clone(),
+            prerelease: v.prerelease || is_beta(&v.version),
+            download_url: v.download_url.clone(),
+        });
+    }
+    // Newest first; a version that does not parse keeps its place after the ones that do.
+    out.sort_by(|a, b| {
+        match (
+            ParsedVersion::parse(&a.version),
+            ParsedVersion::parse(&b.version),
+        ) {
+            (Ok(x), Ok(y)) => y.cmp(&x),
+            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        }
+    });
+    out
+}
+
+fn is_beta(version: &str) -> bool {
+    ParsedVersion::parse(version).is_ok_and(|v| v.is_prerelease())
+}
+
+/// The version an installed mod is offered from its index entry, and where to get it. A player
+/// on a beta follows the betas: the newest version the index lists, beta or not. Everyone else
+/// is offered the latest release, which is never a beta.
+fn offered<'a>(entry: &'a IndexEntry, installed: &str) -> (&'a str, &'a str) {
+    let latest = (entry.latest_version.as_str(), entry.download_url.as_str());
+    if !is_beta(installed) {
+        return latest;
+    }
+    entry
+        .versions
+        .iter()
+        .map(|v| (v.version.as_str(), v.download_url.as_str()))
+        .fold(
+            latest,
+            |best, v| if is_newer(v.0, best.0) { v } else { best },
+        )
 }
 
 /// The Nexus Mods hub: a link, not an installable mod.
@@ -841,5 +908,66 @@ mod tests {
         assert!(!key_names_entry("GitHub:Owner/Other", entry));
         assert!(key_names_entry("Nexus:mudandblood", "nexus:MUDANDBLOOD"));
         assert!(!key_names_entry("", ""));
+    }
+
+    fn with_versions() -> IndexEntry {
+        let url = |t: &str| format!("https://github.com/a/b/releases/download/{t}/m.zip");
+        let v = |version: &str, tag: &str, pre: bool| qm_schema::IndexVersion {
+            version: version.into(),
+            release_tag: tag.into(),
+            prerelease: pre,
+            download_url: url(tag),
+            sha256: "a".repeat(64),
+            ..Default::default()
+        };
+        IndexEntry {
+            id: "m".into(),
+            latest_version: "1.6.0".into(),
+            release_tag: "v1.6.0".into(),
+            download_url: url("v1.6.0"),
+            versions: vec![
+                v("1.7.0-beta.2", "v1.7.0-beta.2", true),
+                v("1.7.0-beta.1", "v1.7.0-beta.1", true),
+                v("1.5.0", "v1.5.0", false),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_catalog_lists_every_version_newest_first() {
+        let list = catalog_versions(&with_versions());
+        let got: Vec<(&str, bool)> = list
+            .iter()
+            .map(|v| (v.version.as_str(), v.prerelease))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1.7.0-beta.2", true),
+                ("1.7.0-beta.1", true),
+                ("1.6.0", false),
+                ("1.5.0", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_player_on_a_beta_follows_the_betas() {
+        let e = with_versions();
+        // On a stable version: the latest release, never a beta.
+        assert_eq!(offered(&e, "1.5.0").0, "1.6.0");
+        assert_eq!(offered(&e, "1.6.0").0, "1.6.0");
+        // On a beta: the newest version, beta or not.
+        assert_eq!(offered(&e, "1.7.0-beta.1").0, "1.7.0-beta.2");
+        assert!(offered(&e, "1.7.0-beta.1")
+            .1
+            .ends_with("/v1.7.0-beta.2/m.zip"));
+        // Once the stable release is out, the beta player is offered it.
+        let mut out = e.clone();
+        out.latest_version = "1.7.0".into();
+        out.download_url = "https://github.com/a/b/releases/download/v1.7.0/m.zip".into();
+        assert_eq!(offered(&out, "1.7.0-beta.2").0, "1.7.0");
+        assert!(is_newer("1.7.0", "1.7.0-beta.2"));
     }
 }

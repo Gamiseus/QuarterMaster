@@ -142,6 +142,108 @@ fn published_mod_is_listed_with_hash_and_page() {
     );
 }
 
+/// Other releases, newest first: `(tag, published_at, version, prerelease, ids in the asset)`.
+fn other_releases(fx: &Fx, full: &str, list: &[(&str, &str, &str, bool, &[&str])]) {
+    let rels: Vec<_> = list
+        .iter()
+        .map(|(tag, at, version, pre, ids)| {
+            json!({ "tag": tag, "published_at": at, "prerelease": pre, "assets": [{
+                "name": "guns.zip",
+                "mods": ids.iter().map(|i| json!({ "id": i, "name": format!("Mod {i}"), "version": version })).collect::<Vec<_>>()
+            }] })
+        })
+        .collect();
+    fx.put(
+        &format!("repos/{full}/releases.json"),
+        &serde_json::to_string(&rels).unwrap(),
+    );
+}
+
+#[test]
+fn other_releases_and_betas_are_listed_as_versions() {
+    let mut fx = Fx::new("versions");
+    fx.repo("alice/guns", &["quartermaster-mod"], false);
+    fx.mod_dir("alice/guns", "", "guns", Some("alice/guns"));
+    fx.release(
+        "alice/guns",
+        "v1.0.0",
+        "2026-11-01T00:00:00Z",
+        &[("guns.zip", &["guns"])],
+    );
+    other_releases(
+        &fx,
+        "alice/guns",
+        &[
+            (
+                "v1.1.0-beta.1",
+                "2026-11-03T00:00:00Z",
+                "1.1.0-beta.1",
+                true,
+                &["guns"],
+            ),
+            // A beta the author forgot to mark: its version says so.
+            (
+                "v1.1.0-rc.1",
+                "2026-11-02T00:00:00Z",
+                "1.1.0-rc.1",
+                false,
+                &["guns"],
+            ),
+            ("v0.9.0", "2026-10-01T00:00:00Z", "0.9.0", false, &["guns"]),
+            // An asset without the mod is no version of it.
+            ("v0.8.0", "2026-09-01T00:00:00Z", "0.8.0", false, &["other"]),
+        ],
+    );
+    let b = build(&fx.src(), &Registry::new(), &none(), SITE, NOW).unwrap();
+    let e = &b.index.mods[0];
+    assert_eq!(
+        e.latest_version, "1.0.0",
+        "the latest stays GitHub's latest"
+    );
+    let got: Vec<(&str, bool)> = e
+        .versions
+        .iter()
+        .map(|v| (v.version.as_str(), v.prerelease))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("1.1.0-beta.1", true),
+            ("1.1.0-rc.1", true),
+            ("0.9.0", false)
+        ]
+    );
+    for v in &e.versions {
+        assert_eq!(v.sha256.len(), 64);
+        assert!(
+            v.download_url
+                .ends_with(&format!("/{}/guns.zip", v.release_tag)),
+            "{}",
+            v.download_url
+        );
+    }
+    // The index round-trips through the launcher's reader.
+    let text = serde_json::to_string(&b.index).unwrap();
+    assert_eq!(
+        qm_schema::IndexFile::parse(text.as_bytes()).unwrap().mods[0]
+            .versions
+            .len(),
+        3
+    );
+
+    // The next build takes the releases it listed from the previous index, without downloading.
+    let mut previous = b.index.clone();
+    previous.mods[0].versions[2].sha256 = "c".repeat(64);
+    let state = qm_site_builder::State {
+        owners: None,
+        previous: Some(&previous),
+    };
+    let again =
+        qm_site_builder::build_with(&fx.src(), &Registry::new(), &none(), SITE, NOW, &state)
+            .unwrap();
+    assert_eq!(again.index.mods[0].versions[2].sha256, "c".repeat(64));
+}
+
 #[test]
 fn fork_with_foreign_publish_is_skipped() {
     let mut fx = Fx::new("fork");

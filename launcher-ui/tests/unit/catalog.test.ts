@@ -38,6 +38,7 @@ function entry(id: string, topics: string[] = []): CatalogEntry {
     installed_newer: false,
     update_key: null,
     listing: "registered",
+    versions: [],
   };
 }
 
@@ -156,5 +157,13 @@ describe("catalog store", () => {
     void catalog.install({ ...entry("owner_hud"), download_url: "https://github.com/owner/hud/releases/download/v1/hud.zip" });
     await flush();
     expect(commands.catalogInstall).toHaveBeenCalledWith("https://github.com/owner/hud/releases/download/v1/hud.zip", null);
+  });
+
+  it("installs a picked version (a beta) by its own download url", async () => {
+    vi.mocked(commands.catalogInstall).mockImplementation(() => new Promise(() => {}));
+    const beta = { version: "2.0.0-beta.1", release_tag: "v2.0.0-beta.1", released_at: "", prerelease: true, download_url: "https://github.com/owner/hud/releases/download/v2.0.0-beta.1/hud.zip" };
+    void catalog.installVersion({ ...entry("owner_hud"), download_url: "https://github.com/owner/hud/releases/download/v1/hud.zip", versions: [beta] }, beta);
+    await flush();
+    expect(commands.catalogInstall).toHaveBeenCalledWith(beta.download_url, null);
   });
 });
