@@ -1727,6 +1727,70 @@ done()
     );
 }
 
+/// Crews: the soldier made last is marked as he leaves his vehicle (an Allied tank's crew as
+/// tank_crew), drawn with tank_crew's frames where it has them and the grunt's elsewhere, with
+/// his bailout frame for a moment, among tank_crew's variants; the event says who left what.
+#[test]
+fn crews() {
+    run(
+        &["events_runtime.lua", "where_runtime.lua", "art_runtime.lua", "crews_runtime.lua"],
+        r#"
+local t = 0
+love = { timer = { getTime = function() return t end }, math = { random = function() return 0.5 end } }
+grunt_idle, grunt_aim, grunt_dead = { "grunt idle" }, { "grunt aim" }, { "grunt dead" }
+crew_idle, crew_bailout = { "crew idle" }, { "crew bailout" }
+player = { deployedTroops = {} }
+--RUNTIMES--
+local C, A = QM.Crews, QM.Art
+local seen = {}
+QM.Events.on("crew_bailed_out", function(d, v) seen[#seen + 1] = { d, v } end)
+local tank = { armor = 3, faction = "allied" }
+local g = { tag = "grunt", faction = "allied" }
+player.deployedTroops[1] = g
+__qm_bail_out(tank)
+check(g.qmCrew == 1 and g.qmUnit == "tank_crew" and C.tankCrew(g), "an Allied tank's crew marked")
+check(#seen == 1 and seen[1][1] == g and seen[1][2] == tank, "the event")
+__qm_bail_out(tank)
+check(#seen == 1, "marked once")
+-- No tank_crew art: the grunt's.
+check(__qm_art(g, "_idle", true) == grunt_idle, "the grunt's frame without tank_crew art")
+tank_crew_idle, tank_crew_bailout, tank_crew_dead = { "tc idle" }, { "tc bailout" }, { "tc dead" }
+check(__qm_art(g, "_bailout", true) == tank_crew_bailout and __qm_art(g, "_idle", true) == tank_crew_bailout,
+  "climbing out: the bailout frame")
+t = C.TIME + 0.1
+check(__qm_art(g, "_idle", true) == tank_crew_idle and not C.bailing(g), "then his frame")
+check(__qm_art(g, "_aim", true) == grunt_aim, "a frame tank_crew lacks is the grunt's")
+check(A.name(g, "_dead") == "tank_crew_dead", "his corpse")
+
+-- A German crewman: marked, no tank_crew; his unit's bailout frame.
+local c = { tag = "crew", faction = "axis" }
+player.deployedTroops[2] = c
+t = 10
+__qm_bail_out({ armor = 3, faction = "axis" })
+check(c.qmCrew == 1 and c.qmUnit == nil, "an Axis crewman marked, no tank_crew")
+check(__qm_art(c, "_idle", true) == crew_bailout, "his unit's bailout frame")
+-- A gun's crew with no vehicle at hand, and no bailout frame anywhere: his frame.
+local a = { tag = "allied", faction = "allied" }
+allied_idle = { "allied idle" }
+player.deployedTroops[3] = a
+__qm_bail_out()
+check(a.qmCrew == 1 and a.qmUnit == nil and __qm_art(a, "_idle", true) == allied_idle, "no bailout frame: his own")
+check(#seen == 3 and seen[3][2] == nil, "no vehicle at hand")
+-- A plain grunt is drawn as the game's.
+local plain = { tag = "grunt", faction = "allied" }
+check(__qm_art(plain, "_idle", true) == grunt_idle, "a grunt who never left a tank")
+
+-- tank_crew's variants are drawn on the marked crew, not on other grunts.
+local v1 = { "v1 idle" }
+A.variant("tank_crew", "burnt", { images = { idle = v1 }, weight = 1 })
+local g2 = { tag = "grunt", faction = "allied", qmUnit = "tank_crew" }
+check(__qm_art(g2, "_idle", true) == v1, "a tank_crew variant: " .. tostring(g2.qmArt))
+check(__qm_art(plain, "_idle", true) == grunt_idle and plain.qmArt == nil, "not on other grunts")
+done()
+"#,
+    );
+}
+
 /// Campaign maps: the builder of a step (always, weights, sector weights), Shuffle Maps left to
 /// the game, step 1 off the beach (no landing), snow, the map's images under a condition's, a
 /// save's images again, the Roer's river by the builder, outside a Campaign nothing, and a

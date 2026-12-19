@@ -73,6 +73,10 @@ pub fn variants(side: Side) -> &'static [(&'static str, &'static str)] {
             // First Div: riflemen the AI leads (troops off a truck, reinforcements in some
             // modes). The game has no art for them and draws them with the sergeant's files.
             ("grunt", "grunt"),
+            // A tank's crew who abandon it: the game makes them First Div riflemen (createGrunt),
+            // and QuarterMaster marks them (soldier.qmUnit). Not a tag of the game's: each frame
+            // they lack is the grunt's.
+            ("tank_crew", "tank_crew"),
         ],
         Side::Axis => &[
             ("base", "axis"),
@@ -94,14 +98,51 @@ pub fn variants(side: Side) -> &'static [(&'static str, &'static str)] {
 
 /// Every variant name of either side.
 pub const ALL_VARIANTS: &[&str] = &[
-    "base", "sarge", "para", "french", "grunt", "officer", "volks", "ss", "fj", "feld", "luft",
-    "jager", "vg", "crew", "frie",
+    "base", "sarge", "para", "french", "grunt", "tank_crew", "officer", "volks", "ss", "fj",
+    "feld", "luft", "jager", "vg", "crew", "frie",
 ];
 
 /// Units added in QuarterMaster 2.4.0: a faction that names one needs `faction_unit_tags`.
 pub const UNITS_2_4_0: &[&str] = &[
     "grunt", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie",
 ];
+
+/// The feature a mod lists for the crews' marks, `tank_crew` and the `bailout` frame.
+pub const CREWS_FEATURE: &str = "crews";
+
+/// Units added with the crews (`crews`): a faction that names one needs that feature.
+pub const CREW_UNITS: &[&str] = &["tank_crew"];
+
+/// A unit that is not one of the game's tags, and the unit whose frames it falls back to.
+pub fn fallback_unit(side: Side, variant: &str) -> Option<&'static str> {
+    match (side, variant) {
+        (Side::Allied, "tank_crew") => Some("grunt"),
+        _ => None,
+    }
+}
+
+/// The game's unit tag a soldier of this unit is made with: None for a unit the game has no tag
+/// for (`tank_crew`, a mark on soldiers the game makes as another unit).
+pub fn spawn_tag(side: Side, variant: &str) -> Option<&'static str> {
+    if fallback_unit(side, variant).is_some() {
+        return None;
+    }
+    variant_tag(side, variant)
+}
+
+/// The units a soldier can be made as, by schema name.
+pub fn spawn_units(side: Side) -> Vec<&'static str> {
+    variants(side)
+        .iter()
+        .filter(|(v, _)| fallback_unit(side, v).is_none())
+        .map(|(v, _)| *v)
+        .collect()
+}
+
+/// Frames any unit may have that the game draws none of: `bailout`, a crewman climbing out of
+/// his vehicle (drawn for a moment as he leaves it; his frame of the moment where a unit has
+/// none). Needs `crews`.
+pub const EXTRA_FRAMES: &[&str] = &["bailout"];
 
 /// The vanilla unit tag for a variant, or `None` if the side has no such variant.
 pub fn variant_tag(side: Side, variant: &str) -> Option<&'static str> {
@@ -117,7 +158,7 @@ pub fn frames(side: Side, variant: &str) -> Vec<&'static str> {
     match (side, variant) {
         // The sergeant and the AI-led riflemen have no burnt corpse, flare or mortar frames,
         // but can smoke.
-        (Side::Allied, "sarge" | "grunt") => {
+        (Side::Allied, "sarge" | "grunt" | "tank_crew") => {
             out.extend(COMMON_FRAMES);
             out.extend(ALLIED_EXTRA);
             out.extend(["smoking1", "smoking2"]);
@@ -2223,6 +2264,8 @@ mod image_tests {
     fn every_unit_frame_is_an_image() {
         for side in [Side::Allied, Side::Axis] {
             for (variant, tag) in variants(side) {
+                // A unit the game has no tag for is drawn with its fallback's images.
+                let tag = fallback_unit(side, variant).unwrap_or(tag);
                 for frame in frames(side, variant) {
                     let name = format!("{tag}_{frame}");
                     assert!(is_image(&name), "{name}");

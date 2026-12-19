@@ -847,10 +847,10 @@ pub fn resolve_aircraft(
         }
         total += count.max(0);
         if let Some(u) = &e.unit {
-            if !sides.iter().any(|s| vanilla::variant_tag(*s, u).is_some()) {
+            if !sides.iter().any(|s| vanilla::spawn_tag(*s, u).is_some()) {
                 let mut units: Vec<&str> = Vec::new();
                 for s in sides {
-                    units.extend(vanilla::variants(*s).iter().map(|(v, _)| *v));
+                    units.extend(vanilla::spawn_units(*s));
                 }
                 let other = sides.len() == 1 && vanilla::variant_tag(sides[0].other(), u).is_some();
                 let why = if other {
@@ -2447,14 +2447,10 @@ pub fn check_objective(label: &str, o: &ObjectiveDef, diags: &mut Vec<ManifestDi
             ));
         }
         if let Some(u) = &o.unit {
-            if vanilla::variant_tag(Side::Allied, u).is_none() {
+            if vanilla::spawn_tag(Side::Allied, u).is_none() {
                 errors.push(format!(
                     "{at}.unit: \"{u}\" is not one of the player's side's units ({}).",
-                    vanilla::variants(Side::Allied)
-                        .iter()
-                        .map(|(v, _)| *v)
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    vanilla::spawn_units(Side::Allied).join(", ")
                 ));
             }
         }
@@ -3386,11 +3382,8 @@ fn check_ability_kinds(label: &str, def: &AbilityDef, diags: &mut Vec<ManifestDi
             }
             total += count.max(0);
             if let Some(u) = &e.unit {
-                if vanilla::variant_tag(Side::Allied, u).is_none() {
-                    let allied: Vec<&str> = vanilla::variants(Side::Allied)
-                        .iter()
-                        .map(|(v, _)| *v)
-                        .collect();
+                if vanilla::spawn_tag(Side::Allied, u).is_none() {
+                    let allied: Vec<&str> = vanilla::spawn_units(Side::Allied);
                     let why = if vanilla::variant_tag(Side::Axis, u).is_some() {
                         "an Axis unit; reinforcements are the player's side"
                     } else {
@@ -7613,7 +7606,11 @@ impl<'a> Checker<'a> {
         let base = by_variant.get("base").cloned().unwrap_or_default();
         let mut dressed: Vec<&str> = Vec::new();
         for (variant, _) in vanilla::variants(side) {
-            if *variant == "base" || f.units.contains_key(*variant) {
+            // A unit with a fallback (tank_crew) wears its fallback's frames as it is drawn.
+            if *variant == "base"
+                || f.units.contains_key(*variant)
+                || vanilla::fallback_unit(side, variant).is_some()
+            {
                 continue;
             }
             let known = vanilla::frames(side, variant);
@@ -7683,10 +7680,16 @@ impl<'a> Checker<'a> {
                     .into_iter()
                     .filter(|f| !have.contains(f))
                     .collect();
-                self.info(format!(
-                    "units.{variant}: {missing} of {total} frames keep the vanilla image: {}.",
-                    list.join(", ")
-                ));
+                match vanilla::fallback_unit(side, &variant) {
+                    Some(back) => self.info(format!(
+                        "units.{variant}: {missing} of {total} frames are drawn as the {back}'s: {}.",
+                        list.join(", ")
+                    )),
+                    None => self.info(format!(
+                        "units.{variant}: {missing} of {total} frames keep the vanilla image: {}.",
+                        list.join(", ")
+                    )),
+                }
             }
             if let Some(tag) = vanilla::variant_tag(side, &variant) {
                 out.insert(tag.to_string(), frames);
@@ -7908,7 +7911,11 @@ impl<'a> Checker<'a> {
                         continue;
                     }
                     let stem = stem_of(&name);
-                    match known.iter().find(|k| k.eq_ignore_ascii_case(stem)) {
+                    match known
+                        .iter()
+                        .chain(vanilla::EXTRA_FRAMES)
+                        .find(|k| k.eq_ignore_ascii_case(stem))
+                    {
                         Some(frame) => {
                             out.insert(frame.to_string(), path);
                         }
@@ -7933,6 +7940,7 @@ impl<'a> Checker<'a> {
         }
         for (frame, raw) in frames {
             if !known.contains(&frame.as_str())
+                && !vanilla::EXTRA_FRAMES.contains(&frame.as_str())
                 && self.pose_frame(frame, known).as_deref() != Some(frame.as_str())
                 && self.over_frame(frame, known).as_deref() != Some(frame.as_str())
             {
@@ -10313,7 +10321,11 @@ fn wearer_tags(f: &FactionFile, side: Side, unit: &str, tag: &str) -> Vec<String
     let mut tags = vec![tag.to_string()];
     if unit == "base" {
         for (other, other_tag) in vanilla::variants(side) {
-            if *other != "base" && !f.units.contains_key(*other) {
+            // A unit with a fallback (tank_crew) wears its fallback's, not base's.
+            if *other != "base"
+                && !f.units.contains_key(*other)
+                && vanilla::fallback_unit(side, other).is_none()
+            {
                 tags.push(other_tag.to_string());
             }
         }

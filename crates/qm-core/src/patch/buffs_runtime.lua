@@ -312,7 +312,8 @@ do
       if h.units then
         local unit = dude.tag
         if unit == nil or unit == dude.faction then unit = "base" end
-        if not h.units[unit] then return false end
+        -- A mark QuarterMaster puts on soldiers the game makes as another unit (tank_crew).
+        if not h.units[unit] and not (dude.qmUnit and h.units[dude.qmUnit]) then return false end
         any = true
       end
       if h.ranks then

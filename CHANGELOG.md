@@ -2,6 +2,14 @@
 
 Versions are `Major.Minor.Patch`.
 
+## Unreleased
+
+- crews (feature `crews`): every crewman the game makes leaving his vehicle is marked as he leaves it, at the 33 places in three files where it does (a tank abandoned, a gun's or light vehicle's crew knocked out, stunned or burnt out, a stationary gun out of shells, a car's driver): `soldier.qmCrew`, and `soldier.qmUnit = "tank_crew"` for an Allied tank's crew, whom the game makes First Div riflemen. The `crew_bailed_out` event (soldier, vehicle) comes as each one leaves. `QM.Crews.bailing(soldier)` and `QM.Crews.tankCrew(soldier)` in Lua
+- factions: `[units.tank_crew]` dresses an Allied tank's crew who abandon it; each frame it lacks is the grunt's, and left out they are drawn as the grunts. Its `[[units.tank_crew.variants]]` and `QM.Art.variant("tank_crew", ...)` are drawn on them only. A buff's `held_by.units` takes `tank_crew`. Reinforcements, escorts and aircraft can't bring it (it is a look, not a unit the game makes)
+- factions: a `bailout` frame, for any unit, variant or class look, is drawn for a moment (`QM.Crews.TIME`, 0.6 seconds) as a crewman climbs out of his vehicle, at the size of the unit's idle frame; where he has none, his frame of the moment is
+- `soldier_spawned` says `"crew"` for the crewmen marked as they leave their vehicles
+- lint asks for `crews` where a faction dresses `tank_crew` or draws a `bailout` frame, and where the mod's Lua uses `QM.Crews`, `crew_bailed_out` or `qmUnit`
+
 ## 2.5.0
 
 - launcher: a mod release that is out before the site's mod list names it is offered at once: the update check asks the repository of each listed mod you have for its latest release, and takes each mod's version, download and checksum from the release's `qm-release-index.json`, or a one-mod repository's version from its tag. Browse lists it too, and its Refresh runs the check

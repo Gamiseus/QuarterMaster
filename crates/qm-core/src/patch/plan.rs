@@ -1618,6 +1618,16 @@ fn layer_patches_with(
         ));
     }
 
+    // Crews: each crewman leaving his vehicle is marked (QM.Crews).
+    for p in crate::patch::crews::build_crew_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/crews"),
+            HashMap::new(),
+        ));
+    }
+
     // Vehicles: the glancing-blow check goes through QM.Vehicles.
     for p in crate::patch::vehicles::build_vehicle_patches(&raw.mods, &active) {
         out.push((

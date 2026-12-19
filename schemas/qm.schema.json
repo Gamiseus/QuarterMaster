@@ -194,6 +194,7 @@
                   "para",
                   "french",
                   "grunt",
+                  "tank_crew",
                   "officer",
                   "volks",
                   "ss",
@@ -1182,7 +1183,7 @@
       "type": "object"
     },
     "frame": {
-      "pattern": "^(idle|aim|fire|parry|pinned|pinCover|call|observe|dead|deadBBQ|proneAim|proneFire|unjam[12]|attack[1-4]|fragThrow[1-3]|faustToss|faustFired|reload([1-9]|10)|buringMan[1-4]|analyze|brief|bazooka[1-3]?|bazookaFired|flare[1-7]|mortar[1-4]|smoking[12]|jagerMove|[A-Za-z0-9]+_bazooka(Fired)?|(bazooka[12]?|bazookaFired|faustFired|[A-Za-z0-9]+_bazooka(Fired)?)_over)$",
+      "pattern": "^(idle|aim|fire|parry|pinned|pinCover|call|observe|dead|deadBBQ|proneAim|proneFire|unjam[12]|attack[1-4]|fragThrow[1-3]|faustToss|faustFired|reload([1-9]|10)|buringMan[1-4]|analyze|brief|bazooka[1-3]?|bazookaFired|flare[1-7]|mortar[1-4]|smoking[12]|jagerMove|bailout|[A-Za-z0-9]+_bazooka(Fired)?|(bazooka[12]?|bazookaFired|faustFired|[A-Za-z0-9]+_bazooka(Fired)?)_over)$",
       "type": "string"
     },
     "game_grenade": {
@@ -2642,6 +2643,7 @@
         "para",
         "french",
         "grunt",
+        "tank_crew",
         "officer",
         "volks",
         "ss",
