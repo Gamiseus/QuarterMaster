@@ -214,12 +214,42 @@ fn headings(events: &[Event]) -> Vec<Heading> {
     out
 }
 
-/// Raw HTML in the source is shown as text, never passed through.
+/// Raw HTML in the source is shown as text, never passed through, except a section that opens
+/// and closes ([`collapsible`]).
 fn inert(e: &Event) -> Event<'static> {
     match e {
-        Event::Html(t) | Event::InlineHtml(t) => Event::Text(t.to_string().into()),
+        Event::Html(t) => match collapsible(t) {
+            Some(html) => Event::Html(html.into()),
+            None => Event::Text(t.to_string().into()),
+        },
+        Event::InlineHtml(t) => Event::Text(t.to_string().into()),
         e => e.clone().into_static(),
     }
+}
+
+/// A block of HTML made only of `<details>`, `</details>` and `<summary>plain text</summary>`
+/// lines, with no attributes, rebuilt with the summary's text escaped; None for anything else.
+fn collapsible(block: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut any = false;
+    for line in block.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "<details>" || line == "</details>" {
+            out.push_str(line);
+        } else {
+            let text = line.strip_prefix("<summary>")?.strip_suffix("</summary>")?;
+            if text.contains(['<', '>']) {
+                return None;
+            }
+            out.push_str(&format!("<summary>{}</summary>", esc(text)));
+        }
+        out.push('\n');
+        any = true;
+    }
+    any.then_some(out)
 }
 
 /// What a page is, before it is rendered.
@@ -628,6 +658,30 @@ pub fn render_page(markdown: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A section that opens and closes passes through, its summary escaped; any other HTML,
+    /// or the same tags with attributes, stays text.
+    #[test]
+    fn only_plain_collapsible_sections_pass() {
+        let md = "<details>\n<summary>Example Name & co: 3 commits</summary>\n\n- one\n- two\n\n</details>\n\n<script>alert(1)</script>\n\n<details open onclick=\"x()\">\n\n<summary><b>bold</b></summary>\n";
+        let html = render_page(md);
+        assert!(
+            html.contains("<details>\n<summary>Example Name &amp; co: 3 commits</summary>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<li>one</li>") && html.contains("</details>"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<script>") && html.contains("&lt;script&gt;"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<details open") && !html.contains("<b>"),
+            "{html}"
+        );
+    }
 
     const DOC: &str = "# Example Wiki\n\nStart at [Part 1](#part-1-what-a-mod-is) or the [keys](#keys). See the [changelog](../Quartermaster/CHANGELOG.md).\n\n---\n\n# Part 1: What a mod is\n\nIntro <b>text</b>.\n\n## Files\n\nSee [Part 2](#part-2-changing-code-qmtoml), [keys](#keys), [files](#files) and [top](#example-wiki).\n\n### Keys\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n# Part 2: Changing code (`qm.toml`)\n\n```toml\n# Not a heading\nkey = \"v\"\n```\n\n## Keys\n\n#### Deep\n\nBack to [files](#files), [the other keys](#keys-1) and [nowhere](#missing). An [odd link](notes.md).\n";
 

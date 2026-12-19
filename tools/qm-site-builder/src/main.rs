@@ -13,7 +13,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage:
   qm-site-builder build --out DIR [--registry DIR] [--static DIR] [--wiki FILE]
-                         [--changelog FILE] [--schemas DIR] [--site-url URL]
+                         [--changelog FILE] [--contributors FILE] [--schemas DIR]
+                         [--site-url URL]
                          [--owners FILE] [--previous-index FILE] [--report FILE]
                          [--generated-at TIME] [--fixtures DIR]
   qm-site-builder review-registration --files FILE --author LOGIN --site-owner LOGIN
@@ -26,6 +27,7 @@ const USAGE: &str = "usage:
 build
   --wiki            the modding wiki (one Markdown file), published as wiki/
   --changelog       the QuarterMaster changelog, published as changelog/
+  --contributors    the contributors page (Markdown, with its own heading), published as contributors/
   --schemas         a folder of editor schemas, published as schemas/
   --static          files to add to static/, replacing built-in ones of the same name
   --owners          the live site's api/v1/owners.json: which repository owns each mod id
@@ -214,6 +216,8 @@ fn run() -> Result<u8, String> {
                 .as_deref()
                 .map(|c| wiki::render_page(wiki::changelog_entries(c)));
             let version = changelog.as_deref().and_then(wiki::first_version);
+            let contributors_html =
+                read_flag(&args, "contributors")?.map(|c| wiki::render_page(&c));
             let wiki = read_flag(&args, "wiki")?.map(|md| wiki::parse(&md, changelog.is_some()));
             if let Some(w) = wiki.as_ref().filter(|w| !w.problems.is_empty()) {
                 return Err(format!(
@@ -228,6 +232,7 @@ fn run() -> Result<u8, String> {
                     pages: &b.pages,
                     wiki: wiki.as_ref(),
                     changelog_html: changelog_html.as_deref(),
+                    contributors_html: contributors_html.as_deref(),
                     version: version.as_deref(),
                     site_url: &site_url,
                 },

@@ -113,6 +113,10 @@ cargo tauri build
 | `crates/qm-cli` | The `qm` command-line tool |
 | `schemas` | JSON schemas for `mod.json`, `qm.toml` and `faction.toml` |
 
+## Contributors
+
+Thank you to everyone who has added to QuarterMaster. [CONTRIBUTORS.md](CONTRIBUTORS.md) names each of them with what they brought, and lists every change they made.
+
 ## Credits
 
 The in-memory Lua hooking and the TOML patch model were inspired by [Lovely](https://github.com/ethangreen-dev/lovely-injector) by Ethan Green, made for *Balatro*.

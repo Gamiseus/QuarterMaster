@@ -314,6 +314,7 @@ fn site_output_is_deterministic() {
                 pages: &b.pages,
                 wiki: None,
                 changelog_html: None,
+                contributors_html: None,
                 version: None,
                 site_url: SITE,
             },
@@ -422,6 +423,7 @@ fn mod_page_shows_relationships_and_release_notes() {
             pages: &b.pages,
             wiki: None,
             changelog_html: None,
+            contributors_html: None,
             version: None,
             site_url: SITE,
         },
@@ -464,6 +466,9 @@ fn wiki_and_changelog_are_written() {
             pages: &b.pages,
             wiki: Some(&wiki),
             changelog_html: Some(&wiki::render_page(wiki::changelog_entries(changelog))),
+            contributors_html: Some(&wiki::render_page(
+                "# Contributors\n\nThanks to Example Name.\n\n<details>\n<summary>Commits</summary>\n\n- one\n\n</details>\n",
+            )),
             version: version.as_deref(),
             site_url: SITE,
         },
@@ -494,6 +499,15 @@ fn wiki_and_changelog_are_written() {
         "{first}"
     );
     assert!(first.contains("href=\"../changelog/\""), "{first}");
+    // The contributors page: in the top bar, with its own heading and folded list.
+    assert!(first.contains("href=\"../contributors/\""), "{first}");
+    let thanks = read("contributors/index.html");
+    assert!(
+        thanks.contains("<a href=\"../contributors/\" aria-current=\"page\">Contributors</a>")
+            && thanks.contains("<h1 id=\"contributors\">Contributors</h1>")
+            && thanks.contains("<details>\n<summary>Commits</summary>"),
+        "{thanks}"
+    );
     assert!(
         first.contains("<a class=\"part\" href=\"patching/\">Part 1: Patching</a>"),
         "{first}"
@@ -677,6 +691,7 @@ fn mod_cards_show_the_authors_picture() {
             pages: &b.pages,
             wiki: None,
             changelog_html: None,
+            contributors_html: None,
             version: None,
             site_url: SITE,
         },
@@ -723,6 +738,7 @@ fn an_empty_mod_list_says_so() {
             pages: &b.pages,
             wiki: None,
             changelog_html: None,
+            contributors_html: None,
             version: None,
             site_url: SITE,
         },

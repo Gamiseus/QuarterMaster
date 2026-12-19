@@ -92,6 +92,8 @@ pub struct SiteInput<'a> {
     pub wiki: Option<&'a Wiki>,
     /// The changelog as HTML; without it the site has no `changelog/`.
     pub changelog_html: Option<&'a str>,
+    /// The contributors page as HTML, its heading included; without it, no `contributors/`.
+    pub contributors_html: Option<&'a str>,
     /// The QuarterMaster version the wiki describes.
     pub version: Option<&'a str>,
     /// `https://gamiseus.github.io`, without a trailing slash.
@@ -129,6 +131,9 @@ fn page(
     }
     if input.changelog_html.is_some() {
         items.push(("changelog/", "Changelog"));
+    }
+    if input.contributors_html.is_some() {
+        items.push(("contributors/", "Contributors"));
     }
     let nav = items
         .iter()
@@ -647,6 +652,9 @@ fn sitemap(input: &SiteInput) -> String {
     if input.changelog_html.is_some() {
         paths.push("changelog/".into());
     }
+    if input.contributors_html.is_some() {
+        paths.push("contributors/".into());
+    }
     let urls: String = paths
         .iter()
         .map(|p| {
@@ -737,6 +745,20 @@ pub fn write_site(input: &SiteInput, out: &Path, static_dir: Option<&Path>) -> s
                 "changelog/",
                 false,
                 &format!("<article class=\"readme doc\">\n<h1>Changelog</h1>\n{html}</article>"),
+            ),
+        )?;
+    }
+    if let Some(html) = input.contributors_html {
+        write(
+            out,
+            "contributors/index.html",
+            &page(
+                input,
+                "Contributors",
+                "../",
+                "contributors/",
+                false,
+                &format!("<article class=\"readme doc\">\n{html}</article>"),
             ),
         )?;
     }
