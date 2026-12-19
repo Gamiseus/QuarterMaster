@@ -4612,11 +4612,16 @@ fn tank_crew_and_bailout_frames() {
         tc.keys().map(|s| s.as_str()).collect::<Vec<_>>(),
         vec!["bailout", "idle"]
     );
-    assert!(f.frames.contains_key("grunt"), "grunt wears base: {:?}", f.frames.keys());
+    assert!(
+        f.frames.contains_key("grunt"),
+        "grunt wears base: {:?}",
+        f.frames.keys()
+    );
     assert!(r
         .diagnostics
         .iter()
-        .any(|d| d.message.contains("units.tank_crew:") && d.message.contains("drawn as the grunt's")));
+        .any(|d| d.message.contains("units.tank_crew:")
+            && d.message.contains("drawn as the grunt's")));
     // Left out, tank_crew wears nothing of base's (its soldiers are drawn as the grunts).
     let toml = format!("{HEADER}[units.base]\nfolder = \"units/base\"\n");
     let f = check_faction(&toml, dir.path()).faction.unwrap();

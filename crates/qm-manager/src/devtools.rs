@@ -5620,10 +5620,17 @@ copy_from = \"grunt\"
         for (text, warned) in [
             ("[units.tank_crew]\nfolder = \"x\"\n", true),
             ("[units.base]\nframes = { bailout = \"b.png\" }\n", true),
-            ("[[units.crew.variants]]\nid = \"v\"\nframes = { bailout = \"b.png\" }\n", true),
+            (
+                "[[units.crew.variants]]\nid = \"v\"\nframes = { bailout = \"b.png\" }\n",
+                true,
+            ),
             ("[units.base]\nframes = { idle = \"b.png\" }\n", false),
         ] {
-            fs::write(u.path().join("faction.toml"), format!("schema = 1\n\n{text}")).unwrap();
+            fs::write(
+                u.path().join("faction.toml"),
+                format!("schema = 1\n\n{text}"),
+            )
+            .unwrap();
             let d = lua_feature_diagnostics(u.path(), &["faction_unit_tags".to_string()]);
             assert_eq!(
                 d.iter().any(|m| m.message.contains("Add \"crews\"")),

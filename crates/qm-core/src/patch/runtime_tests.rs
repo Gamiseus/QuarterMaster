@@ -1733,7 +1733,12 @@ done()
 #[test]
 fn crews() {
     run(
-        &["events_runtime.lua", "where_runtime.lua", "art_runtime.lua", "crews_runtime.lua"],
+        &[
+            "events_runtime.lua",
+            "where_runtime.lua",
+            "art_runtime.lua",
+            "crews_runtime.lua",
+        ],
         r#"
 local t = 0
 love = { timer = { getTime = function() return t end }, math = { random = function() return 0.5 end } }

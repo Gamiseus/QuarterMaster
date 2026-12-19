@@ -98,8 +98,22 @@ pub fn variants(side: Side) -> &'static [(&'static str, &'static str)] {
 
 /// Every variant name of either side.
 pub const ALL_VARIANTS: &[&str] = &[
-    "base", "sarge", "para", "french", "grunt", "tank_crew", "officer", "volks", "ss", "fj",
-    "feld", "luft", "jager", "vg", "crew", "frie",
+    "base",
+    "sarge",
+    "para",
+    "french",
+    "grunt",
+    "tank_crew",
+    "officer",
+    "volks",
+    "ss",
+    "fj",
+    "feld",
+    "luft",
+    "jager",
+    "vg",
+    "crew",
+    "frie",
 ];
 
 /// Units added in QuarterMaster 2.4.0: a faction that names one needs `faction_unit_tags`.
