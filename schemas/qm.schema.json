@@ -3922,7 +3922,7 @@
           "type": "boolean"
         },
         "reload_time": {
-          "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
+          "description": "Seconds a reload takes (the game's: 5.7 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
           "maximum": 120,
           "minimum": 0.1,
           "type": "number"
@@ -4107,7 +4107,7 @@
           "type": "boolean"
         },
         "reload_time": {
-          "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
+          "description": "Seconds a reload takes (the game's: 5.7 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features.",
           "maximum": 120,
           "minimum": 0.1,
           "type": "number"
@@ -4622,6 +4622,31 @@
           },
           "vehicle": {
             "type": "string"
+          },
+          "volley": {
+            "description": "Every soldier of the player's with a volley weapon (a faction's weapon or kind with volley_stagger, or one QM.Weapons.set gives it) and an enemy in sight fires at the nearest one at once, the shots spread over the weapons' volley_stagger. true, or { weapons = [<weapon tags>], stagger = seconds } for those weapons. Needs \"era_weapons\" in qm_features.",
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "stagger": {
+                    "maximum": 10,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "weapons": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            ]
           },
           "weight": {
             "minimum": 0,

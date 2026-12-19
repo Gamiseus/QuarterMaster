@@ -389,11 +389,14 @@ player = { losBlockers = {}, particles = {}, topParticles = {}, deployedTroops =
 --RUNTIMES--
 local W, X = QM.Weapons, QM.Explosions
 W.set("sword", { ranged = false, charge = true })
-W.set("musket", { reload_time = 10.8, muzzle_smoke = 3, volley_stagger = 1 })
+W.set("musket", { reload_time = 11.4, muzzle_smoke = 3, volley_stagger = 1 })
 local swordsman = { weapon = { tag = "sword", ammo = 5 }, x = 0, y = 0 }
 local enemy = { x = 300, y = 40 }
 check(not __qm_wk_can_fire(swordsman), "a sword is never fired")
 check(__qm_wk_melee_only(swordsman, enemy) and swordsman.targetx == 300 and swordsman.targety == 40, "he charges")
+local axe = { weapon = { tag = "sword", ammo = 5 }, x = 0, y = 0, faction = "axis", temporaryStop = 3 }
+__qm_wk_melee_only(axe, enemy)
+check(axe.temporaryStop == 0, "a German swordsman isn't stopped to take aim")
 local rifle = { weapon = { tag = "m1", ammo = 5 }, x = 0, y = 0 }
 check(not __qm_wk_melee_only(rifle, enemy) and __qm_wk_can_fire(rifle), "a rifle fires as the game's")
 check(math.abs(__qm_wk_reload({ weapon = { tag = "musket" } }) - 2) < 1e-9 and __qm_wk_reload(rifle) == 1, "reload_time scales the steps")
@@ -449,6 +452,51 @@ player.deployedTroops = { gun, a1, a2, off }
 __qm_impact("ball", 120, 100, gun)
 check(a1.health == 5 and a2.health == 5 and off.health == 100 and gun.health == nil, "solid shot down its line")
 check(#deaths == 2, "the dead die")
+
+-- Line of sight, as the game's fragments ask: a wall at x 40 stands between.
+function los(x1, x2, y1, y2) return not ((x1 < 40 and x2 > 40) or (x1 > 40 and x2 < 40)) end
+local b1 = { health = 100, x = 35, y = 100, damageResist = 0 }
+local b2 = { health = 100, x = 60, y = 100, damageResist = 0 }
+local mate = { health = 100, x = 20, y = 100, damageResist = 0 }
+player.deployedTroops = { gun, b1, b2, mate }
+__qm_impact("ball", 120, 100, gun)
+check(b1.health == 5 and b2.health == 100, "solid shot stops at the wall: " .. b2.health)
+check(mate.health == 100, "the men beside the gun are not on its line")
+local hidden = { faction = "axis", health = 100, x = 45, y = 100, damageResist = 0 }
+player.deployedTroops = { hidden }
+__qm_impact("arrow", 38, 100, nil)
+check(hidden.health == 100, "an arrow landing behind a wall hurts nobody on the other side")
+hidden.onRock = 1
+__qm_impact("arrow", 38, 100, nil)
+check(hidden.health == 60, "one on a rock is always in reach")
+los = nil
+
+-- The game ends a smoke grenade's cloud by the blocker nearest its spot: never the muzzle's.
+player.losBlockers = {}
+function removeSmokeLos(x, y)
+  local best, bd = nil, 1e9
+  for i, l in ipairs(player.losBlockers) do
+    local dd = (l.x - x) ^ 2 + (l.y - y) ^ 2
+    if dd < bd then best, bd = i, dd end
+  end
+  if best then table.remove(player.losBlockers, best) end
+end
+local grenade = { x = 200, y = 200, radius = 50, type = "smoke" }
+table.insert(player.losBlockers, grenade)
+t = 20
+__qm_wk_fired({ weapon = { tag = "musket" }, x = 190, y = 190, rotation = 0 }, enemy, true)
+check(#player.losBlockers == 2, "the musket's smoke beside the grenade's")
+_G["removeSmokeLos"](190, 214)
+check(#player.losBlockers == 1 and player.losBlockers[1].type == "qmMuzzle", "the grenade's cloud goes, the musket's stays")
+
+-- A volley fires only at an enemy the soldier can see.
+function los2(a, e) return e.id ~= 9 end
+local seen_foe = { id = 8, faction = "axis", health = 100, x = 500, y = 0 }
+local m3 = { id = 4, faction = "allied", health = 100, weapon = { tag = "musket", ammo = 1, range = 200 }, x = 0, y = 0, rotation = 0 }
+player.deployedTroops = { m3, foe, seen_foe }
+fired = {}
+check(W.volley() == 1 and fired[1].target == 8, "the nearest enemy he can see")
+los2 = nil
 done()
 "#,
     );
@@ -1956,6 +2004,56 @@ check(progressTell() == "1/1", "the beach")
 -- Classic keeps its own count.
 player.gameType, player.gainz = 1, 8
 check(__qm_vstep() == 8 and progressTell() == "game", "Classic's steps untouched")
+check(M.stepOf(30) == 30 and __qm_step_check(8, "==", 8) and __qm_ribbon_step(4, 7) == false,
+  "Classic's exact checks and ribbon windows untouched")
+
+-- The game's checks on this Campaign's scale: thresholds by the step it stands for, exact ones
+-- at the first step that stands for the number.
+player.gameType = 0
+check(__qm_step_check(100, ">=", 166) and not __qm_step_check(100, ">", 166), "a threshold")
+check(__qm_step_check(1, "==", 1) and __qm_step_check(2, "==", 2) and not __qm_step_check(3, "==", 2),
+  "leaving the beach, once")
+check(__qm_step_check(5, "~=", 2), "~=")
+
+-- The sector ribbons (postMissionAdmin's chain: the first window that holds and isn't held).
+local windows = { {2, 3}, {4, 7}, {25, 27}, {47, 50}, {62, 64}, {68, 70}, {85, 87}, {105, 107}, {108, 111},
+  {137, 139}, {163, 165}, {185, 188}, {216, 219}, {232, 235}, {262, 265}, {268, 271}, {330, 333} }
+local function play(length, jump)
+  M.add("short", { length = length }, false)
+  local held, given = {}, 0
+  local step = 1
+  while step < length do
+    step = math.min(length, step + 1)
+    player.gainz = step
+    for n, w in ipairs(windows) do
+      local hit
+      if n == 1 then hit = __qm_step_check(step, "==", 2) else hit = __qm_ribbon_step(w[1], w[2]) end
+      if hit and not held[n] then held[n] = true given = given + 1 break end
+      if hit and n == 1 then break end
+    end
+    step = step + jump - 1
+  end
+  return given, held
+end
+local given, held = play(100, 2)
+check(given == #windows and held[1], "a 100-step war, every battle won first time: every sector's ribbon, once: " .. given)
+given = play(100, 1)
+check(given == #windows, "a 100-step war won a step at a time: all of them: " .. given)
+given = play(333, 2)
+check(given == #windows, "the game's war: as the game gives them: " .. given)
+-- A longer war: no later step reads as the beach.
+M.add("short", { length = 1000 }, false)
+check(M.vanillaStep(2) == 2 and M.vanillaStep(3) == 2 and M.stepOf(2) == 2, "a longer war off the beach")
+-- From Lua: the last one set wins; nil takes it back; the mod's maps stay.
+M.add("example_mod", { maps = { { builder = "town" } } }, false)
+local ok150 = M.setLength("example_mod", 150)
+check(ok150 and M.length() == 150 and M.days() == 250, "setLength; days still another source's: " .. M.days())
+check(M.setLength("example_mod", 150, 170) and M.days() == 170, "with days")
+check(not M.setLength("example_mod", 1) and M.length() == 150, "a length under 2 refused")
+check(M.setLength("example_mod") and M.length() == 1000, "taken back: the table before it")
+local maps = 0
+for _, s in ipairs(M.sources) do if s.owner == "example_mod" then maps = #s.maps end end
+check(maps == 1, "the mod's own [campaign] untouched")
 done()
 "#,
     );
@@ -1988,8 +2086,12 @@ local g = { tag = "grunt", faction = "allied" }
 player.deployedTroops[1] = g
 __qm_bail_out(tank)
 check(g.qmCrew == 1 and g.qmUnit == "tank_crew" and C.tankCrew(g), "an Allied tank's crew marked")
-check(#seen == 1 and seen[1][1] == g and seen[1][2] == tank, "the event")
+check(#seen == 0, "the event waits for the game to finish making him")
+g.spec = "crew"
+C.flush()
+check(#seen == 1 and seen[1][1] == g and seen[1][2] == tank and seen[1][1].spec == "crew", "the event, next frame")
 __qm_bail_out(tank)
+C.flush()
 check(#seen == 1, "marked once")
 -- No tank_crew art: the grunt's.
 check(__qm_art(g, "_idle", true) == grunt_idle, "the grunt's frame without tank_crew art")
@@ -2006,6 +2108,7 @@ local c = { tag = "crew", faction = "axis" }
 player.deployedTroops[2] = c
 t = 10
 __qm_bail_out({ armor = 3, faction = "axis" })
+C.flush()
 check(c.qmCrew == 1 and c.qmUnit == nil, "an Axis crewman marked, no tank_crew")
 check(__qm_art(c, "_idle", true) == crew_bailout, "his unit's bailout frame")
 -- A gun's crew with no vehicle at hand, and no bailout frame anywhere: his frame.
@@ -2013,6 +2116,7 @@ local a = { tag = "allied", faction = "allied" }
 allied_idle = { "allied idle" }
 player.deployedTroops[3] = a
 __qm_bail_out()
+C.flush()
 check(a.qmCrew == 1 and a.qmUnit == nil and __qm_art(a, "_idle", true) == allied_idle, "no bailout frame: his own")
 check(#seen == 3 and seen[3][2] == nil, "no vehicle at hand")
 -- A plain grunt is drawn as the game's.

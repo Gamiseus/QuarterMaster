@@ -2761,3 +2761,28 @@ replaces = ["bleeding"]
     );
     assert!(errs.is_empty(), "{errs:?}");
 }
+
+/// A mod that registers an impact explosion from Lua alone gets the hook that keeps the game's
+/// blast out of it.
+#[test]
+fn era_weapons_alone_gets_the_impact_hook() {
+    let dir = TempDir::new().unwrap();
+    let m = dir.path().join("ExampleMod");
+    write(
+        &m,
+        "mod.json",
+        r#"{"id":"example_mod","name":"Example","version":"1.0.0","qm_features":["era_weapons"]}"#,
+    );
+    write(
+        &m,
+        "main.lua",
+        "QM.Explosions.register({ id = \"arrow\", impact = true })\n",
+    );
+    write(&m, "qm.toml", "[manifest]\nversion = \"1.0.0\"\n");
+    let ids: Vec<String> = load_patches_new(dir.path())
+        .unwrap()
+        .iter()
+        .filter_map(|(p, ..)| p.id().map(str::to_string))
+        .collect();
+    assert!(ids.iter().any(|i| i == "qm_explosions_impact"), "{ids:?}");
+}

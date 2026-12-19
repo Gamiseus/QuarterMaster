@@ -62,7 +62,7 @@ top_sprite = "weapons/example_musket_top.png"
 side_sprite = "weapons/example_musket_side.png"
 stats = { ammo = 1, maxAmmo = 1 }
 casing = "none"
-reload_time = 20                   # seconds to load (the game's guns take 5.4)
+reload_time = 20                   # seconds to load (the game's guns take 5.7)
 muzzle_smoke = 4                   # each shot's smoke hangs 4 seconds, blocking sight
 volley_stagger = 1.5               # a volley's shots spread over a second and a half
 

@@ -1496,6 +1496,8 @@ fn layer_patches_with(
         m.features.contains(crate::patch::ordnance::TABLES_FEATURE)
             || m.features
                 .contains(qm_schema::faction::vanilla::ABILITY_KINDS_FEATURE)
+            // An impact explosion registered from Lua (QM.Explosions.register).
+            || m.features.contains(crate::patch::weapons::ERA_FEATURE)
     });
     let ordnance = crate::patch::ordnance::build_ordnance_patches(&raw.mods, faction_ordnance);
     // A faction or a skill can give an image a new picture that the menus also draw as another

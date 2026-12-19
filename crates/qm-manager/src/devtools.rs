@@ -2654,7 +2654,12 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         && !listed("campaign_length")
     {
         out.push(ManifestDiagnostic::warning(
-            "[campaign] sets length or days. Add \"campaign_length\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that end the war at another step only for a mod that lists it, and a QuarterMaster older than 2.6.0 ignores them.".to_string(),
+            "[campaign] sets length or days. Add \"campaign_length\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that end the war at another step only for a mod that lists it, and a QuarterMaster older than 2.6.0 cannot read the keys.".to_string(),
+        ));
+    }
+    if uses("QM.Campaign.setLength") && !listed("campaign_length") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Campaign.setLength. Add \"campaign_length\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks that end the war at another step only for a mod that lists it, and one older than 2.6.0 has no setLength.".to_string(),
         ));
     }
     if (uses("QM.Campaign") || uses("map_built")) && !listed("campaign_maps") {
@@ -2693,6 +2698,23 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
                     .is_some_and(|t| t.values().any(|a| a.get("volley").is_some()))
         })
     });
+    // qm.toml: an impact explosion or a volley ability.
+    let era_qm = qm_table.as_ref().is_some_and(|q| {
+        q.get("explosions")
+            .and_then(|e| e.as_array())
+            .is_some_and(|a| {
+                a.iter()
+                    .any(|e| e.get("impact").is_some() || e.get("solid_shot").is_some())
+            })
+            || q.get("abilities")
+                .and_then(|a| a.as_table())
+                .is_some_and(|t| t.values().any(|a| a.get("volley").is_some()))
+    });
+    if era_qm && !listed("era_weapons") {
+        out.push(ManifestDiagnostic::warning(
+            "qm.toml has an impact explosion or a volley ability. Add \"era_weapons\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read them.".to_string(),
+        ));
+    }
     if era_faction && !listed("era_weapons") {
         out.push(ManifestDiagnostic::warning(
             "faction.toml has a weapon with ranged, charge, reload_time, muzzle_smoke or volley_stagger, an impact explosion or a volley ability. Add \"era_weapons\" to \"qm_features\" in mod.json: an older QuarterMaster cannot read them and would leave the whole faction out.".to_string(),
@@ -4978,6 +5000,50 @@ snow = false
         assert!(lua_feature_diagnostics(m.path(), &both)
             .iter()
             .all(|x| !x.message.contains("Add \"campaign_length\"")));
+        // setLength from Lua asks for it too.
+        let l = tempfile::tempdir().unwrap();
+        fs::write(
+            l.path().join("main.lua"),
+            "QM.Campaign.setLength(\"example_mod\", 120)\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(l.path(), &maps);
+        assert!(
+            d.iter()
+                .any(|x| x.message.contains("QM.Campaign.setLength")),
+            "{d:?}"
+        );
+        assert!(lua_feature_diagnostics(l.path(), &both)
+            .iter()
+            .all(|x| !x.message.contains("Add \"campaign_length\"")));
+    }
+
+    #[test]
+    fn era_weapons_lint() {
+        let asks = |files: &[(&str, &str)]| -> bool {
+            let m = tempfile::tempdir().unwrap();
+            for (name, text) in files {
+                fs::write(m.path().join(name), text).unwrap();
+            }
+            lua_feature_diagnostics(m.path(), &[])
+                .iter()
+                .any(|x| x.message.contains("Add \"era_weapons\""))
+        };
+        let faction = "schema = 1\nid = \"example_army\"\nreplaces = \"allied\"\n\n[weapon_kinds.blade]\nranged = false\n";
+        assert!(
+            asks(&[("faction.toml", faction)]),
+            "a faction's hand-to-hand weapon"
+        );
+        let qm =
+            "[manifest]\nversion = \"1.0.0\"\n\n[[explosions]]\nid = \"arrow\"\nimpact = true\n";
+        assert!(asks(&[("qm.toml", qm)]), "an impact explosion in qm.toml");
+        let volley = "[manifest]\nversion = \"1.0.0\"\n\n[abilities.fire_by_rank]\nname = \"Fire\"\nvolley = true\n";
+        assert!(asks(&[("qm.toml", volley)]), "a volley ability in qm.toml");
+        let lua = "QM.Events.on(\"soldier_fired\", function() end, \"example_mod\")\n";
+        assert!(asks(&[("main.lua", lua)]), "soldier_fired in Lua");
+        let plain =
+            "[manifest]\nversion = \"1.0.0\"\n\n[[explosions]]\nid = \"big\"\nfrag_damage = 90\n";
+        assert!(!asks(&[("qm.toml", plain)]), "an ordinary explosion");
     }
 
     #[test]

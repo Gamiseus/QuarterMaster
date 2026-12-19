@@ -181,7 +181,13 @@ do
       local dmg = randNbr(math.max(1, math.floor(tonumber(e.fragDamage) or 25)))
       dmg = dmg * ((100 - (tonumber(dude.damageResist) or 0)) / 100)
       if type(rawget(_G, "brestRibDamage")) == "function" then dmg = brestRibDamage(dude, dmg) end
+      -- As the game's fragments: a tenth on the player's soldiers in Classic's training.
+      local p = rawget(_G, "player")
+      if dude.faction == "allied" and type(p) == "table" and p.gameType == 1 and p.learning == 1 then
+        dmg = math.floor(dmg / 10)
+      end
       dude.health = dude.health - dmg
+      dude.stateTimer = 3
       dude.noBleed = 0
       if type(rawget(_G, "spawnBlood")) == "function" then spawnBlood(dude) end
       local m = tonumber(e.moraleHit) or 0
@@ -201,6 +207,20 @@ do
       return math.sqrt((px - cx) ^ 2 + (py - cy) ^ 2)
     end
 
+    -- Whether (ax, ay) sees (bx, by) past walls and buildings, as the game's fragments ask
+    -- (los; a soldier on a rock is always in reach); yes where the game has none (tests).
+    local function clear(ax, ay, bx, by, dude)
+      if dude and dude.onRock == 1 then return true end
+      local los = rawget(_G, "los")
+      if type(los) ~= "function" then return true end
+      local ok, r = pcall(los, ax, bx, ay, by)
+      return not ok or r ~= false
+    end
+
+    -- A solid shot leaves the muzzle this far from the soldier who fired it: the men beside
+    -- the gun are not on its line.
+    X.MUZZLE_CLEAR = 30
+
     function X.impact(tag, x, y, dad)
       local e = X.defs[tag]
       if not (e and e.impact) then return false end
@@ -208,9 +228,12 @@ do
       local r = tonumber(e.fragRadius) or 8
       local hit = {}
       if e.solid_shot and type(dad) == "table" and tonumber(dad.x) and tonumber(dad.y) then
+        -- Every soldier on the ball's line that the gun can see: a wall between stops it.
         for _, d in ipairs(troops) do
           if type(d) == "table" and d ~= dad and d.state ~= "dead" and (tonumber(d.health) or 0) > 10
-            and to_segment(d.x, d.y, dad.x, dad.y, x, y) < r then
+            and to_segment(d.x, d.y, dad.x, dad.y, x, y) < r
+            and math.sqrt((d.x - dad.x) ^ 2 + (d.y - dad.y) ^ 2) > X.MUZZLE_CLEAR
+            and clear(dad.x, dad.y, d.x, d.y, d) then
             hit[#hit + 1] = d
           end
         end
@@ -219,7 +242,7 @@ do
         for _, d in ipairs(troops) do
           if type(d) == "table" and d ~= dad and d.state ~= "dead" and (tonumber(d.health) or 0) > 10 then
             local dist = math.sqrt((d.x - x) ^ 2 + (d.y - y) ^ 2)
-            if dist < r and (not bd or dist < bd) then best, bd = d, dist end
+            if dist < r and (not bd or dist < bd) and clear(x, y, d.x, d.y, d) then best, bd = d, dist end
           end
         end
         hit[1] = best

@@ -11,8 +11,9 @@
 --   QM.Crews.bail_out([vehicle])   marks the soldier made last (the game's code calls it)
 --   QM.Crews.bailing(soldier)      whether he is climbing out now
 --   QM.Crews.tankCrew(soldier)     whether he is an Allied tank's crew
---   event crew_bailed_out(soldier, vehicle)   each crewman, as he leaves (vehicle nil where the
---                                  game's code has none at hand)
+--   event crew_bailed_out(soldier, vehicle)   each crewman who left his vehicle, on the frame
+--                                  after, once the game has finished making him (his class
+--                                  and flag set); vehicle the one he left
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Crews then
@@ -37,10 +38,32 @@ do
         d.qmUnit = "tank_crew"
       end
       C.until_[d] = now() + C.TIME
-      local E = _G.QM.Events
-      if E and E.emit then E.emit("crew_bailed_out", d, veh) end
+      C.pending[#C.pending + 1] = { d, veh }
     end
     _G.__qm_bail_out = C.bail_out
+
+    -- The game sets a crewman's class and flag after the line that made him: the event waits
+    -- for the next frame, as soldier_spawned does.
+    C.pending = {}
+    function C.flush()
+      if #C.pending == 0 then return end
+      local list = C.pending
+      C.pending = {}
+      local E = _G.QM.Events
+      if not (E and E.emit) then return end
+      for _, x in ipairs(list) do E.emit("crew_bailed_out", x[1], x[2]) end
+    end
+    local E = _G.QM.Events
+    if E and type(E.tick) == "function" then
+      local tick = E.tick
+      E.tick = function(...)
+        local r = { pcall(tick, ...) }
+        pcall(C.flush)
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end
+      E.on("battle_end", function() C.pending = {} end, "qm:crews")
+    end
 
     function C.bailing(s)
       local u = C.until_[s]

@@ -231,6 +231,9 @@ do
     function _G.__qm_wk_melee_only(d, target)
       local b = type(d) == "table" and of(d.weapon)
       if not (b and b.ranged == false) then return false end
+      -- The game stops an Axis soldier for 3 seconds as he takes aim (infantryVsInfantry);
+      -- one who never fires keeps going.
+      d.temporaryStop = 0
       if b.charge and type(target) == "table" and tonumber(target.x) and tonumber(target.y) then
         d.targetx, d.targety = target.x, target.y
         d.aim = 0
@@ -238,8 +241,9 @@ do
       return true
     end
 
-    -- A reload's steps: the game's take 5.4 seconds for every gun; reload_time scales them.
-    W.GAME_RELOAD = 5.4
+    -- A reload's steps (reload1 to reload10): the game's take 5.7 seconds for every gun;
+    -- reload_time scales them.
+    W.GAME_RELOAD = 5.7
     function _G.__qm_wk_reload(d)
       local b = type(d) == "table" and of(d.weapon)
       local t = b and tonumber(b.reload_time)
@@ -276,8 +280,31 @@ do
         end
       end
     end
+    -- The game ends a smoke grenade's cloud by removing the sight-blocker nearest its spot
+    -- (removeSmokeLos, from player.delayedAction by name): muzzle smoke is kept out of that
+    -- search, so it never takes the grenade's place and leaves the grenade's cloud for good.
+    local function guard_smoke_removal()
+      local game = rawget(_G, "removeSmokeLos")
+      if W.smokeGuarded or type(game) ~= "function" then return end
+      W.smokeGuarded = true
+      _G.removeSmokeLos = function(...)
+        local list = type(player) == "table" and player.losBlockers
+        if type(list) ~= "table" then return game(...) end
+        local kept = {}
+        for i = #list, 1, -1 do
+          if type(list[i]) == "table" and list[i].type == "qmMuzzle" then kept[#kept + 1] = table.remove(list, i) end
+        end
+        local r = { pcall(game, ...) }
+        for i = #kept, 1, -1 do list[#list + 1] = kept[i] end
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end
+    end
+    W.guard_smoke_removal = guard_smoke_removal
+
     function W.smoke(d, seconds)
       if type(player) ~= "table" or type(player.losBlockers) ~= "table" then return end
+      guard_smoke_removal()
       -- The game turns a soldier to face rotation - 90 degrees from his target's bearing.
       local rot = (tonumber(d.rotation) or 0) + math.pi / 2
       local x, y = d.x + math.cos(rot) * 24, d.y + math.sin(rot) * 24
@@ -330,6 +357,13 @@ do
     -- (weaponFiring) is fired for each, so it hits, misses and costs a round as any other.
     -- Returns how many fire.
     W.pending = {}
+    -- Whether d can see e (the game's los2); yes where the game has none (tests).
+    local function sees(d, e)
+      local los2 = rawget(_G, "los2")
+      if type(los2) ~= "function" then return true end
+      local ok, r = pcall(los2, d, e)
+      return not ok or r ~= false
+    end
     function W.volley(opts)
       opts = type(opts) == "table" and opts or {}
       if type(player) ~= "table" or type(player.deployedTroops) ~= "table" then return 0 end
@@ -355,7 +389,7 @@ do
           for _, e in ipairs(troops) do
             if type(e) == "table" and e.faction ~= side and e.state ~= "dead" and (tonumber(e.health) or 0) > 10 then
               local dist = math.sqrt((e.x - d.x) ^ 2 + (e.y - d.y) ^ 2)
-              if dist < reach and (not bd or dist < bd) then best, bd = e, dist end
+              if dist < reach and (not bd or dist < bd) and sees(d, e) then best, bd = e, dist end
             end
           end
           if best then
@@ -387,7 +421,7 @@ do
           for j, x in ipairs(troops) do if x == d then idz = j break end end
           if idz and d.state ~= "dead" and e.state ~= "dead" and __qm_wk_can_fire(d) then
             d.targetPointer = e.id
-            d.rotation = math.atan2(d.y - e.y, d.x - e.x) + math.pi / 2
+            d.rotation = (math.atan2 or math.atan)(d.y - e.y, d.x - e.x) + math.pi / 2
             d.aim = 1
             local fire = rawget(_G, "weaponFiring")
             if type(fire) == "function" then

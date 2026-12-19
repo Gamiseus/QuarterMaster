@@ -174,6 +174,17 @@ pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
         r#"player.dayz >= __qm_campaign_days()"#,
         2,
     ),
+    // The ribbons for reaching each sector (postMissionAdmin): the game gives each in its
+    // sector's first two or three steps. On another length a step can stand for more than one
+    // of the game's, so a window could be stepped over: a sector's ribbon comes once the step
+    // has reached the sector, if it isn't held yet (each branch checks hasRib).
+    (
+        "qm_campaign_sector_ribbons",
+        "includes/urb_engine.lua",
+        r#"player\.gainz >= (\d+) and player\.gainz < (\d+)( and\s+hasRib\()"#,
+        r#"__qm_ribbon_step(${1}, ${2})${3}"#,
+        16,
+    ),
     // The map the game builds goes by the step of the game's Campaign.
     (
         "qm_campaign_step_biome",
@@ -210,12 +221,15 @@ pub const STEP_MAP_FILES: &[(&str, usize)] = &[
     ("includes/drawFiles.lua", 4),
     ("includes/mapBuild.lua", 138),
     ("includes/mnb2.lua", 22),
-    ("includes/urb_engine.lua", 163),
+    ("includes/urb_engine.lua", 131),
 ];
 
 /// A check of the step against a number.
 pub const STEP_MAP_PATTERN: &str = r#"player\.gainz(\s*)(==|~=|<=|>=|<|>)(\s*)(\d+)"#;
-pub const STEP_MAP_PAYLOAD: &str = r#"__qm_vstep()${1}${2}${3}${4}"#;
+/// A threshold (`<`, `>=` ...) reads the step of the game's Campaign that the step stands for;
+/// an exact check (`==`, `~=`) holds at the first step that stands for the number, so what the
+/// game does once at a step (the beach, leaving it) is done once.
+pub const STEP_MAP_PAYLOAD: &str = r#"__qm_step_check(player.gainz, "${2}", ${4})"#;
 
 /// After every other patch, QuarterMaster's own included: the checks they write or keep (the
 /// Roer's, the snow's) are read on the Campaign's scale too.
@@ -442,7 +456,10 @@ mod tests {
             urb.matches("player.dayz >= __qm_campaign_days()").count(),
             2
         );
-        assert!(urb.contains("__qm_vstep() >= 330 and __qm_vstep() < 333"));
+        // The sector ribbons: reached, not stepped over; the game's checks on its scale.
+        assert!(urb.contains("__qm_ribbon_step(330, 333) and hasRib(103)"));
+        assert!(urb.contains("__qm_ribbon_step(4, 7) and hasRib(33)"));
+        assert!(urb.contains(r#"if(__qm_step_check(player.gainz, "==", 2)) then"#));
         // Steps counted against days stay the Campaign's own.
         assert!(urb.contains("if(player.gainz >= player.dayz)then"));
         assert!(files["includes/mapBuild.lua"]

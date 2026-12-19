@@ -525,7 +525,7 @@
         "melee_defense": { "type": "number", "description": "Added to the soldier's roll to fend off a hand-to-hand attack (out of 100): a shield, a long weapon. Needs \"weapon_melee\" in qm_features." },
         "ranged": { "type": "boolean", "description": "false: a hand-to-hand weapon (a sword, a spear). Its soldier never aims or fires it; he fights in the game's hand-to-hand within 30 pixels, and still throws grenades and uses launchers. Needs \"era_weapons\" in qm_features." },
         "charge": { "type": "boolean", "description": "With ranged = false: the soldier runs at the enemy he would have fired at, as the game's zombies do. Needs \"era_weapons\" in qm_features." },
-        "reload_time": { "type": "number", "minimum": 0.1, "maximum": 120, "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features." },
+        "reload_time": { "type": "number", "minimum": 0.1, "maximum": 120, "description": "Seconds a reload takes (the game's: 5.7 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features." },
         "muzzle_smoke": { "type": "number", "minimum": 0, "maximum": 30, "description": "Seconds each shot's smoke hangs in front of the muzzle, blocking sight as a smoke grenade's does (a shot by smoke already there thickens it). Needs \"era_weapons\" in qm_features." },
         "volley_stagger": { "type": "number", "minimum": 0, "maximum": 10, "description": "Makes it a volley weapon: an ability with volley fires every one at once, the shots spread over this many seconds. Needs \"era_weapons\" in qm_features." },
         "vehicle_damage": {
@@ -569,7 +569,7 @@
         "melee_defense": { "type": "number", "description": "Added to the soldier's roll to fend off a hand-to-hand attack (out of 100): a shield, a long weapon. Needs \"weapon_melee\" in qm_features." },
         "ranged": { "type": "boolean", "description": "false: a hand-to-hand weapon (a sword, a spear). Its soldier never aims or fires it; he fights in the game's hand-to-hand within 30 pixels, and still throws grenades and uses launchers. Needs \"era_weapons\" in qm_features." },
         "charge": { "type": "boolean", "description": "With ranged = false: the soldier runs at the enemy he would have fired at, as the game's zombies do. Needs \"era_weapons\" in qm_features." },
-        "reload_time": { "type": "number", "minimum": 0.1, "maximum": 120, "description": "Seconds a reload takes (the game's: 5.4 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features." },
+        "reload_time": { "type": "number", "minimum": 0.1, "maximum": 120, "description": "Seconds a reload takes (the game's: 5.7 for every gun); its steps are scaled together. Needs \"era_weapons\" in qm_features." },
         "muzzle_smoke": { "type": "number", "minimum": 0, "maximum": 30, "description": "Seconds each shot's smoke hangs in front of the muzzle, blocking sight as a smoke grenade's does (a shot by smoke already there thickens it). Needs \"era_weapons\" in qm_features." },
         "volley_stagger": { "type": "number", "minimum": 0, "maximum": 10, "description": "Makes it a volley weapon: an ability with volley fires every one at once, the shots spread over this many seconds. Needs \"era_weapons\" in qm_features." },
         "vehicle_damage": {

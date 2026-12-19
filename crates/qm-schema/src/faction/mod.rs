@@ -1398,7 +1398,7 @@ pub struct WeaponBehaviour {
     /// game's zombies do.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charge: Option<bool>,
-    /// Seconds a reload takes (the game's: 5.4 for every gun).
+    /// Seconds a reload takes (the game's: 5.7 for every gun).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reload_time: Option<f64>,
     /// Seconds each shot's smoke hangs at the muzzle, blocking sight.
@@ -9217,7 +9217,7 @@ impl<'a> Checker<'a> {
         };
         if secs(own.reload_time, 0.1, 120.0) {
             self.error(format!(
-                "{label}.reload_time: seconds a reload takes, from 0.1 to 120 (the game's is 5.4)."
+                "{label}.reload_time: seconds a reload takes, from 0.1 to 120 (the game's is 5.7)."
             ));
         }
         if secs(own.muzzle_smoke, 0.0, 30.0) {

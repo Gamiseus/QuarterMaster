@@ -10,6 +10,8 @@
 --   QM.Campaign.beach()           whether the battle now starts with the landing at Omaha
 --   QM.Campaign.length(), days()  the step that wins the war and the day it is lost on
 --                                 ([campaign] length and days; 333 and 333 in the game)
+--   QM.Campaign.setLength(mod_id, length[, days])  the same from Lua (a mod's option, say);
+--                                 nil takes the mod's back. Needs "campaign_length".
 --   QM.Campaign.vanillaStep([s])  the step of the game's Campaign that step s (the step now)
 --                                 stands for; QM.Campaign.stepOf(v) the first step for v
 -- With "campaign_length", the game's checks of the step against a number read
@@ -297,12 +299,18 @@ do
     -- The war's length: [campaign] length (the step that wins) and days (the day it is lost
     -- on), the last source that sets each; days unset is the length.
     M.VANILLA_LENGTH = 333
+    -- Kept until the sources change: the step map asks at every check of the step.
+    M.settings = {}
     local function setting(key)
-      local v
-      for _, src in ipairs(M.sources) do
-        if tonumber(src[key]) then v = math.floor(tonumber(src[key])) end
+      local v = M.settings[key]
+      if v == nil then
+        v = false
+        for _, src in ipairs(M.sources) do
+          if tonumber(src[key]) then v = math.floor(tonumber(src[key])) end
+        end
+        M.settings[key] = v
       end
-      return v
+      return v or nil
     end
 
     function M.length()
@@ -326,20 +334,49 @@ do
       local L, V = M.length(), M.VANILLA_LENGTH
       if L == V or step <= 1 then return step end
       if step >= L then return V + (step - L) end
-      return 1 + math.floor((step - 1) * (V - 1) / (L - 1) + 0.5)
+      -- A longer Campaign: its later steps never read as the beach.
+      return math.max(2, 1 + math.floor((step - 1) * (V - 1) / (L - 1) + 0.5))
     end
     _G.__qm_vstep = M.vanillaStep
 
     -- The first step of this Campaign that stands for the game's step v (or a later one).
+    -- The number itself outside the Campaign or at the game's length.
     function M.stepOf(v)
       v = tonumber(v) or 1
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or p.gameType ~= 0 then return v end
       local L, V = M.length(), M.VANILLA_LENGTH
       if L == V or v <= 1 then return v end
       if v >= V then return L + (v - V) end
-      local s = math.max(1, math.floor((v - 1) * (L - 1) / (V - 1)))
-      while 1 + math.floor((s - 1) * (V - 1) / (L - 1) + 0.5) < v do s = s + 1 end
+      -- From a step that stands for less than v (or 2), up to the first that reaches it.
+      local s = math.max(2, math.floor((v - 2) * (L - 1) / (V - 1)) + 1)
+      while M.vanillaStep(s) < v do s = s + 1 end
       return s
     end
+
+    -- The game's checks of the step against a number, on this Campaign's scale (the step map).
+    function M.check(step, op, n)
+      step = tonumber(step) or 1
+      if op == "==" then return step == M.stepOf(n) end
+      if op == "~=" then return step ~= M.stepOf(n) end
+      local v = M.vanillaStep(step)
+      if op == "<" then return v < n elseif op == ">" then return v > n
+      elseif op == "<=" then return v <= n else return v >= n end
+    end
+    _G.__qm_step_check = M.check
+
+    -- A sector's ribbon (the game gives it in steps a to b - 1 of its own Campaign): at the
+    -- game's length as the game does; on another, once the step has reached a, so a sector
+    -- stepped over still gives its ribbon at the next battle won (each is given once).
+    function M.ribbonStep(a, b)
+      local p = rawget(_G, "player")
+      local g = type(p) == "table" and tonumber(p.gainz) or 1
+      if type(p) ~= "table" or p.gameType ~= 0 or M.length() == M.VANILLA_LENGTH then
+        return g >= a and g < b
+      end
+      return M.vanillaStep(g) >= a
+    end
+    _G.__qm_ribbon_step = M.ribbonStep
 
     -- The top bar's "n/m" through the sector, counted in this Campaign's steps.
     function M.progress(game, ...)
@@ -407,10 +444,35 @@ do
         if M.sources[i].owner == owner then table.remove(M.sources, i) end
       end
       if first then table.insert(M.sources, 1, s) else M.sources[#M.sources + 1] = s end
+      M.settings = {}
       M.install()
     end
 
     function M.load(mod_id, t) M.add(mod_id, t, false) end
+
+    -- A mod's length and days from Lua, kept apart from its [campaign] maps; the last one set
+    -- (by any mod or table) wins, as with the tables.
+    function M.setLength(mod_id, length, days)
+      if type(mod_id) ~= "string" or mod_id == "" then
+        warn("setLength takes the mod's id first")
+        return false
+      end
+      local owner = mod_id .. ":length"
+      if length == nil and days == nil then
+        for i = #M.sources, 1, -1 do
+          if M.sources[i].owner == owner then table.remove(M.sources, i) end
+        end
+        M.settings = {}
+        return true
+      end
+      local l, d = tonumber(length), tonumber(days)
+      if (length ~= nil and not (l and l >= 2)) or (days ~= nil and not (d and d >= 1)) then
+        warn(mod_id .. ": setLength takes a length of 2 or more and days of 1 or more")
+        return false
+      end
+      M.add(owner, { length = l, days = d }, false)
+      return true
+    end
 
     local E = _G.QM.Events
     if E and type(E.on) == "function" then

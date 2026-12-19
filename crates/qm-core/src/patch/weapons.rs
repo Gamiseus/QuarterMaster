@@ -356,6 +356,16 @@ pub const SITES: &[Site] = &[
         keys: &["ranged", "charge"],
     },
     Site {
+        // The reload's first step, where the game starts it after the last round.
+        id: "qm_weapons_reload_start",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(player\.deployedTroops\[idz\]\.state = "reload1"\s+player\.deployedTroops\[idz\]\.aim = 0\s+player\.deployedTroops\[idz\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[idz])"#,
+        times: 1,
+        keys: &["reload_time"],
+    },
+    Site {
         // The reload's nine timed steps (reload2 to reload10), scaled together.
         id: "qm_weapons_reload_time",
         name: "QuarterMaster Weapons: how long a reload takes (reload_time)",

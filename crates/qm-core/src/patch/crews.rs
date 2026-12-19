@@ -22,12 +22,13 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
         r#"${1} __qm_bail_out(${2})"#,
         19,
     ),
-    // An Allied gun's or light vehicle's crew: made, then given the crew's class.
+    // An Allied gun's or light vehicle's crew: made, then given the crew's class (the vehicle
+    // is veh at each of them).
     (
         "qm_crews_allied",
         "includes/urb_engine.lua",
         r#"(createAlliedSoldier\(player\.deployedTroops\[#player\.deployedTroops\]\)\s*player\.deployedTroops\[#player\.deployedTroops\]\.spec = "crew")"#,
-        r#"${1} __qm_bail_out()"#,
+        r#"${1} __qm_bail_out(veh)"#,
         8,
     ),
     // A tank abandoned (abandonDecision): the Allied crew as First Div riflemen, the German
@@ -125,7 +126,7 @@ mod tests {
         .unwrap();
         assert!(crew_class
             .captures_iter(urb)
-            .all(|c| c[1].contains("__qm_bail_out()")));
+            .all(|c| c[1].contains("__qm_bail_out(veh)")));
         assert!(urb.contains(
             r#"spawnAxisTroops(tank.x + 30 - randNbr(60), tank.y + 30 - randNbr(60), "") __qm_bail_out(tank)"#
         ));
