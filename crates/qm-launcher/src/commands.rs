@@ -21,6 +21,7 @@ use qm_service::ops::engine::{
 };
 use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
+use qm_service::ops::map_edit::{MapLibraryGroup, MapPieceChoice, MapTypeDoc, MapTypeSaved};
 use qm_service::ops::map_preview::{MapGenerators, MapPreview, MapPreviewRequest};
 use qm_service::ops::map_types::MapTypesView;
 use qm_service::ops::modpacks::{ModpackPreview, ProfileCode};
@@ -1546,6 +1547,90 @@ pub async fn engine_map_preview(
     req: MapPreviewRequest,
 ) -> Result<MapPreview, QmError> {
     run(&svc, move |s| s.engine_map_preview(&folder, req)).await
+}
+
+// ---- Map editor (Mod Engine) ----
+
+/// A map type of the mod's qm.toml, as the map editor holds it (JSON).
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_type_get(
+    svc: Svc<'_>,
+    folder: String,
+    key: String,
+) -> Result<MapTypeDoc, QmError> {
+    run(&svc, move |s| s.engine_map_type_get(&folder, &key)).await
+}
+
+/// Writes a map type into the mod's qm.toml, after the check; keys left as they were keep
+/// their comments.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_type_save(
+    svc: Svc<'_>,
+    folder: String,
+    key: String,
+    json: String,
+    fight_on: bool,
+) -> Result<MapTypeSaved, QmError> {
+    run(&svc, move |s| {
+        s.engine_map_type_save(&folder, &key, &json, fight_on)
+    })
+    .await
+}
+
+/// Takes a map type out of the mod's qm.toml and its [map] types.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_type_delete(
+    svc: Svc<'_>,
+    folder: String,
+    key: String,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_map_type_delete(&folder, &key)).await
+}
+
+/// The pieces a map group member can be: the game's objects, trees and rocks, the mod's images.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_catalogue(
+    svc: Svc<'_>,
+    folder: String,
+) -> Result<Vec<MapPieceChoice>, QmError> {
+    run(&svc, move |s| s.engine_map_catalogue(&folder)).await
+}
+
+/// The library of saved map groups.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_library(svc: Svc<'_>) -> Result<Vec<MapLibraryGroup>, QmError> {
+    run(&svc, move |s| s.engine_map_library()).await
+}
+
+/// Saves a group to the library, with copies of the mod's images it names.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_library_save(
+    svc: Svc<'_>,
+    folder: String,
+    name: String,
+    json: String,
+) -> Result<String, QmError> {
+    run(&svc, move |s| {
+        s.engine_map_library_save(&folder, &name, &json)
+    })
+    .await
+}
+
+/// A saved group for the mod: its images copied into the mod, the group naming them (JSON).
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_map_library_take(
+    svc: Svc<'_>,
+    folder: String,
+    name: String,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_map_library_take(&folder, &name)).await
 }
 
 // ---- Sprite line-up (Mod Engine) ----

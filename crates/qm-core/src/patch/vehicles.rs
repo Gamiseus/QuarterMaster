@@ -642,6 +642,11 @@ do
   check(V.settle(c) == true and c.x == 900 and c.y == 360, "onto the road: " .. c.x .. "," .. c.y)
   player.deployedVehicles = {{ a, b, c, d }}
   check(V.settle(d) == true and d.x == 1160 and d.y == 360, "behind it on the road, the way it came: " .. d.x .. "," .. d.y)
+  -- A bending road comes in stretches: the one under the vehicle, not one 400 away.
+  player.qmRoadsAlong = {{ {{ 0, 100, 300 }}, {{ 100, 200, 340 }}, {{ 200, 300, 380 }}, {{ 300, 400, 420 }} }}
+  local e = {{ x = 350, y = 600, faction = "axis" }}
+  player.deployedVehicles = {{ e }}
+  check(V.settle(e) == true and e.y == 420, "onto its own stretch of a bending road: " .. e.x .. "," .. e.y)
   player.qmMapType, player.qmRoadsAlong = nil, nil
   player.deployedVehicles = keep
 end

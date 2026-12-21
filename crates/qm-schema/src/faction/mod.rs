@@ -1454,6 +1454,12 @@ pub struct AuraDef {
     /// false: the holder gives it but goes without it himself (true unless set).
     #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
     pub self_: Option<bool>,
+    /// Each further holder in reach adds this share of the numbers (0 or more).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// The most holders counted (1 or more; 5 unless set when `scale` is).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<i64>,
 }
 
 /// `held_by = { classes, units, ranks, vehicles, side }`: who holds the buff. A soldier holds it
@@ -1472,6 +1478,24 @@ pub struct HeldByDef {
     pub vehicles: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    /// Map objects that hold it while they stand: a catalogue name (`"car"`), a map group
+    /// member's id (`"<mod>:<id>"`) or a game image's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub objects: Option<Vec<String>>,
+    /// Trees that hold it: `true` for every tree, or their types (1 to 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trees: Option<TreesRef>,
+    /// Every object a map type's group placed (`"<map type>:<group>"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<String>>,
+}
+
+/// `held_by.trees`: every tree, or trees of these types.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum TreesRef {
+    All(bool),
+    Types(Vec<i64>),
 }
 
 /// A rank, 0 to 3, or `"recruit"`: no rank yet (a Recruit or a Cadet).
@@ -1483,7 +1507,7 @@ pub enum RankRef {
 }
 
 /// Who an aura reaches, from its holder.
-pub const AURA_TARGETS: &[&str] = &["allies", "enemies", "squad", "all"];
+pub const AURA_TARGETS: &[&str] = &["allies", "enemies", "squad", "all", "objects"];
 
 /// Seconds, or `"lasting"`: on until the battle ends.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -1548,9 +1572,16 @@ pub fn resolve_buff(
     }
     let mut stats = BTreeMap::new();
     for (k, v) in &def.stats {
-        let own = vanilla::QM_BUFF_STATS.iter().find(|(n, ..)| n == k);
+        let own = vanilla::QM_BUFF_STATS
+            .iter()
+            .chain(vanilla::OBJECT_BUFF_STATS)
+            .find(|(n, ..)| n == k);
         if !vanilla::BUFF_STATS.contains(&k.as_str()) && own.is_none() {
-            let qm: Vec<&str> = vanilla::QM_BUFF_STATS.iter().map(|(n, ..)| *n).collect();
+            let qm: Vec<&str> = vanilla::QM_BUFF_STATS
+                .iter()
+                .chain(vanilla::OBJECT_BUFF_STATS)
+                .map(|(n, ..)| *n)
+                .collect();
             diags.push(ManifestDiagnostic::error(format!(
                 "{label}.{k}: not a buff number; use like, name, time, stack, one of the game's ({}) or one of QuarterMaster's ({}).",
                 vanilla::BUFF_STATS.join(", "),
@@ -1632,6 +1663,18 @@ fn check_aura(label: &str, a: &AuraDef, diags: &mut Vec<ManifestDiagnostic>) -> 
             ok = false;
         }
     }
+    if a.scale.is_some_and(|s| !s.is_finite() || s < 0.0) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.aura.scale: the share each further holder in reach adds, 0 or more."
+        )));
+        ok = false;
+    }
+    if a.max.is_some_and(|m| m < 1) {
+        diags.push(ManifestDiagnostic::error(format!(
+            "{label}.aura.max: the most holders counted, 1 or more."
+        )));
+        ok = false;
+    }
     ok
 }
 
@@ -1649,18 +1692,44 @@ fn check_held_by(
         ok = false;
     };
     let empty = |l: &Option<Vec<_>>| l.as_ref().is_none_or(|v: &Vec<_>| v.is_empty());
+    let no_trees = match &h.trees {
+        None | Some(TreesRef::All(false)) => true,
+        Some(TreesRef::Types(t)) => t.is_empty(),
+        Some(TreesRef::All(true)) => false,
+    };
     if empty(&h.classes)
         && empty(&h.units)
         && h.ranks.as_ref().is_none_or(|v| v.is_empty())
         && empty(&h.vehicles)
         && h.side.is_none()
+        && empty(&h.objects)
+        && empty(&h.groups)
+        && no_trees
     {
         err(
             diags,
             format!(
-                "{label}.held_by names no one: give classes, units, ranks, vehicles or a side."
+                "{label}.held_by names no one: give classes, units, ranks, vehicles, objects, trees, groups or a side."
             ),
         );
+    }
+    if let Some(TreesRef::Types(t)) = &h.trees {
+        for n in t {
+            if !(1..=10).contains(n) {
+                err(
+                    diags,
+                    format!("{label}.held_by.trees: {n} is not a tree type; 1 to 10, or true for every tree."),
+                );
+            }
+        }
+    }
+    for o in h.objects.iter().flatten().chain(h.groups.iter().flatten()) {
+        if o.trim().is_empty() {
+            err(
+                diags,
+                format!("{label}.held_by: an empty object or group name."),
+            );
+        }
     }
     for c in h.classes.iter().flatten() {
         if !vanilla::is_spec(c) {

@@ -1,0 +1,72 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: groups in a map type, in qm.toml, no Lua.
+# Woods: oaks and pines in patches with clearings between, never within 120 of a road, each oak
+# with a rock or a bush or two round it, and hay bales and fences along the top and bottom
+# edges. The trees slow and hide whoever is among them. A village: lanes across the map, a
+# cobbled high street along it, houses on both sides. Classic fights on one or the other two
+# battles in three.
+# mod.json lists "map_types" and "map_groups" for the map type, and "buffs", "buff_auras" and
+# "object_buffs" for the woods' buff. map/bush.png is a placeholder.
+# Change first: the members and counts, then the spacing and weights. The Mod Engine's Maps
+# view builds the map for any seed.
+# Wiki: https://gamiseus.github.io/wiki/map-types/#groups-objects-trees-and-rocks-by-rules
+
+[manifest]
+version = "1.0.0"
+
+[map_types.example_woods]
+length = 9000
+roads = [{ kind = "dirt", count = 2 }]
+
+[map_types.example_woods.groups.trees]
+members = [{ id = "oak", tree = 2, weight = 3 }, { id = "pine", tree = 9 }]
+count = 120
+spacing = { min = 70, max = 160 }                 # no two closer than 70
+scale = { average = 1, min = 0.8, max = 1.3 }
+near = [{ group = "roads", weight = -10, range = 120 }]   # never within 120 of a road
+noise = { size = 900, threshold = 0.35 }          # in patches, with clearings between
+buffs = ["example_mod:woods"]                     # held by every tree it puts down
+
+[map_types.example_woods.groups.trees.children.undergrowth]
+members = [{ rock = 2, parents = ["oak"] }, { image = "map/bush.png", as = "decal" }]
+per_parent = { min = 1, max = 3 }
+parent_distance = { min = 20, max = 90 }
+
+[map_types.example_woods.groups.verges]
+members = [{ object = "hayBale" }, { object = "fence1" }]
+density = 4                                       # 4 for each 1000 of length
+edge_weight = 8                                   # hugging the top and bottom
+centre_weight = -8
+edge_distance = { min = 40 }
+
+# A village: two lanes across the map and a cobbled high street along it, houses on both sides.
+[map_types.example_village]
+length = 9000
+
+[map_types.example_village.groups.lane]
+span = "across"
+road = "dirt"
+count = 2
+spacing = 1500
+area = { from = 1500, to = 7000 }
+
+[map_types.example_village.groups.high_street]
+span = "along"
+road = "cobble"
+area = { top = 330, bottom = 390 }
+
+[map_types.example_village.groups.houses]
+members = [{ object = "smallHouse", weight = 2 }, { object = "tinyHouse" }, { object = "workshop" }]
+along = { group = "high_street", side = "both", setback = { min = 20, max = 60 }, gap = 50 }
+area = { from = 1200 }
+count = 14
+
+[map]
+types = [{ type = "example_woods", weight = 1 }, { type = "example_village", weight = 1 }, { type = "game" }]
+
+[buffs.woods]
+name = "Woods"
+time = "lasting"
+move_bonus = -10
+stealth = 20
+aura = { radius = 60, targets = "all", scale = 0.5, max = 4 }

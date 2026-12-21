@@ -1357,8 +1357,25 @@ fn insert_feature_named(text: &str, has_key: bool, feature: &str) -> Option<Stri
         }
         let trimmed = inside.trim_end();
         let tail = &inside[trimmed.len()..];
+        // A list written one name a line gets its new name on a line of its own, indented alike.
+        let sep = match trimmed.rfind('\n') {
+            Some(nl) => {
+                let line = trimmed[nl + 1..].trim_end_matches('\r');
+                let indent: String = line
+                    .chars()
+                    .take_while(|c| *c == ' ' || *c == '\t')
+                    .collect();
+                let eol = if trimmed[..nl].ends_with('\r') {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                format!(",{eol}{indent}")
+            }
+            None => ", ".to_string(),
+        };
         return Some(format!(
-            "{}{trimmed}, {quoted}{tail}{}",
+            "{}{trimmed}{sep}{quoted}{tail}{}",
             &text[..=open],
             &text[close..]
         ));
@@ -1572,6 +1589,13 @@ mod tests {
         assert_eq!(
             insert_feature("{}", false).unwrap(),
             "{\"qm_features\": [\"short_patches\"]}"
+        );
+        // One name a line: the new one on a line of its own.
+        let tall =
+            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\"\r\n  ]\r\n}";
+        assert_eq!(
+            insert_feature(tall, true).unwrap(),
+            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\",\r\n    \"short_patches\"\r\n  ]\r\n}"
         );
     }
 

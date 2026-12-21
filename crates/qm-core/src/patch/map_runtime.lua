@@ -107,6 +107,16 @@ do
       ruins = { list = "deco", images = { "ruins1", "ruins2" }, build = "createRuins1", builds = { "createRuins1", "createRuins2" }, move = true },
       ruinedTower = { list = "deco", image = "fortRuined", build = "createRuinedTower", move = true },
       rock = { list = "rocks", images = { "rock1", "rock2", "rock3", "rock4", "rock5" }, build = "createRock2" },
+      -- The game's pieces that build themselves somewhere of their own choosing: built aside and
+      -- moved here (river, bridge, crater), or given the spot (bigWater).
+      river = { list = "deco", image = "river", build = "createRiver", args = "1", move = true, after = "riverClear", fixed = true },
+      bridge = { list = "deco", image = "bridge", build = "createBridge", move = true, fixed = true },
+      crater = { list = "deco", image = "crater", build = "createCraters", args = "1", move = true },
+      bigWater = { list = "deco", image = "bigWater", build = "createBigWater", quarters = true },
+      -- QuarterMaster's own, as the game's builders make them at the spot: a tomb with its cover
+      -- (createTombs' tomb1 to 3), a cluster of mines round the spot.
+      tomb = { list = "placeables", images = { "tomb1", "tomb2", "tomb3" }, maker = "tomb", destroyed = "tombDestroyed", fixed = true },
+      minefield = { list = "mineField", maker = "minefield" },
       -- Built as the game's builders build them.
       car = { list = "placeables", image = "car", size = 9.5, turn = "across", cover = sides(50, 110, 30), destroyed = "car_destroyed", roads = "along" },
       cart = { list = "placeables", image = "cart", size = 10, turn = "across", cover = sides(50, 50, 13), destroyed = "crate2_destroyed", roads = "along" },
@@ -136,7 +146,37 @@ do
     -- The base of the wreck laid for an object with a destroyed image of its own where the game
     -- leaves only flying debris (and its name in saves).
     M.DEBRIS = "crate2_destroyed"
-    M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType" }
+    M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField" }
+
+    -- QuarterMaster's builders, by a catalogue entry's maker: (x, y), as the game's take theirs.
+    M.MAKERS = {}
+    local function cheese_id() return love.math.random(1, 9999999999) end
+    function M.MAKERS.tomb(x, y)
+      local p = player
+      p.placeables[#p.placeables + 1] = { name = "tomb" .. love.math.random(1, 3), x = x, y = y, size = 10, cheeseID = cheese_id() }
+      local t = p.placeables[#p.placeables]
+      for _, dx in ipairs({ -37, 10 }) do
+        p.groundType[#p.groundType + 1] = { name = "dirt", incline = 0, x = x + dx, y = y - 25, radius = 0, width = 30, length = 55,
+          offSet = 62, noisy = "yes", noiseRange = 300, slowy = "no", parts = "no", smoke = "no", water = "no", cover = 30,
+          midpoint = x, cheeseID = t.cheeseID }
+      end
+    end
+    -- createMineField's mines (as many, of its kinds by its odds), within 200 of the spot.
+    function M.MAKERS.minefield(x, y)
+      local p = player
+      if type(p.mineField) ~= "table" then p.mineField = {} end
+      if type(rawget(_G, "placeMine2")) ~= "function" then return end
+      local n = love.math.random(1, 10)
+      for _ = 1, n do
+        local dice = love.math.random(1, 5)
+        local kind = dice == 1 and "betty" or (dice == 2 and "APMine" or (dice == 3 and "ATMine2" or "ATMine"))
+        local mx = x + love.math.random(-200, 200)
+        local Mt = _G.QM.Maps
+        local h = Mt and Mt.size and Mt.size().height or 720
+        local my = math.max(20, math.min(h - 20, y + love.math.random(-150, 150)))
+        placeMine2(mx, my, kind)
+      end
+    end
 
     -- The game's map object an entry is (its catalogue name), from its qmObject or its image.
     local by_image = {}
@@ -249,6 +289,12 @@ do
       return M.blank or nil
     end
 
+    -- An image of nothing, by name (what a piece over the soldiers leaves when destroyed).
+    function M.blank_name()
+      local b = blank()
+      return b and M.image_name(b, "blank") or nil
+    end
+
     -- What draws an entry: its own image while it is loaded, else the game's.
     function M.img(o)
       if o.qmOnRoof ~= nil and not M.over_roofs then
@@ -318,6 +364,17 @@ do
 
     -- A tree (the game draws tree<type>): its variant's image while loaded.
     function M.tree(t)
+      -- A piece over the soldiers casts no shadow: the game draws the shadow first, in black.
+      if t.qmNoShadow then
+        local get = love and love.graphics and love.graphics.getColor
+        if get then
+          local r, g, b, a = get()
+          if r == 0 and g == 0 and b == 0 and (a or 1) < 0.3 then
+            local none = blank()
+            if none then return none end
+          end
+        end
+      end
       local name = "tree" .. tostring(t.type)
       if t.qmArt == nil and M.any_variants and t.qmPick == nil then choose(t, name) end
       local a = t.qmArt
@@ -449,14 +506,15 @@ do
       if type(o.y) == "number" then o.y = o.y + dy end
     end
 
-    -- What lies on a building's floors and is not its own goes, with its cover.
+    -- What lies on a building's floors and is not its own goes, with its cover; but not what a
+    -- map type's group put down (its check refuses a building over those instead).
     local function clear_box(p, b, group, keep)
       for _, l in ipairs({ "deco", "placeables", "forest", "rocks" }) do
         local list = p[l]
         if type(list) == "table" then
           for i = #list, 1, -1 do
             local o = list[i]
-            if type(o) == "table" and o.qmGroup ~= group and type(o.x) == "number" and type(o.y) == "number"
+            if type(o) == "table" and o.qmGroup ~= group and o.qmMapGroup == nil and type(o.x) == "number" and type(o.y) == "number"
                 and o.x > b[1] and o.x < b[3] and o.y > b[2] and o.y < b[4] then
               local id = o.cheeseID
               if id ~= nil and id ~= 0 and id ~= keep and type(rawget(_G, "deleteRelatedCover")) == "function" then
@@ -479,7 +537,8 @@ do
       local kept = {}
       for _, l in ipairs(M.MOVE_LISTS) do kept[l] = p[l] p[l] = {} end
       local g0 = #p.groundType
-      local ok, err = pcall(fn)
+      local ok, err
+      if def.args == "1" then ok, err = pcall(fn, 1) else ok, err = pcall(fn) end
       local fresh = {}
       for _, l in ipairs(M.MOVE_LISTS) do fresh[l] = type(p[l]) == "table" and p[l] or {} p[l] = kept[l] end
       local e = ok and main_of(def, fresh[def.list], 0) or nil
@@ -516,6 +575,9 @@ do
         clear_box(p, b, group, e.cheeseID)
         e.qmBox = b
       end
+      -- What the builder cleared round its own spot (nothing, aside), cleared here.
+      local after = def.after and rawget(_G, def.after)
+      if type(after) == "function" then pcall(after, e.x, e.cheeseID) end
       return e
     end
 
@@ -526,6 +588,11 @@ do
       if type(p) ~= "table" or type(p.groundType) ~= "table" then return nil end
       local def = M.OBJECTS[object]
       if not def then warn("there is no map object " .. tostring(object)) return nil end
+      -- Pieces whose ground doesn't turn with them stay as built; a pond turns in quarters.
+      if def.fixed then opts = setmetatable({ rotation = false }, { __index = opts })
+      elseif def.quarters and tonumber(opts.rotation) then
+        opts = setmetatable({ rotation = math.floor(tonumber(opts.rotation) / 90 + 0.5) * 90 }, { __index = opts })
+      end
       x, y = tonumber(x) or 0, tonumber(y) or 0
       -- A group id as the game's cheeseIDs are: random, so ones in a save never meet new ones.
       local group = cheese()
@@ -534,13 +601,14 @@ do
         e = build_moved(p, object, def, x, y, group)
         if not e then return nil end
         if tonumber(opts.rotation) and def.list ~= "buildings" then e.rotation = math.rad(tonumber(opts.rotation)) end
-      elseif def.build then
-        local fn = rawget(_G, def.build)
-        if type(fn) ~= "function" then warn(object .. ": the game has no " .. def.build) return nil end
+      elseif def.build or def.maker then
+        local fn = def.maker and M.MAKERS[def.maker] or rawget(_G, def.build)
+        if type(fn) ~= "function" then warn(object .. ": the game has no " .. tostring(def.build or def.maker)) return nil end
         local before = lengths(p)
         local ok, err
         if def.args == "1xy" then ok, err = pcall(fn, 1, x, y)
         elseif def.args == "xyb" then ok, err = pcall(fn, x, y, "b")
+        elseif def.args == "x" then ok, err = pcall(fn, x)
         else ok, err = pcall(fn, x, y) end
         if not ok then warn(object .. ": " .. tostring(err)) return nil end
         for _, l in ipairs(M.LISTS) do
@@ -600,6 +668,7 @@ do
       end
       e.qmObject = object
       e.qmPlaced = opts.id or true
+      if opts.side == "allied" or opts.side == "axis" then e.qmSide = opts.side end
       local base = e.name
       if opts.image ~= nil and def.list == "buildings" then
         warn(object .. ": a building is drawn as its floor and roof; its image stays the game's")
@@ -614,6 +683,8 @@ do
         M.hold_auras()
       end
       if e.qmArt or e.qmDestroyed then M.wrap() end
+      local B = _G.QM.Buffs
+      if B and B.objects_changed then B.objects_changed() end
       return e
     end
 
@@ -665,6 +736,8 @@ do
       end
       if e.cheeseID ~= nil and type(rawget(_G, "deleteRelatedCover")) == "function" then deleteRelatedCover(e.cheeseID) end
       M.cache = nil
+      local B = _G.QM.Buffs
+      if B and B.objects_changed then B.objects_changed() end
       return gone
     end
 

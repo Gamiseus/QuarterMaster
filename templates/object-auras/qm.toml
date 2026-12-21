@@ -1,0 +1,37 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: buffs held by map objects.
+# Every tree slows and hides the soldiers among them, more where the woods are thicker. The
+# sandbags hold better and one blast in two leaves them standing. An engineer strengthens the
+# cover round him while he is near it, and barbed wire cuts whoever pushes through.
+# mod.json lists "buffs", "buff_auras" and "object_buffs" in qm_features.
+# Change first: the objects that hold each buff, and its numbers.
+# Wiki: https://gamiseus.github.io/wiki/buffs-and-perks/#buffs-held-by-map-objects
+
+[manifest]
+version = "1.0.0"
+
+[buffs.woods]
+name = "Woods"
+time = "lasting"
+move_bonus = -10
+stealth = 20
+held_by = { trees = true }
+aura = { radius = 60, targets = "all", scale = 0.5, max = 4 }   # thicker woods, slower going
+
+[buffs.sandbag_wall]
+time = "lasting"
+cover = 15
+blast_resist = 50                       # one blast in two leaves it standing
+held_by = { objects = ["sandBags"] }
+
+[buffs.field_engineer]
+time = "lasting"
+cover = 10
+held_by = { classes = ["engy"] }
+aura = { radius = 120, targets = "objects" }   # the cover round an engineer holds better
+
+[buffs.razor_wire]
+time = "lasting"
+damage_per_second = 2                   # cuts whoever pushes through
+held_by = { objects = ["barbWire"] }
+aura = { radius = 40, targets = "all" }

@@ -333,6 +333,94 @@ fn merge_doc(
             }
         }
     }
+    // The data tables ([map_types], [map], [buffs], [conditions] and the rest): each of the
+    // example's keys added; a key the mod has already is a clash, but for a list both have
+    // ([map] types), whose items the mod lacks are added to it. Lists of tables ([[waves]])
+    // get the example's entries.
+    if rel == "qm.toml" {
+        let skip = ["manifest", "vars", "sprites", "publish"];
+        for (key, item) in example.iter() {
+            if skip.contains(&key) || lists.contains(&key) {
+                continue;
+            }
+            if let Some(list) = item.as_array_of_tables() {
+                if !mine.contains_key(key) {
+                    mine.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
+                }
+                if let Some(target) = mine.get_mut(key).and_then(Item::as_array_of_tables_mut) {
+                    for t in list.iter() {
+                        let mut entry = t.clone();
+                        renumber(&mut entry, &mut next);
+                        target.push(entry);
+                        added.push(format!("a [[{key}]] entry"));
+                    }
+                }
+                continue;
+            }
+            let Some(table) = item.as_table() else {
+                continue;
+            };
+            if !mine.contains_key(key) {
+                let mut whole = table.clone();
+                renumber(&mut whole, &mut next);
+                if first {
+                    whole.decor_mut().set_prefix(format!(
+                        "\n# Added from the template \"{}\".\n",
+                        template.name
+                    ));
+                    first = false;
+                }
+                mine.insert(key, Item::Table(whole));
+                added.push(format!("[{key}]"));
+                continue;
+            }
+            let Some(target) = mine.get_mut(key).and_then(Item::as_table_mut) else {
+                clashes.push(format!("{rel} has {key} as something other than a table."));
+                continue;
+            };
+            for (k, v) in table.iter() {
+                match (target.get_mut(k), v) {
+                    (None, _) => {
+                        let mut v = v.clone();
+                        if let Some(t) = v.as_table_mut() {
+                            renumber(t, &mut next);
+                        }
+                        target.insert(k, v);
+                        added.push(format!("[{key}] {k}"));
+                    }
+                    (Some(have), _) => {
+                        // A list both have: the example's items the mod's lacks are added; a
+                        // list of tables ([[map.place]]): the example's entries are added.
+                        if let (Some(have), Some(theirs)) =
+                            (have.as_array_of_tables_mut(), v.as_array_of_tables())
+                        {
+                            for t in theirs.iter() {
+                                let mut entry = t.clone();
+                                renumber(&mut entry, &mut next);
+                                have.push(entry);
+                                added.push(format!("[{key}] {k}: one more"));
+                            }
+                        } else if let (Some(have), Some(theirs)) =
+                            (have.as_array_mut(), v.as_array())
+                        {
+                            let known: Vec<String> = have
+                                .iter()
+                                .map(|x| x.to_string().trim().to_string())
+                                .collect();
+                            for x in theirs.iter() {
+                                if !known.contains(&x.to_string().trim().to_string()) {
+                                    have.push(x.clone());
+                                    added.push(format!("[{key}] {k}: one more"));
+                                }
+                            }
+                        } else {
+                            clashes.push(format!("{rel} already has [{key}] {k}."));
+                        }
+                    }
+                }
+            }
+        }
+    }
     if let Some(publish) = example.get("publish") {
         if !mine.contains_key("publish") {
             let mut publish = publish.clone();

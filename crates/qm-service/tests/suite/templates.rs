@@ -141,6 +141,87 @@ fn an_example_is_added_to_a_mod_without_overwriting_anything() {
     assert!(json.contains("short_patches"), "{json}");
 }
 
+/// An example's data tables join the mod's: map types added beside the mod's own, the map
+/// list's new entries added to its list, the features listed; and the Maps view lists them.
+#[test]
+fn an_examples_map_types_join_the_mods() {
+    let fx = support::Fixture::new();
+    let svc = service(&fx.paths);
+    svc.template_create("map-types", "Old Towns", "old_towns")
+        .unwrap();
+    let dir = fx
+        .paths
+        .load_settings()
+        .workspace_mods_dir
+        .unwrap()
+        .join("OldTowns");
+    svc.template_add("OldTowns", "map-groups").unwrap();
+    let after = fs::read_to_string(dir.join("qm.toml")).unwrap();
+    let t: toml::Table = toml::from_str(&after).unwrap();
+    let types = t["map_types"].as_table().unwrap();
+    for k in [
+        "old_town",
+        "market_town",
+        "example_woods",
+        "example_village",
+    ] {
+        assert!(types.contains_key(k), "{k}: {after}");
+    }
+    let list = t["map"]["types"].as_array().unwrap();
+    assert!(
+        list.iter()
+            .any(|e| e["type"].as_str() == Some("example_woods")),
+        "{after}"
+    );
+    assert!(
+        list.iter().any(|e| e["type"].as_str() == Some("old_town")),
+        "{after}"
+    );
+    let game = list
+        .iter()
+        .filter(|e| e["type"].as_str() == Some("game"))
+        .count();
+    assert_eq!(game, 1, "the game's maps listed once: {after}");
+    assert!(t.contains_key("buffs"), "{after}");
+    let mj = fs::read_to_string(dir.join("mod.json")).unwrap();
+    assert!(mj.contains("map_groups"), "{mj}");
+    let view = svc.engine_map_types("OldTowns", 1).unwrap();
+    assert_eq!(
+        view.types.len(),
+        4,
+        "{:?}",
+        view.types.iter().map(|x| &x.key).collect::<Vec<_>>()
+    );
+}
+
+/// A list of tables under a data table both have ([[map.place]]): the example's entries are
+/// added after the mod's.
+#[test]
+fn an_examples_placed_objects_join_the_mods() {
+    let fx = support::Fixture::new();
+    let svc = service(&fx.paths);
+    svc.template_create("map-types", "Old Towns", "old_towns")
+        .unwrap();
+    let qm = fx
+        .paths
+        .load_settings()
+        .workspace_mods_dir
+        .unwrap()
+        .join("OldTowns")
+        .join("qm.toml");
+    let mine = fs::read_to_string(&qm).unwrap();
+    fs::write(
+        &qm,
+        format!("{mine}\n[[map.place]]\nobject = \"crate1\"\nat = [100, 300]\n"),
+    )
+    .unwrap();
+    svc.template_add("OldTowns", "placed-objects").unwrap();
+    let t: toml::Table = toml::from_str(&fs::read_to_string(&qm).unwrap()).unwrap();
+    let place = t["map"]["place"].as_array().unwrap();
+    assert_eq!(place.len(), 4, "{place:?}");
+    assert_eq!(place[0]["object"].as_str(), Some("crate1"));
+}
+
 #[test]
 fn faction_examples_join_the_mods_faction() {
     let fx = support::Fixture::new();

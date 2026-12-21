@@ -109,7 +109,18 @@ pub const MAP_BACKGROUNDS: &[&str] = &[
 pub const MAP_LENGTH: i64 = 12600;
 
 /// The shortest and longest map a type may ask for.
-pub const MAP_LENGTH_RANGE: (i64, i64) = (3000, 40000);
+pub const MAP_LENGTH_RANGE: (i64, i64) = (3000, 65535);
+/// The game's maps are 720 high; a map type may be taller, up to the byte limit, for a mod
+/// that moves the camera and the interface down the map.
+pub const MAP_HEIGHT: i64 = 720;
+pub const MAP_HEIGHT_RANGE: (i64, i64) = (720, 65535);
+
+/// A map type's height: its own (720 to 65535), else the game's.
+pub fn height_of(t: &MapTypeDef) -> i64 {
+    t.height
+        .unwrap_or(MAP_HEIGHT)
+        .clamp(MAP_HEIGHT_RANGE.0, MAP_HEIGHT_RANGE.1)
+}
 
 /// Per 1000 px of map, the most of each scatter the game puts down (its own loops never give
 /// up, so a full map would hang): `QM.Maps.CAPS`.
@@ -125,24 +136,28 @@ pub const MAP_CAPS: &[(&str, i64)] = &[
     ("objects", 40),
 ];
 
-fn cap(what: &str, length: i64) -> i64 {
+/// For a 720-high strip; a taller map holds more in proportion.
+fn cap(what: &str, length: i64, height: i64) -> i64 {
     let per = MAP_CAPS
         .iter()
         .find(|c| c.0 == what)
         .map(|c| c.1)
         .unwrap_or(0);
-    per * length / 1000
+    per * length * height / (1000 * MAP_HEIGHT)
 }
 
 /// One map type as written.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapTypeDef {
-    /// Its name in the Mod Engine and messages.
+    /// Its name in the Mod Engine and messages (its key unless set).
     pub name: Option<String>,
     /// The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier
     /// still stretches it.
     pub length: Option<i64>,
+    /// The map's height in game pixels (the game's: 720); taller needs a mod that moves the
+    /// camera and the interface down the map.
+    pub height: Option<i64>,
     /// One of the game's map builders run first (its river, beach or trenches), before the
     /// type lays its own pieces.
     pub start: Option<String>,
@@ -166,7 +181,560 @@ pub struct MapTypeDef {
     /// Objects scattered over the map, as `[map] place` entries without `at`.
     #[serde(default)]
     pub objects: Vec<PlaceDef>,
+    /// Groups of objects, trees, rocks and decals put down by rules, after the keys above.
+    #[serde(default)]
+    pub groups: BTreeMap<String, MapGroupDef>,
+    /// Pieces put down where given, before the groups (which keep off them).
+    #[serde(default)]
+    pub fixed: Vec<MapFixed>,
 }
+
+/// A range: `{ average, min, max }`, or one number (the average).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapSpan {
+    One(f64),
+    Range {
+        #[serde(default)]
+        average: Option<f64>,
+        #[serde(default)]
+        min: Option<f64>,
+        #[serde(default)]
+        max: Option<f64>,
+    },
+}
+
+/// `{ min, max }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapMinMax {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// Where on the map a group may go: x from the map's start, y from its top.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapArea {
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    pub top: Option<f64>,
+    pub bottom: Option<f64>,
+}
+
+/// A near-rule: toward (weight above 0) or away from (below 0) another group of the map type,
+/// or the map's roads, buildings, objects, trees or rocks.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapNear {
+    pub group: String,
+    pub weight: Option<f64>,
+    pub range: Option<f64>,
+}
+
+/// A group's rotation: `"random"`, degrees, or `{ face = "<group>" }`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapRotation {
+    Degrees(f64),
+    Word(String),
+    Face { face: String },
+}
+
+/// `overlap`: true, or the kinds a group's members may meet.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapOverlap {
+    All(bool),
+    Kinds(Vec<String>),
+}
+
+/// A count of children for each parent: one number, or `{ min, max }`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapPerParent {
+    One(i64),
+    Range { min: Option<i64>, max: Option<i64> },
+}
+
+/// Density from noise: patches `size` across, none below `threshold` (0 to 1).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapNoise {
+    pub size: Option<f64>,
+    pub threshold: Option<f64>,
+    pub weight: Option<f64>,
+}
+
+/// Clumps: `count` centres, members within `radius` of one.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapClumps {
+    pub count: Option<i64>,
+    pub radius: Option<f64>,
+}
+
+/// One member of a group: a game object, a tree or rock of the game's, or an image.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapMember {
+    /// Its name for rules and buffs (`"<mod id>:<id>"` in `held_by.objects`); its place unless set.
+    pub id: Option<String>,
+    pub object: Option<String>,
+    pub tree: Option<i64>,
+    pub rock: Option<i64>,
+    /// A file in the mod, or a game image's name.
+    pub image: Option<String>,
+    /// What an image is: `"object"` (the default), `"tree"` or `"decal"`.
+    #[serde(rename = "as")]
+    pub as_: Option<String>,
+    pub weight: Option<f64>,
+    pub cover: Option<super::PlaceCover>,
+    pub destroyed: Option<String>,
+    pub rotation: Option<f64>,
+    pub size: Option<f64>,
+    pub side: Option<String>,
+    /// A tree's reach for sight, in pixels (the game's for its type unless set).
+    pub radius: Option<f64>,
+    pub r#where: Option<super::campaign::Where>,
+    /// A child's member: only round parents of these member ids.
+    pub parents: Option<Vec<String>>,
+    /// Buffs held by this member's pieces only.
+    #[serde(default)]
+    pub buffs: Vec<String>,
+    /// Pieces put down together at their offsets, turned as one, in place of one piece.
+    pub prefab: Option<Vec<MapPrefabPiece>>,
+    /// Put down destroyed or burnt by chance, over its group's state.
+    pub state: Option<MapState>,
+    /// What it sets off when destroyed in battle.
+    pub on_destroyed: Option<MapOnDestroyed>,
+    /// The light it gives at night, as a fire of that size.
+    pub light: Option<MapLight>,
+    /// Where it draws: ground, flat, standing or over (its kind's unless given).
+    pub layer: Option<String>,
+    /// A ground picture repeated over this size.
+    pub tile: Option<MapTile>,
+    /// A ground picture's edges faded: over this many pixels, or "round".
+    pub blend: Option<MapBlend>,
+    /// Other looks, one picked as each piece goes down.
+    #[serde(default)]
+    pub looks: Vec<MapLook>,
+    /// Kept on the piece for Lua (`QM.Maps.with`): what isn't built yet acts on them.
+    pub spawns: Option<toml::Value>,
+    pub garrison: Option<toml::Value>,
+    pub zone: Option<toml::Value>,
+    pub objective: Option<toml::Value>,
+    pub spawn_zone: Option<toml::Value>,
+}
+
+/// `on_destroyed = { explosion, fire, spawn, buff }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapOnDestroyed {
+    pub explosion: Option<String>,
+    pub fire: Option<f64>,
+    pub spawn: Option<String>,
+    pub buff: Option<String>,
+}
+
+/// `tile = { width, height }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapTile {
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+}
+
+/// `blend = <pixels>` or `"round"`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapBlend {
+    Pixels(f64),
+    Kind(String),
+}
+
+/// A fixed placement: a member (or a prefab) at `x`, `y`, turned `rotation`, at `scale`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+pub struct MapFixed {
+    pub x: f64,
+    pub y: f64,
+    pub rotation: Option<f64>,
+    pub scale: Option<f64>,
+    /// A slot filled by one of this group's members, by their weights, in place of a piece of its own.
+    pub group: Option<String>,
+    /// The chance in 100 that it goes down.
+    pub chance: Option<f64>,
+    /// Moved up to this many pixels from x, y.
+    pub spread: Option<f64>,
+    /// Turned up to this many degrees either way.
+    pub rotation_jitter: Option<f64>,
+    /// A set the editor files it under; nothing in the game reads it.
+    pub set: Option<String>,
+    /// Its name, for links.
+    pub name: Option<String>,
+    pub link: Option<MapLink>,
+    #[serde(flatten)]
+    pub member: MapMember,
+}
+
+/// `link = { to, side, gap, offset, rotation, pick }`: put beside another placement's piece.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLink {
+    pub to: String,
+    pub side: Option<String>,
+    pub gap: Option<f64>,
+    pub offset: Option<f64>,
+    pub rotation: Option<f64>,
+    pub pick: Option<String>,
+}
+
+pub const MAP_LINK_SIDES: &[&str] = &["right", "left", "above", "below"];
+pub const MAP_LINK_PICKS: &[&str] = &["any", "same", "different"];
+
+/// A member's other look: `{ image, destroyed, where, snow, factions, weight }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLook {
+    pub image: String,
+    pub destroyed: Option<String>,
+    pub r#where: Option<super::campaign::Where>,
+    pub snow: Option<bool>,
+    #[serde(default)]
+    pub factions: Vec<String>,
+    pub weight: Option<f64>,
+}
+
+/// `light = { size }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLight {
+    pub size: f64,
+}
+
+/// `state = { destroyed, burnt, rubble }`: chances in 100, and a group put round the destroyed.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapState {
+    pub destroyed: Option<f64>,
+    pub burnt: Option<f64>,
+    pub rubble: Option<MapRubble>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapRubble {
+    pub group: String,
+    pub radius: Option<f64>,
+}
+
+/// `shelling = { radius, destroyed, scorch }`: round each of the group's holes.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapShelling {
+    pub radius: Option<f64>,
+    pub destroyed: Option<f64>,
+    pub scorch: Option<f64>,
+}
+
+/// One piece of a prefab: what a member is, at `dx`, `dy` from the prefab's spot.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapPrefabPiece {
+    pub object: Option<String>,
+    pub tree: Option<i64>,
+    pub rock: Option<i64>,
+    pub image: Option<String>,
+    #[serde(rename = "as")]
+    pub as_: Option<String>,
+    pub dx: Option<f64>,
+    pub dy: Option<f64>,
+    pub rotation: Option<f64>,
+    pub size: Option<f64>,
+    pub cover: Option<super::PlaceCover>,
+    pub destroyed: Option<String>,
+    pub side: Option<String>,
+}
+
+/// `[map_types.<id>.groups.<name>]`: members put down by rules.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapGroupDef {
+    #[serde(default)]
+    pub members: Vec<MapMember>,
+    pub count: Option<i64>,
+    /// The chance in 100 that the group is on a map at all, rolled for each seed.
+    pub chance: Option<f64>,
+    /// The chance in 100 that each of its places is left empty.
+    pub vacant: Option<f64>,
+    /// A rooftop on its buildings that have a roof, as the map type's rooftops.
+    pub rooftops: Option<MapRooftops>,
+    /// Per 1000 of the map's length.
+    pub density: Option<f64>,
+    pub area: Option<MapArea>,
+    pub spacing: Option<MapSpan>,
+    pub scale: Option<MapSpan>,
+    pub rotation: Option<MapRotation>,
+    pub rotation_jitter: Option<f64>,
+    pub edge_distance: Option<MapMinMax>,
+    pub end_distance: Option<MapMinMax>,
+    pub edge_weight: Option<f64>,
+    pub centre_weight: Option<f64>,
+    pub start_weight: Option<f64>,
+    pub end_weight: Option<f64>,
+    pub middle_weight: Option<f64>,
+    pub falloff: Option<String>,
+    pub keep_start_clear: Option<f64>,
+    #[serde(default)]
+    pub near: Vec<MapNear>,
+    pub noise: Option<MapNoise>,
+    pub clumps: Option<MapClumps>,
+    pub overlap: Option<MapOverlap>,
+    pub pad: Option<f64>,
+    pub priority: Option<f64>,
+    pub r#where: Option<super::campaign::Where>,
+    #[serde(default)]
+    pub buffs: Vec<String>,
+    pub per_parent: Option<MapPerParent>,
+    pub parent_distance: Option<MapMinMax>,
+    pub on_parent: Option<bool>,
+    #[serde(default)]
+    pub children: BTreeMap<String, MapGroupDef>,
+    /// Each member leaves an area of this kind, with buffs held by whoever is inside it.
+    pub mark: Option<MapMark>,
+    /// `"across"` (top to bottom) or `"along"` (start to far end): lines laid from pieces.
+    pub span: Option<String>,
+    pub span_by: Option<String>,
+    pub span_from: Option<String>,
+    pub span_bounds: Option<String>,
+    pub span_fit: Option<String>,
+    pub pieces: Option<MapPieces>,
+    /// A span that is a road of the game's: true (dirt), `"dirt"` or `"cobble"`.
+    pub road: Option<MapRoadKind>,
+    pub width: Option<f64>,
+    /// The member put where this road span meets another: one for every shape, or one each.
+    pub junction: Option<MapJunction>,
+    /// Crossings closer than this along the road are one junction (200).
+    pub junction_spacing: Option<f64>,
+    /// A square this wide kept clear round each junction.
+    pub junction_clear: Option<f64>,
+    /// How much the line wanders, 0 (straight) to 10.
+    pub curve: Option<f64>,
+    /// Where the line starts: a distance along its run, or a span group it starts at.
+    pub span_start: Option<MapSpanEnd>,
+    /// Where the line ends: a distance along its run, or a span group it ends at.
+    pub span_end: Option<MapSpanEnd>,
+    /// Members set along a span group's sides.
+    pub along: Option<MapAlong>,
+    /// A line of pieces round each member of another group.
+    pub line: Option<MapLine>,
+    /// A span that is a river: water along it, bridges or fords where roads cross.
+    pub river: Option<bool>,
+    /// The member put where a road crosses this river span.
+    pub bridge: Option<String>,
+    /// The chance in 100 that a crossing is a ford (no bridge; the water stays).
+    pub ford_chance: Option<f64>,
+    /// Its members put down destroyed or burnt by chance; rubble round the destroyed.
+    pub state: Option<MapState>,
+    /// Shell holes: round each, what stands destroyed or scorched by chance.
+    pub shelling: Option<MapShelling>,
+    /// Hills: high ground round each piece, slopes that slow those walking up.
+    pub hill: Option<MapHill>,
+    /// A child group's rules for parents of one member, by that member's id.
+    #[serde(default)]
+    pub by_parent: BTreeMap<String, MapByParent>,
+    /// A shape the group is held to, as the area holds it.
+    pub shape: Option<MapShape>,
+    /// Spots from a grid or rows, in place of scattered ones.
+    pub pattern: Option<MapPattern>,
+    /// A painted picture over the area: its brightness is the density.
+    pub mask: Option<String>,
+}
+
+/// `by_parent = { "<member id>" = { on_parent, parent_distance, per_parent, pattern, ... } }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapByParent {
+    pub on_parent: Option<bool>,
+    pub parent_distance: Option<MapMinMax>,
+    pub per_parent: Option<MapPerParent>,
+    pub pattern: Option<String>,
+    pub pattern_radius: Option<f64>,
+    pub pattern_count: Option<i64>,
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
+/// `shape = { kind, ... }`: rect, ellipse, polygon, blob or band.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapShape {
+    pub kind: String,
+    pub x0: Option<f64>,
+    pub y0: Option<f64>,
+    pub x1: Option<f64>,
+    pub y1: Option<f64>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub rx: Option<f64>,
+    pub ry: Option<f64>,
+    pub radius: Option<f64>,
+    pub roughness: Option<f64>,
+    #[serde(default)]
+    pub points: Vec<[f64; 2]>,
+    pub group: Option<String>,
+    pub width: Option<f64>,
+}
+
+/// `pattern = { kind, spacing = [dx, dy], jitter, angle }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapPattern {
+    pub kind: String,
+    pub spacing: Option<MapPatternSpacing>,
+    pub jitter: Option<f64>,
+    pub angle: Option<f64>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapPatternSpacing {
+    One(f64),
+    Two([f64; 2]),
+}
+
+/// `hill = { radius, crest, buff }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapHill {
+    pub radius: Option<f64>,
+    pub crest: Option<f64>,
+    pub buff: Option<String>,
+    /// Its crest blocks sight across it for those not on it.
+    pub ridge: Option<bool>,
+}
+
+/// `line = { around, pad, pieces, tower_every, gap, joins, piece_length }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLine {
+    pub around: Option<String>,
+    /// Along a shape's edge (rect, ellipse, polygon), in place of round a group.
+    pub shape: Option<MapShape>,
+    pub pad: Option<f64>,
+    pub pieces: Option<MapLinePieces>,
+    pub tower_every: Option<i64>,
+    pub gap: Option<f64>,
+    #[serde(default)]
+    pub joins: Vec<String>,
+    pub piece_length: Option<f64>,
+}
+
+/// A line's pieces by member id.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapLinePieces {
+    pub straight: Option<String>,
+    pub corner: Option<String>,
+    pub tower: Option<String>,
+    pub gate: Option<String>,
+    pub ending: Option<String>,
+}
+
+/// `fill = "one" | "fill" | <n>`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapFill {
+    Rows(i64),
+    Kind(String),
+}
+
+/// `no_room = "<how>"` or a list of them.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapNoRoom {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// A span's pieces by member id: the first, the ones between, the last.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapPieces {
+    pub start: Option<String>,
+    pub middle: Option<String>,
+    pub ending: Option<String>,
+    /// Laid where a bending line turns.
+    pub bend: Option<String>,
+}
+
+/// `junction = "<id>"`, or `{ cross, t, l }`: the piece where roads cross, where one ends at
+/// the other, and where both end.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapJunction {
+    One(String),
+    Shapes(MapJunctionShapes),
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapJunctionShapes {
+    pub cross: Option<String>,
+    pub t: Option<String>,
+    pub l: Option<String>,
+}
+
+/// `span_start` / `span_end`: a distance along the line's run, or a span group's name.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapSpanEnd {
+    At(f64),
+    Group(String),
+}
+
+/// `road = true | "dirt" | "cobble"`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum MapRoadKind {
+    Yes(bool),
+    Kind(String),
+}
+
+/// `along = { group, side, setback, gap }`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapAlong {
+    pub group: String,
+    pub side: Option<String>,
+    pub setback: Option<MapMinMax>,
+    pub gap: Option<f64>,
+    pub fill: Option<MapFill>,
+    pub align: Option<String>,
+    pub no_room: Option<MapNoRoom>,
+    pub shift_max: Option<f64>,
+}
+
+/// `mark = { kind, radius, effects }`: an area round each member (its box unless radius is
+/// given), listed for Lua by kind; effects are buffs held by the soldiers inside one.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MapMark {
+    pub kind: Option<String>,
+    pub radius: Option<f64>,
+    #[serde(default)]
+    pub effects: Vec<String>,
+}
+
+/// The kinds a group's `overlap` names.
+/// Above about this many pieces a map type's groups lay, the check notes that every piece is
+/// kept in the save.
+pub const MAP_GROUP_PIECES_WARN: f64 = 4000.0;
+
+pub const MAP_OVERLAP_KINDS: &[&str] = &["road", "building", "object", "tree", "rock", "water"];
+
+/// Names a near-rule knows without a group of that name: the map's own pieces.
+pub const MAP_NEAR_KINDS: &[&str] = &["roads", "buildings", "objects", "trees", "rocks"];
 
 /// What lies on the ground: patches of the game's ground images, mud, leaves, flowers, plants.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -251,7 +819,7 @@ pub struct MapBuildings {
 }
 
 /// Rooftops: a spot on a building with a roof where whoever stands holds the high ground.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MapRooftops {
     /// Each building with a roof has a rooftop at this chance in 100 (50).
@@ -318,7 +886,8 @@ pub const MAP_ALONG_MIN: i64 = 1186;
 /// How far a street between blocks runs on to meet a road along the map at its height.
 pub const MAP_JOIN: i64 = 600;
 
-/// A road: its middle and length. One down the map (the game's) is at y 360 and 720 long.
+/// A road: its middle and length. One down the map (the game's) is at half the map's height and
+/// as long as it is high (y 360 and 720 long on the game's maps).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PlannedRoad {
     pub kind: String,
@@ -329,12 +898,12 @@ pub struct PlannedRoad {
 }
 
 impl PlannedRoad {
-    fn down(kind: &str, x: i64) -> Self {
+    fn down(kind: &str, x: i64, h: i64) -> Self {
         PlannedRoad {
             kind: kind.into(),
             x,
-            y: 360,
-            length: 720,
+            y: half(h),
+            length: h,
             along: false,
         }
     }
@@ -380,6 +949,7 @@ pub struct MapPlan {
 pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
     let mut r = MapRng::new(seed);
     let l_map = length.or(t.length).unwrap_or(MAP_LENGTH);
+    let h_map = height_of(t);
     let mut out = MapPlan {
         length: l_map,
         ..Default::default()
@@ -444,7 +1014,7 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
             for i in 0..n.max(0) {
                 if e.rows.is_empty() {
                     for _ in 0..30 {
-                        let y = 120 + r.roll(481) - 1;
+                        let y = 120 + r.roll(h_map - 239) - 1;
                         let clear = out.roads.iter().all(|o| {
                             !(o.along
                                 && (o.y - y).abs() < 200
@@ -471,7 +1041,7 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                 for _ in 0..30 {
                     let x = a + r.roll(b - a + 1) - 1;
                     if out.roads.iter().all(|o| o.along || (o.x - x).abs() >= 300) {
-                        out.roads.push(PlannedRoad::down(kind, x));
+                        out.roads.push(PlannedRoad::down(kind, x, h_map));
                         break;
                     }
                 }
@@ -534,7 +1104,7 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
         match e.layout.as_deref().unwrap_or("scatter") {
             "rows" => {
                 let ys: Vec<i64> = if e.rows.is_empty() {
-                    vec![180, 540]
+                    vec![half(half(h_map)), h_map - half(half(h_map))]
                 } else {
                     e.rows.clone()
                 };
@@ -567,8 +1137,8 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                     .unwrap_or(if street == "none" { 80 } else { 160 });
                 let section = e.section.unwrap_or(1).max(1);
                 let ys: Vec<i64> = if e.rows.is_empty() {
-                    let n = ((640 + sw).div_euclid(l + sw)).max(1);
-                    let top = 40 + half(640 - (n * l + (n - 1) * sw));
+                    let n = ((h_map - 80 + sw).div_euclid(l + sw)).max(1);
+                    let top = 40 + half(h_map - 80 - (n * l + (n - 1) * sw));
                     (0..n).map(|r| top + r * (l + sw) + half(l)).collect()
                 } else {
                     e.rows.clone()
@@ -619,7 +1189,8 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                     col += 1;
                     if col % section == 0 {
                         if k < count && street != "none" {
-                            out.roads.push(PlannedRoad::down(street, x0 + w + half(sw)));
+                            out.roads
+                                .push(PlannedRoad::down(street, x0 + w + half(sw), h_map));
                         }
                         cur = x0 + w + sw;
                     } else {
@@ -663,7 +1234,7 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
                     let (kw, kl) = (o.1, o.2);
                     for _ in 0..40 {
                         let cx = a + half(kw) + r.roll((b - a - kw + 1).max(1)) - 1;
-                        let cy = 40 + half(kl) + r.roll((641 - kl).max(1)) - 1;
+                        let cy = 40 + half(kl) + r.roll((h_map - 79 - kl).max(1)) - 1;
                         let (x0, y0) = (cx - half(kw), cy - half(kl));
                         if !hits(&rects, &out.roads, [x0, y0, x0 + kw, y0 + kl], gap, None) {
                             put(&mut rects, &mut out, &mut r, o, x0, y0);
@@ -708,7 +1279,8 @@ pub fn plan(t: &MapTypeDef, seed: i64, length: Option<i64>) -> MapPlan {
 /// The seeds the check plans with, to warn of buildings that often do not fit.
 const CHECK_SEEDS: [i64; 5] = [1, 2, 3, 4, 5];
 
-fn is_image_file(v: &str) -> bool {
+/// Whether `v` names an image file (by its extension), not a game image's name.
+pub fn is_image_file(v: &str) -> bool {
     let l = v.to_ascii_lowercase();
     vanilla::IMAGE_EXTS
         .iter()
@@ -736,7 +1308,1006 @@ pub fn map_type_files(t: &MapTypeDef) -> Vec<String> {
             out.push(img.replace('\\', "/"));
         }
     }
+    fn group_files(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
+        for g in groups.values() {
+            for m in &g.members {
+                for v in [&m.image, &m.destroyed].into_iter().flatten() {
+                    if is_image_file(v) {
+                        out.push(v.replace('\\', "/"));
+                    }
+                }
+                for piece in m.prefab.iter().flatten() {
+                    for v in [&piece.image, &piece.destroyed].into_iter().flatten() {
+                        if is_image_file(v) {
+                            out.push(v.replace('\\', "/"));
+                        }
+                    }
+                }
+                for lk in &m.looks {
+                    for v in std::iter::once(&lk.image).chain(lk.destroyed.as_ref()) {
+                        if is_image_file(v) {
+                            out.push(v.replace('\\', "/"));
+                        }
+                    }
+                }
+            }
+            if let Some(m) = &g.mask {
+                if is_image_file(m) {
+                    out.push(m.replace('\\', "/"));
+                }
+            }
+            if let Some(img) = g.rooftops.as_ref().and_then(|r| r.image.as_ref()) {
+                if is_image_file(img) {
+                    out.push(img.replace('\\', "/"));
+                }
+            }
+            group_files(&g.children, out);
+        }
+    }
+    group_files(&t.groups, &mut out);
+    let fixed = MapGroupDef {
+        members: t.fixed.iter().map(|f| f.member.clone()).collect(),
+        ..MapGroupDef::default()
+    };
+    group_files(
+        &[("fixed".to_string(), fixed)].into_iter().collect(),
+        &mut out,
+    );
     out
+}
+
+/// A map type's groups, checked: names, members, numbers and the groups near-rules name.
+#[allow(clippy::too_many_arguments)]
+fn check_groups(
+    at: &str,
+    groups: &BTreeMap<String, MapGroupDef>,
+    names: &[String],
+    exists: &dyn Fn(&str) -> bool,
+    child: bool,
+    depth: usize,
+    height: f64,
+    diags: &mut Vec<ManifestDiagnostic>,
+) {
+    let err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+    };
+    let warn = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::warning(m));
+    };
+    // Groups another names for its rubble or a member spawns when destroyed: placed round
+    // destroyed pieces, as children are.
+    let rubble: Vec<&str> = groups
+        .values()
+        .flat_map(|g| std::iter::once(&g.state).chain(g.members.iter().map(|m| &m.state)))
+        .filter_map(|s| s.as_ref()?.rubble.as_ref().map(|r| r.group.as_str()))
+        .chain(groups.values().flat_map(|g| {
+            g.members
+                .iter()
+                .filter_map(|m| m.on_destroyed.as_ref()?.spawn.as_deref())
+        }))
+        .collect();
+    for (name, g) in groups {
+        let at = format!("{at}.{name}");
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            err(
+                diags,
+                format!("{at}: a group's name is letters, digits and _."),
+            );
+        }
+        // A road or river span, and shelling, have the game's piece unless given members.
+        let default_piece = (g.span.is_some() && (g.road.is_some() || g.river == Some(true)))
+            || g.shelling.is_some()
+            || g.hill.is_some();
+        if g.members.is_empty() && !default_piece {
+            err(
+                diags,
+                format!("{at}.members: give at least one member (an object, tree, rock or image)."),
+            );
+        }
+        let mut ids = Vec::new();
+        for (i, m) in g.members.iter().enumerate() {
+            let mat = format!("{at}.members[{i}]");
+            let given = [m.object.is_some(), m.tree.is_some(), m.rock.is_some()]
+                .iter()
+                .filter(|b| **b)
+                .count();
+            if given > 1 {
+                err(diags, format!("{mat}: one of object, tree or rock."));
+            }
+            if let Some(pieces) = &m.prefab {
+                if given > 0 || m.image.is_some() {
+                    err(diags, format!("{mat}: a prefab's pieces are its objects, trees, rocks and images; give them there."));
+                }
+                if pieces.is_empty() {
+                    err(diags, format!("{mat}.prefab: give at least one piece."));
+                }
+                for (j, piece) in pieces.iter().enumerate() {
+                    let pat = format!("{mat}.prefab[{j}]");
+                    let n = [
+                        piece.object.is_some(),
+                        piece.tree.is_some(),
+                        piece.rock.is_some(),
+                        piece.image.is_some(),
+                    ]
+                    .iter()
+                    .filter(|b| **b)
+                    .count();
+                    if n != 1 {
+                        err(diags, format!("{pat}: one of object, tree, rock or image."));
+                    }
+                    if let Some(o) = &piece.object {
+                        if vanilla::game_object(o).is_none() {
+                            err(
+                                diags,
+                                format!(
+                                    "{pat}.object: \"{o}\" is not one of the game's map objects."
+                                ),
+                            );
+                        }
+                    }
+                    if piece.tree.is_some_and(|t| !(1..=10).contains(&t)) {
+                        err(diags, format!("{pat}.tree: 1 to 10."));
+                    }
+                    if piece.rock.is_some_and(|t| !(1..=5).contains(&t)) {
+                        err(diags, format!("{pat}.rock: 1 to 5."));
+                    }
+                    if let Some(a) = &piece.as_ {
+                        if !["object", "tree", "decal"].contains(&a.as_str()) {
+                            err(
+                                diags,
+                                format!("{pat}.as: \"{a}\" is object, tree or decal."),
+                            );
+                        }
+                    }
+                    for v in [&piece.image, &piece.destroyed].into_iter().flatten() {
+                        if is_image_file(v) {
+                            let rel = v.replace('\\', "/");
+                            if rel.split('/').any(|c| c == "..") || !exists(&rel) {
+                                err(diags, format!("{pat}: there is no file {rel} in the mod."));
+                            }
+                        }
+                    }
+                }
+            } else if given == 0 && m.image.is_none() {
+                err(
+                    diags,
+                    format!(
+                        "{mat}: give an object, a tree (1 to 10), a rock (1 to 5) or an image."
+                    ),
+                );
+            }
+            if let Some(o) = &m.object {
+                if vanilla::game_object(o).is_none() {
+                    err(
+                        diags,
+                        format!("{mat}.object: \"{o}\" is not one of the game's map objects."),
+                    );
+                }
+            }
+            if let Some(n) = m.tree {
+                if !(1..=10).contains(&n) {
+                    err(
+                        diags,
+                        format!("{mat}.tree: {n} is not one of the game's trees; 1 to 10."),
+                    );
+                }
+            }
+            if let Some(n) = m.rock {
+                if !(1..=5).contains(&n) {
+                    err(
+                        diags,
+                        format!("{mat}.rock: {n} is not one of the game's rocks; 1 to 5."),
+                    );
+                }
+            }
+            if let Some(a) = &m.as_ {
+                if !["object", "tree", "decal", "ground"].contains(&a.as_str()) {
+                    err(
+                        diags,
+                        format!("{mat}.as: \"{a}\" is object, tree, decal or ground."),
+                    );
+                }
+                if m.image.is_none() {
+                    warn(
+                        diags,
+                        format!("{mat}.as: only an image member is drawn as something else."),
+                    );
+                }
+            }
+            if m.weight.is_some_and(|w| !(0.0..=1000.0).contains(&w)) {
+                err(diags, format!("{mat}.weight: 0 to 1000."));
+            }
+            if let Some(s) = &m.side {
+                if s != "allied" && s != "axis" {
+                    err(diags, format!("{mat}.side: \"allied\" or \"axis\"."));
+                }
+            }
+            for v in [&m.image, &m.destroyed].into_iter().flatten() {
+                if is_image_file(v) {
+                    let rel = v.replace('\\', "/");
+                    if rel.split('/').any(|c| c == "..") || !exists(&rel) {
+                        err(diags, format!("{mat}: there is no file {rel} in the mod."));
+                    }
+                }
+            }
+            if (m.tile.is_some() || m.blend.is_some())
+                && !(m.layer.as_deref() == Some("ground") || m.as_.as_deref() == Some("ground"))
+            {
+                warn(
+                    diags,
+                    format!(
+                        "{mat}: tile and blend are for a ground picture (layer or as \"ground\")."
+                    ),
+                );
+            }
+            match &m.blend {
+                Some(MapBlend::Kind(k)) if k != "round" => {
+                    err(
+                        diags,
+                        format!("{mat}.blend: a number of pixels, or \"round\"."),
+                    );
+                }
+                Some(MapBlend::Pixels(n)) if *n < 0.0 => {
+                    err(
+                        diags,
+                        format!("{mat}.blend: a number of pixels, or \"round\"."),
+                    );
+                }
+                _ => {}
+            }
+            if let Some(l) = &m.layer {
+                if !["ground", "flat", "standing", "over"].contains(&l.as_str()) {
+                    err(
+                        diags,
+                        format!("{mat}.layer: ground, flat, standing or over."),
+                    );
+                }
+            }
+            for (j, lk) in m.looks.iter().enumerate() {
+                let lat = format!("{mat}.looks[{j}]");
+                for v in std::iter::once(&lk.image).chain(lk.destroyed.as_ref()) {
+                    if is_image_file(v) {
+                        let rel = v.replace('\\', "/");
+                        if rel.split('/').any(|c| c == "..") || !exists(&rel) {
+                            err(diags, format!("{lat}: there is no file {rel} in the mod."));
+                        }
+                    }
+                }
+                if lk.weight.is_some_and(|w| !(0.0..=1000.0).contains(&w)) {
+                    err(diags, format!("{lat}.weight: 0 to 1000."));
+                }
+            }
+            if let Some(id) = &m.id {
+                if ids.contains(id) {
+                    err(
+                        diags,
+                        format!("{mat}.id: \"{id}\" is another member's too."),
+                    );
+                }
+                ids.push(id.clone());
+            }
+            if m.parents.is_some() && !child {
+                warn(
+                    diags,
+                    format!("{mat}.parents: only a child group's members have parents."),
+                );
+            }
+        }
+        let positive = |v: Option<f64>, what: &str, diags: &mut Vec<ManifestDiagnostic>| {
+            if v.is_some_and(|n| !n.is_finite() || n < 0.0) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.{what}: 0 or more."
+                )));
+            }
+        };
+        if g.count.is_some_and(|n| n < 0) {
+            err(diags, format!("{at}.count: 0 or more."));
+        }
+        if g.count.is_some() && g.density.is_some() {
+            warn(
+                diags,
+                format!("{at}: count and density both given; count is used."),
+            );
+        }
+        positive(g.density, "density", diags);
+        positive(g.rotation_jitter, "rotation_jitter", diags);
+        positive(g.keep_start_clear, "keep_start_clear", diags);
+        positive(g.pad, "pad", diags);
+        for (what, s) in [("spacing", &g.spacing), ("scale", &g.scale)] {
+            match s {
+                Some(MapSpan::One(n)) if *n <= 0.0 => {
+                    err(diags, format!("{at}.{what}: more than 0."))
+                }
+                Some(MapSpan::Range { average, min, max }) => {
+                    if [average, min, max]
+                        .iter()
+                        .any(|v| v.is_some_and(|n| n <= 0.0))
+                    {
+                        err(
+                            diags,
+                            format!("{at}.{what}: average, min and max are more than 0."),
+                        );
+                    }
+                    if let (Some(lo), Some(hi)) = (min, max) {
+                        if lo > hi {
+                            err(diags, format!("{at}.{what}: min is more than max."));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (what, w) in [
+            ("edge_weight", g.edge_weight),
+            ("centre_weight", g.centre_weight),
+            ("start_weight", g.start_weight),
+            ("end_weight", g.end_weight),
+            ("middle_weight", g.middle_weight),
+        ] {
+            if w.is_some_and(|n| !(-10.0..=10.0).contains(&n)) {
+                err(diags, format!("{at}.{what}: -10 to 10."));
+            }
+        }
+        if let Some(f) = &g.falloff {
+            if f != "smooth" && f != "linear" {
+                err(diags, format!("{at}.falloff: \"smooth\" or \"linear\"."));
+            }
+        }
+        for (what, mm) in [
+            ("edge_distance", &g.edge_distance),
+            ("end_distance", &g.end_distance),
+            ("parent_distance", &g.parent_distance),
+        ] {
+            if let Some(MapMinMax {
+                min: Some(lo),
+                max: Some(hi),
+            }) = mm
+            {
+                if lo > hi {
+                    err(diags, format!("{at}.{what}: min is more than max."));
+                }
+            }
+        }
+        for (i, n) in g.near.iter().enumerate() {
+            if !names.contains(&n.group) && !MAP_NEAR_KINDS.contains(&n.group.as_str()) {
+                err(
+                    diags,
+                    format!(
+                        "{at}.near[{i}].group: \"{}\" is no group of this map type, nor one of {}.",
+                        n.group,
+                        MAP_NEAR_KINDS.join(", ")
+                    ),
+                );
+            }
+            if &n.group == name {
+                err(diags, format!("{at}.near[{i}]: a group's own spacing keeps its members apart; near names other groups."));
+            }
+            if n.weight.is_some_and(|w| !(-10.0..=10.0).contains(&w)) {
+                err(diags, format!("{at}.near[{i}].weight: -10 to 10."));
+            }
+            if n.range.is_some_and(|r| r <= 0.0) {
+                err(diags, format!("{at}.near[{i}].range: more than 0."));
+            }
+        }
+        if let Some(MapRotation::Word(w)) = &g.rotation {
+            if w != "random" {
+                err(
+                    diags,
+                    format!("{at}.rotation: \"random\", degrees, or {{ face = \"<group>\" }}."),
+                );
+            }
+        }
+        if let Some(MapRotation::Face { face }) = &g.rotation {
+            if !names.contains(face) && !MAP_NEAR_KINDS.contains(&face.as_str()) {
+                err(
+                    diags,
+                    format!("{at}.rotation.face: \"{face}\" is no group of this map type."),
+                );
+            }
+        }
+        if let Some(MapOverlap::Kinds(k)) = &g.overlap {
+            for kind in k {
+                if !MAP_OVERLAP_KINDS.contains(&kind.as_str()) {
+                    err(
+                        diags,
+                        format!(
+                            "{at}.overlap: \"{kind}\" is not one of {}.",
+                            MAP_OVERLAP_KINDS.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+        if let Some(n) = &g.noise {
+            if n.threshold.is_some_and(|t| !(0.0..=1.0).contains(&t)) {
+                err(diags, format!("{at}.noise.threshold: 0 to 1."));
+            }
+            if n.size.is_some_and(|s| s <= 0.0) {
+                err(diags, format!("{at}.noise.size: more than 0."));
+            }
+        }
+        if let Some(c) = &g.clumps {
+            if c.count.is_some_and(|n| n < 1) || c.radius.is_some_and(|r| r <= 0.0) {
+                err(
+                    diags,
+                    format!("{at}.clumps: count 1 or more, radius more than 0."),
+                );
+            }
+        }
+        if let Some(w) = &g.r#where {
+            let _ = super::campaign::resolve_where(&format!("{at}.where"), w, diags);
+        }
+        let one_of = |v: &Option<String>,
+                      what: &str,
+                      allowed: &[&str],
+                      diags: &mut Vec<ManifestDiagnostic>| {
+            if let Some(s) = v {
+                if !allowed.contains(&s.as_str()) {
+                    diags.push(ManifestDiagnostic::error(format!(
+                        "{at}.{what}: \"{s}\" is not one of {}.",
+                        allowed.join(", ")
+                    )));
+                }
+            }
+        };
+        one_of(&g.span, "span", &["across", "along"], diags);
+        one_of(&g.span_by, "span_by", &["repeat", "scale"], diags);
+        one_of(
+            &g.span_from,
+            "span_from",
+            &["top", "bottom", "start", "end", "centre"],
+            diags,
+        );
+        one_of(
+            &g.span_bounds,
+            "span_bounds",
+            &["inside", "overflow"],
+            diags,
+        );
+        one_of(&g.span_fit, "span_fit", &["edges", "scale"], diags);
+        if let Some(MapRoadKind::Kind(k)) = &g.road {
+            if k != "dirt" && k != "cobble" {
+                err(diags, format!("{at}.road: true, \"dirt\" or \"cobble\"."));
+            }
+        }
+        let spanning = g.span.is_some();
+        if !spanning
+            && (g.span_by.is_some()
+                || g.span_from.is_some()
+                || g.span_bounds.is_some()
+                || g.span_fit.is_some()
+                || g.pieces.is_some()
+                || g.road.is_some()
+                || g.junction.is_some()
+                || g.junction_spacing.is_some()
+                || g.junction_clear.is_some()
+                || g.curve.is_some()
+                || g.span_start.is_some()
+                || g.span_end.is_some()
+                || g.river.is_some()
+                || g.bridge.is_some()
+                || g.ford_chance.is_some())
+        {
+            warn(diags, format!("{at}: span_by, span_from, span_bounds, span_fit, pieces, road, junction, junction_spacing, junction_clear, curve, span_start, span_end, river, bridge and ford_chance are for a group with span."));
+        }
+        if g.river == Some(true) && g.road.is_some() {
+            err(
+                diags,
+                format!("{at}: a span is a road or a river, not both."),
+            );
+        }
+        if (g.bridge.is_some() || g.ford_chance.is_some()) && g.river != Some(true) {
+            warn(
+                diags,
+                format!("{at}: bridge and ford_chance are for a river span (river = true)."),
+            );
+        }
+        if g.ford_chance.is_some_and(|c| !(0.0..=100.0).contains(&c)) {
+            err(diags, format!("{at}.ford_chance: 0 to 100."));
+        }
+        if g.curve.is_some_and(|c| !(0.0..=10.0).contains(&c)) {
+            err(diags, format!("{at}.curve: 0 (straight) to 10."));
+        }
+        for (what, v) in [
+            ("junction_spacing", g.junction_spacing),
+            ("junction_clear", g.junction_clear),
+        ] {
+            if v.is_some_and(|v| v < 0.0) {
+                err(diags, format!("{at}.{what}: 0 or more."));
+            }
+        }
+        for (what, v) in [("span_start", &g.span_start), ("span_end", &g.span_end)] {
+            match v {
+                Some(MapSpanEnd::At(n)) if *n < 0.0 => {
+                    err(
+                        diags,
+                        format!("{at}.{what}: a distance of 0 or more, or a span group."),
+                    );
+                }
+                Some(MapSpanEnd::Group(n)) if !names.contains(n) => {
+                    err(
+                        diags,
+                        format!("{at}.{what}: \"{n}\" is no group of this map type."),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if let (Some(MapSpanEnd::At(a)), Some(MapSpanEnd::At(b))) = (&g.span_start, &g.span_end) {
+            if b <= a {
+                err(diags, format!("{at}.span_end: past span_start."));
+            }
+        }
+        if spanning && g.members.is_empty() && g.road.is_none() && g.river != Some(true) {
+            err(
+                diags,
+                format!("{at}.members: a span that is not a road needs pieces."),
+            );
+        }
+        let ids: Vec<String> = g
+            .members
+            .iter()
+            .enumerate()
+            .map(|(i, m)| m.id.clone().unwrap_or_else(|| (i + 1).to_string()))
+            .collect();
+        let mut named = Vec::new();
+        match &g.junction {
+            Some(MapJunction::One(id)) => named.push(("junction", Some(id))),
+            Some(MapJunction::Shapes(s)) => {
+                named.push(("junction.cross", s.cross.as_ref()));
+                named.push(("junction.t", s.t.as_ref()));
+                named.push(("junction.l", s.l.as_ref()));
+            }
+            None => {}
+        }
+        if let Some(pc) = &g.pieces {
+            named.push(("pieces.start", pc.start.as_ref()));
+            named.push(("pieces.middle", pc.middle.as_ref()));
+            named.push(("pieces.ending", pc.ending.as_ref()));
+            named.push(("pieces.bend", pc.bend.as_ref()));
+        }
+        named.push(("bridge", g.bridge.as_ref()));
+        for (what, id) in named {
+            if let Some(id) = id {
+                if !ids.contains(id) {
+                    err(
+                        diags,
+                        format!("{at}.{what}: \"{id}\" is none of the group's member ids."),
+                    );
+                }
+            }
+        }
+        if let Some(al) = &g.along {
+            if !names.contains(&al.group) {
+                err(
+                    diags,
+                    format!(
+                        "{at}.along.group: \"{}\" is no group of this map type.",
+                        al.group
+                    ),
+                );
+            }
+            if let Some(s) = &al.side {
+                if !["both", "left", "right"].contains(&s.as_str()) {
+                    err(diags, format!("{at}.along.side: both, left or right."));
+                }
+            }
+            match &al.fill {
+                Some(MapFill::Rows(n)) if *n < 1 => {
+                    err(
+                        diags,
+                        format!("{at}.along.fill: \"one\", \"fill\" or a number from 1."),
+                    );
+                }
+                Some(MapFill::Kind(k)) if k != "one" && k != "fill" => {
+                    err(
+                        diags,
+                        format!("{at}.along.fill: \"one\", \"fill\" or a number from 1."),
+                    );
+                }
+                _ => {}
+            }
+            if let Some(a) = &al.align {
+                if !["near", "centre", "far"].contains(&a.as_str()) {
+                    err(diags, format!("{at}.along.align: near, centre or far."));
+                }
+            }
+            let hows: Vec<&String> = match &al.no_room {
+                Some(MapNoRoom::One(h)) => vec![h],
+                Some(MapNoRoom::Many(v)) => v.iter().collect(),
+                None => Vec::new(),
+            };
+            for h in hows {
+                if !["shift", "smaller", "widen", "skip"].contains(&h.as_str()) {
+                    err(
+                        diags,
+                        format!(
+                            "{at}.along.no_room: \"{h}\" is not shift, smaller, widen or skip."
+                        ),
+                    );
+                }
+            }
+            if spanning {
+                err(
+                    diags,
+                    format!("{at}: a group is a span or along one, not both."),
+                );
+            }
+        }
+        let check_state = |st: &MapState, at: &str, diags: &mut Vec<ManifestDiagnostic>| {
+            for (what, v) in [("destroyed", st.destroyed), ("burnt", st.burnt)] {
+                if v.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                    diags.push(ManifestDiagnostic::error(format!(
+                        "{at}.state.{what}: 0 to 100."
+                    )));
+                }
+            }
+            if let Some(rb) = &st.rubble {
+                if !names.contains(&rb.group) {
+                    diags.push(ManifestDiagnostic::error(format!(
+                        "{at}.state.rubble.group: \"{}\" is no group of this map type.",
+                        rb.group
+                    )));
+                }
+            }
+        };
+        if let Some(st) = &g.state {
+            check_state(st, &at, diags);
+        }
+        for (i, m) in g.members.iter().enumerate() {
+            let mat = format!("{at}.members[{i}]");
+            if let Some(st) = &m.state {
+                check_state(st, &mat, diags);
+            }
+            if let Some(od) = &m.on_destroyed {
+                if od.fire.is_some_and(|f| f <= 0.0) {
+                    err(diags, format!("{mat}.on_destroyed.fire: more than 0."));
+                }
+                if let Some(s) = &od.spawn {
+                    if !names.contains(s) {
+                        err(
+                            diags,
+                            format!(
+                                "{mat}.on_destroyed.spawn: \"{s}\" is no group of this map type."
+                            ),
+                        );
+                    }
+                }
+            }
+            if m.light.as_ref().is_some_and(|l| l.size <= 0.0) {
+                err(diags, format!("{mat}.light.size: more than 0."));
+            }
+        }
+        if let Some(sh) = &g.shelling {
+            for (what, v) in [("destroyed", sh.destroyed), ("scorch", sh.scorch)] {
+                if v.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                    err(diags, format!("{at}.shelling.{what}: 0 to 100."));
+                }
+            }
+            if spanning || g.along.is_some() || g.line.is_some() {
+                err(
+                    diags,
+                    format!(
+                        "{at}: shelling is a group of holes of its own, not a span, along or line."
+                    ),
+                );
+            }
+        }
+        if let Some(h) = &g.hill {
+            if h.radius.is_some_and(|r| r <= 0.0) {
+                err(diags, format!("{at}.hill.radius: more than 0."));
+            }
+            if let (Some(c), r) = (h.crest, h.radius.unwrap_or(200.0)) {
+                if !(0.0..=r).contains(&c) {
+                    err(diags, format!("{at}.hill.crest: 0 to its radius."));
+                }
+            }
+            if spanning || g.along.is_some() || g.line.is_some() || g.shelling.is_some() {
+                err(
+                    diags,
+                    format!(
+                        "{at}: a hill is a group of its own, not a span, along, line or shelling."
+                    ),
+                );
+            }
+        }
+        let check_shape = |sh: &MapShape, at: &str, diags: &mut Vec<ManifestDiagnostic>| {
+            let kinds = ["rect", "ellipse", "polygon", "blob", "band"];
+            if !kinds.contains(&sh.kind.as_str()) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.kind: rect, ellipse, polygon, blob or band."
+                )));
+            }
+            if sh.kind == "polygon" && sh.points.len() < 3 {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.points: a polygon needs three or more."
+                )));
+            }
+            if sh.kind == "band" {
+                match &sh.group {
+                    Some(gn) if names.contains(gn) => {}
+                    Some(gn) => diags.push(ManifestDiagnostic::error(format!(
+                        "{at}.group: \"{gn}\" is no group of this map type."
+                    ))),
+                    None => diags.push(ManifestDiagnostic::error(format!(
+                        "{at}.group: a band follows a span group's lines; name it."
+                    ))),
+                }
+            }
+        };
+        if let Some(sh) = &g.shape {
+            check_shape(sh, &format!("{at}.shape"), diags);
+        }
+        if let Some(pt) = &g.pattern {
+            if !["grid", "rows", "staggered"].contains(&pt.kind.as_str()) {
+                err(
+                    diags,
+                    format!("{at}.pattern.kind: grid, rows or staggered."),
+                );
+            }
+        }
+        if let Some(m) = &g.mask {
+            let rel = m.replace('\\', "/");
+            if !is_image_file(&rel) || rel.split('/').any(|c| c == "..") || !exists(&rel) {
+                err(
+                    diags,
+                    format!("{at}.mask: there is no picture {rel} in the mod."),
+                );
+            }
+        }
+        if !g.by_parent.is_empty() && !child {
+            warn(
+                diags,
+                format!("{at}.by_parent: for a child group, by its parent's member ids."),
+            );
+        }
+        for (pid, bp) in &g.by_parent {
+            if let Some(p) = &bp.pattern {
+                if !["ring", "cluster", "scatter", "line"].contains(&p.as_str()) {
+                    err(
+                        diags,
+                        format!("{at}.by_parent.{pid}.pattern: ring, cluster, scatter or line."),
+                    );
+                }
+            }
+            for id in &bp.members {
+                if !ids.contains(id) {
+                    err(diags, format!("{at}.by_parent.{pid}.members: \"{id}\" is none of the group's member ids."));
+                }
+            }
+        }
+        if let Some(ln) = &g.line {
+            match (&ln.around, &ln.shape) {
+                (Some(a), None) if !names.contains(a) => {
+                    err(
+                        diags,
+                        format!("{at}.line.around: \"{a}\" is no group of this map type."),
+                    );
+                }
+                (Some(_), Some(_)) | (None, None) => {
+                    err(diags, format!("{at}.line: round a group (around) or along a shape (shape), one of them."));
+                }
+                (None, Some(sh)) => check_shape(sh, &format!("{at}.line.shape"), diags),
+                _ => {}
+            }
+            for j in &ln.joins {
+                if !names.contains(j) {
+                    err(
+                        diags,
+                        format!("{at}.line.joins: \"{j}\" is no group of this map type."),
+                    );
+                }
+            }
+            if ln.tower_every.is_some_and(|n| n < 1) {
+                err(diags, format!("{at}.line.tower_every: 1 or more."));
+            }
+            if spanning || g.along.is_some() {
+                err(
+                    diags,
+                    format!("{at}: a group is a span, along one, or a line, one of them."),
+                );
+            }
+            if g.members.is_empty() {
+                err(diags, format!("{at}.members: a line needs its pieces."));
+            }
+            if let Some(pc) = &ln.pieces {
+                for (what, id) in [
+                    ("straight", &pc.straight),
+                    ("corner", &pc.corner),
+                    ("tower", &pc.tower),
+                    ("gate", &pc.gate),
+                    ("ending", &pc.ending),
+                ] {
+                    if let Some(id) = id {
+                        if !ids.contains(id) {
+                            err(diags, format!("{at}.line.pieces.{what}: \"{id}\" is none of the group's member ids."));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(mk) = &g.mark {
+            if mk.radius.is_some_and(|r| r <= 0.0) {
+                err(diags, format!("{at}.mark.radius: more than 0."));
+            }
+            if mk.kind.as_deref().is_some_and(|k| k.trim().is_empty()) {
+                err(
+                    diags,
+                    format!("{at}.mark.kind: a name (\"impassable\", \"water\" or your own)."),
+                );
+            }
+        }
+        if !child
+            && !rubble.contains(&name.as_str())
+            && (g.per_parent.is_some() || g.parent_distance.is_some() || g.on_parent.is_some())
+        {
+            warn(
+                diags,
+                format!("{at}: per_parent, parent_distance and on_parent are for a child group."),
+            );
+        }
+        // Rules nothing can meet.
+        if let Some(a) = &g.area {
+            if matches!((a.from, a.to), (Some(f), Some(t)) if f > t)
+                || matches!((a.top, a.bottom), (Some(t), Some(b)) if t > b)
+            {
+                err(
+                    diags,
+                    format!("{at}.area: from is past to, or top below bottom: no room."),
+                );
+            }
+            let spacing = match &g.spacing {
+                Some(MapSpan::One(s)) => Some(*s),
+                Some(MapSpan::Range { min, average, .. }) => min.or(*average),
+                None => None,
+            };
+            let w = a.to.unwrap_or(f64::MAX) - a.from.unwrap_or(0.0);
+            let h = a.bottom.unwrap_or(height) - a.top.unwrap_or(0.0);
+            if let (Some(s), Some(n)) = (spacing, g.count) {
+                if n > 1 && s > w.hypot(h) {
+                    warn(diags, format!("{at}: spacing {s} is wider than its area: no more than one of its count of {n} fits."));
+                }
+            }
+        }
+        if g.edge_distance
+            .as_ref()
+            .and_then(|e| e.min)
+            .is_some_and(|m| m >= height / 2.0)
+        {
+            warn(diags, format!("{at}.edge_distance.min: from both the top and the bottom edges, at {} or more it leaves no room on a map {height} high.", height / 2.0));
+        }
+        for (k, v) in [("chance", g.chance), ("vacant", g.vacant)] {
+            if v.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                err(diags, format!("{at}.{k}: a chance in 100, 0 to 100."));
+            }
+        }
+        if g.chance == Some(0.0) {
+            warn(
+                diags,
+                format!("{at}.chance: 0, so the group is never on the map."),
+            );
+        }
+        if let Some(rt) = &g.rooftops {
+            check_rooftops(&format!("{at}.rooftops"), rt, exists, diags);
+            if !g.members.iter().any(|m| {
+                m.object
+                    .as_deref()
+                    .and_then(vanilla::game_object)
+                    .is_some_and(|o| o.list == "buildings")
+            }) {
+                warn(
+                    diags,
+                    format!("{at}.rooftops: the group puts down no buildings, so no rooftops."),
+                );
+            }
+        }
+        if g.count == Some(0) && !g.children.is_empty() {
+            warn(diags, format!("{at}.children: the group puts down none (count 0), so its children have no parents."));
+        }
+        let all_trees = !g.members.is_empty()
+            && g.members
+                .iter()
+                .all(|m| m.tree.is_some() || m.as_.as_deref() == Some("tree"));
+        for (cname, c) in &g.children {
+            let over_trees = matches!(&c.overlap, Some(MapOverlap::All(true)))
+                || matches!(&c.overlap, Some(MapOverlap::Kinds(k)) if k.iter().any(|k| k == "tree"));
+            if all_trees && c.on_parent == Some(true) && !over_trees {
+                warn(diags, format!("{at}.children.{cname}: on_parent puts them on each tree's trunk, where nothing goes unless overlap names \"tree\"."));
+            }
+        }
+        if depth >= 4 && !g.children.is_empty() {
+            warn(diags, format!("{at}.children: groups four deep are hard to read; the editor shows them as a tree."));
+        }
+        let mut inner: Vec<String> = names.to_vec();
+        inner.extend(g.children.keys().cloned());
+        check_groups(
+            &format!("{at}.children"),
+            &g.children,
+            &inner,
+            exists,
+            true,
+            depth + 1,
+            height,
+            diags,
+        );
+    }
+}
+
+/// A rooftops table (a map type's, or a group's): its chance, buildings, what stands there.
+fn check_rooftops(
+    at: &str,
+    rt: &MapRooftops,
+    exists: &dyn Fn(&str) -> bool,
+    diags: &mut Vec<ManifestDiagnostic>,
+) {
+    let err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::error(m));
+    };
+    let warn = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
+        diags.push(ManifestDiagnostic::warning(m));
+    };
+    if rt.chance.is_some_and(|c| !(0..=100).contains(&c)) {
+        err(diags, format!("{at}.chance: 0 to 100."));
+    }
+    for o in &rt.on {
+        match map_building(o) {
+            None => err(
+                diags,
+                format!("{at}.on: \"{o}\" is not one of the buildings a map type lays out."),
+            ),
+            Some((_, _, false)) => warn(
+                diags,
+                format!("{at}.on: a {o} has no roof; it gets no rooftop."),
+            ),
+            _ => {}
+        }
+    }
+    // What stands there, checked as a place entry would be.
+    let as_place = PlaceDef {
+        object: Some(rt.object.clone().unwrap_or_else(|| {
+            if rt.image.is_some() {
+                "prop"
+            } else {
+                "sandBags"
+            }
+            .into()
+        })),
+        image: rt.image.clone(),
+        size: rt.size,
+        rotation: rt.rotation,
+        cover: rt.cover.clone(),
+        ..Default::default()
+    };
+    let _ = check_place_entry(at, &as_place, PlaceOn::Map, diags);
+    if rt
+        .object
+        .as_deref()
+        .and_then(vanilla::game_object)
+        .is_some_and(|g| g.list == "buildings")
+    {
+        err(
+            diags,
+            format!("{at}.object: a rooftop stands on a building; it can't be one."),
+        );
+    }
+    if let Some(img) = rt.image.as_ref().filter(|i| is_image_file(i)) {
+        let rel = img.replace('\\', "/");
+        if rel.split('/').any(|c| c == "..") || !exists(&rel) {
+            err(
+                diags,
+                format!("{at}.image: there is no file {rel} in the mod."),
+            );
+        }
+    }
+    if let Some(RooftopBuff::Off(true)) = &rt.buff {
+        err(
+            diags,
+            format!("{at}.buff: a buff's name, or false for none."),
+        );
+    }
+    if rt.radius.is_some_and(|r| !r.is_finite() || r <= 0.0) {
+        err(diags, format!("{at}.radius: more than 0."));
+    }
 }
 
 /// One map type, checked; `at` names it in the messages and `exists` says whether a file is
@@ -755,6 +2326,18 @@ pub fn check_map_type(
         diags.push(ManifestDiagnostic::warning(m));
     };
     let length = t.length.unwrap_or(MAP_LENGTH);
+    let height = height_of(t);
+    if let Some(h) = t.height {
+        if h < MAP_HEIGHT_RANGE.0 || h > MAP_HEIGHT_RANGE.1 {
+            err(
+                diags,
+                format!(
+                    "{at}.height: {} to {} (the game's maps are {MAP_HEIGHT}).",
+                    MAP_HEIGHT_RANGE.0, MAP_HEIGHT_RANGE.1
+                ),
+            );
+        }
+    }
     if let Some(l) = t.length {
         if l < MAP_LENGTH_RANGE.0 || l > MAP_LENGTH_RANGE.1 {
             err(
@@ -815,12 +2398,12 @@ pub fn check_map_type(
         let Some(n) = n else { return };
         if n < 0 {
             err(diags, format!("{label}: 0 or more."));
-        } else if n > cap(what, length) {
+        } else if n > cap(what, length, height) {
             warn(
                 diags,
                 format!(
                     "{label}: {n} is more than a map {length} long holds; {} are put down.",
-                    cap(what, length)
+                    cap(what, length, height)
                 ),
             );
         }
@@ -860,10 +2443,13 @@ pub fn check_map_type(
             );
         }
         for (j, y) in r.rows.iter().enumerate() {
-            if !(80..=640).contains(y) {
+            if !(80..=height - 80).contains(y) {
                 err(
                     diags,
-                    format!("{at}.rows[{j}]: 80 to 640, so the road (160 wide) stays on the map."),
+                    format!(
+                        "{at}.rows[{j}]: 80 to {}, so the road (160 wide) stays on the map.",
+                        height - 80
+                    ),
                 );
             }
         }
@@ -946,11 +2532,11 @@ pub fn check_map_type(
             err(diags, format!("{at}.gap: 0 or more."));
         }
         for (j, y) in b.rows.iter().enumerate() {
-            if *y - l / 2 < 0 || *y + l / 2 > 720 {
+            if *y - l / 2 < 0 || *y + l / 2 > height {
                 warn(
                     diags,
                     format!(
-                        "{at}.rows[{j}]: a {} ({l} long) at y {y} runs off the map (0 to 720).",
+                        "{at}.rows[{j}]: a {} ({l} long) at y {y} runs off the map (0 to {height}).",
                         b.object.label()
                     ),
                 );
@@ -1007,69 +2593,7 @@ pub fn check_map_type(
         );
     }
     if let Some(rt) = &t.rooftops {
-        let at = format!("{at}.rooftops");
-        if rt.chance.is_some_and(|c| !(0..=100).contains(&c)) {
-            err(diags, format!("{at}.chance: 0 to 100."));
-        }
-        for o in &rt.on {
-            match map_building(o) {
-                None => err(
-                    diags,
-                    format!("{at}.on: \"{o}\" is not one of the buildings a map type lays out."),
-                ),
-                Some((_, _, false)) => warn(
-                    diags,
-                    format!("{at}.on: a {o} has no roof; it gets no rooftop."),
-                ),
-                _ => {}
-            }
-        }
-        // What stands there, checked as a place entry would be.
-        let as_place = PlaceDef {
-            object: Some(rt.object.clone().unwrap_or_else(|| {
-                if rt.image.is_some() {
-                    "prop"
-                } else {
-                    "sandBags"
-                }
-                .into()
-            })),
-            image: rt.image.clone(),
-            size: rt.size,
-            rotation: rt.rotation,
-            cover: rt.cover.clone(),
-            ..Default::default()
-        };
-        let _ = check_place_entry(&at, &as_place, PlaceOn::Map, diags);
-        if rt
-            .object
-            .as_deref()
-            .and_then(vanilla::game_object)
-            .is_some_and(|g| g.list == "buildings")
-        {
-            err(
-                diags,
-                format!("{at}.object: a rooftop stands on a building; it can't be one."),
-            );
-        }
-        if let Some(img) = rt.image.as_ref().filter(|i| is_image_file(i)) {
-            let rel = img.replace('\\', "/");
-            if rel.split('/').any(|c| c == "..") || !exists(&rel) {
-                err(
-                    diags,
-                    format!("{at}.image: there is no file {rel} in the mod."),
-                );
-            }
-        }
-        if let Some(RooftopBuff::Off(true)) = &rt.buff {
-            err(
-                diags,
-                format!("{at}.buff: a buff's name, or false for none."),
-            );
-        }
-        if rt.radius.is_some_and(|r| !r.is_finite() || r <= 0.0) {
-            err(diags, format!("{at}.radius: more than 0."));
-        }
+        check_rooftops(&format!("{at}.rooftops"), rt, exists, diags);
     }
     let mut objects = 0i64;
     for (i, o) in t.objects.iter().enumerate() {
@@ -1097,12 +2621,195 @@ pub fn check_map_type(
         }
         objects += i64::from(o.count.unwrap_or(1));
     }
-    if objects > cap("objects", length) {
+    if !t.fixed.is_empty() {
+        // Each checked as a member is; its place on the map.
+        // A slot a group fills has no piece of its own: its group's members are checked there.
+        let own: Vec<usize> = (0..t.fixed.len())
+            .filter(|i| t.fixed[*i].group.is_none())
+            .collect();
+        let g = MapGroupDef {
+            members: own.iter().map(|i| t.fixed[*i].member.clone()).collect(),
+            ..MapGroupDef::default()
+        };
+        let one: BTreeMap<String, MapGroupDef> = [("fixed".to_string(), g)].into_iter().collect();
+        let from = diags.len();
+        check_groups(
+            at,
+            &one,
+            &["fixed".to_string()],
+            exists,
+            false,
+            1,
+            height as f64,
+            diags,
+        );
+        for d in &mut diags[from..] {
+            // Back to each placement's own index in fixed.
+            for (k, i) in own.iter().enumerate().rev() {
+                let was = format!(".fixed.members[{k}]");
+                if d.message.contains(&was) {
+                    d.message = d.message.replace(&was, &format!(".fixed[{i}]"));
+                    break;
+                }
+            }
+        }
+        fn all_groups(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
+            for (n, g) in groups {
+                out.push(n.clone());
+                all_groups(&g.children, out);
+            }
+        }
+        let mut group_names = Vec::new();
+        all_groups(&t.groups, &mut group_names);
+        let names: Vec<&str> = t.fixed.iter().filter_map(|f| f.name.as_deref()).collect();
+        for (i, f) in t.fixed.iter().enumerate() {
+            if f.y < 0.0 || f.y > height as f64 || f.x < 0.0 || f.x > length as f64 {
+                warn(
+                    diags,
+                    format!(
+                        "{at}.fixed[{i}]: {}, {} is off the map ({length} long, {height} high).",
+                        f.x, f.y
+                    ),
+                );
+            }
+            if let Some(g) = &f.group {
+                if !group_names.iter().any(|n| n == g) {
+                    err(
+                        diags,
+                        format!("{at}.fixed[{i}].group: \"{g}\" is not a group of this map type."),
+                    );
+                }
+                let m = &f.member;
+                if m.object.is_some()
+                    || m.tree.is_some()
+                    || m.rock.is_some()
+                    || m.image.is_some()
+                    || m.prefab.is_some()
+                {
+                    warn(
+                        diags,
+                        format!("{at}.fixed[{i}]: group fills it, so its own piece is not used."),
+                    );
+                }
+            }
+            if f.chance.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+                err(
+                    diags,
+                    format!("{at}.fixed[{i}].chance: a chance in 100, 0 to 100."),
+                );
+            }
+            if f.spread.is_some_and(|v| v < 0.0) {
+                err(diags, format!("{at}.fixed[{i}].spread: 0 or more pixels."));
+            }
+            if let Some(n) = &f.name {
+                if names.iter().filter(|x| *x == n).count() > 1 {
+                    err(
+                        diags,
+                        format!("{at}.fixed[{i}].name: \"{n}\" names another placement too."),
+                    );
+                }
+            }
+            if let Some(l) = &f.link {
+                if !names.contains(&l.to.as_str()) {
+                    err(
+                        diags,
+                        format!(
+                            "{at}.fixed[{i}].link.to: no placement is named \"{}\".",
+                            l.to
+                        ),
+                    );
+                } else if f.name.as_deref() == Some(l.to.as_str()) {
+                    err(
+                        diags,
+                        format!("{at}.fixed[{i}].link.to: a placement can't be linked to itself."),
+                    );
+                }
+                if let Some(s) = &l.side {
+                    if !MAP_LINK_SIDES.contains(&s.as_str()) {
+                        err(
+                            diags,
+                            format!(
+                                "{at}.fixed[{i}].link.side: one of {}.",
+                                MAP_LINK_SIDES.join(", ")
+                            ),
+                        );
+                    }
+                }
+                if let Some(s) = &l.pick {
+                    if !MAP_LINK_PICKS.contains(&s.as_str()) {
+                        err(
+                            diags,
+                            format!(
+                                "{at}.fixed[{i}].link.pick: one of {}.",
+                                MAP_LINK_PICKS.join(", ")
+                            ),
+                        );
+                    }
+                    if s != "any" && f.group.is_none() {
+                        warn(diags, format!("{at}.fixed[{i}].link.pick: \"{s}\" picks among a group's members; this placement fills no group."));
+                    }
+                }
+            }
+        }
+    }
+    if !t.groups.is_empty() {
+        // Every group's name, children's too, for the near-rules.
+        fn all_names(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
+            for (n, g) in groups {
+                out.push(n.clone());
+                all_names(&g.children, out);
+            }
+        }
+        let mut names = Vec::new();
+        all_names(&t.groups, &mut names);
+        check_groups(
+            &format!("{at}.groups"),
+            &t.groups,
+            &names,
+            exists,
+            false,
+            1,
+            height as f64,
+            diags,
+        ); // Every piece is kept in the save: about how many a battle on it lays.
+        fn pieces(groups: &BTreeMap<String, MapGroupDef>, parents: f64, length: f64) -> f64 {
+            groups
+                .values()
+                .map(|g| {
+                    let own = if parents > 0.0 {
+                        let per = match &g.per_parent {
+                            Some(MapPerParent::One(n)) => *n as f64,
+                            Some(MapPerParent::Range { min, max }) => {
+                                (min.unwrap_or(1) + max.unwrap_or(1)) as f64 / 2.0
+                            }
+                            None => 1.0,
+                        };
+                        parents * per
+                    } else if let Some(c) = g.count {
+                        c as f64
+                    } else if let Some(d) = g.density {
+                        d * length / 1000.0
+                    } else {
+                        0.0
+                    };
+                    own + pieces(&g.children, own, length)
+                })
+                .sum()
+        }
+        let n = pieces(&t.groups, 0.0, t.length.unwrap_or(12600) as f64);
+        if n > MAP_GROUP_PIECES_WARN {
+            warn(
+                diags,
+                format!("{at}.groups: about {} pieces on a map; every one is kept in the save, which grows with them.", n.round() as i64),
+            );
+        }
+    }
+    if objects > cap("objects", length, height) {
         warn(
             diags,
             format!(
                 "{at}.objects: {objects} objects are more than a map {length} long holds; {} are put down.",
-                cap("objects", length)
+                cap("objects", length, height)
             ),
         );
     }
@@ -1325,7 +3032,7 @@ objects = [{ object = "car", at = "start" }]
         assert!(!check_map_type("map_types.x", &t, &|_| true, &mut d));
         let all: Vec<String> = d.iter().map(|d| d.message.clone()).collect();
         for want in [
-            "map_types.x.length: 3000 to 40000",
+            "map_types.x.length: 3000 to 65535",
             "map_types.x.start: \"moon\"",
             "map_types.x.background:",
             "map_types.x.trees: 100000 is more than",
@@ -1376,5 +3083,344 @@ objects = [{ object = "car", at = "start" }]
         ];
         check_map_picks("map", &picks, &["alleys".into()], &mut d);
         assert_eq!(d.len(), 2, "{d:?}");
+    }
+
+    #[test]
+    fn groups_are_checked() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+[groups.trees]
+members = [{ id = "oak", tree = 2, weight = 3 }, { image = "map/pine.png", as = "tree" }]
+count = 60
+spacing = { min = 70, max = 140 }
+scale = { average = 1, min = 0.8, max = 1.2 }
+near = [{ group = "roads", weight = -10, range = 150 }]
+buffs = ["example_mod:woods"]
+[groups.trees.children.undergrowth]
+members = [{ rock = 2, parents = ["oak"] }]
+per_parent = { min = 1, max = 2 }
+parent_distance = { min = 30, max = 70 }
+[groups.banks]
+members = [{ image = "dirt2", as = "decal" }]
+edge_weight = 8
+centre_weight = -8
+rotation = { face = "trees" }
+"#,
+        )
+        .unwrap();
+        let mut d = Vec::new();
+        assert!(
+            check_map_type("t", &t, &|f| f == "map/pine.png", &mut d),
+            "{d:?}"
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(map_type_files(&t), vec!["map/pine.png".to_string()]);
+        let bad: MapTypeDef = toml::from_str(
+            r#"
+[groups.bad-name]
+members = [{ tree = 12 }, { object = "spaceship" }, { tree = 1, rock = 1 }, {}]
+spacing = { min = 90, max = 40 }
+edge_weight = 11
+near = [{ group = "lake", weight = 3 }]
+overlap = ["lava"]
+falloff = "steep"
+per_parent = 2
+[groups.loop]
+members = [{ rock = 6, id = "a" }, { rock = 1, id = "a" }]
+near = [{ group = "loop" }]
+[groups.lane]
+span = "sideways"
+road = "tarmac"
+junction = "square"
+[groups.alley]
+span = "across"
+road = true
+curve = 12
+span_start = "nowhere"
+span_end = -5
+junction = { cross = "x", t = "tee" }
+pieces = { bend = "elbow" }
+members = [{ id = "x", as = "decal", image = "dirt1" }]
+[groups.fence]
+line = { around = "nowhere", joins = ["elsewhere"], tower_every = 0, pieces = { gate = "door" } }
+members = [{ id = "post", object = "fence" }]
+along = { group = "lane", fill = 0, align = "middle", no_room = ["shift", "squeeze"] }
+[groups.creek]
+span = "across"
+river = true
+road = true
+ford_chance = 120
+bridge = "plank"
+[groups.ruin]
+members = [{ object = "barn", state = { burnt = 150 }, on_destroyed = { fire = 0, spawn = "smoke" }, light = { size = -1 }, layer = "sky", looks = [{ image = "art/snowy_barn.png", weight = -2 }] }]
+state = { destroyed = -1, rubble = { group = "dust" } }
+shelling = { scorch = 101 }
+hill = { radius = 100, crest = 150 }
+span = "across"
+[groups.yard]
+members = [{ object = "barn", prefab = [{ object = "spaceship", dx = 10 }, { tree = 1, rock = 1 }] }, { prefab = [] }]
+[groups.shops]
+members = [{ object = "smallHouse" }]
+along = { group = "nowhere", side = "up" }
+span_by = "scale"
+"#,
+        )
+        .unwrap();
+        let mut d = Vec::new();
+        assert!(!check_map_type("t", &bad, &|_| false, &mut d));
+        let text: Vec<&str> = d.iter().map(|x| x.message.as_str()).collect();
+        for want in [
+            "t.groups.bad-name: a group's name is letters, digits and _.",
+            "t.groups.bad-name.members[0].tree: 12 is not one of the game's trees",
+            "t.groups.bad-name.members[1].object: \"spaceship\" is not one of the game's map objects.",
+            "t.groups.bad-name.members[2]: one of object, tree or rock.",
+            "t.groups.bad-name.members[3]: give an object",
+            "t.groups.bad-name.spacing: min is more than max.",
+            "t.groups.bad-name.edge_weight: -10 to 10.",
+            "t.groups.bad-name.near[0].group: \"lake\" is no group of this map type",
+            "t.groups.bad-name.overlap: \"lava\" is not one of",
+            "t.groups.bad-name.falloff:",
+            "t.groups.bad-name: per_parent, parent_distance and on_parent are for a child group.",
+            "t.groups.loop.members[0].rock: 6 is not one of the game's rocks",
+            "t.groups.loop.members[1].id: \"a\" is another member's too.",
+            "t.groups.loop.near[0]: a group's own spacing",
+            "t.groups.lane.span: \"sideways\" is not one of across, along.",
+            "t.groups.lane.road: true, \"dirt\" or \"cobble\".",
+            "t.groups.lane.junction: \"square\" is none of the group's member ids.",
+            "t.groups.shops.along.group: \"nowhere\" is no group of this map type.",
+            "t.groups.shops.along.side: both, left or right.",
+            "t.groups.shops: span_by, span_from",
+            "t.groups.alley.curve: 0 (straight) to 10.",
+            "t.groups.alley.span_start: \"nowhere\" is no group of this map type.",
+            "t.groups.alley.span_end: a distance of 0 or more, or a span group.",
+            "t.groups.alley.junction.t: \"tee\" is none of the group's member ids.",
+            "t.groups.alley.pieces.bend: \"elbow\" is none of the group's member ids.",
+            "t.groups.fence.line.around: \"nowhere\" is no group of this map type.",
+            "t.groups.fence.line.joins: \"elsewhere\" is no group of this map type.",
+            "t.groups.fence.line.tower_every: 1 or more.",
+            "t.groups.fence: a group is a span, along one, or a line, one of them.",
+            "t.groups.fence.line.pieces.gate: \"door\" is none of the group's member ids.",
+            "t.groups.fence.along.fill: \"one\", \"fill\" or a number from 1.",
+            "t.groups.fence.along.align: near, centre or far.",
+            "t.groups.fence.along.no_room: \"squeeze\" is not shift, smaller, widen or skip.",
+            "t.groups.creek: a span is a road or a river, not both.",
+            "t.groups.creek.ford_chance: 0 to 100.",
+            "t.groups.creek.bridge: \"plank\" is none of the group's member ids.",
+            "t.groups.ruin.state.destroyed: 0 to 100.",
+            "t.groups.ruin.state.rubble.group: \"dust\" is no group of this map type.",
+            "t.groups.ruin.members[0].state.burnt: 0 to 100.",
+            "t.groups.ruin.members[0].on_destroyed.fire: more than 0.",
+            "t.groups.ruin.members[0].on_destroyed.spawn: \"smoke\" is no group of this map type.",
+            "t.groups.ruin.members[0].light.size: more than 0.",
+            "t.groups.ruin.members[0].layer: ground, flat, standing or over.",
+            "t.groups.ruin.members[0].looks[0]: there is no file art/snowy_barn.png in the mod.",
+            "t.groups.ruin.members[0].looks[0].weight: 0 to 1000.",
+            "t.groups.ruin.shelling.scorch: 0 to 100.",
+            "t.groups.ruin: shelling is a group of holes of its own, not a span, along or line.",
+            "t.groups.ruin.hill.crest: 0 to its radius.",
+            "t.groups.ruin: a hill is a group of its own, not a span, along, line or shelling.",
+            "t.groups.yard.members[0]: a prefab's pieces are its objects",
+            "t.groups.yard.members[0].prefab[0].object: \"spaceship\" is not one of the game's map objects.",
+            "t.groups.yard.members[0].prefab[1]: one of object, tree, rock or image.",
+            "t.groups.yard.members[1].prefab: give at least one piece.",
+        ] {
+            assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+        }
+    }
+
+    /// A map type that lays thousands of pieces: the check notes the save grows with them.
+    #[test]
+    fn many_pieces_are_noted() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+length = 9000
+[groups.trees]
+members = [{ tree = 3 }]
+density = 400
+[groups.trees.children.bushes]
+members = [{ tree = 9 }]
+per_parent = { min = 1, max = 3 }
+"#,
+        )
+        .unwrap();
+        let mut diags = Vec::new();
+        check_map_type("t", &t, &|_| true, &mut diags);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("about 10800 pieces")),
+            "{diags:?}"
+        );
+    }
+
+    /// Fixed placements are checked as members are, and their places.
+    #[test]
+    fn fixed_placements_are_checked() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+length = 5000
+fixed = [{ object = "spaceship", x = 100, y = 100 }, { tree = 3, x = 6000, y = 300 }, { rock = 2, x = 50, y = 50, rotation = 90 }]
+"#,
+        )
+        .unwrap();
+        assert_eq!(t.fixed[2].member.rock, Some(2));
+        let mut diags = Vec::new();
+        check_map_type("t", &t, &|_| true, &mut diags);
+        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        for want in [
+            "t.fixed[0].object: \"spaceship\" is not one of the game's map objects.",
+            "t.fixed[1]: 6000, 300 is off the map",
+        ] {
+            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
+        }
+        assert_eq!(
+            text.iter().filter(|m| m.contains("fixed[2]")).count(),
+            0,
+            "{text:?}"
+        );
+    }
+
+    /// A taller map: its height checked, the plan's roads down it as long as it is high, rows
+    /// and placements held to it, and its caps grown with it.
+    #[test]
+    fn a_taller_map_is_planned_and_checked_to_its_height() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+length = 5000
+height = 2160
+roads = [{ count = 1 }, { along = true, rows = [2000] }]
+trees = 500
+fixed = [{ object = "crate", x = 100, y = 2100 }]
+"#,
+        )
+        .unwrap();
+        let laid = plan(&t, 7, None);
+        let down = laid.roads.iter().find(|r| !r.along).unwrap();
+        assert_eq!((down.y, down.length), (1080, 2160));
+        let mut diags = Vec::new();
+        check_map_type("t", &t, &|_| true, &mut diags);
+        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        // 200 trees per 5000 long at 720 high, three times as many at 2160.
+        assert!(
+            !text
+                .iter()
+                .any(|m| m.contains("rows[0]") || m.contains("fixed[0]") || m.contains("t.trees")),
+            "{text:?}"
+        );
+        let low: MapTypeDef =
+            toml::from_str("height = 500\nroads = [{ along = true, rows = [700] }]").unwrap();
+        let mut diags = Vec::new();
+        check_map_type("t", &low, &|_| true, &mut diags);
+        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        for want in ["t.height: 720 to 65535", "t.roads[0].rows[0]: 80 to 640"] {
+            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
+        }
+        // 720 high (unset) plans as it always has.
+        let same: MapTypeDef = toml::from_str("roads = [{ count = 2 }]").unwrap();
+        let with: MapTypeDef = toml::from_str("height = 720\nroads = [{ count = 2 }]").unwrap();
+        assert_eq!(plan(&same, 3, None).roads, plan(&with, 3, None).roads);
+    }
+
+    /// A group's chance, vacant places and rooftops; hand placements filled by a group, linked.
+    #[test]
+    fn group_chances_and_hand_placements_are_checked() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+fixed = [
+  { group = "houses", x = 2000, y = 300, name = "first", chance = 80, spread = 40 },
+  { group = "houses", x = 2400, y = 300, link = { to = "first", side = "right", gap = 30, pick = "different" } },
+  { group = "nothing", x = 3000, y = 300, link = { to = "nobody", side = "up" } },
+  { object = "crate", x = 3200, y = 300, name = "first", chance = 120, link = { to = "first", pick = "same" } },
+]
+[groups.houses]
+count = 0
+chance = 50
+vacant = 150
+members = [{ object = "smallHouse" }, { object = "tinyHouse", weight = 2 }]
+rooftops = { chance = 60, object = "brickStack" }
+[groups.crates]
+members = [{ object = "crate" }]
+rooftops = { chance = 50 }
+"#,
+        )
+        .unwrap();
+        assert_eq!(t.fixed[0].group.as_deref(), Some("houses"));
+        assert_eq!(
+            t.fixed[1].link.as_ref().unwrap().pick.as_deref(),
+            Some("different")
+        );
+        let mut diags = Vec::new();
+        check_map_type("t", &t, &|_| true, &mut diags);
+        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        for want in [
+            "t.groups.houses.vacant: a chance in 100",
+            "t.groups.crates.rooftops: the group puts down no buildings",
+            "t.fixed[2].group: \"nothing\" is not a group of this map type.",
+            "t.fixed[2].link.to: no placement is named \"nobody\".",
+            "t.fixed[2].link.side: one of right, left, above, below.",
+            "t.fixed[3].chance: a chance in 100",
+            "t.fixed[3].name: \"first\" names another placement too.",
+            "t.fixed[3].link.to: a placement can't be linked to itself.",
+            "t.fixed[3].link.pick: \"same\" picks among a group's members",
+        ] {
+            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
+        }
+        assert!(
+            !text
+                .iter()
+                .any(|m| (m.starts_with("t.fixed[0]") && !m.contains(".name:"))
+                    || m.starts_with("t.fixed[1]")
+                    || m.contains("groups.houses.chance")),
+            "{text:?}"
+        );
+    }
+
+    /// Rules nothing can meet are noted.
+    #[test]
+    fn rules_nothing_meets_are_noted() {
+        let t: MapTypeDef = toml::from_str(
+            r#"
+[groups.squeezed]
+members = [{ object = "hayBale" }]
+count = 5
+spacing = 500
+area = { from = 1000, to = 1100, top = 300, bottom = 350 }
+[groups.backwards]
+members = [{ object = "hayBale" }]
+area = { from = 2000, to = 1000 }
+edge_distance = { min = 400 }
+[groups.shaped]
+members = [{ object = "hayBale" }]
+shape = { kind = "star" }
+pattern = { kind = "spiral" }
+mask = "map/nowhere.png"
+by_parent = { oak = { pattern = "zigzag" } }
+line = { around = "none", shape = { kind = "polygon", points = [[0, 0], [1, 1]] } }
+[groups.none]
+members = [{ tree = 3 }]
+count = 0
+[groups.none.children.mushrooms]
+members = [{ object = "prop" }]
+on_parent = true
+"#,
+        )
+        .unwrap();
+        let mut diags = Vec::new();
+        check_map_type("t", &t, &|_| true, &mut diags);
+        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        for want in [
+            "t.groups.squeezed: spacing 500 is wider than its area",
+            "t.groups.backwards.area: from is past to",
+            "t.groups.backwards.edge_distance.min: from both the top and the bottom edges",
+            "t.groups.none.children: the group puts down none",
+            "t.groups.shaped.shape.kind: rect, ellipse, polygon, blob or band.",
+            "t.groups.shaped.pattern.kind: grid, rows or staggered.",
+            "t.groups.shaped.by_parent: for a child group",
+            "t.groups.shaped.by_parent.oak.pattern: ring, cluster, scatter or line.",
+            "t.groups.shaped.line: round a group (around) or along a shape (shape), one of them.",
+            "t.groups.none.children.mushrooms: on_parent puts them on each tree's trunk",
+        ] {
+            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
+        }
     }
 }

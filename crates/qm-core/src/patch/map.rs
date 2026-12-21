@@ -14,7 +14,7 @@ use crate::patch::faction::{regex_patch_times, LoadedFaction};
 use crate::patch::plan::ModMeta;
 use crate::patch::Patch;
 use qm_schema::faction::vanilla::{
-    MAP_TYPES_FEATURE, MAP_VARIANTS_FEATURE, PLACED_OBJECTS_FEATURE,
+    MAP_GROUPS_FEATURE, MAP_TYPES_FEATURE, MAP_VARIANTS_FEATURE, PLACED_OBJECTS_FEATURE,
 };
 
 /// (id, target, pattern, payload, times) for each hook. A building's floor and roof and a
@@ -24,9 +24,9 @@ pub const SITES: [(&str, &str, &str, &str, usize); 5] = [
     (
         "qm_map_draw",
         "includes/drawFiles.lua",
-        r#"_G\[player\.(placeables|deco|rocks)\[n\]\.name\]"#,
+        r#"_G\[player\.(placeables|deco|rocks|bgPatch)\[n\]\.name\]"#,
         r#"__qm_map_img(player.${1}[n])"#,
-        15,
+        18,
     ),
     (
         "qm_map_floor",
@@ -58,6 +58,50 @@ pub const SITES: [(&str, &str, &str, &str, usize); 5] = [
     ),
 ];
 
+/// Sight on a grid: the game's line-of-sight checks (`los`, `los2`, `los3` in
+/// `urb_engine.lua`) walk every tree and every rock at each 10-pixel step. These hooks hand each
+/// step to `__qm_los_trees` and `__qm_los_rocks` (`mapgroups_runtime.lua`), which look only at
+/// the grid cells round it, with the game's own test, so the answers are the game's; and note
+/// who looks at whom (`__qm_los_begin`) for a map type's ridges. Added when a mod uses map
+/// groups, which can lay thousands of trees.
+pub const SIGHT_SITES: [(&str, &str, &str, &str, usize); 5] = [
+    (
+        "qm_sight_trees",
+        "includes/urb_engine.lua",
+        r"for ii=1, #player\.forest, 1 do \s*\n\s*if\(player\.forest\[ii\]\.type == 8\) then \s*\n\s*treeTrunk = player\.forest\[ii\]\.radius/4\s*\n\s*else\s*\n\s*treeTrunk = player\.forest\[ii\]\.radius\s*\n\s*end\s*\n\s*--\s*\n\s*if\(distanceCheck\(losx, losy, player\.forest\[ii\]\.x, player\.forest\[ii\]\.y\)< treeTrunk\) then\s*\n\s*return false \s*\n\s*end\s*\n\s*end",
+        "if __qm_los_trees(losx, losy) then return false end",
+        3,
+    ),
+    (
+        "qm_sight_rocks",
+        "includes/urb_engine.lua",
+        r"for ii=1, #player\.rocks, 1 do \s*\n\s*if\(distanceCheck\(losx, losy, player\.rocks\[ii\]\.x, player\.rocks\[ii\]\.y\)< \(50\*player\.rocks\[ii\]\.size\)/10\) then\s*\n\s*return false \s*\n\s*end\s*\n\s*end",
+        "if __qm_los_rocks(losx, losy) then return false end",
+        3,
+    ),
+    (
+        "qm_sight_from_los",
+        "includes/urb_engine.lua",
+        r"(?m)^function los\(x1, x2, y1, y2\)[ \t]*\r?$",
+        "function los(x1, x2, y1, y2) __qm_los_begin(x1, y1, x2, y2)",
+        1,
+    ),
+    (
+        "qm_sight_from_los2",
+        "includes/urb_engine.lua",
+        r"(?m)^function los2\(shooter, target\)[ \t]*\r?$",
+        "function los2(shooter, target) __qm_los_begin(shooter.x, shooter.y, target.x, target.y)",
+        1,
+    ),
+    (
+        "qm_sight_from_los3",
+        "includes/urb_engine.lua",
+        r"(?m)^function los3\(shooter, target\)[ \t]*\r?$",
+        "function los3(shooter, target) __qm_los_begin(shooter.x, shooter.y, target.x, target.y)",
+        1,
+    ),
+];
+
 /// Whether a loaded mod asks for placed objects or map variants, or an active faction has
 /// some.
 pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
@@ -78,12 +122,12 @@ pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
     })
 }
 
-/// The map hooks, when placed objects are wanted.
+/// The map hooks, when placed objects are wanted; the sight hooks with map groups.
 pub fn build_map_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
     if !wanted(mods, active) {
         return Vec::new();
     }
-    SITES
+    let mut out: Vec<Patch> = SITES
         .iter()
         .map(|(id, target, pattern, payload, times)| {
             regex_patch_times(
@@ -95,7 +139,24 @@ pub fn build_map_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patc
                 *times,
             )
         })
-        .collect()
+        .collect();
+    if mods.iter().any(|m| m.features.contains(MAP_GROUPS_FEATURE)) {
+        out.extend(
+            SIGHT_SITES
+                .iter()
+                .map(|(id, target, pattern, payload, times)| {
+                    regex_patch_times(
+                id,
+                "QuarterMaster Map: sight checks look at the trees and rocks near each step",
+                target,
+                pattern,
+                payload,
+                *times,
+            )
+                }),
+        );
+    }
+    out
 }
 
 #[cfg(test)]
@@ -111,6 +172,56 @@ mod tests {
         } else {
             eprintln!("skipping: decompiled game sources not found");
             None
+        }
+    }
+
+    /// The sight hooks match the game's three sight checks' tree and rock walks and their
+    /// starts, with map groups only, and leave no walk over the trees or rocks in them.
+    #[test]
+    fn sight_hooks_fit_the_games_code() {
+        let Some(base) = base() else { return };
+        let plain = ModMeta {
+            id: "example_mod".into(),
+            features: [MAP_TYPES_FEATURE.to_string()].into_iter().collect(),
+            ..ModMeta::default()
+        };
+        assert_eq!(build_map_patches(&[plain], &[]).len(), SITES.len());
+        let meta = ModMeta {
+            id: "example_mod".into(),
+            features: [
+                MAP_TYPES_FEATURE.to_string(),
+                MAP_GROUPS_FEATURE.to_string(),
+            ]
+            .into_iter()
+            .collect(),
+            ..ModMeta::default()
+        };
+        let patches = build_map_patches(&[meta], &[]);
+        assert_eq!(patches.len(), SITES.len() + SIGHT_SITES.len());
+        let target = SIGHT_SITES[0].1;
+        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+        let mut rope = crop::Rope::from(text.as_str());
+        for (i, patch) in patches[SITES.len()..].iter().enumerate() {
+            let Patch::Regex(p) = patch else {
+                panic!("a regex patch")
+            };
+            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
+            assert_eq!(
+                entry.matched_count, SIGHT_SITES[i].4,
+                "{}: {:?}",
+                SIGHT_SITES[i].0, entry.warnings
+            );
+        }
+        let out = rope.to_string();
+        for f in ["los(", "los2(", "los3("] {
+            let s = out.find(&format!("\nfunction {f}")).expect(f);
+            let e = out[s + 1..]
+                .find("\nfunction ")
+                .map_or(out.len(), |e| s + 1 + e);
+            let body = &out[s..e];
+            assert!(body.contains("__qm_los_begin("), "{f}");
+            assert!(!body.contains("#player.forest"), "{f}: a tree walk left");
+            assert!(!body.contains("#player.rocks"), "{f}: a rock walk left");
         }
     }
 
@@ -247,6 +358,7 @@ mod tests {
             );
             let images = rest.split(", size").next().unwrap_or(rest);
             let images = images.split(", build").next().unwrap_or(images);
+            let images = images.split(", maker").next().unwrap_or(images);
             let named: Vec<String> = quoted
                 .captures_iter(images)
                 .map(|q| q[1].to_string())

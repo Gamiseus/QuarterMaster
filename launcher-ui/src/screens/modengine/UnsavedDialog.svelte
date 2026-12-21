@@ -6,6 +6,7 @@
   import { structures } from "../../lib/stores/structures.svelte";
   import { studio } from "../../lib/stores/studio.svelte";
   import { vehicleEdits } from "../../lib/stores/vehicles.svelte";
+  import { mapEdits } from "../../lib/stores/mapedits.svelte";
 
   let busy = $state(false);
   const dirty = $derived([
@@ -14,6 +15,7 @@
     ...(sprites.dirty ? [t("modengine.unsaved_dialog.sprite", { name: sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite") })] : []),
     ...(structures.dirty ? [t("modengine.unsaved_dialog.structure", { name: structures.opened?.key ?? t("modengine.unsaved_dialog.a_structure") })] : []),
     ...(vehicleEdits.dirty ? [t("modengine.unsaved_dialog.vehicle", { name: vehicleEdits.tag })] : []),
+    ...(mapEdits.dirty ? [t("modengine.unsaved_dialog.map_type", { name: mapEdits.key })] : []),
   ]);
 
   async function saveAll() {

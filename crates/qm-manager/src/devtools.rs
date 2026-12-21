@@ -1320,6 +1320,43 @@ fn toml_has_key_outside_place(v: &toml::Value, keys: &[&str]) -> bool {
     }
 }
 
+/// Whether a buff written in TOML (a `[buffs]` entry, or an inline `buff = { ... }`) uses what
+/// "object_buffs" adds: an object number, `held_by` objects, trees or groups, or an aura's
+/// `scale`, `max` or `targets = "objects"`. A bare `cover` elsewhere (a place entry's) is not one.
+fn toml_uses_object_buffs(v: &toml::Value) -> bool {
+    fn is_buff(t: &toml::map::Map<String, toml::Value>) -> bool {
+        let numbers = qm_schema::faction::vanilla::OBJECT_BUFF_STATS;
+        let held = t
+            .get("held_by")
+            .and_then(|h| h.as_table())
+            .is_some_and(|h| {
+                ["objects", "trees", "groups"]
+                    .iter()
+                    .any(|k| h.contains_key(*k))
+            });
+        let aura = t.get("aura").and_then(|a| a.as_table()).is_some_and(|a| {
+            a.contains_key("scale")
+                || a.contains_key("max")
+                || a.get("targets").and_then(|x| x.as_str()) == Some("objects")
+        });
+        held || aura || numbers.iter().any(|(n, ..)| t.contains_key(*n))
+    }
+    match v {
+        toml::Value::Table(t) => t.iter().any(|(k, x)| {
+            let here = match (k.as_str(), x) {
+                ("buffs", toml::Value::Table(all)) => {
+                    all.values().any(|b| b.as_table().is_some_and(is_buff))
+                }
+                ("buff", toml::Value::Table(one)) => is_buff(one),
+                _ => false,
+            };
+            here || toml_uses_object_buffs(x)
+        }),
+        toml::Value::Array(a) => a.iter().any(toml_uses_object_buffs),
+        _ => false,
+    }
+}
+
 pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<ManifestDiagnostic> {
     let lua: Vec<String> = walkdir::WalkDir::new(mod_dir)
         .into_iter()
@@ -2833,6 +2870,39 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         out.push(ManifestDiagnostic::warning(
             "The mod's buffs use aura or held_by. Add \"buff_auras\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 does not know them; it leaves them out of a qm.toml or Lua buff and turns a faction.toml buff down.".to_string(),
         ));
+    }
+    // Buffs on objects: in a buff written in qm.toml or faction.toml, or the Lua's own words.
+    let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
+        fs::read_to_string(mod_dir.join(f))
+            .ok()
+            .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+            .is_some_and(|v| toml_uses_object_buffs(&v))
+    });
+    let in_lua = [
+        "damage_per_second",
+        "blast_resist",
+        "targets = \"objects\"",
+        "targets=\"objects\"",
+    ]
+    .iter()
+    .any(|n| uses(n));
+    let object_feature = qm_schema::faction::vanilla::OBJECT_BUFFS_FEATURE;
+    if (in_toml || in_lua) && !listed(object_feature) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's buffs are held by objects or give objects numbers (held_by objects, trees or groups; aura scale, max or targets = \"objects\"; cover, sight, blast_resist, burns, damage_per_second). Add \"{object_feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.6.0 does not know them; it leaves them out of a qm.toml or Lua buff and turns a faction.toml buff down."
+        )));
+    }
+    // Map type groups, in qm.toml.
+    let groups = fs::read_to_string(mod_dir.join("qm.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+        .and_then(|v| v.get("map_types").and_then(|m| m.as_table()).cloned())
+        .is_some_and(|types| types.values().any(|t| t.get("groups").is_some()));
+    let groups_feature = qm_schema::faction::vanilla::MAP_GROUPS_FEATURE;
+    if groups && !listed(groups_feature) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's map types have groups. Add \"{groups_feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.6.0 does not know them and leaves the whole map type out."
+        )));
     }
     // A condition's game numbers, darkness and blocks, in qm.toml, faction.toml or the Lua.
     let cond_keys = ["bc_mods", "darkness", "blocks"];
@@ -5517,6 +5587,51 @@ held_by = { classes = [\"officer\"] }
             d.len() == 1 && d[0].message.contains("\"buff_auras\""),
             "{d:?}"
         );
+        // Buffs on objects: in a [buffs] entry; a place entry's cover is not one.
+        let o = tempfile::tempdir().unwrap();
+        let feats = |more: &[&str]| -> Vec<String> {
+            ["buffs", "buff_auras"]
+                .iter()
+                .chain(more)
+                .map(|s| s.to_string())
+                .collect()
+        };
+        fs::write(
+            o.path().join("qm.toml"),
+            "[map]
+place = [{ object = \"sandBags\", cover = 40 }]
+",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(o.path(), &feats(&[]));
+        assert!(
+            !d.iter().any(|x| x.message.contains("object_buffs")),
+            "{d:?}"
+        );
+        fs::write(
+            o.path().join("qm.toml"),
+            "[buffs.thicket]
+move_bonus = -10
+held_by = { objects = [\"example_mod:bush\"] }
+aura = { radius = 60, scale = 0.5 }
+",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(o.path(), &feats(&[]));
+        assert!(
+            d.len() == 1 && d[0].message.contains("\"object_buffs\""),
+            "{d:?}"
+        );
+        assert!(lua_feature_diagnostics(o.path(), &feats(&["object_buffs"])).is_empty());
+        fs::write(
+            o.path().join("qm.toml"),
+            "[buffs.hard]
+cover = 20
+held_by = { classes = [\"engy\"] }
+",
+        )
+        .unwrap();
+        assert_eq!(lua_feature_diagnostics(o.path(), &feats(&[])).len(), 1);
         // A condition's keys, in qm.toml.
         let c = tempfile::tempdir().unwrap();
         fs::write(

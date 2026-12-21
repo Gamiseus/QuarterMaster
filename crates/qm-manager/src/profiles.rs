@@ -633,7 +633,7 @@ pub(crate) fn write_unique_atomic(path: &Path, data: &[u8]) -> Result<(), String
         let _ = fs::remove_file(&tmp);
         return Err(format!("Failed to write {}: {e}", tmp.display()));
     }
-    fs::rename(&tmp, path).map_err(|e| {
+    crate::storage::rename_retrying(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("Failed to replace {}: {e}", path.display())
     })

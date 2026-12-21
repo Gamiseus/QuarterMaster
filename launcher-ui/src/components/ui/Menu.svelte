@@ -23,9 +23,11 @@
     trigger: Snippet<[{ props: Record<string, unknown> }]>;
     items: MenuItem[];
     align?: "start" | "center" | "end";
+    /** Checkable items leave the menu open, so several can be turned on and off in a row. */
+    keepOpen?: boolean;
   }
 
-  let { trigger, items, align = "start" }: Props = $props();
+  let { trigger, items, align = "start", keepOpen = false }: Props = $props();
 </script>
 
 {#snippet itemBody(item: MenuItem)}
@@ -59,6 +61,7 @@
           <DropdownMenu.CheckboxItem
             class={["qm-menu-item", { danger: item.danger }]}
             checked={item.checked}
+            closeOnSelect={!keepOpen}
             disabled={item.disabled}
             onSelect={item.onselect}
             {...{ "aria-description": item.disabled ? item.disabledReason : undefined }}

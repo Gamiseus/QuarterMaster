@@ -812,6 +812,26 @@ pub const QM_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
     ("max_ammo_bonus", -1.0, 3.0, false),
 ];
 
+/// Numbers a buff gives the objects that hold it or that its aura reaches, and damage over
+/// time: (name, lowest, highest, whole number). `cover`: added to the object's cover. `sight`:
+/// the object blocks sight within this radius. `blast_resist`: the chance in 100 that a blast
+/// leaves it standing. `burns`: fire catches it. `damage_per_second`: health taken each second
+/// from whoever has the buff.
+pub const OBJECT_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
+    ("cover", -100.0, 100.0, false),
+    ("sight", 0.0, 1000.0, false),
+    ("blast_resist", 0.0, 100.0, false),
+    ("burns", 0.0, 100.0, false),
+    ("damage_per_second", 0.0, 1000.0, false),
+];
+
+/// The feature name a mod lists for buffs held by objects (`held_by` objects, trees, groups),
+/// an aura's `scale`, `max` and `targets = "objects"`, and `OBJECT_BUFF_STATS`.
+pub const OBJECT_BUFFS_FEATURE: &str = "object_buffs";
+
+/// The feature name a mod lists for `[map_types.<id>.groups]`.
+pub const MAP_GROUPS_FEATURE: &str = "map_groups";
+
 /// The feature name a mod lists to use `QM_BUFF_STATS`.
 pub const BUFF_NUMBERS_FEATURE: &str = "buff_numbers";
 
@@ -1216,6 +1236,48 @@ const fn obj(
 /// The game's map objects `place` and `QM.Map.place` put down, read from the game's builders
 /// (`mapBuild.lua`, `createSandBagWall2`) and its `destruction`.
 pub const GAME_OBJECTS: &[GameObject] = &[
+    obj(
+        "river",
+        "deco",
+        &["river"],
+        Some("createRiver"),
+        false,
+        None,
+    ),
+    obj(
+        "bridge",
+        "deco",
+        &["bridge"],
+        Some("createBridge"),
+        false,
+        None,
+    ),
+    obj(
+        "crater",
+        "deco",
+        &["crater"],
+        Some("createCraters"),
+        false,
+        None,
+    ),
+    obj(
+        "bigWater",
+        "deco",
+        &["bigWater"],
+        Some("createBigWater"),
+        false,
+        None,
+    ),
+    // QuarterMaster's own builders (QM.Map.MAKERS), as the game's make them at a spot.
+    obj(
+        "tomb",
+        "placeables",
+        &["tomb1", "tomb2", "tomb3"],
+        None,
+        true,
+        Some("tombDestroyed"),
+    ),
+    obj("minefield", "mineField", &[], None, false, None),
     obj(
         "sandBags",
         "placeables",

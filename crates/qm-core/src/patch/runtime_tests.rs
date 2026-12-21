@@ -360,6 +360,198 @@ done()
     );
 }
 
+/// Buffs held by objects: by catalogue name, tree and map group; their auras reach soldiers,
+/// counted with scale up to max; object numbers (cover, sight, blast resistance) go on and off
+/// the objects; an aura with targets = "objects" reaches objects; damage each second.
+#[test]
+fn object_buffs() {
+    run(
+        &["buffs_runtime.lua"],
+        r#"
+function randNbr(n) return n end
+function floatyText() end
+function buffer(dude, t) dude.buff[#dude.buff + 1] = { buffType = t, buffTimer = 10 } end
+function buffUpdate() end
+deaths = {}
+function death(d) d.dead = 1 deaths[#deaths + 1] = d end
+function dropLoot() end
+removed = {}
+function removeSmokeLos(x, y)
+  local best, bd = nil, 1e9
+  for i, l in ipairs(player.losBlockers) do
+    local dd = (l.x - x) ^ 2 + (l.y - y) ^ 2
+    if dd < bd then best, bd = i, dd end
+  end
+  if best then removed[#removed + 1] = table.remove(player.losBlockers, best) end
+end
+destroyed = 0
+function destruction(x, y, radius)
+  for _, l in ipairs({ "placeables", "forest" }) do
+    for i = #player[l], 1, -1 do
+      local e = player[l][i]
+      if (e.x - x) ^ 2 + (e.y - y) ^ 2 <= radius * radius then table.remove(player[l], i) destroyed = destroyed + 1 end
+    end
+  end
+end
+player = { deployedTroops = {}, deployedVehicles = {}, placeables = {}, deco = {}, buildings = {}, rocks = {},
+  forest = {}, groundType = {}, losBlockers = {} }
+--RUNTIMES--
+local B = QM.Buffs
+local function soldier(x, y, faction)
+  local d = { x = x, y = y, faction = faction, spec = "rifle", health = 100, dead = 0, buff = {}, weapon = { tag = "m1" } }
+  table.insert(player.deployedTroops, d)
+  return d
+end
+local function held(d, name)
+  for _, b in ipairs(d.buff) do if b.qmBuff == name then return b end end
+end
+
+-- A thicket: every bush holds it; it slows whoever is near, more among more bushes.
+B.define("t:thicket", { time = "lasting", move_bonus = -10, held_by = { objects = { "t:bush" } },
+  aura = { radius = 60, targets = "all", scale = 1, max = 3 } })
+for i = 0, 3 do
+  table.insert(player.placeables, { name = "crate1", qmId = "t:bush", x = 1000 + i * 20, y = 100 })
+end
+local among = soldier(1030, 100, "allied")
+local edge = soldier(1110, 100, "axis")
+local far = soldier(3000, 100, "allied")
+B.hold_all()
+check(held(among, "t:thicket") and held(among, "t:thicket").moveBonus == -30, "four bushes in reach, three counted: " .. tostring(held(among, "t:thicket") and held(among, "t:thicket").moveBonus))
+check(held(edge, "t:thicket") and held(edge, "t:thicket").moveBonus == -10, "one in reach, either side (all)")
+check(held(far, "t:thicket") == nil, "none in reach")
+check(held(among, "t:thicket").qmTimes == 3, "its multiple kept on it")
+
+-- Bushes cut down: the lists change, the holders are found again.
+table.remove(player.placeables)
+table.remove(player.placeables)
+table.remove(player.placeables)
+B.hold_all()
+check(held(among, "t:thicket").moveBonus == -10, "one bush left")
+player.placeables = {}
+B.hold_all()
+check(held(among, "t:thicket") == nil, "none left, none held")
+
+-- Trees and map groups hold too; side is the object's.
+B.define("t:woods", { time = "lasting", stealth = 20, held_by = { trees = { 2 }, side = "allied" },
+  aura = { radius = 50, targets = "allies" } })
+table.insert(player.forest, { type = 2, x = 5000, y = 300, radius = 40 })
+table.insert(player.forest, { type = 5, x = 6000, y = 300, radius = 40 })
+local scout = soldier(5010, 300, "allied")
+local enemy = soldier(5010, 310, "axis")
+local by5 = soldier(6010, 300, "allied")
+B.hold_all()
+check(held(scout, "t:woods") and not held(enemy, "t:woods") and not held(by5, "t:woods"), "a type 2 tree, for its side")
+-- An Axis buff: objects of no side are its; one placed for the Allies is not.
+B.define("t:axis_post", { time = "lasting", pin_resist = 5, held_by = { objects = { "t:post" }, side = "axis" },
+  aura = { radius = 30, targets = "allies" } })
+table.insert(player.deco, { name = "dirt1", qmId = "t:post", x = 7000, y = 100 })
+table.insert(player.deco, { name = "dirt1", qmId = "t:post", x = 7500, y = 100, qmSide = "allied" })
+local ax1, ax2 = soldier(7005, 100, "axis"), soldier(7505, 100, "axis")
+B.hold_all()
+check(held(ax1, "t:axis_post") and not held(ax2, "t:axis_post"), "the buff's side for an object of none")
+B.define("t:orchard", { time = "lasting", pin_resist = 10, held_by = { groups = { "t:valley:orchard" } },
+  aura = { radius = 40, targets = "all" } })
+table.insert(player.deco, { name = "dirt1", qmMapGroup = "t:valley:orchard", x = 8000, y = 100 })
+local picker = soldier(8020, 100, "axis")
+B.hold_all()
+check(held(picker, "t:orchard"), "a map group's member")
+check(not held(scout, "t:orchard"), "far from it")
+check(#B.object_holders()["t:woods"].list == 1, "the holders, gathered once")
+
+-- Object numbers: cover and sight on the objects that hold them, off when they stop.
+B.define("t:hardened", { time = "lasting", cover = 20, sight = 30, blast_resist = 100,
+  held_by = { objects = { "sandBags" } } })
+local bags = { name = "sandBags", qmObject = "sandBags", x = 400, y = 200, cheeseID = 77 }
+table.insert(player.placeables, bags)
+local gt = { cover = 50, cheeseID = 77, x = 380, y = 190, width = 40, length = 20 }
+table.insert(player.groundType, gt)
+B.hold_all()
+check(gt.cover == 70 and bags.qmSightBlocker and bags.qmSightBlocker.radius == 30, "cover 50 + 20, and a sight blocker")
+check(player.losBlockers[#player.losBlockers].type == "qmObject", "in the game's blockers")
+B.hold_all()
+local n = 0
+for _, l in ipairs(player.losBlockers) do if l.type == "qmObject" then n = n + 1 end end
+check(n == 1, "one blocker a second, not one more each time: " .. n)
+-- A save and load: the list and the object no longer share the blocker; still one, after.
+player.losBlockers = { { x = 400, y = 200, radius = 30, type = "qmObject" } }
+bags.qmSightBlocker = { x = 400, y = 200, radius = 30, type = "qmObject" }
+B.with_numbers = nil
+B.hold_all()
+n = 0
+for _, l in ipairs(player.losBlockers) do if l.type == "qmObject" then n = n + 1 end end
+check(n == 1 and player.losBlockers[1] == bags.qmSightBlocker, "one, the object's own, after a load")
+-- A smoke grenade's cloud nearby ends: the object's blocker is not the one taken.
+local smoke = { x = 600, y = 200, radius = 50, type = "smoke" }
+table.insert(player.losBlockers, smoke)
+removeSmokeLos(400, 200)
+check(#removed == 1 and removed[1] == smoke and bags.qmSightBlocker, "the smoke's cloud goes, the object's blocker stays")
+-- A blast it shrugs off (blast_resist 100), one beside it that it doesn't.
+-- Beyond the radius by less than 100: still shielded (the game takes some objects there).
+local far_bags = { name = "sandBags", qmObject = "sandBags", x = 560, y = 200, cheeseID = 78 }
+table.insert(player.placeables, far_bags)
+B.objects_dirty = true
+B.hold_all()
+check(far_bags.qmBlastResist == 100, "the far bags hold it too")
+local crate = { name = "crate1", x = 420, y = 200 }
+table.insert(player.placeables, crate)
+destruction(400, 200, 100)
+local standing = false
+for _, e in ipairs(player.placeables) do if e == bags then standing = true end end
+check(standing and destroyed == 1, "the hardened bags stand, the crate goes")
+-- The buff gone: its numbers come off.
+B.object_held["t:hardened"] = nil
+B.held["t:hardened"] = nil
+B.objects_dirty = true
+B.hold_all()
+check(gt.cover == 50 and bags.qmSightBlocker == nil, "cover back to 50, the blocker gone")
+local still = false
+for _, l in ipairs(player.losBlockers) do if l.type == "qmObject" then still = true end end
+check(not still, "and out of the game's list")
+
+-- An engineer's aura reaching objects: cover on the sandbags round him while he is near.
+B.define("t:engineer", { time = "lasting", cover = 15, held_by = { classes = { "engy" } },
+  aura = { radius = 100, targets = "objects" } })
+local engy = soldier(450, 200, "allied")
+engy.spec = "engy"
+B.hold_all()
+local mate = soldier(460, 210, "allied")
+B.hold_all()
+check(gt.cover == 65, "the engineer beside them: 50 + 15 (" .. tostring(gt.cover) .. ")")
+check(held(engy, "t:engineer") and not held(mate, "t:engineer"), "he holds it; the soldier beside him doesn't get it")
+engy.x = 2000
+B.hold_all()
+check(gt.cover == 50, "gone: back to 50")
+
+-- Fire catches a hay bale that burns, once while its fire lasts.
+fires = 0
+function createFire(x, y, size) fires = fires + 1 player.fire[#player.fire + 1] = { x = x, y = y, size = size / 10 } end
+player.fire = { { x = 3020, y = 900, size = 0.4 } }
+B.define("t:dry", { time = "lasting", burns = 100, held_by = { objects = { "hayBale" } } })
+table.insert(player.deco, { name = "hayBale", qmObject = "hayBale", x = 3000, y = 900 })
+table.insert(player.deco, { name = "hayBale", qmObject = "hayBale", x = 3400, y = 900 })
+B.hold_all()
+check(fires == 1, "the near bale catches, the far one not: " .. fires)
+B.hold_all()
+check(fires == 1, "not again while it burns")
+table.remove(player.fire)
+B.hold_all()
+check(fires == 1, "its fire out, it has burnt: never again, though a fire is near")
+player.fire = {}
+
+-- Damage each second.
+B.define("t:toxic", { time = "lasting", damage_per_second = 30, held_by = { objects = { "t:pool" } },
+  aura = { radius = 40, targets = "all" } })
+table.insert(player.deco, { name = "dirt1", qmId = "t:pool", x = 9000, y = 500 })
+local wader = soldier(9010, 500, "allied")
+B.hold_all()
+check(wader.health == 70, "thirty a second: " .. wader.health)
+B.hold_all() B.hold_all()
+check(wader.dead == 1 and #deaths == 1, "and dead at ten or less")
+done()
+"#,
+    );
+}
+
 /// Ordnance and walls: wall_immune at the throw, wall_pass (in, no bounce while inside, back
 /// in on the way out), wall_pass_range by distance, and scatter by share and experience.
 /// Era weapons: a hand-to-hand weapon is never fired and charges; reload_time scales the
@@ -5184,6 +5376,1264 @@ end
     run(&["events_runtime.lua", "maps_runtime.lua"], &body);
 }
 
+/// Map type groups: members put down by count, spacing, scale and edge weights; near-rules to
+/// other groups and the map's roads; children round their parents; the same seed gives the same
+/// map and one group's change leaves another's spots; groups never touch the game's random
+/// numbers; a group's buffs are held by what it put down; a report of what didn't fit.
+#[test]
+fn map_groups() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "buffs_runtime.lua",
+            "map_runtime.lua",
+            "maps_runtime.lua",
+            "mapgroups_runtime.lua",
+        ],
+        r##"
+local state = 1
+local draws = 0
+love = { math = {
+    random = function(a, b)
+      draws = draws + 1
+      state = (state * 48271) % 2147483647
+      if a == nil then return state / 2147483647 end
+      if b == nil then a, b = 1, a end
+      return a + state % (b - a + 1)
+    end,
+    setRandomSeed = function(s) state = (s % 2146483646) + 1 end,
+    getRandomState = function() return tostring(state) end,
+    setRandomState = function(s) state = tonumber(s) end },
+  graphics = { newImage = function(path) return { file = path, getWidth = function() return 100 end, getHeight = function() return 60 end } end } }
+function randNbr(n) return love.math.random(1, n) end
+local function img(w, h) return { getWidth = function() return w end, getHeight = function() return h end } end
+crate1 = img(60, 60)
+bg = img(10, 10)
+cobbleRoad = img(120, 600)
+function mapSanity() return true end
+function roadClear() end
+function deleteRelatedCover() end
+function buffer() end
+function buffUpdate() end
+local function fresh()
+  player = { gameType = 1, gainz = 1, endLine = 6000, groundType = {}, deco = {}, placeables = {}, buildings = {},
+    forest = {}, rocks = {}, leaves = {}, bgPatch = {}, road = {}, lootables = {}, deployedTroops = {},
+    deployedVehicles = {}, skill = {}, bc = {} }
+end
+fresh()
+--RUNTIMES--
+local Mt, G = QM.Maps, QM.Maps.Groups
+
+-- The pieces: random numbers, the weight curve, Poisson-disc spacing.
+local r1, r2 = G.random(G.seed_of(7, "a:b")), G.random(G.seed_of(7, "a:b"))
+check(r1.float() == r2.float() and r1.int(10) == r2.int(10), "the same seed, the same numbers")
+check(G.factor(10, 1) == 10 and G.factor(-10, 1) == 0 and G.factor(0, 1) == 1 and G.factor(5, 0) == 1, "weights")
+local pts = G.poisson(G.random(3), 0, 0, 3000, 720, 50, 90, 100000)
+local close, sum = false, 0
+for i, q in ipairs(pts) do
+  local best = 1e9
+  for j, o in ipairs(pts) do
+    if i ~= j then
+      local d = math.sqrt((q[1] - o[1]) ^ 2 + (q[2] - o[2]) ^ 2)
+      if d < 50 - 1e-6 then close = true end
+      if d < best then best = d end
+    end
+  end
+  sum = sum + best
+end
+check(#pts > 300 and not close, "Poisson-disc: " .. #pts .. " points, none closer than the spacing")
+local mean = sum / #pts
+check(mean >= 50 and mean <= 90, "mean nearest neighbour within the spacing: " .. mean)
+check(Mt.size().height == 720 and Mt.size().length == 6000 and Mt.size().start == 600, "the map's size from one place")
+
+-- A buff the woods hold.
+QM.Buffs.define("t:woods", { time = "lasting", stealth = 10, aura = { radius = 50, targets = "all" } })
+
+local woods = { name = "Woods", length = 6000,
+  roads = { { kind = "cobble", count = 1, from = 3000, to = 3001 } },
+  groups = {
+    trees = { members = { { id = "oak", tree = 2, weight = 3 }, { id = "pine", tree = 9 } },
+      count = 60, spacing = { min = 70, max = 140 }, scale = { average = 1, min = 0.8, max = 1.2 },
+      near = { { group = "roads", weight = -10, range = 150 } }, buffs = { "t:woods" },
+      children = { undergrowth = { members = { { rock = 2 } }, per_parent = { min = 1, max = 2 },
+        parent_distance = { min = 30, max = 70 }, spacing = 20 } } },
+    banks = { members = { { as = "decal", image = "dirt2" } }, density = 20, edge_weight = 10, centre_weight = -10,
+      edge_distance = { min = 10 }, spacing = 30, overlap = true },
+    crates = { members = { { object = "prop" } }, count = 10, spacing = 100, rotation = 0,
+      near = { { group = "trees", weight = 10, range = 120 } } },
+  } }
+QM.Data.apply("ex", { map_types = { woods = woods } })
+local t = Mt.types["ex:woods"]
+check(t and t.groups.trees.members[1].named and not t.groups.banks.members[1].named, "members named by id or by place")
+
+-- The game's random numbers: the same draws with and without the groups.
+local function build(seed, tt)
+  fresh()
+  love.math.setRandomSeed(1)
+  local before = draws
+  Mt.build(tt, seed)
+  return draws - before
+end
+local plain = {}
+for k, v in pairs(t) do plain[k] = v end
+plain.groups = nil
+local d_plain = build(42, plain)
+local road_x = player.road[1] and player.road[1].x
+local game_trees = #player.forest
+local d_groups = build(42, t)
+check(player.road[1] and player.road[1].x == road_x, "the roads where they were")
+-- Objects are built through QM.Map, whose builders may roll the game's dice; trees, rocks and
+-- decals never do. Only crates here call QM.Map.
+local G_report = G.report()
+local by = {}
+for _, r in ipairs(G_report) do by[r.group] = r end
+
+-- What each group put down.
+local trees, rocks, banks, crates = {}, {}, {}, {}
+for _, e in ipairs(player.forest) do if e.qmMapGroup == "ex:woods:trees" then trees[#trees + 1] = e end end
+for _, e in ipairs(player.rocks) do if e.qmMapGroup == "ex:woods:trees:undergrowth" then rocks[#rocks + 1] = e end end
+for _, e in ipairs(player.deco) do if e.qmMapGroup == "ex:woods:banks" then banks[#banks + 1] = e end end
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex:woods:crates" then crates[#crates + 1] = e end end
+check(#trees == 60 and by["ex:woods:trees"].placed == 60, "sixty trees: " .. #trees)
+local oaks, named = 0, 0
+for _, e in ipairs(trees) do
+  if e.type == 2 then oaks = oaks + 1 end
+  if e.qmId == "ex:oak" or e.qmId == "ex:pine" then named = named + 1 end
+  check(e.x >= 600, "the start kept clear")
+end
+check(oaks > 30 and oaks < 60 and named == 60, "oaks three to one: " .. oaks)
+-- Spacing within the group.
+local tight = false
+for i = 1, #trees do for j = i + 1, #trees do
+  if (trees[i].x - trees[j].x) ^ 2 + (trees[i].y - trees[j].y) ^ 2 < 70 * 70 - 1 then tight = true end
+end end
+check(not tight, "no two trees closer than 70")
+-- Scale: oaks are radius 65 at the game's size; 0.8 to 1.2 of it.
+local bad_scale = false
+for _, e in ipairs(trees) do
+  if e.type == 2 and (e.radius < 65 * 0.8 - 0.01 or e.radius > 65 * 1.2 + 0.01) then bad_scale = true end
+end
+check(not bad_scale, "scaled within min and max")
+-- The road: no tree within 150 of it (weight -10 is a hard rule).
+local rx = player.road[1].x
+local near_road = false
+for _, e in ipairs(trees) do if math.abs(e.x - rx) < 150 + 60 then near_road = near_road or math.abs(e.x - rx) < 150 - 60 end end
+check(not near_road, "kept off the road")
+-- Children round their parents.
+check(#rocks >= 60 and #rocks <= 120, "one or two rocks a tree: " .. #rocks)
+local far = false
+for _, k in ipairs(rocks) do
+  local best = 1e9
+  for _, e in ipairs(trees) do best = math.min(best, math.sqrt((k.x - e.x) ^ 2 + (k.y - e.y) ^ 2)) end
+  if best > 70 + 0.01 then far = true end
+end
+check(not far, "each rock within 70 of a tree")
+-- Edge bands: the banks hug the top and bottom.
+local mid, edge = 0, 0
+for _, e in ipairs(banks) do
+  if e.y > 240 and e.y < 480 then mid = mid + 1 else edge = edge + 1 end
+  check(e.y >= 10 and e.y <= 710, "edge distance kept")
+end
+check(#banks > 50 and mid * 10 < #banks, "centre weight -10: under a tenth in the middle third, " .. mid .. " of " .. #banks)
+-- Crates: within 120 of a tree (near weight 10, a hard rule).
+check(#crates > 0, "crates: " .. #crates)
+local lonely = false
+for _, c in ipairs(crates) do
+  local best = 1e9
+  for _, e in ipairs(trees) do best = math.min(best, math.sqrt((c.x - e.x) ^ 2 + (c.y - e.y) ^ 2)) end
+  if best > 120 + 60 then lonely = true end
+end
+check(not lonely, "every crate near a tree")
+
+-- The same seed, the same map; one group's count changed leaves another's trees.
+local function spots(list, group)
+  local out = {}
+  for _, e in ipairs(player[list]) do if e.qmMapGroup == group then out[#out + 1] = math.floor(e.x) .. "," .. math.floor(e.y) end end
+  return table.concat(out, " ")
+end
+local first = spots("forest", "ex:woods:trees")
+build(42, t)
+check(spots("forest", "ex:woods:trees") == first, "the same seed, the same trees")
+build(43, t)
+check(spots("forest", "ex:woods:trees") ~= first, "another seed, other trees")
+local banks_before
+build(42, t)
+banks_before = spots("deco", "ex:woods:banks")
+t.groups.crates.count = 3
+build(42, t)
+check(spots("deco", "ex:woods:banks") == banks_before, "the crates' count leaves the banks")
+t.groups.crates.count = 10
+
+-- The group's buff: held by its trees; a soldier among them gets it.
+build(42, t)
+local tree1 = nil
+for _, e in ipairs(player.forest) do if e.qmMapGroup == "ex:woods:trees" then tree1 = e break end end
+local scout = { x = tree1.x + 10, y = tree1.y, faction = "allied", spec = "scout", health = 100, dead = 0, buff = {}, weapon = {} }
+player.deployedTroops = { scout }
+QM.Buffs.hold_all()
+local has = false
+for _, bf in ipairs(scout.buff) do if bf.qmBuff == "t:woods" then has = true end end
+check(has, "among the group's trees, its buff")
+-- A member's own buff: held by its pieces only.
+QM.Buffs.define("t:pine_scent", { time = "lasting", pin_resist = 1, aura = { radius = 40, targets = "all" } })
+t.groups.trees.members[2].buffs = { "t:pine_scent" }
+build(42, t)
+local pine, oak
+for _, e in ipairs(player.forest) do
+  if e.qmMapGroup == "ex:woods:trees" then
+    if e.type == 9 and not pine then pine = e elseif e.type == 2 and not oak then oak = e end
+  end
+end
+local by_pine = { x = pine.x + 5, y = pine.y, faction = "allied", spec = "scout", health = 100, dead = 0, buff = {}, weapon = {} }
+local by_oak = { x = oak.x + 5, y = oak.y, faction = "allied", spec = "scout", health = 100, dead = 0, buff = {}, weapon = {} }
+player.deployedTroops = { by_pine, by_oak }
+QM.Buffs.hold_all()
+local function holds2(d, n) for _, bf in ipairs(d.buff) do if bf.qmBuff == n then return true end end return false end
+local oak_near_pine = false
+for _, e in ipairs(player.forest) do
+  if e.type == 9 and (e.x - by_oak.x) ^ 2 + (e.y - by_oak.y) ^ 2 <= 1600 then oak_near_pine = true end
+end
+check(holds2(by_pine, "t:pine_scent") and (oak_near_pine or not holds2(by_oak, "t:pine_scent")), "a member's buff, by its pieces only")
+t.groups.trees.members[2].buffs = nil
+
+-- Marked areas: listed, and their effects held by whoever is inside.
+QM.Buffs.define("t:wet", { time = "lasting", move_bonus = -30 })
+local marsh = { length = 4000, groups = { pools = { members = { { as = "decal", image = "dirt1" } }, count = 5, spacing = 300,
+  overlap = true, mark = { kind = "water", radius = 50, effects = { "t:wet" } } },
+  cliffs = { members = { { rock = 3 } }, count = 3, spacing = 300, mark = { kind = "impassable" } } } }
+QM.Data.apply("ex3", { map_types = { marsh = marsh } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex3:marsh"], 9)
+local water, cliffs = Mt.areas("water"), Mt.areas("impassable")
+check(#water == 5 and #cliffs == 3 and #Mt.areas() == 8, "areas listed by kind: " .. #water .. " " .. #cliffs)
+check(water[1].r == 50 and cliffs[1].box and cliffs[1].group == "ex3:marsh:cliffs", "a circle, and a box from what stands there")
+local wader = { x = water[1].x + 20, y = water[1].y, faction = "axis", spec = "rifle", health = 100, dead = 0, buff = {}, weapon = {} }
+local dry = { x = water[1].x + 500, y = water[1].y, faction = "axis", spec = "rifle", health = 100, dead = 0, buff = {}, weapon = {} }
+player.deployedTroops = { wader, dry }
+QM.Buffs.hold_all()
+local function holds(d, n) for _, bf in ipairs(d.buff) do if bf.qmBuff == n then return true end end return false end
+check(holds(wader, "t:wet") and not holds(dry, "t:wet"), "inside the water, wet; outside, not")
+wader.x = dry.x
+QM.Buffs.hold_all()
+check(not holds(wader, "t:wet"), "out of it, dry again")
+Mt.build(plain, 1)
+check(#Mt.areas() == 0, "a new map, no old areas")
+
+-- Spans: the pieces of a line from edge to edge.
+local sp = G.span_pieces(720, 200, "top", "inside", "edges")
+check(#sp == 4 and sp[1][1] == 100 and math.abs(sp[4][1] - 620) < 1e-6 and sp[4][2] == 1, "edges: three whole, the last whole too, ending at the edge")
+sp = G.span_pieces(720, 200, "top", "inside", "scale")
+check(#sp == 4 and math.abs(sp[1][2] - 0.9) < 1e-6 and math.abs(sp[4][1] - 630) < 1e-6, "scale: four, each 0.9")
+sp = G.span_pieces(720, 200, "centre", "overflow")
+check(#sp == 4 and math.abs(sp[1][1] - 60) < 1e-6, "overflow from the centre: past both edges by 40")
+-- A town: two roads across, one along with a junction piece where they cross, crates along it.
+dirtRoad = img(90, 720)
+local town = { length = 5000, groups = {
+  streets = { span = "across", road = "dirt", count = 2, spacing = 800, area = { from = 1000, to = 4500 } },
+  high_street = { span = "along", road = true, members = { { id = "sq", as = "decal", image = "dirt1" } }, junction = "sq",
+    area = { top = 300, bottom = 420 } },
+  shops = { members = { { object = "prop" } }, along = { group = "high_street", side = "both", setback = { min = 10, max = 10 }, gap = 30 },
+    count = 12 } } }
+QM.Data.apply("ex4", { map_types = { town = town } })
+fresh()
+player.endLine = 5000
+-- Trees the map's own keys left: those on the road along the map go.
+for y = 250, 470, 10 do table.insert(player.forest, { type = 3, x = 100, y = y, radius = 40 }) end
+Mt.build(Mt.types["ex4:town"], 3)
+local street = player.qmRoadsAlong[1][3]
+local on_street, kept = 0, 0
+for _, e in ipairs(player.forest) do
+  if e.x == 100 then
+    if math.abs(e.y - street) < 45 then on_street = on_street + 1 else kept = kept + 1 end
+  end
+end
+check(on_street == 0 and kept > 5, "trees on the road along the map cleared, the rest kept: " .. on_street .. " " .. kept)
+local across, along_n, cross = 0, 0, player.qmCrossings and #player.qmCrossings or 0
+for _, e in ipairs(player.road) do
+  if e.qmMapGroup == "ex4:town:streets" then across = across + 1 end
+  if e.qmMapGroup == "ex4:town:high_street" then along_n = along_n + 1 end
+end
+check(across == 2 and along_n >= 1, "two roads across of one piece each, one along: " .. across .. " " .. along_n)
+check(cross == 2 and #player.qmRoadsAlong == 1, "two crossings, one road along: " .. cross)
+local squares = 0
+for _, e in ipairs(player.deco) do if e.qmMapMember == "ex4:town:high_street:sq" then squares = squares + 1 end end
+check(squares == 2, "a junction piece at each crossing: " .. squares)
+local shops = {}
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex4:town:shops" then shops[#shops + 1] = e end end
+local ry = player.qmRoadsAlong[1][3]
+local on_road = false
+for _, e in ipairs(shops) do if math.abs(e.y - ry) < 45 + 30 - 1 then on_road = true end end
+local above, below = 0, 0
+for _, e in ipairs(shops) do if e.y < ry then above = above + 1 else below = below + 1 end end
+check(#shops == 12 and not on_road, "twelve shops beside the high street, none on it: " .. #shops)
+check(above == 6 and below == 6, "both sides by turns: " .. above .. " " .. below)
+local rep4 = G.report()
+check(rep4[1].group == "ex4:town:high_street" or rep4[1].group == "ex4:town:streets", "spans first")
+-- A marked span: one area a line, the whole of it.
+local river = { length = 3000, groups = { river = { span = "across", count = 1, width = 120, area = { from = 1500, to = 1600 },
+  members = { { as = "decal", image = "dirt1" } }, mark = { kind = "water" } } } }
+QM.Data.apply("ex5", { map_types = { river = river } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex5:river"], 2)
+local wa = Mt.areas("water")
+check(#wa == 1 and wa[1].box and wa[1].box[2] == 0 and wa[1].box[4] == 720 and wa[1].box[3] - wa[1].box[1] == 120, "the river's area: the whole line")
+for _, r in ipairs(rep4) do
+  if r.group == "ex4:town:streets" then check(r.wanted == 2 and r.placed == 2, "a span reports its lines: " .. r.placed) end
+end
+
+-- Bending paths: the helpers.
+local straight = G.path_points(G.random(1), 720, 300, 0, 100, 600, 200)
+check(#straight == 2, "no curve: a straight line")
+local bent = G.path_points(G.random(5), 4000, 360, 8, 150, 570, 90)
+local lo_o, hi_o, mono = math.huge, -math.huge, true
+for i, q in ipairs(bent) do
+  lo_o, hi_o = math.min(lo_o, q[2]), math.max(hi_o, q[2])
+  if i > 1 and q[1] <= bent[i - 1][1] then mono = false end
+end
+check(mono and bent[#bent][1] == 4000 and lo_o >= 150 and hi_o <= 570 and hi_o - lo_o > 40,
+  "curve 8: it wanders (" .. math.floor(lo_o) .. " to " .. math.floor(hi_o) .. "), on to the end, within its bounds")
+local cx = G.crossings({ { 0, 0 }, { 10, 10 } }, { { 0, 10 }, { 10, 0 } })
+check(#cx == 1 and math.abs(cx[1][1] - 5) < 1e-9, "two lines cross once, in the middle")
+local ap = G.segment_pieces({ { 0, 0 }, { 450, 0 } }, 200)
+check(#ap == 3 and ap[3][1] == 350 and ap[1][3] == 0, "pieces along: two whole, the last moved back to end at the end")
+ap = G.segment_pieces({ { 0, 0 }, { 200, 0 }, { 200, 200 }, { 200, 300 } }, 200, false, true)
+check(#ap == 3 and ap[2][1] == 200 and ap[2][2] == 100 and math.abs(ap[2][3] - math.pi / 2) < 1e-9 and ap[3][2] == 200,
+  "segment by segment, each turned along its own; the short last one kept off its fixed end")
+ap = G.segment_pieces({ { 0, 0 }, { 50, 0 }, { 250, 0 } }, 200, false, false)
+check(ap[1][1] == -50, "a short first segment at the map's edge runs past it: " .. ap[1][1])
+ap = G.segment_pieces({ { 0, 0 }, { 0, 150 } }, 200, false, true)
+check(ap[1][2] == 50, "one short segment fixed at its end: the piece ends there: " .. ap[1][2])
+ap = G.segment_pieces({ { 0, 0 }, { 0, 150 } }, 200, true, false)
+check(ap[1][2] == 100, "fixed at its start: it starts there")
+check(math.abs(G.path_distance({ { 0, 0 }, { 100, 0 } }, 50, 30) - 30) < 1e-9, "distance to a line")
+local pb = G.path_boxes({ { 0, 0 }, { 300, 0 } }, 90, 100)
+check(#pb == 5 and pb[2][1] == 55 and pb[5][3] == 345, "squares along a line, step apart, one at each end: " .. #pb)
+-- A bending road along the map, a lane that ends at it (a T), and one that starts and ends at
+-- roads (Ls at a corner would need two ends; here a T at each end).
+local bend = { length = 6000, groups = {
+  main = { span = "along", road = true, curve = 7, area = { top = 300, bottom = 420 },
+    members = { { id = "t", as = "decal", image = "dirt1" }, { id = "x", as = "decal", image = "dirt2" } },
+    junction = { cross = "x", t = "t" } },
+  lane = { span = "across", road = true, span_end = "main", count = 2, spacing = 1500, area = { from = 1000, to = 5500 } },
+  houses = { members = { { object = "prop" } }, along = { group = "main", side = "right", setback = { min = 10, max = 10 }, gap = 40 },
+    count = 8 } } }
+QM.Data.apply("ex8", { map_types = { bend = bend } })
+fresh()
+player.endLine = 6000
+Mt.build(Mt.types["ex8:bend"], 4)
+local main_pieces, ys, turned = 0, {}, false
+for _, e in ipairs(player.road) do
+  if e.qmMapGroup == "ex8:bend:main" then
+    main_pieces = main_pieces + 1
+    ys[#ys + 1] = e.y
+    if math.abs(math.deg(e.rotation) - 90) > 2 then turned = true end
+  end
+end
+table.sort(ys)
+check(main_pieces > 1 and turned and ys[#ys] - ys[1] > 20, "the main road bends: pieces turned, " .. math.floor(ys[#ys] - ys[1]) .. " px up and down")
+local longest = 0
+for _, q in ipairs(player.qmRoadsAlong) do longest = math.max(longest, q[2] - q[1]) end
+check(#player.qmRoadsAlong > 1 and longest <= 100.01, "vehicles get its stretches, 100 or less each: " .. #player.qmRoadsAlong)
+local tees, lanes_ok = 0, true
+for _, c in ipairs(player.qmCrossings or {}) do if c.shape == "T" then tees = tees + 1 end end
+check(tees == 2, "each lane ends at the main road in a T: " .. tees)
+for _, e in ipairs(player.road) do
+  if e.qmMapGroup == "ex8:bend:lane" then
+    -- The game's road image is 720 long: a lane shorter than that ends at the junction.
+    local j
+    for _, c in ipairs(player.qmCrossings) do if math.abs(c.x - e.x) < 1 then j = c end end
+    if not (j and math.abs(e.y + 360 - j.y) < 1) then lanes_ok = false end
+  end
+end
+check(lanes_ok, "the lanes stop at the main road, their pieces ending at the junction")
+local t_pieces = 0
+for _, e in ipairs(player.deco) do
+  if e.qmMapMember == "ex8:bend:main:t" then
+    t_pieces = t_pieces + 1
+    -- The stem points up the lane (the lane runs up from the main road): turned 180.
+    check(math.abs(((math.deg(e.rotation) % 360) - 180)) < 30, "the T piece turned toward its stem: " .. math.deg(e.rotation))
+  end
+end
+check(t_pieces == 2, "a T piece at each: " .. t_pieces)
+local hs, near_road = 0, true
+for _, e in ipairs(player.placeables) do
+  if e.qmMapGroup == "ex8:bend:houses" then
+    hs = hs + 1
+    local d = G.path_distance((function()
+      local pts = {}
+      for i, q in ipairs(player.qmRoadsAlong) do pts[#pts + 1] = { (q[1] + q[2]) / 2, q[3] } end
+      return pts
+    end)(), e.x, e.y)
+    if d > 200 then near_road = false end
+  end
+end
+check(hs > 3 and near_road, "houses follow the bending road: " .. hs)
+-- An L: two cut-short lanes meeting at their ends.
+local corner = { length = 3000, groups = {
+  top = { span = "along", road = true, count = 1, span_end = 2000, area = { top = 200, bottom = 200 },
+    members = { { id = "l", as = "decal", image = "dirt1" } }, junction = { l = "l" } },
+  side = { span = "across", road = true, count = 1, span_start = "top", area = { from = 2000, to = 2000 } } } }
+QM.Data.apply("ex9", { map_types = { corner = corner } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex9:corner"], 1)
+local ls = 0
+for _, c in ipairs(player.qmCrossings or {}) do if c.shape == "L" then ls = ls + 1 end end
+local lp
+for _, e in ipairs(player.deco) do if e.qmMapMember == "ex9:corner:top:l" then lp = e end end
+check(ls == 1 and lp ~= nil, "a corner: one L, its piece put down")
+-- Arms right and down at 0; here they go left (top runs back to the start) and down: turned 90.
+if lp then check(math.abs(((math.deg(lp.rotation) % 360) - 90)) < 5, "the L piece turned to its arms: " .. math.deg(lp.rotation)) end
+
+-- Lines round another group's members: corners, towers, a gate where a road crosses.
+fencePost = img(10, 50)
+local walled = { length = 4000, groups = {
+  road = { span = "across", road = true, count = 1, area = { from = 2000, to = 2000 } },
+  yards = { members = { { object = "prop" } }, count = 1, area = { from = 1840, to = 1860, top = 340, bottom = 380 } },
+  wall = { line = { around = "yards", pad = 200, tower_every = 4, pieces = { straight = "s", corner = "c", tower = "t", gate = "g" } },
+    members = { { id = "s", as = "decal", image = "fencePost" }, { id = "c", as = "decal", image = "dirt1" },
+      { id = "t", as = "decal", image = "dirt2" }, { id = "g", as = "decal", image = "dirt1" } } } } }
+QM.Data.apply("ex10", { map_types = { walled = walled } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex10:walled"], 3)
+local by_member = { s = {}, c = {}, t = {}, g = {} }
+for _, e in ipairs(player.deco) do
+  local id = type(e.qmMapMember) == "string" and e.qmMapMember:match("^ex10:walled:wall:(%a)$")
+  if id then table.insert(by_member[id], e) end
+end
+check(#by_member.c == 4 and #by_member.g == 2, "four corners, a gate on each side the road crosses: " .. #by_member.c .. " " .. #by_member.g)
+for _, e in ipairs(by_member.g) do check(math.abs(e.x - 2000) < 1, "the gate on the road: " .. e.x) end
+local on_road = 0
+for _, e in ipairs(by_member.s) do if math.abs(e.x - 2000) < 45 then on_road = on_road + 1 end end
+check(on_road == 0 and #by_member.s > 10, "no fence on the road, the rest fenced: " .. #by_member.s)
+local n_pieces = #by_member.s + #by_member.t
+check(#by_member.t >= math.floor(n_pieces / 4) - 1 and #by_member.t > 0, "a tower every fourth piece: " .. #by_member.t .. " of " .. n_pieces)
+local rw = G.report()
+for _, x in ipairs(rw) do if x.group == "ex10:walled:wall" then check(x.placed == 1 and x.wanted == 1, "a line reports its lines") end end
+-- Two compounds side by side: where the second's wall meets the first's, its end piece.
+local pair = { length = 4000, groups = {
+  yards = { members = { { object = "prop" } }, count = 2, spacing = 300, area = { from = 1800, to = 2300, top = 350, bottom = 370 } },
+  wall = { line = { around = "yards", pad = 150, joins = { "wall" }, pieces = { straight = "s", ending = "e" } },
+    members = { { id = "s", as = "decal", image = "fencePost" }, { id = "e", as = "decal", image = "dirt2" } } } } }
+QM.Data.apply("ex11", { map_types = { pair = pair } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex11:pair"], 3)
+local ends_n = 0
+for _, e in ipairs(player.deco) do if e.qmMapMember == "ex11:pair:wall:e" then ends_n = ends_n + 1 end end
+check(ends_n > 0, "the walls meet: end pieces where they do: " .. ends_n)
+-- A member at the map's edge: its line's pieces stay on the map.
+local edge = { length = 3000, groups = {
+  yards = { members = { { object = "prop" } }, count = 1, area = { from = 1000, to = 1010, top = 640, bottom = 650 } },
+  wall = { line = { around = "yards", pad = 60 }, members = { { as = "decal", image = "fencePost" } } } } }
+QM.Data.apply("ex13", { map_types = { edge = edge } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex13:edge"], 3)
+local off_map, n_edge = 0, 0
+for _, e in ipairs(player.deco) do
+  if e.qmMapGroup == "ex13:edge:wall" then n_edge = n_edge + 1 if e.y > 720 then off_map = off_map + 1 end end
+end
+check(n_edge > 0 and off_map == 0, "a line at the edge: none of it off the map: " .. n_edge .. " " .. off_map)
+
+-- Along: centred between two lines (align), right at the line where the setback leaves no
+-- room (no_room widen), rows one behind another (fill).
+local function ys_of(prefix)
+  local out = {}
+  for _, e in ipairs(player.placeables) do if type(e.qmMapGroup) == "string" and e.qmMapGroup == prefix then out[#out + 1] = e.y end end
+  table.sort(out)
+  return out
+end
+alongBox = img(60, 60)
+local function twin(extra, south)
+  local gs = { north = { span = "along", road = true, area = { top = 200, bottom = 200 } },
+    mid = { members = { { image = "alongBox" } }, count = extra.count or 4, along = extra } }
+  extra.group, extra.side, extra.count = "north", "right", nil
+  if south then gs.south = { span = "along", road = true, area = { top = 520, bottom = 520 } } end
+  return { length = 3000, groups = gs }
+end
+QM.Data.apply("ex12", { map_types = { a = twin({ align = "centre", gap = 40 }, true),
+  b = twin({ setback = { min = 300, max = 300 } }, true), c = twin({ setback = { min = 300, max = 300 }, no_room = { "widen" } }, true),
+  d = twin({ setback = { min = 10, max = 10 }, fill = 3, gap = 40, count = 6 }, false) } })
+fresh() player.endLine = 3000
+Mt.build(Mt.types["ex12:a"], 2)
+local ya = ys_of("ex12:a:mid")
+check(#ya == 4 and math.abs(ya[1] - 360) < 0.01 and math.abs(ya[4] - 360) < 0.01, "align centre: midway between the lines: " .. tostring(ya[1]))
+fresh() player.endLine = 3000
+Mt.build(Mt.types["ex12:b"], 2)
+check(#ys_of("ex12:b:mid") == 0, "a setback that runs into the next line: no room")
+fresh() player.endLine = 3000
+Mt.build(Mt.types["ex12:c"], 2)
+local yc = ys_of("ex12:c:mid")
+check(#yc == 4 and math.abs(yc[1] - 275) < 0.01, "widen: right at the line's edge instead: " .. tostring(yc[1]))
+fresh() player.endLine = 3000
+Mt.build(Mt.types["ex12:d"], 2)
+local yd = ys_of("ex12:d:mid")
+check(#yd == 6 and math.abs(yd[1] - 285) < 0.01 and math.abs(yd[3] - 385) < 0.01 and math.abs(yd[5] - 485) < 0.01,
+  "fill 3: rows one behind another, gap apart: " .. table.concat(yd, " "))
+
+-- Rivers: water along them, a bridge where a road crosses (its water cut away under the deck),
+-- or a ford; the old keys' trees beside it cleared. Laid either way round.
+river = img(155, 1128)
+local box_meet = function(a, c) return a[1] < c[3] and a[3] > c[1] and a[2] < c[4] and a[4] > c[2] end
+for _, case in ipairs({ { "road", "stream" }, { "z_road", "a_stream" } }) do
+  local rd, st = case[1], case[2]
+  local valley = { length = 4000, groups = {
+    [st] = { span = "across", river = true, count = 1, area = { from = 2000, to = 2000 }, bridge = "b",
+      members = { { id = "b", as = "decal", image = "dirt2" } } },
+    [rd] = { span = "along", road = true, area = { top = 360, bottom = 360 } } } }
+  QM.Data.apply("ex14", { map_types = { valley = valley } })
+  fresh()
+  player.endLine = 4000
+  table.insert(player.forest, { type = 3, x = 2010, y = 100, radius = 40 })
+  Mt.build(Mt.types["ex14:valley"], 5)
+  local water, deck, area = {}, nil, 0
+  for _, gt in ipairs(player.groundType) do
+    if gt.qmMapGroup == "ex14:valley:" .. st then
+      if gt.name == "water" then water[#water + 1] = { gt.x, gt.y, gt.x + gt.width, gt.y + gt.length } area = area + gt.width * gt.length end
+      if gt.name == "wood" then deck = { gt.x, gt.y, gt.x + gt.width, gt.y + gt.length } end
+    end
+  end
+  local wet_deck = false
+  for _, w in ipairs(water) do if deck and box_meet(w, deck) then wet_deck = true end end
+  check(#water > 3 and deck ~= nil and not wet_deck, st .. ": water along the river, none under the bridge's deck")
+  local tops, bottoms = false, false
+  for _, w in ipairs(water) do if w[2] < 100 then tops = true end if w[4] > 650 then bottoms = true end end
+  check(tops and bottoms, st .. ": the river from edge to edge")
+  local br
+  for _, e in ipairs(player.deco) do if e.qmMapMember == "ex14:valley:" .. st .. ":b" then br = e end end
+  check(br and br.x == 2000 and br.y == 360 and math.abs(math.deg(br.rotation) + 90) < 1e-6, st .. ": the bridge piece on the crossing, along the road")
+  local kept_tree = false
+  for _, t in ipairs(player.forest) do if t.x == 2010 then kept_tree = true end end
+  check(not kept_tree, st .. ": the old tree in the river cleared")
+end
+local ford = { length = 4000, groups = {
+  stream = { span = "across", river = true, count = 1, area = { from = 2000, to = 2000 }, ford_chance = 100, bridge = "b",
+    members = { { id = "b", as = "decal", image = "dirt2" } } },
+  road = { span = "along", road = true, area = { top = 360, bottom = 360 } } } }
+QM.Data.apply("ex15", { map_types = { ford = ford } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex15:ford"], 5)
+local fords, bridges = 0, 0
+for _, c in ipairs(player.qmCrossings or {}) do if c.shape == "ford" then fords = fords + 1 end if c.shape == "bridge" then bridges = bridges + 1 end end
+local planks = 0
+for _, gt in ipairs(player.groundType) do if gt.name == "wood" and gt.qmMapGroup == "ex15:ford:stream" then planks = planks + 1 end end
+check(fords == 1 and bridges == 0 and planks == 0, "ford_chance 100: a ford, no bridge")
+local bm = G.box_minus({ 0, 0, 100, 100 }, { 40, 40, 60, 60 })
+check(#bm == 4, "a box less one inside it: four left")
+
+-- States: put down as a blast left them (the game's destruction on each alone, quiet, no
+-- flying debris), or burnt; rubble round the destroyed ones.
+local blasts = {}
+function stepScale() return 1 end
+function destruction(x, y, radius)
+  blasts[#blasts + 1] = { x, y, radius, stepScale() }
+  for i = #player.placeables, 1, -1 do
+    local o = player.placeables[i]
+    if math.abs(o.x - x) < radius and math.abs(o.y - y) < radius then
+      table.remove(player.placeables, i)
+      table.insert(player.deco, { name = "crate1_destroyed", x = o.x, y = o.y, size = 10 })
+      player.particles = player.particles or {}
+      table.insert(player.particles, { name = "debris" })
+    end
+  end
+end
+local ruined = { length = 4000, groups = {
+  crates = { members = { { object = "prop" } }, count = 20, spacing = 120, state = { destroyed = 50, burnt = 100 },
+    area = { from = 1000, to = 3000 }, overlap = true },
+  rubble = { members = { { as = "decal", image = "dirt2" } }, per_parent = 2, parent_distance = { min = 20, max = 60 }, overlap = true },
+  } }
+ruined.groups.crates.state.rubble = { group = "rubble" }
+QM.Data.apply("ex16", { map_types = { ruined = ruined } })
+fresh()
+player.endLine = 4000
+player.particles = {}
+Mt.build(Mt.types["ex16:ruined"], 4)
+local standing, wrecks, spots, rubble = 0, 0, 0, 0
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex16:ruined:crates" then standing = standing + 1 end end
+for _, e in ipairs(player.deco) do
+  if e.name == "crate1_destroyed" then wrecks = wrecks + 1 end
+  if e.name == "burnedSpot" then spots = spots + 1 end
+  if e.qmMapGroup == "ex16:ruined:rubble" then rubble = rubble + 1 end
+end
+check(standing + wrecks == 20 and wrecks > 3 and standing > 3, "about half destroyed, as a blast leaves them: " .. wrecks .. " of 20")
+check(spots == standing, "the rest burnt, a patch under each: " .. spots)
+check(rubble == 2 * wrecks, "two rubble pieces round each destroyed one: " .. rubble)
+check(#player.particles == 0, "no flying debris at the start")
+local quiet = true
+for _, bl in ipairs(blasts) do if bl[4] ~= 0 then quiet = false end end
+check(#blasts == 20 - standing and quiet and stepScale() == 1, "one quiet blast for each destroyed one, the sound restored")
+-- A member's own state: its destroyed get the group's rubble too.
+local ruined2 = { length = 4000, groups = {
+  crates = { members = { { object = "prop", state = { destroyed = 100 } } }, count = 5, spacing = 200,
+    area = { from = 1000, to = 3000 }, overlap = true, state = { rubble = { group = "bits" } } },
+  bits = { members = { { object = "prop" } }, per_parent = 1, parent_distance = { min = 0, max = 5 } } } }
+QM.Data.apply("ex18", { map_types = { ruined2 = ruined2 } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex18:ruined2"], 4)
+local bits = 0
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex18:ruined2:bits" then bits = bits + 1 end end
+check(bits == 5, "a member's own destroyed state, the group's rubble round each, where it stood: " .. bits)
+
+-- Old shelling: craters last, what stands round them destroyed by chance, the ground scorched.
+local shelled = { length = 4000, groups = {
+  crates = { members = { { object = "prop" } }, count = 30, spacing = 60, area = { from = 1000, to = 1600 }, overlap = true },
+  shells = { count = 3, spacing = 200, area = { from = 1000, to = 1600 }, overlap = true,
+    shelling = { radius = 150, destroyed = 100, scorch = 100 } } } }
+QM.Data.apply("ex17", { map_types = { shelled = shelled } })
+fresh()
+player.endLine = 4000
+player.particles = {}
+blasts = {}
+Mt.build(Mt.types["ex17:shelled"], 4)
+local holes, scorch, near_standing = {}, 0, 0
+for _, e in ipairs(player.deco) do
+  if e.qmMapGroup == "ex17:shelled:shells" and e.name == "crater" then holes[#holes + 1] = e end
+  if e.qmMapGroup == "ex17:shelled:shells" and e.name == "burnedSpot" then scorch = scorch + 1 end
+end
+for _, e in ipairs(player.placeables) do
+  for _, h in ipairs(holes) do if (e.x - h.x) ^ 2 + (e.y - h.y) ^ 2 < 150 * 150 then near_standing = near_standing + 1 end end
+end
+local rs = G.report()
+check(#holes == 3 and scorch == 3 and rs[#rs].group == "ex17:shelled:shells", "three craters, last, each scorched")
+check(near_standing == 0 and #blasts > 0, "nothing left standing within reach: " .. #blasts .. " destroyed")
+destruction = nil
+
+-- In battle: what a destroyed member sets off (an explosion, a fire, debris of a group round
+-- it, a buff held by its wreck), blasts setting off blasts five deep at most; lamps at night.
+local booms = {}
+function createExplosion(tag, x, y) booms[#booms + 1] = { tag, x, y } end
+function createFire(x, y, size) player.fire[#player.fire + 1] = { x = x, y = y, size = size / 10, burnTime = 10 } end
+function destruction(x, y, radius)
+  for i = #player.placeables, 1, -1 do
+    local o = player.placeables[i]
+    if (o.x - x) ^ 2 + (o.y - y) ^ 2 < radius * radius then
+      table.remove(player.placeables, i)
+      table.insert(player.deco, { name = "crate1_destroyed", x = o.x, y = o.y, size = 10 })
+    end
+  end
+end
+function updateLight() ambientLightMax = 0 for _, f in ipairs(player.fire) do ambientLightMax = ambientLightMax + f.size * 50 end end
+QM.Buffs.define("ex19:smoky", { name = "Smoky", time = "lasting", move_bonus = -10 })
+local fuel = { length = 4000, groups = {
+  dump = { members = { { object = "prop", on_destroyed = { explosion = "fuelBlast", fire = 6, spawn = "junk", buff = "ex19:smoky" } } },
+    count = 1, area = { from = 2000, to = 2002, top = 300, bottom = 302 } },
+  junk = { members = { { as = "decal", image = "dirt2" } }, per_parent = 3 },
+  lamps = { members = { { object = "prop", light = { size = 8 } } }, count = 2, spacing = 300, area = { from = 3000, to = 3600 } } } }
+QM.Data.apply("ex19", { map_types = { fuel = fuel } })
+fresh()
+player.endLine = 4000
+player.fire = {}
+G.wrapped = nil
+Mt.build(Mt.types["ex19:fuel"], 4)
+local dump
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex19:fuel:dump" then dump = e end end
+check(dump and dump.qmOnDestroyed and dump.qmOnDestroyed.spawn == "ex19:fuel:junk", "a member carries what it sets off")
+QM.Data.apply("ex20", { map_types = { post = { length = 3000, groups = { posts = { count = 2, spacing = 300,
+  members = { { object = "prop", garrison = { units = { "rifleman" }, orders = "hold" }, zone = { radius = 200 } } } } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex20:post"], 2)
+local held = Mt.with("garrison")
+check(#held == 2 and held[1].value.orders == "hold" and held[1].list == "placeables" and #Mt.with("zone") == 2 and #Mt.with("objective") == 0,
+  "keys for what isn't built yet, kept on the pieces and listed")
+fresh()
+player.endLine = 4000
+player.fire = {}
+Mt.build(Mt.types["ex19:fuel"], 4)
+for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex19:fuel:dump" then dump = e end end
+local early = 0
+for _, e in ipairs(player.deco) do if e.qmMapGroup == "ex19:fuel:junk" then early = early + 1 end end
+check(early == 0, "a group it spawns is put down only then")
+destruction(dump.x, dump.y, 20)
+local junk, wreck = 0, nil
+for _, e in ipairs(player.deco) do
+  if e.qmMapGroup == "ex19:fuel:junk" then junk = junk + 1 end
+  if e.name == "crate1_destroyed" and e.x == dump.x then wreck = e end
+end
+check(#booms == 1 and booms[1][1] == "fuelBlast" and booms[1][2] == dump.x, "its explosion at its spot")
+check(#player.fire == 1 and math.abs(player.fire[1].size - 0.6) < 1e-9, "its fire")
+check(junk == 3, "three pieces of junk round it: " .. junk)
+check(wreck and wreck.qmMapGroup == "ex19:fuel:dump:wrecks" and QM.Buffs.defs["ex19:smoky"].held_by.groups["ex19:fuel:dump:wrecks"],
+  "its wreck holds its buff")
+destruction(dump.x, dump.y, 20)
+check(#booms == 1, "set off once")
+-- A blast that sets off another, and that one another...: five deep.
+local chain = {}
+for i = 1, 8 do chain[i] = { name = "crate1", x = 100 * i, y = 600, qmOnDestroyed = {}, qmMapGroup = "ex19:fuel:dump" } end
+for i = 1, 8 do table.insert(player.placeables, chain[i]) end
+local deep = 0
+createExplosion = function(tag, x, y) deep = deep + 1 destruction(x + 100, y, 20) end
+for i = 1, 8 do chain[i].qmOnDestroyed.explosion = "chain" end
+destruction(100, 600, 20)
+check(deep == 5, "a chain of blasts stops five deep: " .. deep)
+-- Lamps: counted as fires while the night's light is summed, gone after.
+player.fire = {}
+updateLight()
+check(ambientLightMax == 2 * 0.8 * 50 and #player.fire == 0, "two lamps light the night, no fire left: " .. ambientLightMax)
+-- Fire that spreads: an object near a fire catches, its fire sized from it; at most twenty
+-- burn at once; when its fire is out it has burnt down (destroyed as a blast leaves it).
+local Bf = QM.Buffs
+fresh()
+player.fire = { { x = 1000, y = 300, size = 2, burnTime = 10 } }
+local stacks = {}
+for i = 1, 25 do
+  stacks[i] = { name = "crate1", x = 1000 + i * 4, y = 300, qmBurns = 100, qmBox = { 1000, 280, 1100, 320 } }
+  table.insert(player.placeables, stacks[i])
+end
+Bf.with_numbers = stacks
+Bf.catch_fire(player)
+check(#player.fire == 21 and math.abs(player.fire[2].size - 0.4) < 1e-9, "twenty catch, fires as big as they are: " .. #player.fire)
+local first = stacks[1]
+for i = #player.fire, 1, -1 do if player.fire[i] == first.qmFire then table.remove(player.fire, i) end end
+Bf.catch_fire(player)
+local still = false
+for _, e in ipairs(player.placeables) do if e == first then still = true end end
+check(not still and first.qmFire == nil, "its fire out: burnt down")
+Bf.with_numbers = nil
+destruction = nil
+createExplosion = nil
+createFire = nil
+updateLight = nil
+
+-- Layers: a ground patch, a canopy over the soldiers (no reach, no shadow, nothing left when
+-- destroyed), a game image laid flat.
+love.image = { newImageData = function() return {} end }
+local tint = { 1, 1, 1, 1 }
+love.graphics.getColor = function() return tint[1], tint[2], tint[3], tint[4] end
+canopy = img(200, 120)
+QM.Data.apply("ex21", { map_types = { layered = { length = 3000, groups = {
+  mud = { members = { { image = "bg3", layer = "ground" } }, count = 2, spacing = 300, scale = 2 },
+  awnings = { members = { { image = "canopy", layer = "over" } }, count = 2, spacing = 300 },
+  crates_flat = { members = { { object = "prop", layer = "flat", image = "crate1" } }, count = 1 } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex21:layered"], 2)
+local patches, crowns = 0, {}
+for _, e in ipairs(player.bgPatch) do if e.qmMapGroup == "ex21:layered:mud" and e.name == "bg3" and e.scale == 2 then patches = patches + 1 end end
+for _, e in ipairs(player.forest) do if e.qmMapGroup == "ex21:layered:awnings" then crowns[#crowns + 1] = e end end
+check(patches == 2, "ground patches, at their scale")
+check(#crowns == 2 and crowns[1].radius == 0 and crowns[1].qmArt == "canopy" and crowns[1].qmDestroyed == "qmmap:blank",
+  "a canopy over the soldiers: hides no one, leaves nothing")
+tint = { 0, 0, 0, 50 / 255 }
+local shade = QM.Map.tree(crowns[1])
+tint = { 1, 1, 1, 1 }
+check(shade ~= canopy and QM.Map.tree(crowns[1]) == canopy, "no shadow, drawn over the soldiers")
+local flat = 0
+for _, e in ipairs(player.deco) do if e.qmMapGroup == "ex21:layered:crates_flat" then flat = flat + 1 end end
+check(flat == 1, "an object's image laid flat as a decal")
+
+-- Looks: by snow and by the sides' factions, weighted; none holding, the member's own.
+QM.Data.apply("ex22", { map_types = { looks = { length = 3000, groups = { pines = { count = 30, spacing = 60,
+  members = { { as = "decal", image = "dirt1", looks = {
+    { image = "dirt2", snow = true },
+    { image = "dirt3", factions = { "example_army" }, weight = 3 },
+    { image = "crate1", factions = { "example_army" }, weight = 1 } } } } } } } } })
+local function looks_now(snowy, fac)
+  fresh()
+  player.endLine = 3000
+  player.snowDay = snowy and 1 or 0
+  player.qmFaction = fac
+  Mt.build(Mt.types["ex22:looks"], 6)
+  local n = {}
+  for _, e in ipairs(player.deco) do if e.qmMapGroup == "ex22:looks:pines" then n[e.name] = (n[e.name] or 0) + 1 end end
+  return n
+end
+local plain = looks_now(false, {})
+check(plain.dirt1 == 30, "no look holds: its own")
+local snowy = looks_now(true, {})
+check(snowy.dirt2 == 30, "snow: the snow look")
+local army = looks_now(false, { axis = "example_army" })
+check((army.dirt3 or 0) + (army.crate1 or 0) == 30 and (army.dirt3 or 0) > (army.crate1 or 0) and (army.crate1 or 0) > 0,
+  "an army's looks, by weight: " .. tostring(army.dirt3) .. " " .. tostring(army.crate1))
+player.snowDay, player.qmFaction = nil, nil
+
+-- Hills: high ground on top, slopes that slow those walking up from either side.
+QM.Data.apply("ex23", { map_types = { hills = { length = 3000, groups = { knolls = { count = 1, area = { from = 1500, to = 1502, top = 359, bottom = 361 },
+  hill = { radius = 150, crest = 50 } } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex23:hills"], 2)
+local hill_areas = Mt.areas("hill")
+local slopes = {}
+for _, gt in ipairs(player.groundType) do if gt.qmMapGroup == "ex23:hills:knolls" then slopes[#slopes + 1] = gt end end
+table.sort(slopes, function(a, c) return a.x < c.x end)
+check(#hill_areas == 1 and hill_areas[1].r == 150 and hill_areas[1].effects[1] == "qm:high_ground", "a hill: high ground round it")
+check(QM.Buffs.defs["qm:high_ground"] ~= nil, "high ground: a buff like the game's")
+check(#slopes == 2 and slopes[1].incline == 1 and slopes[2].incline == -1 and slopes[1].width == 100 and slopes[2].x == hill_areas[1].x + 50,
+  "its slopes: uphill from the west and from the east, crest between")
+local patch = 0
+for _, e in ipairs(player.bgPatch) do if e.qmMapGroup == "ex23:hills:knolls" then patch = patch + 1 end end
+check(patch == 1, "its ground: a patch of the game's")
+
+-- Cover the AI finds: a group's fences lay the game's cover entries, and a mod image as an object
+-- lays cover only when given.
+QM.Data.apply("ex24", { map_types = { cover = { length = 3000, groups = {
+  fences = { members = { { object = "fence1" } }, count = 3, spacing = 300 },
+  crates = { members = { { object = "prop", image = "crate1", cover = 60 } }, count = 2, spacing = 300 },
+  bare = { members = { { object = "prop", image = "crate1" } }, count = 2, spacing = 300 } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex24:cover"], 2)
+local by_id = {}
+for _, l in ipairs({ "placeables" }) do
+  for _, e in ipairs(player[l]) do if e.qmMapGroup then by_id[e.cheeseID or e] = e.qmMapGroup end end
+end
+local covers = { fences = 0, crates = 0, bare = 0 }
+for _, gt in ipairs(player.groundType) do
+  local g = gt.cheeseID and by_id[gt.cheeseID]
+  if g and (tonumber(gt.cover) or 0) > 0 then
+    local k = g:match("([^:]+)$")
+    covers[k] = covers[k] + 1
+    if k == "crates" then check(gt.cover == 60, "the cover given: " .. gt.cover) end
+  end
+end
+check(covers.fences >= 6 and covers.crates >= 2 and covers.bare == 0, "cover the AI finds: fences " .. covers.fences .. ", crates " .. covers.crates .. ", bare " .. covers.bare)
+
+-- Sight on a grid: the same answers as the game's walks over every tree and rock, at 5000
+-- spots over a map of 1500 trees (type 8's trunks a quarter of their radius) and 300 rocks.
+fresh()
+local rs = G.random(77)
+for i = 1, 1500 do
+  table.insert(player.forest, { type = 1 + math.floor(rs.float() * 10), x = rs.float() * 8000, y = rs.float() * 720, radius = 10 + rs.float() * 60 })
+end
+for i = 1, 300 do table.insert(player.rocks, { x = rs.float() * 8000, y = rs.float() * 720, size = 2 + rs.float() * 8 }) end
+local function game_trees(losx, losy)
+  for ii = 1, #player.forest do
+    local t = player.forest[ii]
+    local trunk = t.type == 8 and t.radius / 4 or t.radius
+    local ax, ay = math.abs(losx - t.x), math.abs(losy - t.y)
+    if math.sqrt(ax * ax + ay * ay) < trunk then return true end
+  end
+  return false
+end
+local function game_rocks(losx, losy)
+  for ii = 1, #player.rocks do
+    local o = player.rocks[ii]
+    local ax, ay = math.abs(losx - o.x), math.abs(losy - o.y)
+    if math.sqrt(ax * ax + ay * ay) < (50 * o.size) / 10 then return true end
+  end
+  return false
+end
+local same, blocked = true, 0
+local t0 = os.clock()
+for i = 1, 5000 do
+  local x, y = rs.float() * 8000, rs.float() * 720
+  local a, c = __qm_los_trees(x, y), __qm_los_rocks(x, y)
+  if a ~= game_trees(x, y) or c ~= game_rocks(x, y) then same = false end
+  if a or c then blocked = blocked + 1 end
+end
+check(same and blocked > 500, "sight on a grid: the game's answers at every spot (" .. blocked .. " of 5000 blocked)")
+table.remove(player.forest, 1)
+local gone = player.forest[1]
+local gx, gy = gone.x, gone.y
+table.remove(player.forest, 1)
+check(__qm_los_trees(gx, gy) == game_trees(gx, gy), "a tree gone: the grid built again")
+-- Ridges: a crest blocks sight across it, unless whoever looks or is looked at is on the hill.
+fresh()
+player.qmRidges = { { x = 2000, y = 360, r = 200, crest = 40 } }
+__qm_los_begin(1500, 360, 2500, 360)
+check(__qm_los_trees(2005, 360) == true and __qm_los_trees(2100, 360) == false, "the crest blocks sight across it, its slope not")
+__qm_los_begin(1950, 360, 2500, 360)
+check(__qm_los_trees(2005, 360) == false, "one on the hill sees over it")
+__qm_los_begin(1500, 360, 2080, 360)
+check(__qm_los_trees(2005, 360) == false, "one on the hill is seen")
+player.qmRidges = nil
+
+-- Ground terrains: a picture tiled over a size, its edges faded.
+local function pixels(w, h, a)
+  local d = { w = w, h = h, px = {} }
+  for i = 0, w * h - 1 do d.px[i] = { 1, 1, 1, a or 1 } end
+  function d:getWidth() return self.w end
+  function d:getHeight() return self.h end
+  function d:paste(src, dx, dy, sx, sy, sw, sh)
+    for y = 0, sh - 1 do for x = 0, sw - 1 do
+      local s = src.px[(sy + y) * src.w + sx + x]
+      self.px[(dy + y) * self.w + dx + x] = { s[1], s[2], s[3], s[4] }
+    end end
+  end
+  function d:mapPixel(fn)
+    for y = 0, self.h - 1 do for x = 0, self.w - 1 do
+      local p = self.px[y * self.w + x]
+      p[1], p[2], p[3], p[4] = fn(x, y, p[1], p[2], p[3], p[4])
+    end end
+  end
+  return d
+end
+local tex = pixels(4, 4)
+tex.px[0] = { 0.5, 0.5, 0.5, 1 }
+QM.Data.image_data = function() return tex end
+love.image.newImageData = function(w, h) return pixels(w, h, 0) end
+local made
+local old_new = love.graphics.newImage
+love.graphics.newImage = function(d) made = d return { getWidth = function() return d.w end, getHeight = function() return d.h end } end
+G.ground_image("x.png", { width = 10, height = 8 }, 2)
+check(made.w == 10 and made.h == 8 and made.px[4 * 10 + 4][1] == 0.5 and made.px[8 + 4 * 10][1] == 0.5, "tiled: the texture again every 4")
+check(made.px[0][4] == 0 and made.px[1 * 10 + 1][4] == 0.5 and made.px[4 * 10 + 4][4] == 1, "its edges faded over 2")
+G.ground_image("x.png", { width = 9, height = 9 }, "round")
+check(made.px[4 * 9 + 4][4] == 1 and made.px[0][4] == 0 and made.px[4 * 9][4] == 0, "round: whole in the middle, gone at the corners and edges")
+love.graphics.newImage = old_new
+-- Snow: the game's ground patches go under it, a mod's own pictures stay.
+fresh()
+player.bgPatch = { { name = "bg2", x = 1, y = 1 }, { name = "bg1", x = 2, y = 2, qmArt = "qmmap:ex:mud" } }
+Mt.snow(player, true)
+check(#player.bgPatch == 1 and player.bgPatch[1].qmArt == "qmmap:ex:mud", "snow: a mod's ground pictures stay")
+
+-- Why the rest found no room: too near each other; a rule nothing meets.
+QM.Data.apply("ex25", { map_types = { why = { length = 3000, groups = {
+  crowded = { members = { { object = "prop" } }, count = 10, spacing = 200, area = { from = 1000, to = 1100, top = 300, bottom = 400 } },
+  lonely = { members = { { object = "prop" } }, count = 3, near = { { group = "roads", weight = 10, range = 50 } } } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex25:why"], 2)
+local whys = {}
+for _, x in ipairs(G.report()) do whys[x.group] = x.why end
+check(whys["ex25:why:crowded"] == "spacing" and whys["ex25:why:lonely"] == "rules",
+  "why: " .. tostring(whys["ex25:why:crowded"]) .. ", " .. tostring(whys["ex25:why:lonely"]))
+
+-- Fixed placements: each where it is put, before the groups, which keep off it.
+QM.Data.apply("ex26", { map_types = { fixed = { length = 3000,
+  fixed = { { id = "gate_rock", rock = 3, x = 1500, y = 360 }, { id = "post", x = 2000, y = 200, rotation = 90,
+    prefab = { { rock = 1, dx = 0, dy = 0 }, { rock = 2, dx = 100, dy = 0 } } } },
+  groups = { stones = { members = { { rock = 4 } }, count = 40, spacing = 20, area = { from = 1400, to = 1600, top = 260, bottom = 460 } } } } } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex26:fixed"], 3)
+local gate, post, near_gate = nil, {}, 0
+for _, e in ipairs(player.rocks) do
+  if e.qmMapMember == "ex26:fixed:fixed:gate_rock" then gate = e end
+  if e.qmMapMember == "ex26:fixed:fixed:post" then post[#post + 1] = e end
+end
+for _, e in ipairs(player.rocks) do
+  if e.qmMapGroup == "ex26:fixed:stones" and math.abs(e.x - 1500) < 15 and math.abs(e.y - 360) < 15 then near_gate = near_gate + 1 end
+end
+table.sort(post, function(a, c) return a.y < c.y end)
+check(gate and gate.x == 1500 and gate.y == 360, "a fixed rock where it is put")
+check(#post == 2 and math.abs(post[2].x - 2000) < 1e-6 and math.abs(post[2].y - 300) < 1e-6, "a fixed prefab, turned as one")
+check(near_gate == 0, "the groups keep off it")
+
+do
+-- Rules per parent: bushes forced onto oaks, a ring round each pine.
+QM.Data.apply("ex27", { map_types = { byp = { length = 4000, groups = { trees = {
+  members = { { id = "oak", tree = 2 }, { id = "pine", tree = 9 } }, count = 6, spacing = 300, area = { from = 1000, to = 3500, top = 200, bottom = 520 },
+  children = { bushes = { members = { { id = "b", as = "decal", image = "dirt1" } }, overlap = true,
+    by_parent = { oak = { on_parent = true, per_parent = 1 }, pine = { pattern = "ring", pattern_count = 4, pattern_radius = 80 } } } } } } } } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex27:byp"], 6)
+local oaks_ok, rings_ok, n_oak, n_pine = true, true, 0, 0
+for _, t in ipairs(player.forest) do
+  if t.qmMapGroup == "ex27:byp:trees" then
+    local near = {}
+    for _, d in ipairs(player.deco) do
+      if d.qmMapGroup == "ex27:byp:trees:bushes" and (d.x - t.x) ^ 2 + (d.y - t.y) ^ 2 < 90 * 90 then near[#near + 1] = d end
+    end
+    if t.qmMapMember == "ex27:byp:trees:oak" then
+      n_oak = n_oak + 1
+      if not (#near == 1 and near[1].x == t.x and near[1].y == t.y) then oaks_ok = false end
+    else
+      n_pine = n_pine + 1
+      if #near ~= 4 then rings_ok = false end
+      for _, d in ipairs(near) do if math.abs(math.sqrt((d.x - t.x) ^ 2 + (d.y - t.y) ^ 2) - 80) > 0.01 then rings_ok = false end end
+    end
+  end
+end
+check(n_oak > 0 and n_pine > 0 and oaks_ok and rings_ok, "by_parent: a bush on each oak, a ring of four round each pine: " .. n_oak .. " " .. n_pine)
+-- Shapes: an ellipse, a band along a road; patterns: a grid, rows; a line along a shape's edge.
+QM.Data.apply("ex28", { map_types = { shp = { length = 4000, groups = {
+  road = { span = "along", road = true, area = { top = 360, bottom = 360 } },
+  pond = { members = { { as = "decal", image = "dirt1" } }, count = 40, spacing = 20, overlap = true, shape = { kind = "ellipse", x = 1500, y = 200, rx = 200, ry = 80 } },
+  verge = { members = { { as = "decal", image = "dirt2" } }, count = 20, spacing = 40, overlap = true, shape = { kind = "band", group = "road", width = 200 } },
+  orchard = { members = { { as = "decal", image = "dirt3" } }, overlap = true, area = { from = 2500, to = 2900, top = 500, bottom = 700 }, pattern = { kind = "grid", spacing = { 100, 100 } } },
+  vines = { members = { { as = "decal", image = "dirt1" } }, overlap = true, area = { from = 3200, to = 3600, top = 500, bottom = 700 }, pattern = { kind = "staggered", spacing = { 100, 50 } } },
+  hedge = { line = { shape = { kind = "rect", x0 = 600, y0 = 500, x1 = 900, y1 = 650 } }, members = { { as = "decal", image = "fencePost" } }, overlap = true } } } } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex28:shp"], 3)
+local by = {}
+for _, d in ipairs(player.deco) do
+  local g = type(d.qmMapGroup) == "string" and d.qmMapGroup:match("^ex28:shp:(%a+)$")
+  if g then by[g] = by[g] or {} table.insert(by[g], d) end
+end
+local in_pond, in_band = true, true
+for _, d in ipairs(by.pond or {}) do if ((d.x - 1500) / 200) ^ 2 + ((d.y - 200) / 80) ^ 2 > 1 then in_pond = false end end
+for _, d in ipairs(by.verge or {}) do if math.abs(d.y - 360) > 100 then in_band = false end end
+check(#(by.pond or {}) > 10 and in_pond, "shape ellipse: all inside it: " .. #(by.pond or {}))
+check(#(by.verge or {}) > 5 and in_band, "shape band: all within the road's band")
+local cols, rows = {}, {}
+for _, d in ipairs(by.orchard or {}) do cols[d.x] = true rows[d.y] = true end
+local nc, nr = 0, 0
+for _ in pairs(cols) do nc = nc + 1 end
+for _ in pairs(rows) do nr = nr + 1 end
+check(#(by.orchard or {}) == nc * nr and nc >= 3 and nr >= 2, "grid: rows by columns: " .. nc .. " x " .. nr)
+local stag = {}
+for _, d in ipairs(by.vines or {}) do stag[d.y] = stag[d.y] or {} table.insert(stag[d.y], d.x) end
+local offs = {}
+for y, xs in pairs(stag) do table.sort(xs) offs[#offs + 1] = xs[1] % 100 end
+local shifted = false
+for i = 2, #offs do if math.abs(offs[i] - offs[1]) > 1 then shifted = true end end
+check(#offs >= 3 and shifted, "staggered: every other row moved half a step")
+local on_edge = true
+for _, d in ipairs(by.hedge or {}) do
+  local edge = math.abs(d.x - 600) < 1 or math.abs(d.x - 900) < 1 or math.abs(d.y - 500) < 1 or math.abs(d.y - 650) < 1
+  if not edge then on_edge = false end
+end
+check(#(by.hedge or {}) > 8 and on_edge, "a line along a shape's edge: " .. #(by.hedge or {}))
+-- A painted mask: none where it is black.
+QM_MASKS = { ["m.png"] = { w = 2, h = 1, data = string.char(0, 255) } }
+QM.Data.apply("ex29", { map_types = { msk = { length = 4000, groups = { half = { members = { { as = "decal", image = "dirt1" } },
+  count = 30, spacing = 30, overlap = true, area = { from = 1000, to = 3000 }, mask_file = "m.png" } } } } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex29:msk"], 3)
+local left_half = 0
+local total_m = 0
+for _, d in ipairs(player.deco) do if d.qmMapGroup == "ex29:msk:half" then total_m = total_m + 1 if d.x < 2000 then left_half = left_half + 1 end end end
+check(total_m == 30 and left_half == 0, "a mask: none where it is black: " .. left_half .. " of " .. total_m)
+QM_MASKS = nil
+end
+
+-- A building a group puts down over another group's pieces: refused, the pieces kept (the
+-- game's builder clears what is on its floors; not what a group placed).
+do
+  function createBarn()
+    table.insert(player.buildings, { name = "barn", x = 100, y = 100, cheeseID = 77 })
+    table.insert(player.groundType, { name = "dirt", x = 0, y = 0, width = 300, length = 200, cover = 50, radius = 0, cheeseID = 77 })
+  end
+  QM.Data.apply("ex30", { map_types = { farm = { length = 3000, groups = {
+    a_crates = { members = { { object = "prop" } }, count = 25, spacing = 60, area = { from = 1000, to = 1600, top = 200, bottom = 500 } },
+    barns = { members = { { prefab = { { object = "barn" }, { rock = 1, dx = 400 } } } }, count = 3, area = { from = 1000, to = 1600, top = 200, bottom = 500 } } } } } })
+  fresh()
+  player.endLine = 3000
+  Mt.build(Mt.types["ex30:farm"], 2)
+  local put = 0
+  for _, x in ipairs(G.report()) do if x.group == "ex30:farm:a_crates" then put = x.placed end end
+  local crates = 0
+  for _, e in ipairs(player.placeables) do if e.qmMapGroup == "ex30:farm:a_crates" then crates = crates + 1 end end
+  check(put > 10 and crates == put, "the crates kept where barns would not fit: " .. crates .. " of " .. put)
+  createBarn = nil
+end
+
+-- Prefabs: pieces at their offsets, turned as one; all of it, or none.
+local farm = { length = 4000, groups = { yards = { count = 3, spacing = 600, rotation = 90,
+  members = { { id = "yard", prefab = { { rock = 1, dx = 0, dy = 0 }, { tree = 3, dx = 100, dy = 0 }, { as = "decal", image = "dirt2", dx = 0, dy = 60 } } } } } } }
+QM.Data.apply("ex6", { map_types = { farm = farm } })
+fresh()
+player.endLine = 4000
+Mt.build(Mt.types["ex6:farm"], 8)
+local yard_rocks, ok_off = {}, true
+for _, e in ipairs(player.rocks) do if e.qmMapMember == "ex6:farm:yards:yard" then yard_rocks[#yard_rocks + 1] = e end end
+check(#yard_rocks == 3, "three yards: " .. #yard_rocks)
+for _, rk in ipairs(yard_rocks) do
+  -- Turned 90 degrees: the tree 100 across becomes 100 down; the decal 60 down becomes 60 to the left.
+  local tree, decal = false, false
+  for _, e in ipairs(player.forest) do
+    if e.qmMapMember == "ex6:farm:yards:yard" and math.abs(e.x - rk.x) < 0.01 and math.abs(e.y - (rk.y + 100)) < 0.01 then tree = true end
+  end
+  for _, e in ipairs(player.deco) do
+    if e.qmMapMember == "ex6:farm:yards:yard" and math.abs(e.x - (rk.x - 60)) < 0.01 and math.abs(e.y - rk.y) < 0.01 then decal = true end
+  end
+  ok_off = ok_off and tree and decal
+end
+check(ok_off, "each yard's tree and decal at their turned offsets")
+-- A yard that can't fit leaves none of its pieces.
+local tight = { length = 3000, groups = { yards = { count = 1, area = { top = 600, bottom = 700 }, rotation = 0,
+  members = { { prefab = { { rock = 1, dx = 0, dy = 0 }, { rock = 2, dx = 0, dy = 300 } } } } } } }
+QM.Data.apply("ex7", { map_types = { tight = tight } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex7:tight"], 8)
+check(#player.rocks == 0 and G.report()[1].short == 1, "the second piece off the map: none of it")
+
+-- A count larger than the map allows: reported, not hung.
+local packed = { length = 3000, groups = { many = { members = { { tree = 1 } }, count = 5000, spacing = 100 } } }
+QM.Data.apply("ex2", { map_types = { packed = packed } })
+fresh()
+player.endLine = 3000
+Mt.build(Mt.types["ex2:packed"], 5)
+local rep = G.report()[1]
+check(rep.wanted == 5000 and rep.placed < 400 and rep.short == 5000 - rep.placed, "short, reported: " .. rep.placed)
+
+-- Order: priority first; a group a near-rule names comes before the one naming it.
+local order = G.order({ id = "o:t", groups = { a = { priority = 90, near = { { group = "c" } } }, b = { priority = 70 }, c = { priority = 10 } } })
+local names = {}
+for _, g in ipairs(order) do names[#names + 1] = g.name end
+check(table.concat(names, ",") == "c,a,b", "order: " .. table.concat(names, ","))
+done()
+"##,
+    );
+}
+
+/// Map groups' chance and vacant places, hand placements (a slot a group fills, chance, spread,
+/// links beside another's piece), rooftops on a group's buildings, and a map taller than 720:
+/// its size, density and the game's own scatter over every band.
+#[test]
+fn map_groups_chance_hand_placement_and_height() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "buffs_runtime.lua",
+            "map_runtime.lua",
+            "maps_runtime.lua",
+            "mapgroups_runtime.lua",
+        ],
+        r##"
+local state = 1
+love = { math = {
+    random = function(a, b)
+      state = (state * 48271) % 2147483647
+      if a == nil then return state / 2147483647 end
+      if b == nil then a, b = 1, a end
+      return a + state % (b - a + 1)
+    end,
+    setRandomSeed = function(s) state = (s % 2146483646) + 1 end,
+    getRandomState = function() return tostring(state) end,
+    setRandomState = function(s) state = tonumber(s) end },
+  graphics = { newImage = function(path) return { file = path, getWidth = function() return 100 end, getHeight = function() return 60 end } end } }
+function randNbr(n) return love.math.random(1, n) end
+local function img(w, h) return { getWidth = function() return w end, getHeight = function() return h end } end
+crate1 = img(60, 60)
+bg = img(10, 10)
+function mapSanity() return true end
+function roadClear() end
+function deleteRelatedCover() end
+function buffer() end
+function buffUpdate() end
+-- The game's trees: each band's y within 0 to 720, as the game lays them.
+function createTree(n)
+  for _ = 1, n do player.forest[#player.forest + 1] = { name = "tree1", x = 700 + randNbr(4000), y = randNbr(720), size = 10 } end
+end
+function createGermanBuilding(x, y)
+  local id = randNbr(9999999)
+  player.buildings[#player.buildings + 1] = { name = "germanBuilding", x = x, y = y, rotation = 0, cheeseID = id }
+  player.groundType[#player.groundType + 1] = { name = "concrete", x = x, y = y, width = 320, length = 490, cover = 75, cheeseID = id, radius = 0, midpoint = 0 }
+end
+function createSandBagWall2(x, y)
+  local id = randNbr(9999999)
+  player.placeables[#player.placeables + 1] = { name = "sandBags", x = x, y = y, size = 14, rotation = 0, cheeseID = id }
+end
+local function fresh(length)
+  player = { gameType = 1, gainz = 1, endLine = length or 6000, groundType = {}, deco = {}, placeables = {}, buildings = {},
+    forest = {}, rocks = {}, leaves = {}, bgPatch = {}, road = {}, lootables = {}, deployedTroops = {},
+    deployedVehicles = {}, skill = {}, bc = {} }
+end
+fresh()
+--RUNTIMES--
+local Mt, G = QM.Maps, QM.Maps.Groups
+local function build(key, seed, t)
+  QM.Data.apply("hp", { map_types = { [key] = t } })
+  fresh(t.length)
+  Mt.build(Mt.types["hp:" .. key], seed)
+  local by = {}
+  for _, r in ipairs(G.report()) do by[r.group:match("[^:]+$")] = r end
+  return by
+end
+
+-- chance: never on the map at 0, always at 100 (unset), on some seeds at 50.
+local seen = 0
+for seed = 1, 40 do
+  local by = build("maybe", seed, { length = 4000, groups = { rocks = { members = { { rock = 1 } }, count = 5, chance = 50 } } })
+  if by.rocks.skipped ~= "chance" then seen = seen + 1 end
+end
+check(seen > 8 and seen < 32, "chance 50: on " .. seen .. " maps of 40")
+local by = build("never", 3, { length = 4000, groups = { rocks = { members = { { rock = 1 } }, count = 5, chance = 0 } } })
+check(by.rocks.skipped == "chance" and #player.rocks == 0, "chance 0: never")
+-- A group's chance draws dice of its own: the other groups land where they did.
+local function rocks_at(t)
+  build("dice", 9, t)
+  local out = {}
+  for _, r in ipairs(player.rocks) do out[#out + 1] = math.floor(r.x) .. "," .. math.floor(r.y) end
+  return table.concat(out, ";")
+end
+local base = rocks_at({ length = 4000, groups = { a = { members = { { rock = 2 } }, count = 6 }, b = { members = { { tree = 1 } }, count = 4 } } })
+local with = rocks_at({ length = 4000, groups = { a = { members = { { rock = 2 } }, count = 6 }, b = { members = { { tree = 1 } }, count = 4, chance = 50 } } })
+check(base == with, "another group's chance moves no piece of this one")
+
+-- vacant: places left empty count toward the count, not as no room.
+by = build("gaps", 5, { length = 6000, groups = { rocks = { members = { { rock = 1 } }, count = 40, spacing = 80, vacant = 50 } } })
+check(by.rocks.vacant and by.rocks.vacant > 5 and by.rocks.placed + by.rocks.vacant == 40 and (by.rocks.short or 0) == 0,
+  "vacant 50: " .. by.rocks.placed .. " down, " .. tostring(by.rocks.vacant) .. " empty")
+by = build("none", 5, { length = 6000, groups = { rocks = { members = { { rock = 1 } }, count = 10, vacant = 100 } } })
+check(by.rocks.placed == 0 and (by.rocks.short or 0) == 0, "vacant 100: every place empty, none short")
+
+-- Hand placements: a slot a group fills (count = 0: put down only there), by its weights.
+local slots = { length = 5000,
+  groups = { stones = { count = 0, members = { { id = "small", rock = 1 }, { id = "big", rock = 4 } } } },
+  fixed = {
+    { group = "stones", x = 2000, y = 300, name = "first" },
+    { group = "stones", x = 9, y = 9, link = { to = "first", side = "right", gap = 50, pick = "different" } },
+    { group = "stones", x = 9, y = 9, link = { to = "first", side = "below", gap = 20, offset = 0, pick = "same" } },
+    { rock = 3, x = 3000, y = 300, chance = 0 },
+    { rock = 5, x = 3500, y = 300, spread = 60 },
+  } }
+local picks = {}
+for seed = 1, 12 do
+  by = build("slots", seed, slots)
+  check(by.stones.placed == 0, "the group itself puts none down")
+  local boxes = {}
+  for _, pc in ipairs(G.pieces()) do
+    if pc.fixed then boxes[pc.fixed] = { box = pc.box, member = pc.member } end
+  end
+  check(boxes[1] and boxes[2] and boxes[3] and not boxes[4] and boxes[5], "seed " .. seed .. ": the slots down, chance 0 not")
+  picks[boxes[1].member] = true
+  check(math.abs(boxes[2].box[1] - (boxes[1].box[3] + 50)) < 1, "linked right, 50 from its box: " .. boxes[2].box[1] .. " " .. boxes[1].box[3])
+  check(math.abs((boxes[3].box[2]) - (boxes[1].box[4] + 20)) < 1, "linked below, 20 from its box")
+  check(boxes[2].member ~= boxes[1].member and boxes[3].member == boxes[1].member, "different and the same member")
+  local cx = (boxes[5].box[1] + boxes[5].box[3]) / 2
+  check(math.abs(cx - 3500) <= 61, "spread within 60")
+end
+check(picks.small and picks.big, "the slot's member varies by seed")
+-- The same seed, the same picks.
+build("slots", 4, slots)
+local a1 = G.pieces()[1].member
+build("slots", 4, slots)
+check(G.pieces()[1].member == a1, "the same seed, the same pick")
+
+-- Rooftops on a group's buildings: each with a roof, at its chance.
+by = build("roofs", 2, { length = 8000, groups = { houses = { count = 3, spacing = 600, area = { from = 1000 },
+  members = { { object = "germanBuilding" } }, rooftops = { chance = 100, object = "sandBags" } } } })
+check(#player.buildings == 3 and #Mt.rooftops() == 3, "a rooftop on each building: " .. #player.buildings .. " " .. #Mt.rooftops())
+
+-- A span with a pattern: its lines at regular places, as a grid of blocks has its streets.
+cobbleRoad = img(120, 600)
+by = build("grid", 3, { length = 6000, groups = { streets = { span = "across", road = "cobble", pattern = { kind = "rows", spacing = 1000 },
+  area = { from = 1000, to = 5000 } } } })
+local xs = {}
+for _, r in ipairs(player.road) do xs[#xs + 1] = math.floor(r.x + 0.5) end
+table.sort(xs)
+local uniq = {}
+for _, x in ipairs(xs) do if uniq[#uniq] ~= x then uniq[#uniq + 1] = x end end
+check(by.streets.wanted == 4 and by.streets.placed == 4, "a street every 1000: " .. by.streets.wanted .. " " .. tostring(by.streets.placed))
+check(table.concat(uniq, ",") == "1500,2500,3500,4500", "at 1500, 2500, 3500, 4500: " .. table.concat(uniq, ","))
+
+-- Taller: the size, a density that grows with the height, the game's scatter over each band.
+by = build("tall", 6, { length = 5000, height = 2160, trees = 90,
+  groups = { stones = { members = { { rock = 1 } }, density = 2, spacing = 30 } } })
+check(Mt.size().height == 2160, "the map's height from its type")
+check(by.stones.wanted == 30, "density for each 1000 long and 720 high: " .. by.stones.wanted)
+local low, high = 0, 0
+for _, tr in ipairs(player.forest) do
+  if tr.y < 720 then low = low + 1 elseif tr.y >= 1440 then high = high + 1 end
+end
+check(#player.forest == 90 and low > 10 and high > 10, "the game's trees over every band: " .. low .. " " .. high)
+build("short", 6, { length = 5000, groups = { stones = { members = { { rock = 1 } }, count = 1 } } })
+check(Mt.size().height == 720, "the next map, with none: 720 again")
+done()
+"##,
+    );
+}
+
 /// Map types: built from the game's pieces on Classic's field (by weight, with the game's own
 /// as a choice) and as a Campaign map; the same seed builds the same map; buildings whose
 /// builders choose their own spot are moved, floors and all; rooftops hold the high ground; the
@@ -5710,6 +7160,19 @@ check(a1.x > 50, "walking to the order, not home: " .. a1.x)
 local done_at
 frames(100, function() if not done_at and AI.order(a1) == nil then done_at = a1.x end end)
 check(done_at and near(done_at, 300, 10), "there, and the order done: " .. tostring(done_at))
+
+-- A route hook: the move goes by its spots first.
+AI.on_route(function(who, x, y) if who == a1 and x == 0 then return { { 150, 120 } } end end, "t")
+check(AI.move(a1, 0, 0) and a1.targetx == 150 and a1.targety == 120, "heading for the route's first spot")
+local lowest = 0
+local back
+frames(200, function()
+  if a1.y > lowest then lowest = a1.y end
+  if not back and AI.order(a1) == nil then back = a1.x end
+end)
+check(lowest > 100 and back and near(back, 0, 10), "by the spot, then there: " .. lowest .. " " .. tostring(back))
+check(AI.route(a2, 0, 0) == nil, "no route for others: straight there")
+AI.routes = {}
 
 -- Hold: where he is, for 2 s, still fighting.
 a1.homex = -500

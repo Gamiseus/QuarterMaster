@@ -1346,6 +1346,84 @@ async engineMapPreview(folder: string, req: MapPreviewRequest) : Promise<Result<
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * A map type of the mod's qm.toml, as the map editor holds it (JSON).
+ */
+async engineMapTypeGet(folder: string, key: string) : Promise<Result<MapTypeDoc, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_type_get", { folder, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes a map type into the mod's qm.toml, after the check; keys left as they were keep
+ * their comments.
+ */
+async engineMapTypeSave(folder: string, key: string, json: string, fightOn: boolean) : Promise<Result<MapTypeSaved, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_type_save", { folder, key, json, fightOn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes a map type out of the mod's qm.toml and its [map] types.
+ */
+async engineMapTypeDelete(folder: string, key: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_type_delete", { folder, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The pieces a map group member can be: the game's objects, trees and rocks, the mod's images.
+ */
+async engineMapCatalogue(folder: string) : Promise<Result<MapPieceChoice[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_catalogue", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The library of saved map groups.
+ */
+async engineMapLibrary() : Promise<Result<MapLibraryGroup[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_library") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves a group to the library, with copies of the mod's images it names.
+ */
+async engineMapLibrarySave(folder: string, name: string, json: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_library_save", { folder, name, json }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A saved group for the mod: its images copied into the mod, the group naming them (JSON).
+ */
+async engineMapLibraryTake(folder: string, name: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_map_library_take", { folder, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async engineSpriteShelves(folder: string) : Promise<Result<SpriteShelf[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_sprite_shelves", { folder }) };
@@ -3546,9 +3624,17 @@ installed_version: string | null;
 folder: string }
 export type ManualSkipped = { folder: string; reason: string }
 /**
+ * An area a group marked: a circle (`x, y, r`) or a box (`x0, y0, x1, y1`) in `nums`.
+ */
+export type MapAreaMark = { kind: string; circle: boolean; nums: number[] }
+/**
  * How many of each list the map holds.
  */
 export type MapCount = { list: string; count: number }
+/**
+ * Where roads meet: x, y and the shape.
+ */
+export type MapCrossing = { x: number; y: number; shape: string }
 /**
  * One draw of the game's: image `image`'s box (0..box_width, 0..box_height) under the matrix
  * `m` (x' = a x + c y + e, y' = b x + d y + f), tinted by `color` (0 to 1).
@@ -3584,6 +3670,14 @@ types: MapGeneratorChoice[];
  */
 why_not: string | null }
 /**
+ * One group of a map type: what it wanted, put down, left out for want of room, and its time.
+ */
+export type MapGroupReport = { group: string; wanted: number; placed: number; short: number; ms: number; 
+/**
+ * Why the rest found no room: edge, rules, spacing, room or time.
+ */
+why: string | null }
+/**
  * An image the draws use, as the game shows it with the mod on: the picture drawn in the box
  * the game's code sees, at its place in it.
  */
@@ -3596,12 +3690,45 @@ picture: SpriteItem | null; box_width: number; box_height: number; place: Sprite
  * Where it comes from: `game`, `assets`, `faction` or `map` (a map type's own file).
  */
 from: string }
+/**
+ * A saved group in the library.
+ */
+export type MapLibraryGroup = { name: string; 
+/**
+ * The group's table, as JSON.
+ */
+json: string }
 export type MapOverlay = { image: number; alpha: number }
+/**
+ * A piece a group member can be: a game object, tree or rock, or one of the mod's images.
+ */
+export type MapPieceChoice = { 
+/**
+ * What the member names: an object's name, a tree's or rock's number, an image's path.
+ */
+name: string; 
+/**
+ * `object`, `tree`, `rock` or `image`.
+ */
+kind: string; 
+/**
+ * For an object: the game's list it goes in (placeables, deco, buildings, ...).
+ */
+list: string; picture: SpriteItem | null }
+/**
+ * A piece a map type's group put down: its group, member and box (`x0, y0, x1, y1`); a fixed
+ * placement's index in `fixed`.
+ */
+export type MapPieceMark = { group: string; member: string; bx: [number, number, number, number]; fixed: number | null }
 export type MapPreview = { 
 /**
  * Where the battle ends (`player.endLine`); the map is drawn to past it.
  */
-end_line: number; images: MapImage[]; 
+end_line: number; 
+/**
+ * The map's height (`QM.Maps.size()`): 720, or a map type's own.
+ */
+height: number; images: MapImage[]; 
 /**
  * The game's draws in its order, then its shapes; the backdrop under each screen first.
  */
@@ -3627,13 +3754,41 @@ errors: string[];
  * The map type QuarterMaster built it with (`mod:key`), when a mod's `[campaign]` or
  * `[map]` put one in place of the game's map.
  */
-map_type: string | null }
+map_type: string | null; 
+/**
+ * The map type's groups, in the order they were put down.
+ */
+groups: MapGroupReport[]; 
+/**
+ * The areas its groups marked.
+ */
+areas: MapAreaMark[]; 
+/**
+ * Where each of a map type's groups put its pieces.
+ */
+pieces?: MapPieceMark[]; 
+/**
+ * Where roads meet, and rivers are crossed: x, y and the shape (cross, T, L, bridge, ford).
+ */
+crossings?: MapCrossing[]; 
+/**
+ * The fires and lamps that light the night: x, y and the game's fire size.
+ */
+lights?: ([number, number, number])[]; 
+/**
+ * How far each aura held by an object reaches: x, y and its radius.
+ */
+auras?: ([number, number, number])[] }
 export type MapPreviewRequest = { generator: MapGenerator; seed: number; 
 /**
  * Draw what a battle keeps hidden until it is spotted (enemy soldiers and vehicles, mines,
  * crates not found yet).
  */
-reveal: boolean }
+reveal: boolean; 
+/**
+ * A map type as the editor holds it, built in place of the file's (not saved yet).
+ */
+edit?: MapTypeEdit | null }
 /**
  * A shape the game draws on the map: `rectangle` (x, y, w, h), `circle` (x, y, r), `ellipse`
  * (x, y, rx, ry), `line` or `polygon` (x1, y1, x2, y2, ...), under `m`.
@@ -3672,6 +3827,30 @@ export type MapSketchNote = { error: boolean; message: string }
  * is 720 long at y 360, one along the map runs left to right.
  */
 export type MapSketchRoad = { kind: string; x: number; y: number; length: number; along: boolean }
+/**
+ * A map type read from the mod's `qm.toml`.
+ */
+export type MapTypeDoc = { key: string; 
+/**
+ * Its table as JSON (`{}` when the file has none of that key).
+ */
+json: string; in_file: boolean }
+/**
+ * A map type as the editor holds it, for the preview before it is saved.
+ */
+export type MapTypeEdit = { 
+/**
+ * Its key in `[map_types]`.
+ */
+key: string; 
+/**
+ * Its table, as JSON.
+ */
+json: string }
+/**
+ * What saving a map type did.
+ */
+export type MapTypeSaved = { message: string; warnings: string[] }
 /**
  * The mod's map types for a seed; `error` when `[map_types]` can't be read.
  */

@@ -7,21 +7,25 @@
     label: string;
     /** Double click: back to the default size. */
     onreset?: () => void;
+    /** "vertical" (the default): a bar between columns, sizing a width; "horizontal": a bar
+     * between rows, sizing a height. */
+    orientation?: "vertical" | "horizontal";
     class?: string;
   }
 
-  let { value = $bindable(), min, max, label, onreset, class: className = "" }: Props = $props();
+  let { value = $bindable(), min, max, label, onreset, orientation = "vertical", class: className = "" }: Props = $props();
+  const across = $derived(orientation === "horizontal");
 
   const STEP = 16;
 
-  let drag: { pointerId: number; startX: number; startValue: number } | null = null;
+  let drag: { pointerId: number; start: number; startValue: number } | null = null;
 
   const clamp = (v: number) => Math.min(max, Math.max(min, Math.round(v)));
 
   function onkeydown(e: KeyboardEvent) {
     const next =
-      e.key === "ArrowLeft" ? value - STEP
-      : e.key === "ArrowRight" ? value + STEP
+      e.key === (across ? "ArrowUp" : "ArrowLeft") ? value - STEP
+      : e.key === (across ? "ArrowDown" : "ArrowRight") ? value + STEP
       : e.key === "Home" ? min
       : e.key === "End" ? max
       : null;
@@ -32,14 +36,14 @@
 
   function onpointerdown(e: PointerEvent) {
     if (e.button !== 0) return;
-    drag = { pointerId: e.pointerId, startX: e.clientX, startValue: value };
+    drag = { pointerId: e.pointerId, start: across ? e.clientY : e.clientX, startValue: value };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     e.preventDefault();
   }
 
   function onpointermove(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    value = clamp(drag.startValue + (e.clientX - drag.startX));
+    value = clamp(drag.startValue + ((across ? e.clientY : e.clientX) - drag.start));
   }
 
   function end(e: PointerEvent) {
@@ -49,13 +53,13 @@
   }
 </script>
 
-<!-- A vertical bar between two columns: drag, arrow keys (16 px), Home and End; double click resets.
+<!-- A bar between two columns (or rows): drag, arrow keys (16 px), Home and End; double click resets.
      A focusable separator is an interactive ARIA widget (a window splitter); Svelte does not know that. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
-  class={["qm-splitter", className]}
+  class={["qm-splitter", across && "across", className]}
   role="separator"
-  aria-orientation="vertical"
+  aria-orientation={orientation}
   aria-label={label}
   aria-valuenow={value}
   aria-valuemin={min}
@@ -87,6 +91,27 @@
     width: 1px;
     background: var(--qm-border);
     transition: background var(--qm-dur-fast) var(--qm-ease);
+  }
+
+  .qm-splitter.across {
+    width: auto;
+    height: var(--qm-space-2);
+    cursor: row-resize;
+  }
+
+  .qm-splitter.across::after {
+    top: 50%;
+    right: 0;
+    bottom: auto;
+    left: 0;
+    width: auto;
+    height: 1px;
+  }
+
+  .qm-splitter.across:hover::after,
+  .qm-splitter.across:focus-visible::after {
+    width: auto;
+    height: 2px;
   }
 
   .qm-splitter:hover::after,

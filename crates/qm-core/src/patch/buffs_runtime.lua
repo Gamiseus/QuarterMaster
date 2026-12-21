@@ -15,6 +15,12 @@
 --               side = "allied" | "axis" }       held while he matches every list given
 --   aura = { radius = n, targets = "allies" | "enemies" | "squad" | "all", self = false }
 --                                                whoever holds it gives it to those in range
+-- Objects on the map hold buffs too: held_by = { objects = { "car", "<mod>:<id>" },
+-- trees = true | { types }, groups = { "<map type>:<group>" } } (each while it stands; an
+-- object is of the side it was placed for, else the buff's side, else "allied"). An aura's scale adds that share of the numbers
+-- for each further holder in reach, up to max holders; targets = "objects" gives a buff's object
+-- numbers (cover, sight, blast_resist, burns) to the objects in reach. damage_per_second takes
+-- that much health each second from whoever has the buff.
 --   QM.Buffs.get(name), QM.Buffs.GAME, QM.Buffs.STATS
 --   QM.Buffs.total(soldier, number)              his buffs' number added up (QuarterMaster's too)
 --   QM.Buffs.plates(soldier) -> left, most       QM.Buffs.refill(soldier) fills them again
@@ -30,7 +36,8 @@
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Buffs then
-    local B = { defs = {}, classes = {}, warned = {}, holders = {}, auras = {}, held = {} }
+    local B = { defs = {}, classes = {}, warned = {}, holders = {}, auras = {}, held = {},
+      object_held = {}, reach_objects = {} }
     _G.QM.Buffs = B
 
     local function warn(msg)
@@ -52,8 +59,14 @@ do
       plates = "qmPlates", morale_resist = "qmMoraleResist", bleed_resist = "qmBleedResist",
       wall_pass_bonus = "qmWallPassBonus", block_front = "qmBlockFront",
       morale_damage = "qmMoraleDamage", ammo_bonus = "qmAmmoBonus",
-      max_ammo_bonus = "qmMaxAmmoBonus",
+      max_ammo_bonus = "qmMaxAmmoBonus", damage_per_second = "qmDps",
     }
+    -- Numbers for objects: cover added to an object's cover, sight (blocks sight within this
+    -- radius), blast_resist (the chance in 100 a blast leaves it standing), burns (see catch_fire).
+    B.OBJECT_NUMBERS = { cover = true, sight = true, blast_resist = true, burns = true }
+    -- (burns: the chance in 100 each second that a fire near the object catches it.)
+    -- Numbers that are switches, never multiplied by an aura's scale.
+    B.FLAGS = { hawk_eye = true, head_shot = true, flamer = true, observing = true }
     -- The numbers some buff uses: only those get their wrappers.
     B.used = {}
 
@@ -89,6 +102,18 @@ do
       if type(name) ~= "string" or name == "" then warn("define: a buff needs a name") return nil end
       fields = fields or {}
       local d = { id = name, label = fields.name or name, time = 30, stack = fields.stack ~= false, stats = {} }
+      for k in pairs(B.OBJECT_NUMBERS) do
+        local v = fields[k]
+        if v ~= nil then
+          if type(v) == "number" then
+            d.objects = d.objects or {}
+            d.objects[k] = v
+            B.objects_used = true
+          else
+            warn(name .. ": " .. k .. " is a number")
+          end
+        end
+      end
       if fields.like ~= nil then
         local g = B.GAME[fields.like]
         if g then
@@ -112,7 +137,7 @@ do
             B.used[k] = true
           end
         elseif k ~= "like" and k ~= "name" and k ~= "time" and k ~= "stack" and k ~= "aura" and k ~= "held_by"
-          and k ~= "drain" then
+          and k ~= "drain" and not B.OBJECT_NUMBERS[k] then
           warn(name .. ": " .. tostring(k) .. " is not a buff number; left out")
         end
       end
@@ -133,12 +158,16 @@ do
       d.held_by = B.read_held_by(name, fields.held_by)
       B.auras[name] = d.aura and d or nil
       B.held[name] = d.held_by and d or nil
+      local h = d.held_by
+      B.object_held[name] = (h and (h.objects or h.trees or h.groups)) and d or nil
+      B.reach_objects[name] = (d.aura and d.aura.targets == "objects") and d or nil
+      if B.object_held[name] or B.reach_objects[name] then B.objects_dirty = true end
       B.defs[name] = d
       B.wrap()
       return d
     end
 
-    B.TARGETS = { allies = true, enemies = true, squad = true, all = true }
+    B.TARGETS = { allies = true, enemies = true, squad = true, all = true, objects = true }
 
     function B.read_aura(name, a)
       if a == nil then return nil end
@@ -148,10 +177,15 @@ do
       end
       local who = a.targets or "allies"
       if not B.TARGETS[who] then
-        warn(name .. ": aura targets " .. tostring(who) .. " is not allies, enemies, squad or all; allies")
+        warn(name .. ": aura targets " .. tostring(who) .. " is not allies, enemies, squad, all or objects; allies")
         who = "allies"
       end
-      return { radius = a.radius, targets = who, self = a.self ~= false }
+      local scale = tonumber(a.scale)
+      if scale ~= nil and scale < 0 then warn(name .. ": aura scale is 0 or more; left out") scale = nil end
+      local most = tonumber(a.max)
+      if most ~= nil and most < 1 then warn(name .. ": aura max is 1 or more; left out") most = nil end
+      return { radius = a.radius, targets = who, self = a.self ~= false, scale = scale,
+        max = most and math.floor(most) or (scale and 5 or 1) }
     end
 
     -- A list as a set; nil when it is not given or empty.
@@ -166,8 +200,11 @@ do
       if h == nil then return nil end
       if type(h) ~= "table" then warn(name .. ": held_by is a table; left out") return nil end
       local out = { classes = set(h.classes), units = set(h.units), ranks = set(h.ranks),
-        vehicles = set(h.vehicles), side = h.side }
-      if not (out.classes or out.units or out.ranks or out.vehicles or out.side) then
+        vehicles = set(h.vehicles), side = h.side, objects = set(h.objects), groups = set(h.groups),
+        trees = h.trees == true or set(h.trees) }
+      if not out.trees then out.trees = nil end
+      if not (out.classes or out.units or out.ranks or out.vehicles or out.side or out.objects
+        or out.groups or out.trees) then
         warn(name .. ": held_by names no one; left out")
         return nil
       end
@@ -179,7 +216,7 @@ do
     end
 
     -- The buff table the game keeps on the soldier: every field at 0, then the buff's.
-    local function make(d, time)
+    local function make(d, time, times)
       local t = time or d.time
       local buff = {
         buffType = d.label, buffTimer = (t == "lasting") and LASTING or t, qmBuff = d.id,
@@ -189,7 +226,11 @@ do
         stealth = 0, reactionBonus = 0, skillBonus = 0, moveBonus = 0, extinguishBonus = 0,
         defenseBonus = 0,
       }
-      for k, v in pairs(d.stats) do buff[B.STATS[k] or B.NUMBERS[k]] = v end
+      times = times or 1
+      for k, v in pairs(d.stats) do
+        buff[B.STATS[k] or B.NUMBERS[k]] = B.FLAGS[k] and v or v * times
+      end
+      buff.qmTimes = times
       return buff
     end
 
@@ -320,8 +361,9 @@ do
         if not h.ranks[dude.rank == nil and "recruit" or dude.rank] then return false end
         any = true
       end
-      -- side alone: every soldier of it; vehicles alone: none.
-      return any or (h.side ~= nil and h.vehicles == nil)
+      -- side alone: every soldier of it; vehicles or objects alone: none.
+      return any or (h.side ~= nil and h.vehicles == nil and h.objects == nil and h.trees == nil
+        and h.groups == nil)
     end
 
     -- The buffs a soldier holds, by their ids.
@@ -356,7 +398,8 @@ do
     local function spread(troops, wants)
       local vehicles = _G.player and _G.player.deployedVehicles
       for id, d in pairs(B.auras) do
-        if id == d.id then
+        -- An aura reaching objects reaches no soldier (hold_objects gives it).
+        if id == d.id and d.aura.targets ~= "objects" then
           local srcs = {}
           for i, dude in ipairs(troops) do
             local w = wants[i]
@@ -388,12 +431,19 @@ do
                 strip[#strip + 1] = i
               end
             end
+            local counting = d.aura.scale ~= nil
             for _, src in ipairs(srcs) do
               local k = math.floor((src.x or 0) / r)
               for j = k - 1, k + 1 do
                 for _, i in ipairs(strips[j] or NONE) do
                   local w, s = wants[i], troops[i]
-                  if not w[id] and s ~= src and reaches(src, s, r, who) then w[id] = true end
+                  if s ~= src and reaches(src, s, r, who) then
+                    if counting then
+                      w[id] = (type(w[id]) == "number" and w[id] or 0) + 1
+                    elseif not w[id] then
+                      w[id] = true
+                    end
+                  end
                 end
               end
             end
@@ -419,14 +469,19 @@ do
       for i = #dude.buff, 1, -1 do
         local b = dude.buff[i]
         if b.qmHeld then
-          if want[b.qmBuff] == true then want[b.qmBuff] = "have" else table.remove(dude.buff, i) end
+          local v = want[b.qmBuff]
+          if v ~= nil and v ~= "have" and B.times(b.qmBuff, v) == (b.qmTimes or 1) then
+            want[b.qmBuff] = "have"
+          else
+            table.remove(dude.buff, i)
+          end
         end
       end
       for name, v in pairs(want) do
-        if v == true then
+        if v ~= "have" and v then
           local d = held_def(name)
           if d then
-            local b = make(d, "lasting")
+            local b = make(d, "lasting", B.times(name, v))
             b.qmHeld = true
             dude.buff[#dude.buff + 1] = b
           end
@@ -614,6 +669,380 @@ do
       if type(w.ammo) == "number" and w.ammo > size then w.ammo = size end
     end
 
+    -- An aura's multiple for n holders in reach: 1, and scale more for each further one, up to
+    -- max holders. true (one holder, or a held buff) is 1.
+    function B.times(name, n)
+      if n == true or n == nil then return 1 end
+      local d = held_def(name)
+      local a = d and d.aura
+      if not (a and a.scale) then return 1 end
+      local k = math.min(n, a.max or 5)
+      return 1 + a.scale * (k - 1)
+    end
+
+    -- Objects that hold buffs ------------------------------------------------------------------
+    -- The lists objects stand in, and what each one is called for held_by.objects: its
+    -- catalogue name (QM.Map's), its own id (a map group member's "<mod>:<id>"), its game name.
+    B.OBJECT_LISTS = { "placeables", "deco", "buildings", "rocks", "forest" }
+    local function object_names(e, list)
+      local out = {}
+      if e.qmObject then out[#out + 1] = e.qmObject end
+      if e.qmId then out[#out + 1] = e.qmId end
+      if type(e.name) == "string" then out[#out + 1] = e.name end
+      local Map = _G.QM and _G.QM.Map
+      if list ~= "forest" and Map and Map.object_of then
+        local ok, n = pcall(Map.object_of, e)
+        if ok and n then out[#out + 1] = n end
+      end
+      return out
+    end
+    local function object_holds(h, e, list)
+      -- An object of no side takes the buff's; one placed for a side holds only that side's.
+      if h.side and e.qmSide and e.qmSide ~= h.side then return false end
+      if list == "forest" then
+        if h.trees == true or (type(h.trees) == "table" and h.trees[tonumber(e.type) or -1]) then return true end
+      end
+      if h.groups and ((e.qmMapGroup and h.groups[e.qmMapGroup]) or (e.qmMapMember and h.groups[e.qmMapMember])) then return true end
+      if h.objects then
+        for _, n in ipairs(object_names(e, list)) do
+          if h.objects[n] then return true end
+        end
+      end
+      return false
+    end
+
+    -- What the lists look like now: their lengths, and a count QM.Map bumps on place and remove.
+    local function signature(p)
+      local s = tostring(B.objects_version or 0)
+      for _, l in ipairs(B.OBJECT_LISTS) do s = s .. ":" .. (type(p[l]) == "table" and #p[l] or 0) end
+      return s
+    end
+    function B.objects_changed() B.objects_version = (B.objects_version or 0) + 1 end
+
+    -- A map group's buffs (its buffs key): held by every object the group put down.
+    function B.held_by_group(name, group)
+      local d = B.defs[name]
+      if not d then
+        if not B.warned[name] then warn("a map group names the buff " .. tostring(name) .. ", which there is not") B.warned[name] = true end
+        return false
+      end
+      d.held_by = d.held_by or {}
+      d.held_by.groups = d.held_by.groups or {}
+      if not d.held_by.groups[group] then
+        d.held_by.groups[group] = true
+        B.held[d.id] = d
+        B.object_held[d.id] = d
+        if d.objects then B.objects_used = true end
+        B.objects_dirty = true
+        B.wrap()
+      end
+      return true
+    end
+
+    -- Per buff an object holds: its holders, in cells of the aura's radius. Rebuilt when the
+    -- map's lists change, not each second.
+    function B.object_holders()
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or not next(B.object_held) then return {} end
+      local sig = signature(p)
+      if B.held_cache and not B.objects_dirty and B.held_sig == sig then return B.held_cache end
+      local out = {}
+      for name, d in pairs(B.object_held) do
+        if name == d.id then
+          local r = d.aura and d.aura.radius or 64
+          local cell = math.max(64, r)
+          local g = { def = d, cell = cell, cells = {}, list = {} }
+          for _, l in ipairs(B.OBJECT_LISTS) do
+            for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
+              if type(e) == "table" and tonumber(e.x) and tonumber(e.y) and object_holds(d.held_by, e, l) then
+                local src = { x = e.x, y = e.y, faction = e.qmSide or d.held_by.side or "allied", entry = e }
+                g.list[#g.list + 1] = src
+                local k = math.floor(e.x / cell) .. "," .. math.floor(e.y / cell)
+                local c = g.cells[k]
+                if not c then c = {} g.cells[k] = c end
+                c[#c + 1] = src
+              end
+            end
+          end
+          out[name] = g
+        end
+      end
+      B.held_cache, B.held_sig, B.objects_dirty = out, sig, false
+      return out
+    end
+
+    -- The holders of g within reach of spot s, counted (who: the aura's targets).
+    local function count_near(g, s, r, who)
+      local cx, cy = math.floor((s.x or 0) / g.cell), math.floor((s.y or 0) / g.cell)
+      local n = 0
+      for i = cx - 1, cx + 1 do
+        for j = cy - 1, cy + 1 do
+          for _, src in ipairs(g.cells[i .. "," .. j] or NONE) do
+            if reaches(src, s, r, who) then n = n + 1 end
+          end
+        end
+      end
+      return n
+    end
+    B.count_near = count_near
+
+    -- Soldiers reached by objects' auras: the count of holders in reach (for scale).
+    local function spread_objects(troops, wants)
+      for name, g in pairs(B.object_holders()) do
+        local a = g.def.aura
+        if a and a.targets ~= "objects" and #g.list > 0 then
+          for i, s in ipairs(troops) do
+            local w = wants[i]
+            if w and alive(s) then
+              local n = count_near(g, s, a.radius, a.targets)
+              if n > 0 then
+                local had = w[name]
+                w[name] = (type(had) == "number" and math.max(had, n)) or (had == true and math.max(1, n)) or n
+              end
+            end
+          end
+        end
+      end
+    end
+
+    -- Object numbers: each object's from the buffs it holds and the auras reaching objects,
+    -- added up, then put on the object (and what was put before taken off).
+    local function cover_of(p, e)
+      local out = {}
+      for _, gt in ipairs(type(p.groundType) == "table" and p.groundType or {}) do
+        if type(gt) == "table" and (tonumber(gt.qmCoverBase) or tonumber(gt.cover) or 0) > 0
+          and ((e.cheeseID ~= nil and gt.cheeseID == e.cheeseID) or (e.qmGroup ~= nil and gt.qmGroup == e.qmGroup)) then
+          out[#out + 1] = gt
+        end
+      end
+      return out
+    end
+    local function put_numbers(p, e, nums)
+      local had = e.qmObjNums or {}
+      -- cover: each of its ground entries from the cover it had before, clamped to 0..100.
+      local add = nums.cover or 0
+      if add ~= (had.cover or 0) then
+        for _, gt in ipairs(cover_of(p, e)) do
+          if gt.qmCoverBase == nil then gt.qmCoverBase = tonumber(gt.cover) or 0 end
+          gt.cover = math.max(0, math.min(100, gt.qmCoverBase + add))
+          gt.qmCoverAdd = add
+        end
+      end
+      -- sight: a blocker of its own in player.losBlockers (hold_objects took the last pass's out),
+      -- kept out of the smoke's removal.
+      local r = nums.sight or 0
+      if r > 0 then
+        e.qmSightBlocker = { x = e.x, y = e.y, radius = r, type = "qmObject" }
+        p.losBlockers = p.losBlockers or {}
+        table.insert(p.losBlockers, e.qmSightBlocker)
+        B.guard_smoke()
+      else
+        e.qmSightBlocker = nil
+      end
+      e.qmBlastResist = (nums.blast_resist or 0) > 0 and nums.blast_resist or nil
+      e.qmBurns = (nums.burns or 0) > 0 and nums.burns or nil
+      e.qmObjNums = next(nums) and nums or nil
+      if e.qmBlastResist then B.guard_blasts() end
+    end
+    B.put_numbers = put_numbers
+
+    function B.hold_objects(troops)
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or not B.objects_used then return end
+      local want = {}   -- entry -> numbers
+      local function add(e, d, times)
+        local n = want[e]
+        if not n then n = {} want[e] = n end
+        for k, v in pairs(d.objects) do n[k] = (n[k] or 0) + v * (times or 1) end
+      end
+      for name, g in pairs(B.object_holders()) do
+        if g.def.objects then
+          for _, src in ipairs(g.list) do add(src.entry, g.def) end
+        end
+      end
+      -- Auras that reach objects, from soldiers and vehicles that hold them.
+      for name, d in pairs(B.reach_objects) do
+        if name == d.id and d.objects then
+          local srcs = {}
+          for _, s in ipairs(troops or {}) do
+            if type(s) == "table" and alive(s) and B.has(s, name) then srcs[#srcs + 1] = s end
+          end
+          local h = d.held_by
+          if h and h.vehicles then
+            for _, v in ipairs(type(p.deployedVehicles) == "table" and p.deployedVehicles or {}) do
+              if type(v) == "table" and (v.dead or 0) == 0 and h.vehicles[v.tag] then srcs[#srcs + 1] = v end
+            end
+          end
+          local r2 = d.aura.radius * d.aura.radius
+          for _, src in ipairs(srcs) do
+            for _, l in ipairs(B.OBJECT_LISTS) do
+              for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
+                if type(e) == "table" and tonumber(e.x) then
+                  local dx, dy = e.x - (src.x or 0), e.y - (src.y or 0)
+                  if dx * dx + dy * dy <= r2 then add(e, d) end
+                end
+              end
+            end
+          end
+        end
+      end
+      -- The objects' sight blockers, taken out to be put back for those still wanted: one copy
+      -- each, whatever a save or the game did to the list.
+      local list = p.losBlockers
+      if type(list) == "table" then
+        for i = #list, 1, -1 do
+          if type(list[i]) == "table" and list[i].type == "qmObject" then table.remove(list, i) end
+        end
+      end
+      -- After a load, the objects that had numbers are found on the map.
+      if B.with_numbers == nil then
+        B.with_numbers = {}
+        for _, l in ipairs(B.OBJECT_LISTS) do
+          for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
+            if type(e) == "table" and e.qmObjNums then table.insert(B.with_numbers, e) end
+          end
+        end
+      end
+      -- Off what no longer holds any, on what does.
+      for _, e in ipairs(B.with_numbers) do
+        if not want[e] then put_numbers(p, e, {}) end
+      end
+      local now = {}
+      for e, nums in pairs(want) do
+        put_numbers(p, e, nums)
+        now[#now + 1] = e
+      end
+      B.with_numbers = now
+      B.catch_fire(p)
+    end
+
+    -- The game ends a smoke grenade's cloud by removing the sight blocker nearest its spot
+    -- (removeSmokeLos): an object's own blocker is kept out of that search.
+    function B.guard_smoke()
+      local game = rawget(_G, "removeSmokeLos")
+      if B.smoke_guarded or type(game) ~= "function" then return end
+      B.smoke_guarded = true
+      _G.removeSmokeLos = function(...)
+        local list = type(player) == "table" and player.losBlockers
+        if type(list) ~= "table" then return game(...) end
+        local kept = {}
+        for i = #list, 1, -1 do
+          if type(list[i]) == "table" and list[i].type == "qmObject" then kept[#kept + 1] = table.remove(list, i) end
+        end
+        local r = { pcall(game, ...) }
+        for i = #kept, 1, -1 do list[#list + 1] = kept[i] end
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end
+    end
+
+    -- blast_resist: before the game's blast (destruction), each object it would take that
+    -- passes its roll is taken out of its list, and put back after.
+    function B.guard_blasts()
+      if B.blasts_guarded or type(rawget(_G, "destruction")) ~= "function" then return end
+      B.blasts_guarded = true
+      wrap_game("destruction", function(orig) return function(x, y, radius, ...)
+        local p = rawget(_G, "player")
+        local kept = {}
+        if type(p) == "table" and tonumber(x) and tonumber(y) and tonumber(radius) then
+          -- 100 more: the game takes some standing objects when a point 100 to a side is in reach.
+          local r2 = (radius + 100) * (radius + 100)
+          for _, l in ipairs(B.OBJECT_LISTS) do
+            local list = p[l]
+            if type(list) == "table" then
+              for i = #list, 1, -1 do
+                local e = list[i]
+                if type(e) == "table" and e.qmBlastResist and tonumber(e.x) then
+                  local dx, dy = e.x - x, e.y - y
+                  if dx * dx + dy * dy <= r2 and math.random(100) <= e.qmBlastResist then
+                    kept[#kept + 1] = { l, table.remove(list, i) }
+                  end
+                end
+              end
+            end
+          end
+        end
+        local r = { pcall(orig, x, y, radius, ...) }
+        for i = #kept, 1, -1 do
+          local list = p[kept[i][1]]
+          list[#list + 1] = kept[i][2]
+        end
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end end)
+    end
+
+    -- burns: each second, a fire near an object (within the game's reach for one, size * 75)
+    -- gives it that chance in 100 to catch: a fire of the game's on it, as big as the object
+    -- (its width / 25, 3 to 20), none again while it burns, at most MAX_BURNING at once. When
+    -- its fire is out, it has burnt down: destroyed as a blast leaves it (map groups' helper).
+    B.MAX_BURNING = 20
+    local function burnt_down(p, e)
+      local Gr = _G.QM.Maps and _G.QM.Maps.Groups
+      if not (Gr and Gr.destroy_one) then return end
+      for _, l in ipairs({ "placeables", "deco", "buildings", "forest" }) do
+        for _, o in ipairs(type(p[l]) == "table" and p[l] or {}) do
+          if o == e then pcall(Gr.destroy_one, p, e, l) return end
+        end
+      end
+    end
+    local function catch_fire(p)
+      local make = rawget(_G, "createFire")
+      if type(make) ~= "function" or type(p.fire) ~= "table" then return end
+      local burning_now = 0
+      for _, e in ipairs(B.with_numbers or {}) do
+        if e.qmFire then
+          local burning = false
+          -- Its fire, or one where it was (a loaded save holds a copy of it).
+          for _, f in ipairs(p.fire) do
+            if f == e.qmFire or (f.x == e.qmFire.x and f.y == e.qmFire.y) then burning = true break end
+          end
+          if burning then burning_now = burning_now + 1
+          else
+            e.qmFire = nil
+            e.qmBurnt = true
+            burnt_down(p, e)
+          end
+        end
+      end
+      if #p.fire == 0 then return end
+      for _, e in ipairs(B.with_numbers or {}) do
+        if e.qmBurns and not e.qmFire and not e.qmBurnt and burning_now < B.MAX_BURNING then
+          for _, f in ipairs(p.fire) do
+            local r = (tonumber(f.size) or 0) * 75
+            local dx, dy = (f.x or 0) - e.x, (f.y or 0) - e.y
+            if dx * dx + dy * dy < r * r and math.random(100) <= e.qmBurns then
+              local w = e.qmBox and (e.qmBox[3] - e.qmBox[1]) or 100
+              pcall(make, e.x, e.y, math.max(3, math.min(20, w / 25)))
+              e.qmFire = p.fire[#p.fire]
+              burning_now = burning_now + 1
+              break
+            end
+          end
+        end
+      end
+    end
+    B.catch_fire = catch_fire
+
+    -- damage_per_second: taken each second from those who have it, as a fragment's damage is
+    -- (death at 10 health or less).
+    local function burn_dps(troops)
+      if not B.used.damage_per_second then return end
+      for _, dude in ipairs(troops) do
+        if type(dude) == "table" and alive(dude) then
+          local n = B.total(dude, "damage_per_second")
+          if n > 0 then
+            dude.health = dude.health - n
+            if dude.health <= 10 and (dude.called or 0) == 0 and dude.dead ~= 1 then
+              local loot, death = rawget(_G, "dropLoot"), rawget(_G, "death")
+              if type(loot) == "function" then pcall(loot, dude) end
+              if type(death) == "function" then pcall(death, dude) end
+            end
+          end
+        end
+      end
+    end
+
     -- Every deployed soldier's held buffs and the auras that reach him, put on and off. The
     -- game adds up buffs once a second (buffUpdate), so this runs then, just before.
     function B.hold_all()
@@ -624,9 +1053,12 @@ do
         if type(dude) == "table" then wants[i] = wanted(dude) end
       end
       if next(B.auras) then spread(troops, wants) end
+      if next(B.object_held) then spread_objects(troops, wants) end
       for i, dude in ipairs(troops) do
         if wants[i] then B.hold(dude, wants[i]) end
       end
+      B.hold_objects(troops)
+      burn_dps(troops)
       if B.used.max_ammo_bonus then
         for _, dude in ipairs(troops) do B.magazine(dude) end
       end

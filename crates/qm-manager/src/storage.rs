@@ -187,8 +187,9 @@ impl WindowSettings {
 }
 
 /// `fs::rename`, tried again for up to half a second while Windows refuses it: a file just
-/// written can be held open for a moment by a virus scanner or the search indexer.
-fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
+/// written can be held open for a moment by a virus scanner or the search indexer, or by
+/// another writer's rename onto the same file.
+pub(crate) fn rename_retrying(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match fs::rename(from, to) {

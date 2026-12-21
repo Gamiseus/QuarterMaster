@@ -1,0 +1,18 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Buffs held by map objects: woods that slow and hide those among the trees, sandbags that hold better, an engineer who strengthens the cover round him, and barbed wire that cuts.",
+  "category": "Gameplay",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "buffs",
+    "buff_auras",
+    "object_buffs"
+  ]
+}

@@ -71,11 +71,16 @@ do
 
     -- The plan: roads first (each entry in turn), then buildings by entry and layout, then the
     -- rooftops, then where roads cross. Every number is a whole number, so Lua and Rust agree.
-    -- A road down the map (the game's) is { kind, x, y = 360, length = 720 }; one along it is
-    -- { kind, x, y, length, along = true }, x and y its middle.
+    -- A road down the map (the game's) is { kind, x, y = H / 2, length = H } (H the map's
+    -- height, 720 unless the type sets one); one along it is { kind, x, y, length, along = true },
+    -- x and y its middle. Every height rule reads H, so 720 plans exactly as it always has.
+    function M.height_of(t)
+      return math.max(720, math.min(65535, math.floor(tonumber(type(t) == "table" and t.height) or 720)))
+    end
     function M.plan(t, seed, length)
       local R = M.rng(seed)
       local L = math.floor(tonumber(length) or tonumber(t.length) or M.LENGTH)
+      local H = M.height_of(t)
       local out = { roads = {}, buildings = {}, rooftops = {}, crossings = {}, lots = {}, dropped = 0 }
       local rects = {}
       local function road_ok(x)
@@ -138,11 +143,11 @@ do
           local ys = type(e.rows) == "table" and #e.rows > 0 and e.rows or nil
           for i = 1, math.floor(tonumber(e.count) or (ys and #ys or 1)) do
             if ys then
-              local y = math.floor(tonumber(ys[((i - 1) % #ys) + 1]) or 360)
+              local y = math.floor(tonumber(ys[((i - 1) % #ys) + 1]) or half(H))
               along(e.kind or "dirt", a, b, y)
             else
               for _ = 1, 30 do
-                local y = 120 + R(481) - 1
+                local y = 120 + R(H - 239) - 1
                 if lane_ok(y, a, b) then
                   along(e.kind or "dirt", a, b, y)
                   break
@@ -158,7 +163,7 @@ do
             for _ = 1, 30 do
               local x = a + R(b - a + 1) - 1
               if road_ok(x) then
-                out.roads[#out.roads + 1] = { kind = e.kind or "dirt", x = x, y = 360, length = 720 }
+                out.roads[#out.roads + 1] = { kind = e.kind or "dirt", x = x, y = half(H), length = H }
                 break
               end
             end
@@ -189,14 +194,14 @@ do
           -- An empty lot in place of a building, at the entry's vacant chance in 100.
           local function empty() return vacant > 0 and R(100) <= vacant end
           if layout == "rows" then
-            local ys = type(e.rows) == "table" and #e.rows > 0 and e.rows or { 180, 540 }
+            local ys = type(e.rows) == "table" and #e.rows > 0 and e.rows or { half(half(H)), H - half(half(H)) }
             local cur = {}
             for i = 1, #ys do cur[i] = a end
             for k = 1, count do
               local i = ((k - 1) % #ys) + 1
               local o = pick()
               local kw, kl = o[2], o[3]
-              local y0 = math.floor(tonumber(ys[i]) or 360) - half(kl)
+              local y0 = math.floor(tonumber(ys[i]) or half(H)) - half(kl)
               local done = false
               while cur[i] + kw <= b do
                 local x0 = cur[i]
@@ -216,10 +221,10 @@ do
             local section = math.max(1, math.floor(tonumber(e.section) or 1))
             local ys = {}
             if type(e.rows) == "table" and #e.rows > 0 then
-              for i, y in ipairs(e.rows) do ys[i] = math.floor(tonumber(y) or 360) end
+              for i, y in ipairs(e.rows) do ys[i] = math.floor(tonumber(y) or half(H)) end
             else
-              local n = math.max(1, math.floor((640 + sw) / (l + sw)))
-              local top = 40 + half(640 - (n * l + (n - 1) * sw))
+              local n = math.max(1, math.floor((H - 80 + sw) / (l + sw)))
+              local top = 40 + half(H - 80 - (n * l + (n - 1) * sw))
               for r = 1, n do ys[r] = top + (r - 1) * (l + sw) + half(l) end
             end
             -- Each building in the middle of its place across, and set toward the street between
@@ -254,7 +259,7 @@ do
               col = col + 1
               if col % section == 0 then
                 if k < count and street ~= "none" then
-                  out.roads[#out.roads + 1] = { kind = street, x = x0 + w + half(sw), y = 360, length = 720 }
+                  out.roads[#out.roads + 1] = { kind = street, x = x0 + w + half(sw), y = half(H), length = H }
                 end
                 cur = x0 + w + sw
               else
@@ -290,7 +295,7 @@ do
               local kw, kl = o[2], o[3]
               for _ = 1, 40 do
                 local cx = a + half(kw) + R(math.max(1, b - a - kw + 1)) - 1
-                local cy = 40 + half(kl) + R(math.max(1, 641 - kl)) - 1
+                local cy = 40 + half(kl) + R(math.max(1, H - 79 - kl)) - 1
                 local x0, y0 = cx - half(kw), cy - half(kl)
                 if not hits(x0, y0, x0 + kw, y0 + kl, gap) then
                   if empty() then lot(x0, y0, kw, kl) else put(o[1], x0, y0, kw, kl) end
@@ -366,6 +371,7 @@ do
           Map.prepare(one, full .. ":rooftops")
         end
       end
+      if type(d.groups) == "table" and M.Groups then M.Groups.prepare(d) end
       if M.types[full] == nil then M.list[#M.list + 1] = full end
       M.types[full] = d
       M.install()
@@ -443,18 +449,24 @@ do
     M.hold = hold
 
     -- A road as the game lays one: the strip, its floor, the ground cleared beside it, pebbles.
-    local function lay_road(p, kind, x)
+    local function lay_road(p, kind, x, H)
+      H = H or 720
       local name = M.ROADS[kind] or "dirtRoad"
-      local r = { name = name, x = x, y = 360, size = 10, rotation = 0, cheeseID = dice(9999999999) }
+      local id = dice(9999999999)
       p.road = type(p.road) == "table" and p.road or {}
-      p.road[#p.road + 1] = r
+      local r
+      for band = 0, math.ceil(H / 720) - 1 do
+        local one = { name = name, x = x, y = 360 + 720 * band, size = 10, rotation = 0, cheeseID = id }
+        p.road[#p.road + 1] = one
+        r = r or one
+      end
       p.groundType[#p.groundType + 1] = { name = kind == "cobble" and "concrete" or "", incline = 0, x = x - 80, y = 0,
-        radius = 0, width = 90, length = 720, offSet = 0, noisy = "yes", noiseRange = 300, slowy = "no", parts = "no",
-        smoke = "no", water = "no", cover = 0, cheeseID = r.cheeseID }
+        radius = 0, width = 90, length = H, offSet = 0, noisy = "yes", noiseRange = 300, slowy = "no", parts = "no",
+        smoke = "no", water = "no", cover = 0, cheeseID = id }
       if type(rawget(_G, "roadClear")) == "function" then pcall(roadClear, r) end
       for _, stem in ipairs({ "roadPebble", "dirt" }) do
-        for _ = 1, 50 do
-          p.deco[#p.deco + 1] = { name = stem .. dice(3), x = x + dice(160) - 80, y = dice(720), size = dice(20) / 2, imunity = 1 }
+        for _ = 1, math.floor(50 * (H / 720)) do
+          p.deco[#p.deco + 1] = { name = stem .. dice(3), x = x + dice(160) - 80, y = dice(H), size = dice(20) / 2, imunity = 1 }
         end
       end
       return r
@@ -557,6 +569,32 @@ do
       if k > 1 and tonumber(e.size) then e.size = e.size / k end
     end
 
+    -- A rooftop (rt: a rooftops table, its image prepared) on the building e, at x, y: an
+    -- object with the high ground's aura, kept on the roof and drawn over it. The map type's
+    -- rooftops and a group's (QM.Maps.Groups) both come here.
+    function M.put_rooftop(p, rt, building, x, y, name)
+      local Map = _G.QM.Map
+      if not (Map and Map.place) then return nil end
+      local object = rt.object or (rt.qmImage and "prop") or "sandBags"
+      local aura = rt.aura
+      if aura == nil and rt.buff ~= false then
+        aura = { buff = rt.buff or "highGround", radius = tonumber(rt.radius) or 80, targets = "all" }
+      end
+      local e = Map.place(object, x, y, { image = rt.qmImage, image_key = rt.qmImageKey, size = rt.size,
+        rotation = rt.rotation, cover = rt.cover, aura = aura, side = "allied", id = "rooftop" })
+      if not e then return nil end
+      fit_roof(e, building.qmBox, rt.rotation == nil)
+      -- Drawn over the roof it stands on (QM.Map.roofs), with all its builder put down.
+      for _, l in ipairs({ "placeables", "deco" }) do
+        for _, o in ipairs(p[l]) do
+          if o == e or (e.qmGroup ~= nil and o.qmGroup == e.qmGroup) then o.qmOnRoof = building.cheeseID end
+        end
+      end
+      p.qmRooftops = type(p.qmRooftops) == "table" and p.qmRooftops or {}
+      p.qmRooftops[#p.qmRooftops + 1] = { x = x, y = y, object = name }
+      return e
+    end
+
     -- A building with doors (its QM.Structures profile) is turned, half a turn (or a quarter
     -- when it is square), so a door faces a street within FACE_STREET, else an alley: a building
     -- beside it within FACE_ALLEY with no street between. Unturned when nothing is better.
@@ -619,15 +657,44 @@ do
 
     -- Per 1000 px of map, the most of each scatter (the game's own loops never give up).
     M.CAPS = { trees = 40, rocks = 10, hedges = 2, leaves = 150, flowers = 60, plants = 60, mud = 4, spots = 20, objects = 40 }
-    local function capped(what, n, L)
+    local function capped(what, n, L, H)
       n = math.floor(tonumber(n) or 0)
-      local most = math.floor(M.CAPS[what] * L / 1000)
+      local most = math.floor(M.CAPS[what] * L / 1000 * ((H or 720) / 720))
       if n > most then
         warn(what .. ": " .. n .. " is more than this map holds; " .. most .. " are put down")
         n = most
       end
       return math.max(0, n)
     end
+
+    -- The game's own scatter (createTree and the rest) fills 0 to 720 and keeps clear of what
+    -- is there. On a taller map it runs once for each 720-high band, with the whole map moved up
+    -- by the band's top while it runs, so it keeps clear of what is really there; n is shared
+    -- out by the bands' heights.
+    local SHIFTED = { "groundType", "deco", "placeables", "buildings", "forest", "rocks", "leaves", "bgPatch", "road", "lootables" }
+    local function shift(p, dy)
+      for _, l in ipairs(SHIFTED) do
+        for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
+          if type(e) == "table" and tonumber(e.y) then e.y = e.y + dy end
+        end
+      end
+    end
+    local function banded(p, H, name, n)
+      if H <= 720 then return call(name, n) end
+      local bands, left = math.ceil(H / 720), n
+      for band = 0, bands - 1 do
+        local top = band * 720
+        local share = band == bands - 1 and left or math.floor(n * math.min(720, H - top) / H + 0.5)
+        left = left - share
+        if share > 0 then
+          shift(p, -top)
+          call(name, share)
+          shift(p, top)
+        end
+      end
+      return true
+    end
+    M.banded = banded
 
     function M.build(t, seed)
       if type(t) == "string" then t = M.find(t) end
@@ -637,6 +704,7 @@ do
         if type(p[l]) ~= "table" then p[l] = {} end
       end
       seed = math.floor(tonumber(seed) or dice(2147483646))
+      p.qmAreas, p.qmRidges = nil, nil
       local saved
       if love and love.math and love.math.getRandomState then
         saved = love.math.getRandomState()
@@ -648,18 +716,25 @@ do
         p.endLine = math.floor(tonumber(t.length) * (1 + stretch / 100))
       end
       local L = tonumber(p.endLine) or M.LENGTH
+      -- The height: the type's sets the map's (QM.Maps.size); one set by a type before is taken off.
+      local H = M.height_of(t)
+      if t.height then
+        p.qmMapHeight, p.qmMapHeightBy = H, "map_type"
+      elseif p.qmMapHeightBy == "map_type" then
+        p.qmMapHeight, p.qmMapHeightBy = nil, nil
+      end
       local C = _G.QM.Campaign
       if type(t.start) == "string" and C and C.BUILDERS and C.BUILDERS[t.start] then call(C.BUILDERS[t.start][1]) end
       local g = type(t.ground) == "table" and t.ground or {}
-      local spots = capped("spots", g.spots or 50, L)
+      local spots = capped("spots", g.spots or 50, L, H)
       for _ = 1, spots do
-        p.bgPatch[#p.bgPatch + 1] = { x = dice(L + 200), y = dice(720), rotation = math.rad(dice(360)), name = "bg" .. dice(6), scale = dice(3) }
+        p.bgPatch[#p.bgPatch + 1] = { x = dice(L + 200), y = dice(H), rotation = math.rad(dice(360)), name = "bg" .. dice(6), scale = dice(3) }
       end
-      if (tonumber(g.mud) or 0) > 0 then call("createMud", capped("mud", g.mud, L)) end
+      if (tonumber(g.mud) or 0) > 0 then banded(p, H, "createMud", capped("mud", g.mud, L, H)) end
       local plan = M.plan(t, seed, L)
       if plan.dropped > 0 then warn(t.id .. ": " .. plan.dropped .. " buildings did not fit") end
       for _, r in ipairs(plan.roads) do
-        if r.along then lay_along(p, r.kind, r.x, r.y, r.length) else lay_road(p, r.kind, r.x) end
+        if r.along then lay_along(p, r.kind, r.x, r.y, r.length) else lay_road(p, r.kind, r.x, H) end
       end
       for _, b in ipairs(plan.lots) do lay_lot(p, b) end
       p.qmCrossings, p.qmLots = plan.crossings, plan.lots
@@ -684,38 +759,20 @@ do
       local rt = t.rooftops
       for _, i in ipairs(plan.rooftops) do
         local b = plan.buildings[i]
-        if made[i] and type(rt) == "table" then
-          local object = rt.object or (rt.qmImage and "prop") or "sandBags"
-          local aura = rt.aura
-          if aura == nil and rt.buff ~= false then
-            aura = { buff = rt.buff or "highGround", radius = tonumber(rt.radius) or 80, targets = "all" }
-          end
-          local e = Map.place(object, b.x, b.y, { image = rt.qmImage, image_key = rt.qmImageKey, size = rt.size,
-            rotation = rt.rotation, cover = rt.cover, aura = aura, side = "allied", id = "rooftop" })
-          if e then
-            fit_roof(e, made[i].qmBox, rt.rotation == nil)
-            -- Drawn over the roof it stands on (QM.Map.roofs), with all its builder put down.
-            for _, l in ipairs({ "placeables", "deco" }) do
-              for _, o in ipairs(p[l]) do
-                if o == e or (e.qmGroup ~= nil and o.qmGroup == e.qmGroup) then o.qmOnRoof = made[i].cheeseID end
-              end
-            end
-            p.qmRooftops[#p.qmRooftops + 1] = { x = b.x, y = b.y, object = b.object }
-          end
-        end
+        if made[i] and type(rt) == "table" then M.put_rooftop(p, rt, made[i], b.x, b.y, b.object) end
       end
-      if (tonumber(t.trees) or 0) > 0 then call("createTree", capped("trees", t.trees, L)) end
-      if (tonumber(t.rocks) or 0) > 0 then call("createRock", capped("rocks", t.rocks, L)) end
-      if (tonumber(t.hedges) or 0) > 0 then call("createHedge", capped("hedges", t.hedges, L)) end
+      if (tonumber(t.trees) or 0) > 0 then banded(p, H, "createTree", capped("trees", t.trees, L, H)) end
+      if (tonumber(t.rocks) or 0) > 0 then banded(p, H, "createRock", capped("rocks", t.rocks, L, H)) end
+      if (tonumber(t.hedges) or 0) > 0 then banded(p, H, "createHedge", capped("hedges", t.hedges, L, H)) end
       for _, k in ipairs({ { "leaves", "createLeave" }, { "flowers", "createFlower" }, { "plants", "createPlant" } }) do
-        if (tonumber(g[k[1]]) or 0) > 0 then call(k[2], capped(k[1], g[k[1]], L)) end
+        if (tonumber(g[k[1]]) or 0) > 0 then banded(p, H, k[2], capped(k[1], g[k[1]], L, H)) end
       end
       clear_roads(p, plan.roads)
       -- Objects: each where the whole of it is clear of the buildings and the objects already
       -- down. on_roads = true puts all of an entry on the roads, turned along them; false keeps
       -- them off; unset, things a street has (vehicles, carts, crates, barrels, barricades,
       -- rubble: QM.Map.OBJECTS' roads) stand on one a third of the time, the rest keep off.
-      local left = math.floor(M.CAPS.objects * L / 1000)
+      local left = math.floor(M.CAPS.objects * L / 1000 * (H / 720))
       local occ = Map and Map.occupied and Map.occupied() or {}
       local dropped = 0
       for _, o in ipairs(type(t.objects) == "table" and t.objects or {}) do
@@ -725,7 +782,7 @@ do
         if def and not (o.on_roads == true and #roads == 0) then
           local on_road = false
           local function spot()
-            if not on_road then return 600 + dice(math.max(1, L - 700)), 40 + dice(640) end
+            if not on_road then return 600 + dice(math.max(1, L - 700)), 40 + dice(H - 80) end
             local r = roads[dice(#roads)]
             -- Along the road (vehicles), across it (roadblocks), or as it falls. An image's
             -- long side is its length: a car drawn across the screen, a truck drawn down it.
@@ -744,12 +801,12 @@ do
               if x1 <= x0 then return nil end
               return x0 + dice(x1 - x0), r.y + dice(81) - 41, deg
             end
-            return r.x + dice(41) - 21, 60 + dice(600), deg
+            return r.x + dice(41) - 21, 60 + dice(H - 120), deg
           end
           local function check(e, list)
             local b = Map.footprint(e, list)
             if not b then return true end
-            if b[2] < 0 or b[4] > 720 then return false end
+            if b[2] < 0 or b[4] > H then return false end
             if not Map.fits_in(occ, b, { roads = on_road, pad = 15 }) then return false end
             occ[#occ + 1] = { b, "object", e }
             return true
@@ -769,6 +826,8 @@ do
         end
       end
       if dropped > 0 then warn(t.id .. ": " .. dropped .. " objects found no room") end
+      -- Groups, after the type's own keys and on random numbers of their own.
+      if (type(t.groups) == "table" or type(t.fixed) == "table") and M.Groups then M.Groups.build(t, seed, t.owner) end
       -- Deco to the end, so the game's check for an empty far end keeps the length.
       p.deco[#p.deco + 1] = { name = "dirt1", x = L + 300, y = 360, size = 2, rotation = 0 }
       M.snow(p, t.snow)
@@ -822,7 +881,9 @@ do
         if value == true then
           for i = #(p.bgPatch or {}), 1, -1 do
             local n = p.bgPatch[i].name
-            if type(n) == "string" and n:match("^bg%d$") then table.remove(p.bgPatch, i) end
+            -- The game's ground patches go under the snow; a mod's own pictures stay (their looks
+            -- can have snow of their own).
+            if type(n) == "string" and n:match("^bg%d$") and p.bgPatch[i].qmArt == nil then table.remove(p.bgPatch, i) end
           end
           for i = #(p.deco or {}), 1, -1 do
             local d = p.deco[i]
@@ -882,7 +943,7 @@ do
           if ok and err then return end
           warn(d.id .. ": " .. tostring(err) .. "; the game's field instead")
         end
-        if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong = nil, nil, nil, nil, nil end
+        if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges = nil, nil, nil, nil, nil, nil, nil end
         hold(nil)
         return game(...)
       end)
@@ -891,7 +952,7 @@ do
       if type(rawget(_G, "generateBiome")) == "function" then
         wrap("generateBiome", function(game, ...)
           local p = rawget(_G, "player")
-          if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong = nil, nil, nil, nil, nil end
+          if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges = nil, nil, nil, nil, nil, nil, nil end
           hold(nil)
           return game(...)
         end)

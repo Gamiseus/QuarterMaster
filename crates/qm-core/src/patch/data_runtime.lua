@@ -41,6 +41,23 @@ do
       return nil
     end
 
+    -- A mod's picture as pixels (love.image ImageData), to make another picture from.
+    function D.image_data(path)
+      local f = io.open(tostring(path), "rb")
+      if not f then
+        print("[QM][Data] missing file " .. tostring(path))
+        return nil
+      end
+      local bytes = f:read("*a")
+      f:close()
+      local ok, data = pcall(function()
+        return love.image.newImageData(love.filesystem.newFileData(bytes, tostring(path):match("[^/]+$") or "ground.png"))
+      end)
+      if ok and data then return data end
+      print("[QM][Data] can't read image " .. tostring(path) .. ": " .. tostring(data))
+      return nil
+    end
+
     -- An entry's icon_file (see D.image) made its icon_image.
     function D.icon(k)
       if k.icon_file then
