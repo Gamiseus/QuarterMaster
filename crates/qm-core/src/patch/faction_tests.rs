@@ -2328,6 +2328,15 @@ buildings = [{ object = "germanBuilding", count = 6, layout = "blocks" }]
 rooftops = { chance = 50, image = "art/roof.png" }
 objects = [{ object = "car", count = 4 }]
 
+[map_types.alleys.groups.trees]
+members = [{ id = "pine", image = "art/pine.png", as = "tree" }, { tree = 2 }]
+count = 20
+[map_types.alleys.groups.trees.children.bushes]
+members = [{ image = "art/bush.png", as = "decal" }]
+
+[map_types.alleys.groups.yards]
+members = [{ prefab = [{ object = "hayBale" }, { image = "art/cart.png", dx = 60 }] }, { image = "art/pine.png", as = "tree", looks = [{ image = "art/snow_pine.png", snow = true }] }]
+
 [map_types.broken]
 buildings = [{ object = "castle" }]
 
@@ -2335,7 +2344,17 @@ buildings = [{ object = "castle" }]
 types = [{ type = "alleys", weight = 2 }, { type = "game" }]
 "#,
     );
-    put(&m, &["art/asphalt.png", "art/roof.png"]);
+    put(
+        &m,
+        &[
+            "art/asphalt.png",
+            "art/roof.png",
+            "art/pine.png",
+            "art/bush.png",
+            "art/cart.png",
+            "art/snow_pine.png",
+        ],
+    );
     let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
     let payload = loaded
         .iter()
@@ -2353,8 +2372,12 @@ types = [{ type = "alleys", weight = 2 }, { type = "game" }]
             && payload.contains("ExampleMod/art/asphalt.png")
             && payload.contains("ExampleMod/art/roof.png")
             && payload.contains(r#"["image_key"]="example_mod:art/roof.png""#)
+            && payload.contains("ExampleMod/art/pine.png")
+            && payload.contains(r#"["image_key"]="example_mod:art/bush.png""#)
+            && payload.contains(r#"["image_key"]="example_mod:art/cart.png""#)
+            && payload.contains(r#"["image_key"]="example_mod:art/snow_pine.png""#)
             && payload.contains(r#"["types"]="#),
-        "{payload}"
+        "{payload}\n{errs:?}"
     );
     let ids: Vec<String> = loaded
         .iter()

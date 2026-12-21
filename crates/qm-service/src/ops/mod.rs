@@ -11,6 +11,7 @@ pub mod extras;
 pub mod fixes;
 pub mod launch;
 pub mod load_order;
+pub mod map_edit;
 pub mod map_preview;
 pub mod map_types;
 pub mod modpacks;

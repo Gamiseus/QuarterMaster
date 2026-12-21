@@ -10,7 +10,7 @@
 --   S <kind> <fill> <a b c d e f> <r g b a> <numbers...>    a shape: rectangle, circle, line, polygon
 --   B <id>                                the backdrop the game draws under each screen (bg)
 --   O <id> <alpha>                        the night the game lays over each screen (nightSky)
---   L <endLine>   N <list> <count>   T <the map type that built it>   W <warning>   E <error>
+--   L <endLine>   H <height>   N <list> <count>   T <the map type that built it>   W <warning>   E <error>
 local RUN = assert(rawget(_G, "RUN"), "run by the service")
 local GAME = RUN.game
 local unpack = unpack or table.unpack
@@ -182,6 +182,22 @@ package.preload["moonshine"] = function() return effects() end
 package.preload["utf8"] = function() return lenient({ char = string.char, charpattern = "[%z\1-\127\194-\244][\128-\191]*" }) end
 local game_print = print
 print = function() end
+-- The masks a mod's groups paint their density with, read by the Rust side (no love.image here).
+if type(RUN.masks) == "table" then
+  QM_MASKS = {}
+  for file, m in pairs(RUN.masks) do
+    QM_MASKS[file] = { w = m.w, h = m.h, data = (tostring(m.hex):gsub("..", function(x) return string.char(tonumber(x, 16)) end)) }
+  end
+end
+
+-- The game's drawing with QuarterMaster's map hooks (the Rust side applied them).
+if type(RUN.draw_files) == "string" then
+  package.preload["includes/drawFiles"] = function()
+    local chunk, err = loadstring(RUN.draw_files, "=includes/drawFiles.lua")
+    if not chunk then error(err) end
+    return chunk()
+  end
+end
 for _, f in ipairs({ "ai", "urb_engine", "localisation", "drawFiles", "particlesSystem", "mapBuild", "bcChecks", "mnb2",
   "external", "mapGeneration", "vehicleEngine", "trench", "directives" }) do
   local ok, err = pcall(require, "includes/" .. f)
@@ -300,7 +316,52 @@ for _, l in ipairs({ "bgPatch", "road", "buildings", "deco", "placeables", "rock
   emit("N\t" .. l .. "\t" .. #(player[l] or {}))
 end
 emit("L\t" .. tostring(player.endLine or 12600))
+emit("H\t" .. tostring(QM and QM.Maps and QM.Maps.size and QM.Maps.size().height or 720))
 if type(player.qmMapType) == "string" then emit("T\t" .. player.qmMapType) end
+-- Lights at night: the fires and the lamps; and how far each aura held by an object reaches.
+do
+  local n = 0
+  for _, f in ipairs(type(player.fire) == "table" and player.fire or {}) do
+    if n < 1000 and tonumber(f.x) and tonumber(f.y) then n = n + 1 emit("L\t" .. f.x .. "\t" .. f.y .. "\t" .. (tonumber(f.size) or 0.4)) end
+  end
+  for _, l in ipairs({ "placeables", "deco", "buildings", "forest" }) do
+    for _, e in ipairs(type(player[l]) == "table" and player[l] or {}) do
+      if n < 1000 and type(e) == "table" and tonumber(e.qmLight) then n = n + 1 emit("L\t" .. e.x .. "\t" .. e.y .. "\t" .. e.qmLight / 10) end
+    end
+  end
+  local B = QM and QM.Buffs
+  local held = B and B.object_holders and B.object_holders() or {}
+  local r = 0
+  for _, g in pairs(held) do
+    local radius = g.def and g.def.aura and tonumber(g.def.aura.radius)
+    if radius then
+      for _, src in ipairs(g.list or {}) do
+        if r < 1500 then r = r + 1 emit("R\t" .. src.x .. "\t" .. src.y .. "\t" .. radius) end
+      end
+    end
+  end
+end
+
+-- A map type's groups: what each wanted and put down; and the areas they marked.
+if type(player.qmMapType) == "string" and QM and QM.Maps and QM.Maps.Groups then
+  for _, r in ipairs(QM.Maps.Groups.report()) do
+    emit("G\t" .. tostring(r.group) .. "\t" .. (tonumber(r.wanted) or 0) .. "\t" .. (tonumber(r.placed) or 0)
+      .. "\t" .. (tonumber(r.short) or 0) .. "\t" .. (tonumber(r.ms) or 0) .. "\t" .. tostring(r.why or "-"))
+  end
+  -- Where roads meet (and rivers are crossed), and their shape.
+  for i, c in ipairs(type(player.qmCrossings) == "table" and player.qmCrossings or {}) do
+    if i <= 500 and tonumber(c.x) and tonumber(c.y) then emit("C\t" .. c.x .. "\t" .. c.y .. "\t" .. tostring(c.shape or "cross")) end
+  end
+  for _, pc in ipairs(QM.Maps.Groups.pieces and QM.Maps.Groups.pieces() or {}) do
+    local bx = pc.box
+    emit("P\t" .. tostring(pc.group) .. "\t" .. tostring(pc.member) .. "\t" .. bx[1] .. "\t" .. bx[2] .. "\t" .. bx[3] .. "\t" .. bx[4]
+      .. "\t" .. (pc.fixed and tostring(pc.fixed) or "-"))
+  end
+  for _, a in ipairs(QM.Maps.areas and QM.Maps.areas() or {}) do
+    if a.r then emit("A\t" .. tostring(a.kind) .. "\tc\t" .. a.x .. "\t" .. a.y .. "\t" .. a.r)
+    elseif a.box then emit("A\t" .. tostring(a.kind) .. "\tb\t" .. a.box[1] .. "\t" .. a.box[2] .. "\t" .. a.box[3] .. "\t" .. a.box[4]) end
+  end
+end
 
 -- Drawing: the game's drawState0, every draw recorded under its matrix. The view is moved far
 -- right (screenx), so what the game draws at the screen (the interface, its overlays) lands
@@ -316,7 +377,8 @@ local function id_of(img)
     nimg = nimg + 1
     i = nimg
     ids[k] = i
-    emit("I\t" .. i .. "\t" .. (img.name or "-") .. "\t" .. (img.path or "-"))
+    -- Its size as shown: a mod's image matched to a game image's size keeps that size.
+    emit("I\t" .. i .. "\t" .. (img.name or "-") .. "\t" .. (img.path or "-") .. "\t" .. (tonumber(img.w) or 0) .. "\t" .. (tonumber(img.h) or 0))
   end
   return i
 end

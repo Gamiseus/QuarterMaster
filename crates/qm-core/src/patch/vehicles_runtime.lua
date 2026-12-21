@@ -761,6 +761,10 @@ do
       local plan = Mt and type(p.qmMapType) == "string" and p.qmRoadsAlong
       for _, r in ipairs(type(plan) == "table" and plan or {}) do lanes[#lanes + 1] = r end
       local function lane(x)
+        -- The stretch that holds x first (a bending road comes in stretches), then one near it.
+        for _, r in ipairs(lanes) do
+          if x >= math.min(r[1], r[2]) and x <= math.max(r[1], r[2]) then return r[3] end
+        end
         for _, r in ipairs(lanes) do
           if x >= r[1] - 400 and x <= r[2] + 400 then return r[3] end
         end

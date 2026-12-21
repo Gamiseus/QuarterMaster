@@ -688,6 +688,15 @@
         "morale_resist": { "type": "number", "minimum": 0, "maximum": 1, "description": "QuarterMaster's: the share of each morale loss he doesn't take. Needs \"buff_numbers\" in qm_features." },
         "bleed_resist": { "type": "number", "minimum": 0, "maximum": 1, "description": "QuarterMaster's: the share of the chance to bleed while down that he doesn't have; 1 never bleeds. Needs \"buff_numbers\" in qm_features." },
         "wall_pass_bonus": { "type": "number", "minimum": -100, "maximum": 100, "description": "QuarterMaster's: added to the chance in 100 that his grenades go through a building's wall. Needs \"buff_numbers\" in qm_features." },
+        "block_front": { "type": "number", "minimum": 0, "maximum": 1, "description": "QuarterMaster's: the share of the bullets from in front of him (the third he faces) stopped before their damage. Needs \"buff_numbers\" in qm_features." },
+        "morale_damage": { "type": "number", "minimum": -1, "maximum": 2, "description": "QuarterMaster's: the morale his shots take, more (or, below 0, less) by this share. Needs \"buff_numbers\" in qm_features." },
+        "ammo_bonus": { "type": "number", "minimum": -100, "maximum": 100, "description": "QuarterMaster's: added to his penetration against cover on the ground, as the game's special ammo adds 10. Needs \"buff_numbers\" in qm_features." },
+        "max_ammo_bonus": { "type": "number", "minimum": -1, "maximum": 3, "description": "QuarterMaster's: his magazine, larger (or, below 0, smaller) by this share. Needs \"buff_numbers\" in qm_features." },
+        "cover": { "type": "number", "minimum": -100, "maximum": 100, "description": "For objects: added to the cover of each object that holds the buff or that its aura reaches (targets = \"objects\"). Needs \"object_buffs\" in qm_features." },
+        "sight": { "type": "number", "minimum": 0, "maximum": 1000, "description": "For objects: the object blocks sight within this radius. Needs \"object_buffs\" in qm_features." },
+        "blast_resist": { "type": "number", "minimum": 0, "maximum": 100, "description": "For objects: the chance in 100 that a blast leaves the object standing. Needs \"object_buffs\" in qm_features." },
+        "burns": { "type": "number", "minimum": 0, "maximum": 100, "description": "For objects: fire catches the object. Needs \"object_buffs\" in qm_features." },
+        "damage_per_second": { "type": "number", "minimum": 0, "maximum": 1000, "description": "Health taken each second from whoever has the buff (lava, a toxic pool, a burning field). Needs \"object_buffs\" in qm_features." },
         "aura": {
           "type": "object",
           "additionalProperties": false,
@@ -695,8 +704,10 @@
           "description": "Whoever holds the buff (held_by, a class, a weapon, a perk, a vehicle) gives it to the soldiers around him while they are in range, checked each second. Needs \"buff_auras\" in qm_features.",
           "properties": {
             "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How far it reaches, in the game's units (the officer's Tactical skill reaches 200)." },
-            "targets": { "enum": ["allies", "enemies", "squad", "all"], "description": "Whom it reaches: the holder's side (allies, the default), the player's soldiers (squad), the other side (enemies) or anyone (all)." },
-            "self": { "type": "boolean", "description": "false: the holder gives it but goes without it himself. true unless set." }
+            "targets": { "enum": ["allies", "enemies", "squad", "all", "objects"], "description": "Whom it reaches: the holder's side (allies, the default), the player's soldiers (squad), the other side (enemies), anyone (all), or the objects in reach (objects: the buff's object numbers go on them)." },
+            "self": { "type": "boolean", "description": "false: the holder gives it but goes without it himself. true unless set." },
+            "scale": { "type": "number", "minimum": 0, "description": "Each further holder in reach adds this share of the buff's numbers: a thicket slows more than a bush. Needs \"object_buffs\" in qm_features." },
+            "max": { "type": "integer", "minimum": 1, "description": "The most holders counted with scale (5 unless set). Needs \"object_buffs\" in qm_features." }
           }
         },
         "held_by": {
@@ -708,7 +719,10 @@
             "units": { "type": "array", "items": { "enum": ["base", "sarge", "para", "french", "grunt", "tank_crew", "officer", "volks", "ss", "fj", "feld", "luft", "jager", "vg", "crew", "frie"] }, "description": "Soldiers of these units, as [units.<unit>] names them." },
             "ranks": { "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 3 }, { "const": "recruit" }] }, "description": "Soldiers of these ranks: 0 to 3 (Private to Sergeant, Second Lieutenant to Major), or \"recruit\" for no rank yet. The game ranks the Allied soldiers; most German soldiers have no rank and count as \"recruit\"." },
             "vehicles": { "type": "array", "items": { "type": "string" }, "description": "Vehicles of these tags, while not destroyed: they give the buff's aura. Only with aura." },
-            "side": { "enum": ["allied", "axis"], "description": "Only soldiers (and vehicles) of this side." }
+            "side": { "enum": ["allied", "axis"], "description": "Only soldiers (and vehicles) of this side." },
+            "objects": { "type": "array", "items": {"type": "string"}, "description": "Map objects that hold it while they stand, for its aura or its object numbers: a map object's name (\"car\", \"sandBags\"), a map group member's id (\"<mod id>:<id>\") or a game image's name. Needs \"object_buffs\" in qm_features." },
+            "trees": { "oneOf": [{"type": "boolean"}, {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 10}}], "description": "Trees that hold it: true for every tree, or their types (1 to 10, as the game draws them: tree1 to tree10). Needs \"object_buffs\" in qm_features." },
+            "groups": { "type": "array", "items": {"type": "string"}, "description": "Every object a map type's group placed (\"<map type>:<group>\"). Needs \"object_buffs\" in qm_features." }
           }
         },
         "drain": { "$ref": "#/definitions/cost", "description": "Taken each second while the soldier holds it, from his resources: { <resource> = amount }. Short, the buff comes off (a held one comes back once 5 seconds' worth is there). Needs \"resources\" in qm_features." }

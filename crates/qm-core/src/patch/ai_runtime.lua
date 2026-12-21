@@ -13,6 +13,9 @@
 --                                      and the order ends when it empties
 --   QM.AI.worth(vehicle)               whether the game's soldiers fire at that vehicle
 --   QM.AI.move(who, x, y[, force])     who goes to x, y; force: no stopping on the way
+--   QM.AI.on_route(fn, owner)          fn(who, x, y) -> { { x, y }, ... } or nil: the spots a
+--                                      move goes through first (a mod that finds paths); the
+--                                      first hook giving a route wins, none: straight there
 --   QM.AI.hold(who[, seconds])         who stays where he is, still fighting
 --   QM.AI.state(soldier, state[, seconds])  a pose of the game's: idle, aim, proneAim, observe,
 --                                      point, call, analyze, brief (he does not fight in the
@@ -182,7 +185,7 @@ do
       x, y = tonumber(x), tonumber(y)
       if type(who) ~= "table" or not x or not y then return false end
       local o = order_of(who)
-      o.move = { x = x, y = y, force = force == true }
+      o.move = { x = x, y = y, force = force == true, route = M.route(who, x, y), leg = 1 }
       o.hold = nil
       -- As the player's own order: walk now, aim at nothing.
       if (tonumber(who.pinned) or 0) == 0 and not o.vehicle then who.state = "idle" who.aim = 0 end
@@ -190,9 +193,47 @@ do
       who.targetPointer = 0
       who.temporaryStop = 0
       if o.vehicle then who.actionTimer = 1 end
-      who.targetx, who.targety = x, y
+      local first = o.move.route and o.move.route[1]
+      who.targetx, who.targety = first and first[1] or x, first and first[2] or y
       M.install()
       return true
+    end
+
+    -- Route hooks: the first that gives spots for a move.
+    M.routes = {}
+    function M.on_route(fn, owner)
+      if type(fn) ~= "function" then return nil end
+      for i = #M.routes, 1, -1 do
+        if owner ~= nil and M.routes[i].owner == owner then table.remove(M.routes, i) end
+      end
+      M.routes[#M.routes + 1] = { fn = fn, owner = owner }
+      return fn
+    end
+    function M.route(who, x, y)
+      for _, r in ipairs(M.routes) do
+        local ok, list = pcall(r.fn, who, x, y)
+        if not ok then
+          warn("a route hook failed: " .. tostring(list))
+        elseif type(list) == "table" and #list > 0 then
+          local out = {}
+          for _, q in ipairs(list) do
+            local qx, qy = tonumber(q[1] or q.x), tonumber(q[2] or q.y)
+            if qx and qy then out[#out + 1] = { qx, qy } end
+          end
+          if #out > 0 then return out end
+        end
+      end
+      return nil
+    end
+    -- Where a move heads now: the next spot of its route, then its end. reach: how near counts.
+    local function heading(m, s, reach)
+      while m.route and m.leg <= #m.route do
+        local q = m.route[m.leg]
+        local dx, dy = (tonumber(s.x) or 0) - q[1], (tonumber(s.y) or 0) - q[2]
+        if dx * dx + dy * dy >= reach then return q[1], q[2] end
+        m.leg = m.leg + 1
+      end
+      return m.x, m.y
     end
 
     function M.hold(who, seconds)
@@ -248,7 +289,7 @@ do
       if not o or empty(o) then return nil end
       return {
         target = o.target,
-        move = o.move and { x = o.move.x, y = o.move.y, force = o.move.force } or nil,
+        move = o.move and { x = o.move.x, y = o.move.y, force = o.move.force, route = o.move.route } or nil,
         hold = o.hold ~= nil,
         state = o.state and o.state.name or nil,
       }
@@ -290,7 +331,7 @@ do
         if dx * dx + dy * dy < 100 then
           o.move = nil
         else
-          s.targetx, s.targety = m.x, m.y
+          s.targetx, s.targety = heading(m, s, 100)
           if (tonumber(s.patrolTimer) or 0) < 2 then s.patrolTimer = 2 end
           if m.force then s.temporaryStop = 0 end
         end
@@ -314,7 +355,7 @@ do
         if dx * dx + dy * dy < 400 then
           o.move = nil
         else
-          v.targetx, v.targety = m.x, m.y
+          v.targetx, v.targety = heading(m, v, 400)
           v.idleness = 0
           if m.force then v.temporaryStop = 0 end
         end

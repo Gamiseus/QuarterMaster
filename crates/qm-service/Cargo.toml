@@ -30,6 +30,9 @@ regex = "1.10"
 # Checks the signature on QuarterMaster's own update zips (verification only).
 ed25519-compact = { version = "2.6", default-features = false }
 
+flate2 = "1.1"
+
 [dev-dependencies]
+sha2 = "0.10.8"
 qm-manager = { path = "../qm-manager", features = ["specta", "test-seams"] }
 tempfile = "3"

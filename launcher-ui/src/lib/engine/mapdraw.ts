@@ -29,6 +29,15 @@ export function spanX(m: Matrix, w: number, h: number): [number, number] {
   return [Math.min(...xs), Math.max(...xs)];
 }
 
+/** The y range a draw of a w by h box covers under the matrix m. */
+export function spanY(m: Matrix, w: number, h: number): [number, number] {
+  const ys = [m[5], m[1] * w + m[5], m[3] * h + m[5], m[1] * w + m[3] * h + m[5]];
+  return [Math.min(...ys), Math.max(...ys)];
+}
+
+/** The map's height: the game's 720, or a map type's own. */
+export const heightOf = (p: MapPreview) => (p.height > 0 ? p.height : SCREEN_H);
+
 /** How far the map reaches: past the battle's end and every draw. */
 export function mapWidth(p: MapPreview, images: Map<number, MapImage>): number {
   let w = p.end_line + SCREEN_W;
@@ -44,6 +53,8 @@ export interface Prepared {
   image: MapImage;
   x0: number;
   x1: number;
+  y0: number;
+  y1: number;
 }
 
 /** The draws with their images and x ranges, those with no picture left out. */
@@ -56,7 +67,8 @@ export function prepare(p: MapPreview): { draws: Prepared[]; images: Map<number,
     const w = d.quad ? d.quad[2] : image.box_width;
     const h = d.quad ? d.quad[3] : image.box_height;
     const [x0, x1] = spanX(d.m as Matrix, w, h);
-    draws.push({ draw: d, image, x0, x1 });
+    const [y0, y1] = spanY(d.m as Matrix, w, h);
+    draws.push({ draw: d, image, x0, x1, y0, y1 });
   }
   return { draws, images, width: mapWidth(p, images) };
 }
@@ -149,6 +161,8 @@ export function render(
   dpr: number,
   screens: boolean,
   night = true,
+  /** An image's alpha over its own (the Maps view fades roofs so): 1 unless given. */
+  fade?: (img: MapImage) => number,
 ) {
   const base: Matrix = [scale * dpr, 0, 0, scale * dpr, -left * scale * dpr, -top * scale * dpr];
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -157,6 +171,11 @@ export function render(
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   const right = left + view;
+  // A map taller than the game's is screens in rows: those the view shows.
+  const H = heightOf(p);
+  const bottom = Math.min(H, top + ctx.canvas.height / (scale * dpr));
+  const rows: number[] = [];
+  for (let y = Math.floor(Math.max(0, top) / SCREEN_H) * SCREEN_H; y < bottom; y += SCREEN_H) rows.push(y);
   // The backdrop under each screen, cut to the screen.
   const bd = p.backdrop !== null ? pictures.get(p.backdrop) : undefined;
   const bdImage = p.backdrop !== null ? p.images.find((i) => i.id === p.backdrop) : undefined;
@@ -164,18 +183,20 @@ export function render(
     const sx = bd.img.naturalWidth / Math.max(1, bdImage.box_width);
     const sy = bd.img.naturalHeight / Math.max(1, bdImage.box_height);
     for (let x = Math.floor(left / SCREEN_W) * SCREEN_W; x < right; x += SCREEN_W) {
-      ctx.setTransform(...mul(base, [1, 0, 0, 1, x, 0]));
-      ctx.drawImage(bd.img, 0, 0, SCREEN_W * sx, SCREEN_H * sy, 0, 0, SCREEN_W, SCREEN_H);
+      for (const y of rows) {
+        ctx.setTransform(...mul(base, [1, 0, 0, 1, x, y]));
+        ctx.drawImage(bd.img, 0, 0, SCREEN_W * sx, SCREEN_H * sy, 0, 0, SCREEN_W, SCREEN_H);
+      }
     }
   }
   for (const d of prep.draws) {
-    if (d.x1 < left || d.x0 > right) continue;
+    if (d.x1 < left || d.x0 > right || d.y1 < top || d.y0 > bottom) continue;
     const pic = pictures.get(d.image.id);
     if (!pic) continue;
     const [r, g, b, a] = d.draw.color;
     if (a <= 0) continue;
     ctx.setTransform(...mul(base, d.draw.m as Matrix));
-    ctx.globalAlpha = a;
+    ctx.globalAlpha = fade ? a * fade(d.image) : a;
     ctx.globalCompositeOperation = d.draw.add ? "lighter" : "source-over";
     const white = r > 0.995 && g > 0.995 && b > 0.995;
     const src = white ? pic.img : tint(pic.key, pic.img, r, g, b);
@@ -188,8 +209,10 @@ export function render(
   if (nt && p.night) {
     ctx.globalAlpha = p.night.alpha;
     for (let x = Math.floor(left / SCREEN_W) * SCREEN_W; x < right; x += SCREEN_W) {
-      ctx.setTransform(...mul(base, [1, 0, 0, 1, x, 0]));
-      ctx.drawImage(nt.img, 0, 0, SCREEN_W, SCREEN_H);
+      for (const y of rows) {
+        ctx.setTransform(...mul(base, [1, 0, 0, 1, x, y]));
+        ctx.drawImage(nt.img, 0, 0, SCREEN_W, SCREEN_H);
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -208,15 +231,23 @@ export function render(
     for (let x = Math.floor(left / SCREEN_W) * SCREEN_W; x < right; x += SCREEN_W) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, SCREEN_H);
+      ctx.lineTo(x, H);
       ctx.stroke();
-      ctx.fillText(`${x / SCREEN_W + 1}`, x + 6 / scale, 16 / scale);
+      for (const y of rows) ctx.fillText(H > SCREEN_H ? `${x / SCREEN_W + 1}.${y / SCREEN_H + 1}` : `${x / SCREEN_W + 1}`, x + 6 / scale, y + 16 / scale);
+    }
+    // A taller map's rows of screens.
+    for (const y of rows) {
+      if (y === 0) continue;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
     }
     ctx.strokeStyle = "rgba(232, 176, 74, 0.95)";
     ctx.lineWidth = 2 / scale;
     ctx.beginPath();
     ctx.moveTo(p.end_line, 0);
-    ctx.lineTo(p.end_line, SCREEN_H);
+    ctx.lineTo(p.end_line, H);
     ctx.stroke();
   }
 }

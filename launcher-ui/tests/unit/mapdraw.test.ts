@@ -19,6 +19,7 @@ describe("the map preview's drawing", () => {
   it("leaves out draws with no picture, and reaches past the battle's end in whole screens", () => {
     const p: MapPreview = {
       end_line: 2000,
+      height: 720,
       images: [
         { id: 1, global: "a", picture: { sprite: { source: "game", owner: "", path: "sprites/a.png" }, name: "a", width: 10, height: 10 }, box_width: 10, box_height: 10, place: null, from: "game" },
         { id: 2, global: "b", picture: null, box_width: 10, box_height: 10, place: null, from: "game" },
@@ -34,6 +35,8 @@ describe("the map preview's drawing", () => {
       warnings: [],
       errors: [],
       map_type: null,
+      groups: [],
+      areas: [],
     };
     const prep = prepare(p);
     expect(prep.draws).toHaveLength(1);

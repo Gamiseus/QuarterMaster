@@ -1,6 +1,6 @@
 import type { MapDraw, MapGenerator, MapGenerators, MapImage, MapPreview, MapPreviewRequest, MapSketch, MapTypesView } from "../../bindings";
 import { fail, type Handlers } from "../state";
-import { mockFileText, mockWorkspace } from "./engine";
+import { mockFileText, mockWorkspace, mockWriteFile } from "./engine";
 import { gameItem } from "./sprites";
 
 /** A few of the Campaign's sectors: key, name, first and last step. */
@@ -64,6 +64,7 @@ function preview(req: MapPreviewRequest): MapPreview {
   if (req.reveal) for (let n = 0; n < 2; n++) draws.push(at(5, 4000 + n * 300, 200));
   return {
     end_line: 9000,
+    height: 720,
     images,
     draws,
     shapes: [],
@@ -79,7 +80,41 @@ function preview(req: MapPreviewRequest): MapPreview {
     warnings: [],
     errors: [],
     map_type: g.kind === "type" ? g.name : null,
+    // A mod's map type: its groups' report and the areas they marked.
+    groups:
+      g.kind === "type"
+        ? [
+            { group: `${g.name}:trees`, wanted: 60, placed: 60, short: 0, ms: 12, why: null },
+            { group: `${g.name}:trees:undergrowth`, wanted: 90, placed: 86, short: 4, ms: 5, why: "spacing" },
+          ]
+        : [],
+    areas:
+      g.kind === "type"
+        ? [
+            { kind: "water", circle: true, nums: [3000, 300, 60] },
+            { kind: "impassable", circle: false, nums: [5000, 500, 5120, 620] },
+          ]
+        : [],
+    // A mod's map type: where its groups put their pieces, and one fixed placement.
+    pieces:
+      g.kind === "type"
+        ? [
+            { group: `${g.name}:trees`, member: "1", bx: [2000, 300, 2060, 360], fixed: null },
+            { group: `${g.name}:fixed`, member: "gate", bx: [4000, 340, 4080, 380], fixed: 0 },
+          ]
+        : [],
+    crossings: g.kind === "type" ? [{ x: 1800, y: 360, shape: "cross" }] : [],
+    lights: [],
+    auras: g.kind === "type" ? [[2030, 330, 120]] : [],
   };
+}
+
+/** The mock's map types as the editor holds them, by mod and key (the real ones are qm.toml's). */
+const edited = new Map<string, string>();
+function mapTypeJson(folder: string, key: string): string {
+  const k = `${folder}:${key}`;
+  if (!edited.has(k)) edited.set(k, JSON.stringify({ length: 9000, groups: { trees: { members: [{ tree: 3 }], count: 60 } }, fixed: [{ object: "barn", x: 4040, y: 360 }] }));
+  return edited.get(k) as string;
 }
 
 /** The mock's sketch of a map type: blocks of German buildings with a cobbled street between, a
@@ -116,6 +151,32 @@ function sketch(key: string, name: string, seed: number): MapSketch {
 }
 
 export const handlers: Handlers = {
+  engine_map_type_get: (args) => ({ key: String(args.key), json: mapTypeJson(String(args.folder), String(args.key)), in_file: true }),
+  engine_map_type_save: (args) => {
+    const folder = String(args.folder);
+    const key = String(args.key);
+    edited.set(`${folder}:${key}`, String(args.json));
+    // A new map type: a table of its own in qm.toml, as the backend writes it.
+    if (!mapTypeKeys(folder).includes(key)) mockWriteFile(folder, "qm.toml", `${mockFileText(folder, "qm.toml") ?? ""}\n[map_types.${key}]\n`);
+    return { message: `Saved the map type ${key}.`, warnings: [] };
+  },
+  engine_map_type_delete: (args) => {
+    const folder = String(args.folder);
+    const key = String(args.key);
+    const text = mockFileText(folder, "qm.toml") ?? "";
+    if (!mapTypeKeys(folder).includes(key)) fail("not_found", `qm.toml has no map type ${key}.`);
+    edited.delete(`${folder}:${key}`);
+    mockWriteFile(folder, "qm.toml", text.replace(new RegExp(`^\\[map_types\\.${key}\\][^[]*`, "m"), ""));
+    return `Took the map type ${key} out of qm.toml.`;
+  },
+  engine_map_catalogue: () => [
+    { name: "barn", kind: "object", list: "buildings", picture: gameItem("sprites/barn_floor.png") },
+    { name: "3", kind: "tree", list: "forest", picture: gameItem("sprites/tree3.png") },
+    { name: "1", kind: "rock", list: "rocks", picture: null },
+  ],
+  engine_map_library: () => [],
+  engine_map_library_save: (args) => `Saved ${String(args.name)} to your groups.`,
+  engine_map_library_take: () => JSON.stringify({ members: [{ tree: 9 }], count: 5 }),
   engine_map_generators: (args): MapGenerators => generators(String(args.folder)),
   engine_map_preview: (args): MapPreview => {
     if (!mockWorkspace().has(String(args.folder))) fail("not_found", `No mod folder '${String(args.folder)}'.`);

@@ -4388,7 +4388,7 @@ held_by = { vehicles = ["sherman"] }
     let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
     for want in [
         "buffs.bad.aura.radius is a distance more than 0",
-        "buffs.bad.aura.targets: \"friends\" is not one of allies, enemies, squad, all.",
+        "buffs.bad.aura.targets: \"friends\" is not one of allies, enemies, squad, all, objects.",
         "buffs.bad.held_by.classes: \"pilot\" is not a class",
         "buffs.bad.held_by.units: \"marines\" is not a unit",
         "buffs.bad.held_by.ranks: 4 is not a rank",
@@ -4404,6 +4404,61 @@ held_by = { vehicles = ["sherman"] }
     let json = serde_json::to_value(lead).unwrap();
     assert_eq!(json["aura"]["self"], false);
     assert_eq!(json["held_by"]["classes"][0], "officer");
+}
+
+#[test]
+fn object_buffs_are_checked() {
+    let buffs: BTreeMap<String, BuffDef> = toml::from_str(
+        r#"
+[thicket]
+move_bonus = -10
+held_by = { objects = ["example_mod:bush"], trees = [1, 2] }
+aura = { radius = 60, targets = "all", scale = 0.5, max = 3 }
+[hardened]
+cover = 20
+sight = 30
+blast_resist = 50
+held_by = { groups = ["example_map:wall"] }
+[engineer]
+cover = 15
+held_by = { classes = ["engy"] }
+aura = { radius = 100, targets = "objects" }
+[lava]
+damage_per_second = 5
+held_by = { trees = true }
+aura = { radius = 40, targets = "all" }
+[bad]
+pin_resist = 1
+held_by = { trees = [0, 12], objects = [" "] }
+aura = { radius = 10, scale = -1, max = 0 }
+[none]
+pin_resist = 1
+held_by = { trees = false }
+"#,
+    )
+    .unwrap();
+    let (ok, diags) = check_buffs(&buffs);
+    for good in ["thicket", "hardened", "engineer", "lava"] {
+        assert!(ok.contains_key(good), "{good}: {diags:?}");
+    }
+    assert!(!ok.contains_key("bad") && !ok.contains_key("none"));
+    assert_eq!(ok["hardened"].stats["blast_resist"], 50.0);
+    assert_eq!(ok["thicket"].aura.as_ref().unwrap().scale, Some(0.5));
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    for want in [
+        "buffs.bad.held_by.trees: 0 is not a tree type",
+        "buffs.bad.held_by.trees: 12 is not a tree type",
+        "buffs.bad.held_by: an empty object or group name.",
+        "buffs.bad.aura.scale: the share each further holder",
+        "buffs.bad.aura.max: the most holders counted",
+        "buffs.none.held_by names no one",
+    ] {
+        assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
+    }
+    // In Lua's shape: trees as true or a list.
+    let json = serde_json::to_value(&ok["lava"]).unwrap();
+    assert_eq!(json["held_by"]["trees"], true);
+    assert_eq!(json["damage_per_second"], 5.0);
 }
 
 #[test]

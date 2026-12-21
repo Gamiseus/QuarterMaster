@@ -1809,6 +1809,8 @@ end
     "\n",
     include_str!("maps_runtime.lua"),
     "\n",
+    include_str!("mapgroups_runtime.lua"),
+    "\n",
     include_str!("ai_runtime.lua"),
     "\n",
     include_str!("resources_runtime.lua"),
@@ -1854,6 +1856,7 @@ pub const MAP_RUNTIMES: &[(&str, &str)] = &[
     ("structures", include_str!("structures_runtime.lua")),
     ("campaign", include_str!("campaign_runtime.lua")),
     ("maps", include_str!("maps_runtime.lua")),
+    ("mapgroups", include_str!("mapgroups_runtime.lua")),
 ];
 
 /// The runtime files of `STEAM_SAFETY_PAYLOAD`, in its order, with their newline counts: a
@@ -1969,6 +1972,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     (
         "maps_runtime.lua",
         newlines(include_str!("maps_runtime.lua")),
+    ),
+    (
+        "mapgroups_runtime.lua",
+        newlines(include_str!("mapgroups_runtime.lua")),
     ),
     ("ai_runtime.lua", newlines(include_str!("ai_runtime.lua"))),
     (
@@ -3037,6 +3044,45 @@ fn resolve_civilians(
 }
 
 /// Every place entry in the data tables: `[map]`'s, each condition's and ability's, each
+/// A map type's groups' members, children's too: each takes `image` and `destroyed` as a place
+/// entry does.
+fn group_members_mut<'a>(
+    groups: &'a mut toml::Value,
+    at: &str,
+    out: &mut Vec<(String, &'a mut toml::Table)>,
+) {
+    let Some(groups) = groups.as_table_mut() else {
+        return;
+    };
+    for (name, g) in groups.iter_mut() {
+        let Some(g) = g.as_table_mut() else {
+            continue;
+        };
+        for (field, v) in g.iter_mut() {
+            if field == "members" {
+                for (i, m) in v.as_array_mut().into_iter().flatten().enumerate() {
+                    if let Some(m) = m.as_table_mut() {
+                        let label = format!("{at}.{name}.members[{i}]");
+                        // A prefab member has no image of its own: its pieces each do.
+                        if m.contains_key("prefab") {
+                            let pieces = m.get_mut("prefab").and_then(|p| p.as_array_mut());
+                            for (j, piece) in pieces.into_iter().flatten().enumerate() {
+                                if let Some(piece) = piece.as_table_mut() {
+                                    out.push((format!("{label}.prefab[{j}]"), piece));
+                                }
+                            }
+                            continue;
+                        }
+                        out.push((label, m));
+                    }
+                }
+            } else if field == "children" {
+                group_members_mut(v, &format!("{at}.{name}.children"), out);
+            }
+        }
+    }
+}
+
 /// condition's objective target that is an object, and each map type's objects and rooftops.
 fn place_entries_mut(
     data: &mut std::collections::BTreeMap<String, toml::Value>,
@@ -3067,6 +3113,24 @@ fn place_entries_mut(
                         } else if field == "rooftops" {
                             if let Some(e) = v.as_table_mut() {
                                 out.push((format!("[map_types.{key}] rooftops"), e));
+                            }
+                        } else if field == "groups" {
+                            group_members_mut(v, &format!("[map_types.{key}] groups"), &mut out);
+                        } else if field == "fixed" {
+                            for (i, f) in v.as_array_mut().into_iter().flatten().enumerate() {
+                                let Some(f) = f.as_table_mut() else { continue };
+                                let label = format!("[map_types.{key}] fixed[{i}]");
+                                // A fixed prefab's pieces each have their images.
+                                if f.contains_key("prefab") {
+                                    let pieces = f.get_mut("prefab").and_then(|p| p.as_array_mut());
+                                    for (j, piece) in pieces.into_iter().flatten().enumerate() {
+                                        if let Some(piece) = piece.as_table_mut() {
+                                            out.push((format!("{label}.prefab[{j}]"), piece));
+                                        }
+                                    }
+                                    continue;
+                                }
+                                out.push((label, f));
                             }
                         }
                     }
@@ -3099,6 +3163,73 @@ fn place_entries_mut(
 }
 
 /// A `place` entry's `image` or `destroyed` that is a file (an image file's extension): it
+/// A map type group's `mask` (a painted picture of where its members go) becomes `mask_file`,
+/// its full path, which the generator reads; children's too. One not in the mod is left out,
+/// with a warning.
+fn resolve_group_masks(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    // Each group of each map type, children after their group, with its place for messages.
+    fn walk(groups: &mut toml::Table, at: &str, f: &mut dyn FnMut(&str, &mut toml::Table)) {
+        for (name, g) in groups.iter_mut() {
+            let Some(g) = g.as_table_mut() else { continue };
+            let label = format!("{at}.{name}");
+            f(&label, g);
+            if let Some(kids) = g.get_mut("children").and_then(|c| c.as_table_mut()) {
+                walk(kids, &format!("{label}.children"), f);
+            }
+        }
+    }
+    fn each(
+        data: &mut std::collections::BTreeMap<String, toml::Value>,
+        f: &mut dyn FnMut(&str, &mut toml::Table),
+    ) {
+        if let Some(types) = data.get_mut("map_types").and_then(|t| t.as_table_mut()) {
+            for (key, t) in types.iter_mut() {
+                if let Some(groups) = t.get_mut("groups").and_then(|g| g.as_table_mut()) {
+                    walk(groups, &format!("[map_types.{key}] groups"), f);
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    each(data, &mut |_, g| {
+        if let Some(v) = g.get("mask").and_then(|v| v.as_str()) {
+            files.push(v.replace('\\', "/"));
+        }
+    });
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    each(data, &mut |label, g| {
+        let Some(rel) = g
+            .get("mask")
+            .and_then(|v| v.as_str())
+            .map(|v| v.replace('\\', "/"))
+        else {
+            return;
+        };
+        g.remove("mask");
+        match root
+            .as_ref()
+            .map(|r| r.join(&rel))
+            .filter(|p| p.is_file() && is_plain_relative(&rel))
+        {
+            Some(p) => {
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                g.insert("mask_file".into(), toml::Value::String(full));
+            }
+            None => warnings.push(format!(
+                "{}: qm.toml: {label}.mask: there is no file {rel} in the mod; the group goes without it",
+                ctx.mod_id
+            )),
+        }
+    });
+}
+
 /// becomes `image_file` (`destroyed_file`), its full path, which QM.Map loads. One without an
 /// extension is the name of an image in the game and stays.
 fn resolve_place_images(
@@ -3114,9 +3245,19 @@ fn resolve_place_images(
     };
     let mut files = Vec::new();
     for (_, e) in place_entries_mut(data) {
-        for k in ["image", "destroyed"] {
-            if let Some(v) = e.get(k).and_then(|v| v.as_str()).filter(|v| is_file(v)) {
-                files.push(v.replace('\\', "/"));
+        // The entry's images and its looks' (a map group member's other looks).
+        let looks: Vec<&toml::Table> = e
+            .get("looks")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_table())
+            .collect();
+        for t in std::iter::once(&*e).chain(looks) {
+            for k in ["image", "destroyed"] {
+                if let Some(v) = t.get(k).and_then(|v| v.as_str()).filter(|v| is_file(v)) {
+                    files.push(v.replace('\\', "/"));
+                }
             }
         }
     }
@@ -3124,36 +3265,44 @@ fn resolve_place_images(
         return;
     }
     let root = mod_files_root(ctx, &files);
+    let resolve = |label: &str, e: &mut toml::Table, warnings: &mut Vec<String>| {
+        for k in ["image", "destroyed"] {
+            let Some(rel) = e
+                .get(k)
+                .and_then(|v| v.as_str())
+                .filter(|v| is_file(v))
+                .map(|v| v.replace('\\', "/"))
+            else {
+                continue;
+            };
+            e.remove(k);
+            let path = root
+                .as_ref()
+                .map(|r| r.join(&rel))
+                .filter(|p| p.is_file() && is_plain_relative(&rel));
+            match path {
+                Some(p) => {
+                    let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                    e.insert(format!("{k}_file"), toml::Value::String(full));
+                    // Its name in saves: the mod and the file, wherever the mod is installed.
+                    e.insert(
+                        format!("{k}_key"),
+                        toml::Value::String(format!("{}:{rel}", ctx.mod_id)),
+                    );
+                }
+                None => warnings.push(format!(
+                    "{}: qm.toml: {label}.{k}: there is no file {rel} in the mod; the game's image stays",
+                    ctx.mod_id
+                )),
+            }
+        }
+    };
     for (label, e) in place_entries_mut(data) {
-        {
-            for k in ["image", "destroyed"] {
-                let Some(rel) = e
-                    .get(k)
-                    .and_then(|v| v.as_str())
-                    .filter(|v| is_file(v))
-                    .map(|v| v.replace('\\', "/"))
-                else {
-                    continue;
-                };
-                e.remove(k);
-                let path = root
-                    .as_ref()
-                    .map(|r| r.join(&rel))
-                    .filter(|p| p.is_file() && is_plain_relative(&rel));
-                match path {
-                    Some(p) => {
-                        let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
-                        e.insert(format!("{k}_file"), toml::Value::String(full));
-                        // Its name in saves: the mod and the file, wherever the mod is installed.
-                        e.insert(
-                            format!("{k}_key"),
-                            toml::Value::String(format!("{}:{rel}", ctx.mod_id)),
-                        );
-                    }
-                    None => warnings.push(format!(
-                        "{}: qm.toml: {label}.{k}: there is no file {rel} in the mod; the game's image stays",
-                        ctx.mod_id
-                    )),
+        resolve(&label, e, warnings);
+        if let Some(looks) = e.get_mut("looks").and_then(|v| v.as_array_mut()) {
+            for (j, lk) in looks.iter_mut().enumerate() {
+                if let Some(lk) = lk.as_table_mut() {
+                    resolve(&format!("{label}.looks[{j}]"), lk, warnings);
                 }
             }
         }
@@ -4804,6 +4953,50 @@ pub fn mod_data_lua(base: &Path) -> Result<(Option<String>, Vec<String>)> {
     ))
 }
 
+/// The data patch's Lua for edited tables of a mod's `qm.toml` (the Mod Engine's map editor
+/// previews a map type before it is saved): the same checks and image paths as the file's
+/// tables get, for the tables given. None when nothing is left to hand over.
+pub fn edited_data_lua(
+    base: &Path,
+    mut data: std::collections::BTreeMap<String, toml::Value>,
+) -> (Option<String>, Vec<String>) {
+    let base = resolve_mod_dir_root(base);
+    let manifest = base
+        .join("mod.json")
+        .is_file()
+        .then(|| ModManifest::from_path(&base.join("mod.json")).ok())
+        .flatten();
+    let folder_name = base
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mod")
+        .to_string();
+    let mod_id = manifest
+        .as_ref()
+        .map(|m| m.id.clone())
+        .unwrap_or_else(|| folder_name.to_lowercase());
+    let parent = base.parent().unwrap_or(&base).to_path_buf();
+    let ctx = ModCtx {
+        mod_dir: &parent,
+        base_path: &base,
+        mod_id: &mod_id,
+        folder_name: &folder_name,
+        manifest_meta: manifest.as_ref(),
+        plan: None,
+        stem_id: None,
+    };
+    let mut warnings = Vec::new();
+    resolve_map_types(&ctx, &mut data, &mut warnings);
+    resolve_condition_sprites(&ctx, &mut data, &mut warnings);
+    resolve_place_images(&ctx, &mut data, &mut warnings);
+    resolve_group_masks(&ctx, &mut data, &mut warnings);
+    let payload = build_data_patch(&mod_id, &data, 0).and_then(|p| match p {
+        Patch::Pattern(pp) => Some(pp.payload),
+        _ => None,
+    });
+    (payload, warnings)
+}
+
 /// `raw` with one more mod read from text (`RawLoad::with_extra_mod`): parsed as `read_mods`
 /// parses a mod folder `<mod_dir>/<id>` holding this mod.json and one qm.toml, with no plan
 /// (its patches get the mod.json priority). The folder is never read. The mod goes where
@@ -5071,6 +5264,7 @@ fn load_mod(
         resolve_vehicle_wrecks(ctx, &mut patch_file.data, &mut warnings);
         resolve_vehicle_overlays(ctx, &mut patch_file.data, &mut warnings);
         resolve_place_images(ctx, &mut patch_file.data, &mut warnings);
+        resolve_group_masks(ctx, &mut patch_file.data, &mut warnings);
         resolve_civilians(ctx, &mut patch_file.data, &mut warnings);
         resolve_sprite_variants(
             ctx,

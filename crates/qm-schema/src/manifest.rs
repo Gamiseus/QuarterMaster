@@ -670,7 +670,293 @@ pub fn generate_qm_toml_schema() -> serde_json::Value {
     move_shared_keys_into_patch_tables(&mut schema);
     add_short_patch_lists(&mut schema);
     add_ordnance_tables(&mut schema);
+    add_map_group(&mut schema);
+    map_type_sprites(&mut schema);
     schema
+}
+
+/// A map type's sprites: a game image's name to a file in the mod, or to an entry as `[sprites]`
+/// takes one.
+fn map_type_sprites(schema: &mut serde_json::Value) {
+    let Some(entry) = schema
+        .pointer("/properties/sprites/additionalProperties")
+        .cloned()
+    else {
+        return;
+    };
+    if let Some(s) = schema
+        .pointer_mut("/properties/map_types/additionalProperties/properties/sprites")
+        .and_then(|s| s.as_object_mut())
+    {
+        s.insert(
+            "additionalProperties".into(),
+            serde_json::json!({ "oneOf": [{ "type": "string", "description": "A file in the mod." }, entry] }),
+        );
+    }
+}
+
+/// `[map_types.<id>.groups.<name>]`, a definition of its own: a group's children are groups.
+fn add_map_group(schema: &mut serde_json::Value) {
+    let span = |what: &str| {
+        serde_json::json!({ "oneOf": [
+            { "type": "number", "exclusiveMinimum": 0 },
+            { "type": "object", "additionalProperties": false, "properties": {
+                "average": { "type": "number", "exclusiveMinimum": 0, "description": "Where most fall." },
+                "min": { "type": "number", "exclusiveMinimum": 0, "description": "The least (0.8 times the average unless set)." },
+                "max": { "type": "number", "exclusiveMinimum": 0, "description": "The most (1.4 times the average unless set)." } } }
+        ], "description": what })
+    };
+    let weight = |what: &str| serde_json::json!({ "type": "number", "minimum": -10, "maximum": 10, "description": what });
+    let min_max = |what: &str, min: &str, max: &str| {
+        serde_json::json!({ "type": "object", "additionalProperties": false, "description": what, "properties": {
+            "min": { "type": "number", "minimum": 0, "description": min }, "max": { "type": "number", "minimum": 0, "description": max } } })
+    };
+    let group = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A group of objects, trees, rocks or decals put down by rules after the map type's own keys, on random numbers of its own. Needs \"map_groups\" in qm_features.",
+        "properties": {
+            "members": { "type": "array", "description": "What the group puts down, one picked by weight for each place.", "items": {
+                "type": "object", "additionalProperties": false, "properties": {
+                    "id": { "type": "string", "description": "Its name for rules, parents and buffs (\"<mod id>:<id>\" in held_by objects); its place in the list unless set." },
+                    "object": { "type": "string", "description": "One of the game's map objects." },
+                    "tree": { "type": "integer", "minimum": 1, "maximum": 10, "description": "One of the game's trees." },
+                    "rock": { "type": "integer", "minimum": 1, "maximum": 5, "description": "One of the game's rocks." },
+                    "image": { "type": "string", "description": "A file in the mod, or a game image's name." },
+                    "as": { "enum": ["object", "tree", "decal", "ground"], "description": "What an image is: a standing object (the default), a tree (over the soldiers, blocking sight), a decal (flat on the ground) or ground (among the ground patches, under the roads)." },
+                    "tile": { "type": "object", "additionalProperties": false, "description": "A ground picture repeated over this size, made as the mod loads.", "properties": {
+                        "width": { "type": "number", "exclusiveMinimum": 0, "description": "How wide, in pixels." }, "height": { "type": "number", "exclusiveMinimum": 0, "description": "How high, in pixels." } } },
+                    "blend": { "oneOf": [{ "type": "number", "minimum": 0 }, { "const": "round" }], "description": "A ground picture's edges faded over this many pixels, or round: faded from 70% of the way out to an oval's edge." },
+                    "weight": { "type": "number", "minimum": 0, "description": "How often it is picked (1)." },
+                    "cover": { "description": "Its cover, as a place entry's." },
+                    "destroyed": { "type": "string", "description": "The image it leaves when destroyed." },
+                    "rotation": { "type": "number", "description": "Degrees, over the group's rotation." },
+                    "size": { "type": "number", "exclusiveMinimum": 0, "description": "Its size as the game's (10: the image's own), over the group's scale." },
+                    "side": { "enum": ["allied", "axis"], "description": "Whose it is, for buffs held by it." },
+                    "radius": { "type": "number", "exclusiveMinimum": 0, "description": "A tree's reach for sight (the game's for its type, or 40% of an image's width)." },
+                    "where": { "type": "object", "description": "Only where this holds (modes, steps, sectors ...)." },
+                    "parents": { "type": "array", "items": { "type": "string" }, "description": "A child group's member: only round parents of these member ids." },
+                    "buffs": { "type": "array", "items": { "type": "string" }, "description": "Buffs held by this member's pieces only." },
+                    "state": { "$ref": "#/definitions/map_state" },
+                    "layer": { "enum": ["ground", "flat", "standing", "over"], "description": "Where it draws: ground (the ground patches, under the roads), flat (a decal), standing (an object), over (over the soldiers, hiding no one and casting no shadow). Its kind's unless given." },
+                    "looks": { "type": "array", "description": "Other looks: one picked by weight as each piece goes down, among those whose where, snow and factions hold; none holding, its own.", "items": {
+                        "type": "object", "additionalProperties": false, "required": ["image"], "properties": {
+                            "image": { "type": "string" }, "destroyed": { "type": "string" },
+                            "where": { "type": "object" },
+                            "snow": { "type": "boolean", "description": "Only on a battle with snow (true) or without (false)." },
+                            "factions": { "type": "array", "items": { "type": "string" }, "description": "Only when either side is one of these factions (a faction replacement's id)." },
+                            "weight": { "type": "number", "minimum": 0, "maximum": 1000 } } } },
+                    "on_destroyed": { "type": "object", "additionalProperties": false, "description": "What it sets off when destroyed in battle, after the game's own destruction; blasts setting off blasts stop five deep.", "properties": {
+                        "explosion": { "type": "string", "description": "An explosion's tag at its spot: the game's, or one in [[explosions]]." },
+                        "fire": { "type": "number", "exclusiveMinimum": 0, "description": "A fire of the game's of this size at its spot (the game's createFire size; 4 is a small one)." },
+                        "spawn": { "type": "string", "description": "A group of this map type: its members put round the spot (per_parent of them, within parent_distance)." },
+                        "buff": { "type": "string", "description": "A buff held by what it left (its wreck)." } } },
+                    "spawns": { "description": "Kept on the piece for Lua (QM.Maps.with(\"spawns\")): the spawn zones it holds." },
+                    "garrison": { "description": "Kept on the piece for Lua (QM.Maps.with(\"garrison\")): who holds it at the start." },
+                    "zone": { "description": "Kept on the piece for Lua (QM.Maps.with(\"zone\"))." },
+                    "objective": { "description": "Kept on the piece for Lua (QM.Maps.with(\"objective\"))." },
+                    "spawn_zone": { "description": "Kept on the piece for Lua (QM.Maps.with(\"spawn_zone\"))." },
+                    "light": { "type": "object", "additionalProperties": false, "required": ["size"], "description": "Light at night, as a fire of this size near the screen gives (the game's createFire size); no flames, harm or spreading.", "properties": {
+                        "size": { "type": "number", "exclusiveMinimum": 0, "description": "The size of the fire whose light it gives (the game's createFire size; 4 is a small one)." } } },
+                    "prefab": { "type": "array", "description": "Pieces put down together at their offsets from the spot, turned as one: all fit, or none goes down.", "items": {
+                        "type": "object", "additionalProperties": false, "properties": {
+                            "object": { "type": "string" }, "tree": { "type": "integer", "minimum": 1, "maximum": 10 },
+                            "rock": { "type": "integer", "minimum": 1, "maximum": 5 }, "image": { "type": "string" },
+                            "as": { "enum": ["object", "tree", "decal"] },
+                            "dx": { "type": "number", "description": "Across from the spot, before the turn." },
+                            "dy": { "type": "number", "description": "Down from the spot, before the turn." },
+                            "rotation": { "type": "number", "description": "Degrees, over the prefab's turn." },
+                            "size": { "type": "number", "exclusiveMinimum": 0 }, "cover": {}, "destroyed": { "type": "string" },
+                            "side": { "enum": ["allied", "axis"] } } } }
+                } } },
+            "count": { "type": "integer", "minimum": 0, "description": "How many pieces the group puts down. With neither count nor density, as many as fit in its area at its spacing. 0 puts none down by its rules: a group only hand placements fill." },
+            "density": { "type": "number", "minimum": 0, "description": "How many pieces for each 1000 pixels of the map's length, so a longer map gets more. count wins when both are set." },
+            "area": { "type": "object", "additionalProperties": false, "description": "A box the pieces stay inside, given by where its four sides are, in game pixels. from and to are its left and right sides, counted along the map from the squad's start (0) to the far end. top and bottom are its top and bottom sides, counted down from the top edge (0) to the bottom edge (720). A side left unset is the map's own edge: { top = 0, bottom = 100 } is the strip along the top edge, { top = 620 } the strip along the bottom. The first 600 pixels stay clear anyway (keep_start_clear).", "properties": {
+                "from": { "type": "number", "description": "Where its left side is, in pixels along the map from the squad's start (0)." },
+                "to": { "type": "number", "description": "Where its right side is, in pixels along the map from the squad's start (the far end unless set)." },
+                "top": { "type": "number", "description": "Where its top side is, in pixels down from the top edge (0)." },
+                "bottom": { "type": "number", "description": "Where its bottom side is, in pixels down from the top edge (720, the bottom edge, unless set); more than top." } } },
+            "spacing": span("How far apart its pieces keep, in pixels: no two nearer than min. One number n means a min of 0.8 n. With neither count nor density, the pieces fill the area about this far apart. Unset: 40 to 120."),
+            "scale": span("How big each piece is, 1 being its usual size. One number sizes them all alike; { average, min, max } picks each piece's size between min and max, most near the average."),
+            "rotation": { "oneOf": [{ "type": "number" }, { "const": "random" }, { "type": "object", "additionalProperties": false, "required": ["face"], "properties": { "face": { "type": "string", "description": "The group whose nearest piece it turns toward." } } }], "description": "How each piece is turned: random (the default), a number of degrees for all of them, or { face = \"<group>\" } to turn toward that group's nearest piece." },
+            "rotation_jitter": { "type": "number", "minimum": 0, "description": "Up to this many degrees either way added at random to each piece's turn." },
+            "edge_distance": min_max("Hard limits on how far a piece is from the nearer of the top and bottom edges, in pixels: { min = 100 } keeps a strip 100 pixels deep clear along both edges, { max = 100 } keeps pieces in those strips.", "At least this far from both edges (0).", "At most this far from the nearer edge."),
+            "end_distance": min_max("Hard limits on how far a piece is from the nearer of the map's start and far end, in pixels: { min = 2000 } keeps the first and last 2000 pixels clear.", "At least this far from both ends (0).", "At most this far from the nearer end."),
+            "edge_weight": weight("-10 to 10. Above 0, pieces gather toward the top and bottom edges: at 10, ten times as likely at an edge as in the middle. Below 0 they keep off the edges: at -10, none right at them. 0 or unset changes nothing."),
+            "centre_weight": weight("-10 to 10. Above 0, pieces gather toward the middle of the map's height (at 10, ten times as likely there as at the edges); below 0 they keep off it (at -10, none in the very middle)."),
+            "start_weight": weight("-10 to 10. Above 0, pieces gather toward the squad's start (at 10, ten times as likely there), fading to no effect halfway along; below 0 they keep off it."),
+            "end_weight": weight("-10 to 10. Above 0, pieces gather toward the far end (at 10, ten times as likely there), fading to no effect halfway along; below 0 they keep off it."),
+            "middle_weight": weight("-10 to 10. Above 0, pieces gather toward the middle of the map's length (at 10, ten times as likely there), fading to no effect at both ends; below 0 they keep off it."),
+            "falloff": { "enum": ["smooth", "linear"], "description": "How the weights fade between where they are full and where they stop: smooth (eased at both ends, the default) or linear." },
+            "keep_start_clear": { "type": "number", "minimum": 0, "description": "Nothing nearer the map's start than this, in pixels, so the squad starts on open ground (600; 0 for a child group)." },
+            "near": { "type": "array", "description": "Toward (weight above 0) or away from (below 0) another group of the map type, or roads, buildings, objects, trees or rocks: full within range, fading to none at twice it. 10 and -10 are hard rules.", "items": {
+                "type": "object", "additionalProperties": false, "required": ["group"], "properties": {
+                    "group": { "type": "string", "description": "A group of this map type that goes down before this one, or roads, buildings, objects, trees or rocks." },
+                    "weight": { "type": "number", "minimum": -10, "maximum": 10, "description": "Above 0, toward it: at 10 every piece within range. Below 0, away: at -10 none within range (0)." },
+                    "range": { "type": "number", "exclusiveMinimum": 0, "description": "Within this many pixels the rule is full; it fades to nothing at twice this (150)." } } } },
+            "noise": { "type": "object", "additionalProperties": false, "description": "Patches: smooth random noise over the map, its own for each seed, and pieces gather where it is high. Set any of its keys to use it.", "properties": {
+                "size": { "type": "number", "exclusiveMinimum": 0, "description": "How wide a patch is, in pixels (400)." },
+                "threshold": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 to 1: where the noise is below this, no pieces at all (0). Higher leaves fewer, smaller patches." },
+                "weight": { "type": "number", "minimum": -10, "maximum": 10, "description": "-10 to 10: how much likelier pieces are where the noise is highest (10)." } } },
+            "clumps": { "type": "object", "additionalProperties": false, "description": "Clumps: count centres put at random in the area, every piece within radius of one, thicker toward its middle (a tenth as likely at its edge). Clumps hold only so many: a larger count or density leaves the rest finding no room. Set count or radius to use it.", "properties": {
+                "count": { "type": "integer", "minimum": 1, "description": "How many clumps (3)." },
+                "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How far a clump reaches from its middle, in pixels (200)." } } },
+            "overlap": { "oneOf": [{ "type": "boolean" }, { "type": "array", "items": { "enum": crate::faction::maps::MAP_OVERLAP_KINDS } }], "description": "What its pieces may stand on: true for anything, or a list of kinds (road, building, object, tree, rock, water). Unset or false, they keep clear of all of those; a decal keeps off buildings only." },
+            "pad": { "type": "number", "minimum": 0, "description": "Room in pixels kept between a piece and what it may not stand on (6)." },
+            "priority": { "type": "number", "description": "Groups with a higher number go down first (50; a line across or along the map 90, shelling 10). A group named by another's near-rule, along, line, span_start or span_end goes down before it." },
+            "where": { "type": "object", "description": "Only where this holds (modes, steps, sectors ...)." },
+            "buffs": { "type": "array", "items": { "type": "string" }, "description": "Buffs held by everything the group puts down." },
+            "per_parent": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "object", "additionalProperties": false, "properties": { "min": { "type": "integer", "minimum": 0, "description": "The fewest round a parent (1)." }, "max": { "type": "integer", "minimum": 0, "description": "The most round a parent (1)." } } }], "description": "A child group: how many go round each piece of its parent group. One number, or { min, max } for a count picked between them (1)." },
+            "parent_distance": min_max("A child group: how far from the middle of its parent piece, in pixels (0 to 80).", "At least this far (0).", "At most this far (80)."),
+            "on_parent": { "type": "boolean", "description": "A child group: right on its parent's spot, not round it." },
+            "children": { "type": "object", "description": "Groups put down round this group's members.", "additionalProperties": { "$ref": "#/definitions/map_group" } },
+            "mark": { "type": "object", "additionalProperties": false, "description": "Each member leaves an area of this kind (its box, or a circle of radius), listed for Lua (QM.Maps.areas); effects are buffs held by the soldiers inside one. QuarterMaster moves no one round them.", "properties": {
+                "kind": { "type": "string", "description": "impassable (the default), water, or a name of your own." },
+                "radius": { "type": "number", "exclusiveMinimum": 0, "description": "A circle of this radius round each piece, in place of its box." },
+                "effects": { "type": "array", "items": { "type": "string" }, "description": "Buffs held while inside." } } },
+            "span": { "enum": ["across", "along"], "description": "Lines from edge to edge: across the map (top to bottom) or along it (start to far end). count says how many lines (1); the group's rules pick where, at least spacing apart (a number, or its min; 300 unless set). Spans go down before other groups (priority 90 unless set)." },
+            "span_by": { "enum": ["repeat", "scale"], "description": "Pieces end to end (repeat, the default), or one piece stretched to the whole line." },
+            "span_from": { "enum": ["top", "bottom", "start", "end", "centre"], "description": "Which end the pieces start from; the overlapping one goes at the other end (or both, from the centre)." },
+            "span_bounds": { "enum": ["inside", "overflow"], "description": "Kept on the map (inside, the default) or whole pieces past the edges." },
+            "span_fit": { "enum": ["edges", "scale"], "description": "Inside: the end piece whole, moved back over its neighbour to end at the edge (edges, the default), or every piece scaled to fit." },
+            "pieces": { "type": "object", "additionalProperties": false, "description": "Member ids for the first piece, the ones between and the last.", "properties": {
+                "start": { "type": "string", "description": "The member id of the line's first piece." },
+                "middle": { "type": "string", "description": "The member id of the pieces between." },
+                "ending": { "type": "string", "description": "The member id of the line's last piece." },
+                "bend": { "type": "string", "description": "Laid where a bending line turns." } } },
+            "state": { "$ref": "#/definitions/map_state" },
+            "hill": { "type": "object", "additionalProperties": false, "description": "Hills: round each piece (a patch of the game's ground unless members are given), a marked area \"hill\" whose soldiers hold high ground (a buff like the game's highGround: 10 damage resistance, detection and damage), and slopes either side across the map that slow those walking up them.", "properties": {
+                "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How far it reaches (200)." },
+                "crest": { "type": "number", "minimum": 0, "description": "The flat top's width, where nothing slows (a third of the radius)." },
+                "buff": { "type": "string", "description": "The buff held on it, in place of high ground." },
+                "ridge": { "type": "boolean", "description": "Its crest blocks sight across it, unless whoever looks or is looked at stands on the hill." } } },
+            "shelling": { "type": "object", "additionalProperties": false, "description": "Old shelling: the group's members are shell holes (the game's crater unless given), put down after the other groups; round each, objects and trees destroyed by chance as a blast leaves them, the ground scorched by chance.", "properties": {
+                "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How far round each hole (80)." },
+                "destroyed": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that each object or tree within reach is destroyed (50)." },
+                "scorch": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 of a burnt patch at each hole (30)." } } },
+            "river": { "type": "boolean", "description": "A span that is a river: the game's river piece unless members are given, water along it (slows), the old keys' trees and rocks beside it cleared, a bridge or a ford where a road crosses." },
+            "bridge": { "type": "string", "description": "A river span's member put where a road crosses it, its deck along the road (unturned it runs down); the water under the road becomes a wooden floor." },
+            "ford_chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that a road crossing this river is a ford: no bridge, the water stays." },
+            "curve": { "type": "number", "minimum": 0, "maximum": 10, "description": "How much the line wanders: 0 (straight, the default) to 10." },
+            "span_start": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "string" }], "description": "Where the line starts: a distance along its run, or a span group it starts at." },
+            "span_end": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "string" }], "description": "Where the line ends: a distance along its run, or a span group it ends at (a T where it meets it)." },
+            "junction_spacing": { "type": "number", "minimum": 0, "description": "Crossings closer than this along the road are one junction (200)." },
+            "junction_clear": { "type": "number", "minimum": 0, "description": "A square this wide kept clear round each junction." },
+            "road": { "oneOf": [{ "type": "boolean" }, { "enum": ["dirt", "cobble"] }], "description": "A span that is a road of the game's: drawn and cleared as its roads, kept off by buildings, driven along when along the map; true is dirt. With no members, the game's road image." },
+            "width": { "type": "number", "exclusiveMinimum": 0, "description": "A span's width, for what keeps off it (its image's width)." },
+            "junction": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": false, "properties": {
+                "cross": { "type": "string", "description": "The member id where two roads cross." },
+                "t": { "type": "string", "description": "The member id where one road ends at another; its stem points down unturned." },
+                "l": { "type": "string", "description": "The member id where both roads end, at a corner; its arms point right and down unturned." } } }],
+                "description": "A member id put where this road span meets another, or one for each shape: cross, t (one ends at the other; its stem points down unturned), l (both end; its arms point right and down unturned)." },
+            "shape": { "$ref": "#/definitions/map_shape" },
+            "pattern": { "type": "object", "additionalProperties": false, "required": ["kind"], "description": "Spots from a pattern in place of scattered ones, then the group's usual checks: grid, rows or staggered (every other row moved half a step). On a span, its lines at regular places, one every spacing across its area (a street every block), each moved by up to jitter; count caps them, else one at each place.", "properties": {
+                "kind": { "enum": ["grid", "rows", "staggered"], "description": "grid or rows (spots in rows and columns), or staggered (every other row moved half a step)." },
+                "spacing": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }], "description": "Across and down between spots: a number, or [dx, dy]." },
+                "jitter": { "type": "number", "minimum": 0, "description": "Each spot moved by up to this." },
+                "angle": { "type": "number", "description": "The pattern turned, in degrees." } } },
+            "mask": { "type": "string", "description": "A painted greyscale picture in the mod, stretched over the area: its brightness is the density (black: none)." },
+            "by_parent": { "type": "object", "description": "A child group's rules for parents of one member, by that member's id: on_parent, parent_distance, per_parent, which of its members go there, and a pattern round the parent.", "additionalProperties": { "type": "object", "additionalProperties": false, "properties": {
+                "on_parent": { "type": "boolean" }, "parent_distance": { "type": "object" }, "per_parent": {},
+                "pattern": { "enum": ["ring", "cluster", "scatter", "line"], "description": "ring: evenly round pattern_radius; cluster: close in, within a third of it; scatter: anywhere within it; line: across it through the parent." },
+                "pattern_radius": { "type": "number", "exclusiveMinimum": 0 }, "pattern_count": { "type": "integer", "minimum": 1 },
+                "members": { "type": "array", "items": { "type": "string" }, "description": "The child's member ids that go with this parent." } } } },
+            "line": { "type": "object", "additionalProperties": false, "description": "A line of pieces round each member of another group (a fence round a farmyard), or along a shape's edge (a hedge round a field): straight pieces end to end, corners, towers, gates where roads cross.", "properties": {
+                "around": { "type": "string", "description": "The group whose members it goes round." },
+                "shape": { "$ref": "#/definitions/map_shape" },
+                "pad": { "type": "number", "minimum": 0, "description": "How far outside each member's box (30)." },
+                "pieces": { "type": "object", "additionalProperties": false, "description": "Member ids: straight (the first member unless set), corner (unturned, its arms go right and down), tower, gate (where a road crosses; a gap without), ending (where it meets a line it joins).", "properties": {
+                    "straight": { "type": "string" }, "corner": { "type": "string" }, "tower": { "type": "string" }, "gate": { "type": "string" }, "ending": { "type": "string" } } },
+                "tower_every": { "type": "integer", "minimum": 1, "description": "A tower in place of every this many straight pieces." },
+                "gap": { "type": "number", "minimum": 0, "description": "Extra room left where a road crosses." },
+                "joins": { "type": "array", "items": { "type": "string" }, "description": "Line groups it joins: an end piece where it meets one." },
+                "piece_length": { "type": "number", "exclusiveMinimum": 0, "description": "A piece's length along the line (its image's height)." } } },
+            "along": { "type": "object", "additionalProperties": false, "required": ["group"], "description": "Members (buildings, or any object) set along a span group's sides, turned with their doors toward it.", "properties": {
+                "group": { "type": "string", "description": "The span group (a line across or along the map, such as a road) its members are set beside." },
+                "side": { "enum": ["both", "left", "right"], "description": "Which side of the line: both (the default), left or right." },
+                "fill": { "oneOf": [{ "enum": ["one", "fill"] }, { "type": "integer", "minimum": 1 }], "description": "Members one behind another away from the line: one (the default), fill (as many as fit, up to 10) or a number." },
+                "align": { "enum": ["near", "centre", "far"], "description": "Between this line and the next one beside it: set against this one (near, the default), centred, or against the other (far)." },
+                "no_room": { "oneOf": [{ "enum": ["shift", "smaller", "widen", "skip"] }, { "type": "array", "items": { "enum": ["shift", "smaller", "widen", "skip"] } }], "description": "Where a member doesn't fit: smaller and widen are tried there first (the smallest member; set right at the line's edge), then shift (along, the default) or skip (an empty lot)." },
+                "shift_max": { "type": "number", "minimum": 0, "description": "How far shift moves along before leaving an empty lot." },
+                "setback": { "type": "object", "additionalProperties": false, "description": "How far back from the line's edge each member stands, in pixels.", "properties": { "min": { "type": "number", "minimum": 0, "description": "At least this far back (20)." }, "max": { "type": "number", "minimum": 0, "description": "At most this far back (40)." } } },
+                "gap": { "type": "number", "minimum": 0, "description": "Room in pixels kept between neighbouring members along the line (40)." } } }
+        }
+    });
+    let mut group = group;
+    if let Some(props) = group.get_mut("properties").and_then(|p| p.as_object_mut()) {
+        props.insert("chance".into(), serde_json::json!({ "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that the group is on a map at all, rolled for each seed (100)." }));
+        props.insert("vacant".into(), serde_json::json!({ "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that each of its places is left empty: a gap among its pieces, an empty lot along a street (0)." }));
+        props.insert("rooftops".into(), rooftops_schema("A rooftop on the group's buildings that have a roof, as the map type's rooftops: an object there with the high ground's aura."));
+        props.insert(
+            "where".into(),
+            where_schema(
+                "Only where this holds: game modes, and in the Campaign steps and sectors.",
+            ),
+        );
+        if let Some(member) = props
+            .get_mut("members")
+            .and_then(|m| m.pointer_mut("/items/properties"))
+            .and_then(|m| m.as_object_mut())
+        {
+            member.insert(
+                "where".into(),
+                where_schema(
+                    "Only where this holds: game modes, and in the Campaign steps and sectors.",
+                ),
+            );
+            member.insert("cover".into(), cover_schema());
+            if let Some(piece) = member
+                .get_mut("prefab")
+                .and_then(|m| m.pointer_mut("/items/properties"))
+                .and_then(|m| m.as_object_mut())
+            {
+                piece.insert("cover".into(), cover_schema());
+            }
+        }
+    }
+    if let Some(defs) = schema
+        .get_mut("definitions")
+        .and_then(|d| d.as_object_mut())
+    {
+        defs.insert("map_group".into(), group);
+        defs.insert(
+            "map_shape".into(),
+            serde_json::json!({
+                "type": "object", "additionalProperties": false, "required": ["kind"],
+                "description": "A shape: rect { x0, y0, x1, y1 }, ellipse { x, y, rx, ry }, polygon { points = [[x, y], ...] }, blob { x, y, radius, roughness } (a circle with a ragged edge) or band { group, width } (within width / 2 of a span group's lines).",
+                "properties": {
+                    "kind": { "enum": ["rect", "ellipse", "polygon", "blob", "band"], "description": "Which shape: rect, ellipse, polygon, blob or band. The keys that go with it say which they are for." },
+                    "x0": { "type": "number", "description": "rect: where its left side is, in pixels along the map from the squad's start." },
+                    "y0": { "type": "number", "description": "rect: where its top side is, in pixels down from the top edge." },
+                    "x1": { "type": "number", "description": "rect: where its right side is, in pixels along the map (more than x0)." },
+                    "y1": { "type": "number", "description": "rect: where its bottom side is, in pixels down from the top edge (more than y0)." },
+                    "x": { "type": "number", "description": "ellipse and blob: the middle, pixels along from the map's start." },
+                    "y": { "type": "number", "description": "ellipse and blob: the middle, pixels down from the top edge." },
+                    "rx": { "type": "number", "description": "ellipse: half its width." },
+                    "ry": { "type": "number", "description": "ellipse: half its height (rx unless set)." },
+                    "radius": { "type": "number", "description": "blob: how far its edge is from the middle (200)." },
+                    "roughness": { "type": "number", "minimum": 0, "maximum": 1, "description": "blob: 0 (a circle) to 1 (most ragged) (0.3)." },
+                    "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "description": "polygon: its corners in turn, [[x, y], ...]." },
+                    "group": { "type": "string", "description": "band: the span group whose lines it follows." },
+                    "width": { "type": "number", "exclusiveMinimum": 0, "description": "band: how wide, centred on the lines (200)." }
+                }
+            }),
+        );
+        defs.insert(
+            "map_state".into(),
+            serde_json::json!({
+                "type": "object", "additionalProperties": false,
+                "description": "Put down as a blast left it (the game's blasts destroy objects, trees and concrete bunkers, not houses) or burnt (a burnt patch under it), by chances in 100; a member's own over its group's.",
+                "properties": {
+                    "destroyed": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that a piece is put down destroyed." },
+                    "burnt": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that a piece is put down burnt, on a burnt patch." },
+                    "rubble": { "type": "object", "additionalProperties": false, "required": ["group"], "description": "A group put round each destroyed member, as children round a parent (per_parent, parent_distance; radius its farthest, 80).", "properties": {
+                        "group": { "type": "string", "description": "The group of this map type put round each destroyed piece." },
+                        "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How far from the piece, in pixels (80)." } } }
+                }
+            }),
+        );
+    }
 }
 
 /// `[[ordnance]]`, `[[explosions]]` and `[[waves]]` take the faction file's entries: the
@@ -857,7 +1143,7 @@ fn place_schema(on: &str) -> serde_json::Value {
         "spread": { "type": "number", "minimum": 0, "description": "How far from the place they are scattered (150 for more than one, else 0)." },
         "line": { "type": "boolean", "description": "One under another, gap apart, instead of scattered." },
         "gap": { "type": "number", "exclusiveMinimum": 0, "description": "The distance between objects in a line (the object's length)." },
-        "cover": { "oneOf": [ { "const": false }, { "type": "number", "minimum": 0, "maximum": 100 }, { "type": "object", "additionalProperties": false, "properties": { "shape": { "enum": ["sides", "box", "round"] }, "value": { "type": "number", "minimum": 0, "maximum": 100 }, "width": { "type": "number", "minimum": 0 }, "length": { "type": "number", "minimum": 0 }, "radius": { "type": "number", "minimum": 0 }, "gap": { "type": "number", "minimum": 0 } } } ], "description": "Its cover: its value (0 to 100), false for none, or { shape, value, width, length, radius, gap }." },
+        "cover": cover_schema(),
         "aura": { "type": "object", "additionalProperties": false, "required": ["buff"], "properties": { "buff": { "type": ["string", "object"] }, "radius": { "type": "number", "exclusiveMinimum": 0 }, "targets": { "enum": ["allies", "enemies", "all"] } }, "description": "A buff held by the soldiers near it while it stands: { buff, radius (150), targets (allies) }." },
         "size": { "type": "number", "exclusiveMinimum": 0, "description": "Its size, as the game's (10: the image's own)." },
         "rotation": { "type": "number", "description": "Degrees." },
@@ -879,6 +1165,40 @@ fn place_schema(on: &str) -> serde_json::Value {
 }
 
 /// `[map_types.<id>]`: the buildings, layouts, roads, backgrounds and builders the checks use.
+/// A place entry's cover: its value, false for none, or a shape of the game's.
+fn cover_schema() -> serde_json::Value {
+    serde_json::json!({ "oneOf": [ { "const": false }, { "type": "number", "minimum": 0, "maximum": 100 }, { "type": "object", "additionalProperties": false, "properties": { "shape": { "enum": ["sides", "box", "round"] }, "value": { "type": "number", "minimum": 0, "maximum": 100 }, "width": { "type": "number", "minimum": 0 }, "length": { "type": "number", "minimum": 0 }, "radius": { "type": "number", "minimum": 0 }, "gap": { "type": "number", "minimum": 0 } } } ], "description": "Its cover: its value (0 to 100), false for none, or { shape, value, width, length, radius, gap }." })
+}
+
+/// A where block: game modes, and in the Campaign steps and sectors.
+fn where_schema(what: &str) -> serde_json::Value {
+    serde_json::json!({ "type": "object", "additionalProperties": false, "description": what, "properties": { "modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "The game modes it holds in; event is any special event, event:<name> one." }, "not_modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "Game modes it never holds in." }, "steps": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[from, to], both included." }, "sectors": { "description": "The Campaign sectors it holds in, by number (1 to 19) or name: a list, or a table of sector to \"always\" or a weight there.", "oneOf": [{ "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } }, { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$" }, "additionalProperties": { "oneOf": [{ "const": "always" }, { "type": "number", "minimum": 0 }] } }] }, "not_in": { "description": "Sectors it never holds in.", "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } } } })
+}
+
+/// A rooftops table, the map type's or a group's: what stands on a roof, holding the high ground.
+fn rooftops_schema(what: &str) -> serde_json::Value {
+    let buildings: Vec<&str> = crate::faction::maps::MAP_BUILDINGS
+        .iter()
+        .map(|b| b.0)
+        .collect();
+    serde_json::json!({
+        "type": "object",
+        "description": what,
+        "additionalProperties": false,
+        "properties": {
+            "chance": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Each building with a roof has one at this chance in 100 (50)." },
+            "on": { "type": "array", "items": { "enum": buildings }, "description": "Only these buildings." },
+            "object": { "type": "string", "description": "One of the game's map objects (not a building)." },
+            "image": { "type": "string", "description": "An image for it: a file in the mod or a game image's name." },
+            "size": { "type": "number", "exclusiveMinimum": 0, "description": "Its size as the game's (10: the image's own)." },
+            "rotation": { "type": "number", "description": "Degrees." },
+            "cover": cover_schema(),
+            "buff": { "oneOf": [ { "type": "string" }, { "const": false } ], "description": "The buff held there (highGround), or false for none." },
+            "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How near a soldier holds it (80)." }
+        }
+    })
+}
+
 fn map_types_schema() -> serde_json::Value {
     use crate::faction::maps;
     let buildings: Vec<&str> = maps::MAP_BUILDINGS.iter().map(|b| b.0).collect();
@@ -911,8 +1231,9 @@ fn map_types_schema() -> serde_json::Value {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "name": { "type": "string", "description": "Its name in the Mod Engine and messages." },
+                "name": { "type": "string", "description": "Its name in the Mod Engine and messages (its key unless set)." },
                 "length": { "type": "integer", "minimum": maps::MAP_LENGTH_RANGE.0, "maximum": maps::MAP_LENGTH_RANGE.1, "description": "The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier still stretches it." },
+                "height": { "type": "integer", "minimum": maps::MAP_HEIGHT_RANGE.0, "maximum": maps::MAP_HEIGHT_RANGE.1, "description": "The map's height in game pixels (720: the game's). The map type's pieces and groups fill the height; a battle shows more than the top 720 only with a mod that moves the camera and the interface down the map." },
                 "start": { "enum": builders, "description": "One of the game's map builders run first (its river, beach or trenches)." },
                 "background": { "enum": maps::MAP_BACKGROUNDS, "description": "One of the game's backgrounds; the battle's own unless set. A new one is sprites.bg." },
                 "snow": { "oneOf": [{"type": "boolean"}, {"const": "patchy"}], "description": "The map's snow; the battle's own unless set. true: snowy ground and snow falling at any step, with no grass or mud patches. \"patchy\": the same, with the map's patches and mud left on. false: no snow, and plain ground where the game's would be snowy. A map's own background wins." },
@@ -920,12 +1241,13 @@ fn map_types_schema() -> serde_json::Value {
                 "ground": {
                     "type": "object",
                     "additionalProperties": false,
+                    "description": "What lies on the ground, by how many over the whole map: patches of the game's ground images, mud, leaves, flowers and plants.",
                     "properties": {
                         "spots": count("Patches of the game's ground images (50)."),
-                        "mud": count("Mud patches."),
-                        "leaves": count("Fallen leaves."),
-                        "flowers": count("Flowers."),
-                        "plants": count("Plants.")
+                        "mud": count("Mud patches (none)."),
+                        "leaves": count("Fallen leaves (none)."),
+                        "flowers": count("Flowers (none)."),
+                        "plants": count("Plants (none).")
                     }
                 },
                 "roads": {
@@ -940,7 +1262,7 @@ fn map_types_schema() -> serde_json::Value {
                             "from": x("The leftmost x (700; along: 0)."),
                             "to": x("The rightmost x (the length less 300; along: the length)."),
                             "along": { "type": "boolean", "description": "A road along the map, left to right, where it crosses the roads down it (false)." },
-                            "rows": { "type": "array", "items": { "type": "integer", "minimum": 80, "maximum": 640 }, "description": "along: the y of each road; at random 200 apart unless set." }
+                            "rows": { "type": "array", "items": { "type": "integer", "minimum": 80, "maximum": 65455 }, "description": "along: the y of each road, 80 to the map's height less 80; at random 200 apart unless set." }
                         }
                     }
                 },
@@ -967,26 +1289,31 @@ fn map_types_schema() -> serde_json::Value {
                         }
                     }
                 },
-                "rooftops": {
-                    "type": "object",
-                    "description": "A spot on buildings with a roof where whoever stands holds the high ground: an object there (sandbags unless an image or object is given) with an aura of the game's highGround buff.",
-                    "additionalProperties": false,
-                    "properties": {
-                        "chance": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Each building with a roof has one at this chance in 100 (50)." },
-                        "on": { "type": "array", "items": { "enum": buildings }, "description": "Only these buildings." },
-                        "object": { "type": "string", "description": "One of the game's map objects (not a building)." },
-                        "image": { "type": "string", "description": "An image for it: a file in the mod or a game image's name." },
-                        "size": { "type": "number", "exclusiveMinimum": 0 },
-                        "rotation": { "type": "number", "description": "Degrees." },
-                        "cover": { "description": "Its cover, as a place entry's." },
-                        "buff": { "oneOf": [ { "type": "string" }, { "const": false } ], "description": "The buff held there (highGround), or false for none." },
-                        "radius": { "type": "number", "exclusiveMinimum": 0, "description": "How near a soldier holds it (80)." }
-                    }
-                },
-                "trees": count("Trees (the game's, by the map's ground)."),
-                "rocks": count("Rocks."),
-                "hedges": count("Hedges: lines of trees and rocks."),
-                "objects": objects
+                "rooftops": rooftops_schema("A spot on buildings with a roof where whoever stands holds the high ground: an object there (sandbags unless an image or object is given) with an aura of the game's highGround buff."),
+                "trees": count("How many of the game's trees over the whole map, the kind its ground has (none)."),
+                "rocks": count("How many of the game's rocks over the whole map (none)."),
+                "hedges": count("How many hedges, lines of trees and rocks, over the whole map (none)."),
+                "objects": objects,
+                "groups": { "type": "object", "description": "Groups of objects, trees, rocks and decals put down by rules after the keys above. Needs \"map_groups\" in qm_features.", "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" }, "additionalProperties": { "$ref": "#/definitions/map_group" } },
+                "fixed": { "type": "array", "description": "Pieces put down where given, before the groups, which keep off them: each a group member's keys (object, tree, rock, image, as, layer, prefab, cover, buffs and the rest) with x, y, rotation and scale. Needs \"map_groups\" in qm_features.", "items": {
+                    "type": "object", "required": ["x", "y"], "properties": {
+                        "x": { "type": "number", "description": "Pixels along from the map's start." },
+                        "y": { "type": "number", "description": "Pixels down from the top edge (0 to the map's height, 720 unless set)." },
+                        "rotation": { "type": "number", "description": "Degrees; a prefab turns as one." },
+                        "scale": { "type": "number", "exclusiveMinimum": 0, "description": "How big, 1 being its usual size." },
+                        "group": { "type": "string", "description": "A slot one of this group's members fills, picked by their weights for each seed, in place of a piece of its own. A group with count = 0 is put down only here." },
+                        "chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 that it goes down (100)." },
+                        "spread": { "type": "number", "minimum": 0, "description": "Moved up to this many pixels from x, y, for each seed (0)." },
+                        "rotation_jitter": { "type": "number", "minimum": 0, "description": "Turned up to this many degrees either way, for each seed (0)." },
+                        "set": { "type": "string", "description": "A set the Mod Engine's map editor files it under; the game doesn't read it." },
+                        "name": { "type": "string", "description": "Its name, for another placement's link." },
+                        "link": { "type": "object", "additionalProperties": false, "required": ["to"], "description": "Put beside another placement's piece as it went down, whatever its size: side, gap and offset from that piece's box, turned rotation degrees from it, and pick the same, a different or any member of its group. With that one not put down, it goes at its own x, y.", "properties": {
+                            "to": { "type": "string", "description": "The name of the placement it goes beside." },
+                            "side": { "enum": maps::MAP_LINK_SIDES, "description": "Which side of that piece: right (the default), left, above or below." },
+                            "gap": { "type": "number", "description": "Pixels between the two pieces' boxes (0)." },
+                            "offset": { "type": "number", "description": "Pixels along that side from its middle: down for right and left, right for above and below (0)." },
+                            "rotation": { "type": "number", "description": "Degrees added to that piece's turn; unset, its own rotation." },
+                            "pick": { "enum": maps::MAP_LINK_PICKS, "description": "With a group: any of its members (the default), the same one as that piece, or a different one." } } } } } }
             }
         }
     })
@@ -1164,7 +1491,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "buffs": {
                 "type": "object",
-                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
+                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Map objects hold buffs too (held_by objects, trees, groups), an aura can grow with the holders in reach (scale, max) or reach objects (targets = \"objects\"), and the numbers cover, sight, blast_resist and burns go on objects and damage_per_second takes health each second; these need \"object_buffs\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
@@ -1172,8 +1499,8 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "name": { "type": "string" },
                         "time": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "const": "lasting" }] },
                         "stack": { "type": "boolean" },
-                        "aura": { "type": "object", "description": "{ radius, targets, self }: the holder gives the buff to the soldiers within radius." },
-                        "held_by": { "type": "object", "description": "{ classes, units, ranks, vehicles, side }: who holds the buff." },
+                        "aura": { "type": "object", "description": "{ radius, targets, self, scale, max }: the holder gives the buff to the soldiers within radius (targets = \"objects\": to the objects); scale adds that share for each further holder in reach, up to max." },
+                        "held_by": { "type": "object", "description": "{ classes, units, ranks, vehicles, side, objects, trees, groups }: who or what holds the buff." },
                         "drain": { "$ref": "#/definitions/cost", "description": "Taken each second while a soldier holds it, from his resources: { <resource> = amount }. Short, the buff comes off. Needs \"resources\" in qm_features." }
                     },
                     "additionalProperties": { "type": "number" }
@@ -1197,7 +1524,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "vehicle_swap": { "type": "object", "additionalProperties": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] } },
                         "loot": { "type": "array", "items": { "type": "object", "required": ["item"], "additionalProperties": false, "properties": { "item": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere"] } } } },
                         "ordnance": { "type": "array", "items": { "type": "object", "required": ["id"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "count": { "type": "integer", "minimum": 1 }, "at": { "enum": ["start", "front", "enemy", "anywhere", "squad", "line"], "description": "Where: enemy (the default), front, start, anywhere, squad (around a soldier of the side fired on) or line (along the front line)." }, "every": { "oneOf": [{ "type": "number", "minimum": 5 }, { "type": "array", "items": { "type": "number", "minimum": 5 }, "minItems": 2, "maxItems": 2 }], "description": "Seconds between call-ins, or [min, max]: it comes again and again through the battle. Needs \"condition_call_ins\" in qm_features." }, "first": { "type": "number", "minimum": 0, "description": "Seconds before the first call-in (one wait of every unless set)." }, "times": { "type": "integer", "minimum": 1, "description": "How many times it comes at most (all battle long unless set)." }, "by": { "enum": ["allied", "axis"], "description": "Whose it is: allied (the player's, the default) or axis (the enemy's: the Stuka and Ju 52 fly it)." } } } },
-                        "where": { "type": "object", "additionalProperties": false, "description": "Where it is drawn: modes and not_modes (game modes, by QM.Mode.name()), and in the Campaign steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign only modes and not_modes count. Needs \"campaign_where\" in qm_features.", "properties": { "modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "The game modes it holds in; event is any special event, event:<name> one." }, "not_modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "Game modes it never holds in." }, "steps": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[from, to], both included." }, "sectors": { "oneOf": [{ "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } }, { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$" }, "additionalProperties": { "oneOf": [{ "const": "always" }, { "type": "number", "minimum": 0 }] } }] }, "not_in": { "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } } } },
+                        "where": where_schema("Where it is drawn: modes and not_modes (game modes, by QM.Mode.name()), and in the Campaign steps (player.gainz, one per battle won), sectors (by number 1 to 19 or name; a list, or sector -> \"always\" or a weight there) and not_in. Outside a Campaign only modes and not_modes count. Needs \"campaign_where\" in qm_features."),
                         "bc_mods": condition_bc_mods_schema(),
                         "place": place_schema("condition"),
                         "objective": objective_schema(),

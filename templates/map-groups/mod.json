@@ -1,0 +1,20 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Groups in a map type, without Lua: woods of oaks and pines in patches, kept off the roads, with rocks and bushes round the oaks, and hay bales and fences along the edges.",
+  "category": "Content",
+  "game_version": ">=0.5.3",
+  "qm_features": [
+    "map_types",
+    "map_groups",
+    "buffs",
+    "buff_auras",
+    "object_buffs"
+  ]
+}

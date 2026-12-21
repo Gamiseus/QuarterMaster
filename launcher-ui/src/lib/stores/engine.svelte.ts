@@ -17,6 +17,7 @@ import { game } from "./game.svelte";
 import { sprites } from "./sprites.svelte";
 import { structures } from "./structures.svelte";
 import { vehicleEdits } from "./vehicles.svelte";
+import { mapEdits } from "./mapedits.svelte";
 import { studio } from "./studio.svelte";
 import { toasts } from "./toasts.svelte";
 import { t, t as tr } from "../i18n.svelte";
@@ -88,7 +89,7 @@ class EngineStore {
 
   /** Unsaved file edits, a patch in the studio, a sprite's place or a structure not saved yet. */
   get hasUnsaved(): boolean {
-    return this.files.some(isDirty) || studio.dirty || sprites.dirty || structures.dirty || vehicleEdits.dirty;
+    return this.files.some(isDirty) || studio.dirty || sprites.dirty || structures.dirty || vehicleEdits.dirty || mapEdits.dirty;
   }
 
   get folder(): string | null {
@@ -134,6 +135,7 @@ class EngineStore {
     studio.closeDraft();
     sprites.discard();
     vehicleEdits.discard();
+    mapEdits.discard();
     for (const f of this.files) {
       if (!isDirty(f)) continue;
       f.text = f.savedText;
@@ -147,6 +149,7 @@ class EngineStore {
     sprites.reset();
     structures.reset();
     vehicleEdits.reset();
+    mapEdits.reset();
     this.view = "files";
     this.testPlan = null;
     this.target = null;
@@ -297,6 +300,7 @@ class EngineStore {
     if (sprites.dirty) any = (await sprites.save()) || any;
     if (structures.dirty) any = (await structures.save()) || any;
     if (vehicleEdits.dirty) any = (await vehicleEdits.save()) || any;
+    if (mapEdits.dirty) any = (await mapEdits.save()) || any;
     if (any) await this.runLint();
   }
 

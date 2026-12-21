@@ -1,0 +1,64 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: prefabs and lines in a map type, in qm.toml, no Lua.
+# Farmland: a dirt track that wanders along the map, two farm lanes that end at it in a T,
+# farmyards of a barn, two bales and a cart put down together, each fenced round with a gate
+# where a lane crosses the fence. A compound: a workshop, a tent and crates put down together,
+# walled round with barrel towers. Classic fights on one or the other two battles in three.
+# mod.json lists "map_types" and "map_groups". map/gate.png is a placeholder.
+# Change first: the prefab's pieces and offsets, then the lines' pieces.
+# Wiki: https://gamiseus.github.io/wiki/map-types/#groups-objects-trees-and-rocks-by-rules
+
+[manifest]
+version = "1.0.0"
+
+[map_types.example_farmland]
+length = 9000
+
+[map_types.example_farmland.groups.track]
+span = "along"
+road = "dirt"
+curve = 6
+area = { top = 300, bottom = 420 }
+
+[map_types.example_farmland.groups.farm_lanes]
+span = "across"
+road = "dirt"
+count = 2
+spacing = 2000
+span_end = "track"   # each lane ends at the track, in a T
+
+[map_types.example_farmland.groups.farmyards]
+members = [{ id = "yard", prefab = [
+  { object = "barn" },
+  { object = "hayBale", dx = 220, dy = -60 },
+  { object = "hayBale", dx = 220, dy = 20 },
+  { object = "cart", dx = -200, dy = 40, rotation = 90 },
+] }]
+count = 3
+spacing = 1500
+
+[map_types.example_farmland.groups.farmyard_fence]
+line = { around = "farmyards", pad = 40, tower_every = 8, pieces = { straight = "rail", gate = "gate" } }
+members = [{ id = "rail", object = "fence1" }, { id = "gate", image = "map/gate.png", as = "decal" }]
+
+# A compound: its buildings put down together, a wall round them with a tower every sixth piece.
+[map_types.example_compound]
+length = 9000
+
+[map_types.example_compound.groups.compounds]
+members = [{ id = "camp", prefab = [
+  { object = "workshop" },
+  { object = "tent", dx = 260, dy = 20 },
+  { object = "crate", dx = 120, dy = 160 },
+  { object = "crate", dx = 160, dy = 170 },
+] }]
+count = 2
+spacing = 2500
+area = { from = 2000 }
+
+[map_types.example_compound.groups.walls]
+line = { around = "compounds", pad = 60, tower_every = 6, pieces = { straight = "wall", tower = "tower" } }
+members = [{ id = "wall", object = "achWall" }, { id = "tower", object = "barrelWall" }]
+
+[map]
+types = [{ type = "example_farmland", weight = 1 }, { type = "example_compound", weight = 1 }, { type = "game" }]

@@ -15,4 +15,4 @@ file main.lua
   lines 44
   record copy_mod:main_append applied 1
   record copy_mod:after_classic applied 1
-  prepared_sha256 46d77635ab3432aebb31303c53c3690a0bbf3e0639258070617da65d7b7e326f
+  prepared_sha256 3d55129e2aca5cfd4a3d855483d426b6fdb877be2e5c3582bba59547056082bd

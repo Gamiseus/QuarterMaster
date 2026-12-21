@@ -1,11 +1,18 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Badge, Button, Callout, Checkbox, Select, TextField } from "../../../components/ui";
+  import { Button, Callout, IconButton, Menu, Select, Splitter, Tabs, TextField } from "../../../components/ui";
+  import { IconChevronDown, IconLock, IconSidebar, IconUnlock } from "../../../components/icons";
   import { call, errorText } from "../../../lib/api";
   import { commands, type MapGenerator, type MapGenerators, type MapPreview, type MapSketch, type SpriteItem } from "../../../lib/bindings";
   import type { Loaded } from "../../../lib/engine/mapdraw";
+  import { allowedBox, getAt, groupKeyOf, type Obj } from "../../../lib/engine/mapedit";
   import { engine } from "../../../lib/stores/engine.svelte";
+  import { mapEdits } from "../../../lib/stores/mapedits.svelte";
   import MapCanvas from "./MapCanvas.svelte";
+  import MapInspector from "./MapInspector.svelte";
+  import MapReport from "./MapReport.svelte";
+  import NewMapTypeDialog from "./NewMapTypeDialog.svelte";
 
   interface Props {
     folder: string;
@@ -13,44 +20,81 @@
 
   let { folder }: Props = $props();
 
-  let gens = $state<MapGenerators | null>(null);
-  let chosen = $state("");
-  let seedText = $state("1");
-  let zoom = $state("0");
-  let screens = $state(true);
-  /** Draw what a battle keeps hidden until it is spotted. */
-  let reveal = $state(false);
-  let night = $state(true);
-  let preview = $state<MapPreview | null>(null);
-  let error = $state<string | null>(null);
-  let building = $state(false);
-  let took = $state(0);
+  /** A built map: what the game made of it, its pictures as they load, how long it took. */
+  interface Built {
+    preview: MapPreview;
+    pictures: Map<number, Loaded>;
+    ms: number;
+  }
+
+  const SIDE_MIN = 280;
+
+  let gens = $state.raw<MapGenerators | null>(null);
   /** The mod's map types as planned, for their checks and plan. */
-  let sketches = $state<MapSketch[]>([]);
-  let pictures = $state(new Map<number, Loaded>());
+  let sketches = $state.raw<MapSketch[]>([]);
+  let chosen = $state("");
+  let seed = $state("1");
+  let seedB = $state("2");
+  let lockSeed = $state(false);
+  let compare = $state(false);
+  /** Screen pixels per game pixel; 0 fits the map's height. */
+  let zoom = $state(0);
+  const show = $state({ screens: true, night: true, areas: true, footprints: false, starts: false, fadeRoofs: false, auras: false, reveal: false });
+  let a = $state.raw<Built | null>(null);
+  let b = $state.raw<Built | null>(null);
+  /** Bumped as pictures come in, so the canvases draw them. */
   let version = $state(0);
+  let building = $state(false);
+  let error = $state<string | null>(null);
+  /** The piece picked on the map (its index in the first build's pieces). */
+  let picked = $state<number | null>(null);
+  let panel = $state("edit");
+  let panelOpen = $state(true);
+  /** The panel's width once dragged; until then about a third of a wide window, 400 at least. */
+  let panelW = $state<number | null>(null);
+  let workW = $state(0);
+  let newOpen = $state(false);
   let asked = 0;
 
-  const ZOOMS = $derived([
-    { value: "0", label: t("modengine.maps_view.fit_height") },
-    { value: "0.1", label: "10%" },
-    { value: "0.25", label: "25%" },
-    { value: "0.5", label: "50%" },
-    { value: "1", label: "100%" },
-  ]);
-
   const keyOf = (g: MapGenerator) => `${g.kind}:${g.name}`;
+  const typeKeyOf = (g: MapGenerator) => g.name.slice(g.name.indexOf(":") + 1);
   const choices = $derived([...(gens?.types ?? []).map((c) => ({ ...c, label: t("modengine.maps_view.this_mod", { name: c.label }) })), ...(gens?.game ?? [])]);
   const current = $derived(choices.find((c) => keyOf(c.generator) === chosen) ?? null);
-  const isType = $derived(current?.generator.kind === "type");
-  const sketch = $derived(isType ? (sketches.find((s) => current && current.generator.name.endsWith(`:${s.key}`)) ?? null) : null);
+  const typeKey = $derived(current?.generator.kind === "type" ? typeKeyOf(current.generator) : null);
+  const sketch = $derived(typeKey ? (sketches.find((s) => s.key === typeKey) ?? null) : null);
+  // The panel never more than half the space: the map keeps the other half at least.
+  const panelMax = $derived(Math.max(SIDE_MIN, Math.round(workW * 0.5)));
+  const panelAt = $derived(Math.min(panelW ?? Math.max(400, Math.min(540, Math.round(workW * 0.3))), panelMax));
+  const tabs = $derived([...(typeKey ? [{ value: "edit", label: t("modengine.maps_view.tab_edit") }] : []), { value: "report", label: t("modengine.maps_view.tab_report") }]);
+  const panelTab = $derived(typeKey ? panel : "report");
+  const pickedPiece = $derived(picked !== null ? (a?.preview.pieces?.[picked] ?? null) : null);
+  /** The group the editor shows, on the map: its pieces outlined, where it may go. */
+  const focus = $derived.by(() => {
+    const g = typeKey && panelOpen && panelTab === "edit" && mapEdits.holds(folder, typeKey) ? mapEdits.groupPath : null;
+    const spec = g ? getAt(mapEdits.doc, g) : undefined;
+    if (!g || !a || !spec || typeof spec !== "object" || Array.isArray(spec)) return null;
+    const group = groupKeyOf(g);
+    return { group, box: allowedBox(spec as Obj, g.length > 2, a.preview.end_line, a.preview.height), label: t("modengine.maps_view.where_group", { name: group.replace(/:/g, " / ") }) };
+  });
+  /** What the focused group put down, from the last build. */
+  const focusReport = $derived(focus && a ? (a.preview.groups.find((r) => r.group.split(":").slice(2).join(":") === focus.group) ?? null) : null);
+  /** The check left the mod's map types out (an edit it can't read): the map shows none of them. */
+  const leftOut = $derived((a?.preview.warnings ?? []).filter((w) => /\[map_types[\].]/.test(w) && w.includes("left out")));
+  // Sliders along the map run to its length as built.
+  $effect(() => {
+    if (a) {
+      mapEdits.length = a.preview.end_line;
+      mapEdits.height = a.preview.height;
+    }
+  });
+  /** The edit the preview builds, while the map type has unsaved changes. */
+  const editJson = $derived(typeKey && mapEdits.holds(folder, typeKey) && mapEdits.dirty ? mapEdits.json : null);
 
   async function loadChoices() {
     try {
       gens = await call(commands.engineMapGenerators(folder), { expect: ["not_found"] });
       if (!choices.some((c) => keyOf(c.generator) === chosen)) chosen = choices[0] ? keyOf(choices[0].generator) : "";
-      const v = await call(commands.engineMapTypes(folder, 1));
-      sketches = v.types;
+      sketches = (await call(commands.engineMapTypes(folder, 1))).types;
     } catch (e) {
       error = errorText(e);
     }
@@ -58,32 +102,64 @@
 
   $effect(() => {
     void folder;
-    preview = null;
-    loadChoices().catch(() => {});
+    a = b = null;
+    void loadChoices();
   });
 
-  // Each image's picture, read once.
-  const loaded = new Map<string, Promise<HTMLImageElement | null>>();
+  // The map type picked: read for the editor (edits held for it are kept). Only another map
+  // type reads it again; open() reads the store's state, which must not run this again.
+  $effect(() => {
+    const key = typeKey;
+    const f = folder;
+    if (key) untrack(() => void mapEdits.open(f, key));
+  });
+
+  /** Another map, once unsaved edits to this one are saved or dropped. */
+  async function choose(next: string) {
+    if (next === chosen) return;
+    if (mapEdits.dirty && !(await engine.confirmLeave())) return;
+    chosen = next;
+    picked = null;
+  }
+
+  // Each picture, read once (a mod's file again each build, so an edit to it shows).
+  const pictureCache = new Map<string, Promise<HTMLImageElement | null>>();
   const pictureKey = (p: SpriteItem) => `${p.sprite.source}:${p.sprite.owner}:${p.sprite.path}`;
-  function load(p: SpriteItem): Promise<HTMLImageElement | null> {
+  function picture(p: SpriteItem): Promise<HTMLImageElement | null> {
     const k = pictureKey(p);
-    let got = loaded.get(k);
-    if (!got) {
-      got = call(commands.engineSpriteImage(p.sprite), { expect: ["not_found", "invalid_input"] })
-        .then(
-          (url) =>
-            new Promise<HTMLImageElement | null>((resolve) => {
-              const img = new Image();
-              img.onload = () => resolve(img);
-              img.onerror = () => resolve(null);
-              img.src = url;
-            }),
-        )
-        .catch(() => null);
-      // A mod's file is read again next time, so an edit shows; the game's once.
-      if (p.sprite.source === "game") loaded.set(k, got);
-    }
+    const kept = pictureCache.get(k);
+    if (kept) return kept;
+    const got = call(commands.engineSpriteImage(p.sprite), { expect: ["not_found", "invalid_input"] })
+      .then(
+        (url) =>
+          new Promise<HTMLImageElement | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = url;
+          }),
+      )
+      .catch(() => null);
+    if (p.sprite.source === "game") pictureCache.set(k, got);
     return got;
+  }
+
+  async function buildOne(g: MapGenerator, seedText: string, fallback: number, edit: string | null, ask: number): Promise<Built> {
+    const started = performance.now();
+    const n = Number.parseInt(seedText, 10);
+    const req = { generator: g, seed: Number.isFinite(n) ? n : fallback, reveal: show.reveal, edit: edit && typeKey ? { key: typeKey, json: edit } : null };
+    const preview = await call(commands.engineMapPreview(folder, req), { expect: ["not_found", "invalid_input", "internal"] });
+    const built: Built = { preview, pictures: new Map(), ms: Math.round(performance.now() - started) };
+    for (const img of preview.images) {
+      const pic = img.picture;
+      if (!pic) continue;
+      void picture(pic).then((el) => {
+        if (ask !== asked || !el) return;
+        built.pictures.set(img.id, { img: el, key: pictureKey(pic) });
+        version++;
+      });
+    }
+    return built;
   }
 
   async function build() {
@@ -92,25 +168,12 @@
     const ask = ++asked;
     building = true;
     error = null;
-    const started = performance.now();
     try {
-      const seed = Number.parseInt(seedText, 10);
-      const p = await call(commands.engineMapPreview(folder, { generator: c.generator, seed: Number.isFinite(seed) ? seed : 1, reveal }), {
-        expect: ["not_found", "invalid_input", "internal"],
-      });
+      const [one, two] = await Promise.all([buildOne(c.generator, seed, 1, editJson, ask), compare ? buildOne(c.generator, seedB, 2, editJson, ask).catch(() => null) : null]);
       if (ask !== asked) return;
-      took = Math.round(performance.now() - started);
-      pictures = new Map();
-      preview = p;
-      for (const img of p.images) {
-        const pic = img.picture;
-        if (!pic) continue;
-        void load(pic).then((el) => {
-          if (ask !== asked || !el) return;
-          pictures.set(img.id, { img: el, key: pictureKey(pic) });
-          version++;
-        });
-      }
+      if (a?.preview.pieces?.length !== one.preview.pieces?.length) picked = null;
+      a = one;
+      b = two;
     } catch (e) {
       if (ask === asked) error = errorText(e);
     } finally {
@@ -118,22 +181,54 @@
     }
   }
 
-  // Another map, seed or number: built again.
+  // Another map, seed or setting: built at once. An edit: a moment after the last change.
   let lastAsk = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => {
-    const k = `${chosen}|${seedText}|${reveal}|${gens ? "ok" : ""}`;
-    if (!gens || !chosen || k === lastAsk) return;
-    lastAsk = k;
-    void build();
+    const k = [chosen, seed, seedB, compare, show.reveal].join("|");
+    const edit = editJson;
+    if (!gens || !chosen) return;
+    clearTimeout(timer);
+    if (k !== lastAsk) {
+      lastAsk = k;
+      untrack(() => void build());
+    } else {
+      void edit;
+      timer = setTimeout(() => void build(), 300);
+    }
   });
+  $effect(() => () => clearTimeout(timer));
 
   function newSeed() {
-    seedText = String(1 + Math.floor(Math.random() * 2147483646));
+    if (!lockSeed) seed = String(1 + Math.floor(Math.random() * 2147483646));
   }
 
-  const counts = $derived(new Map((preview?.counts ?? []).map((c) => [c.list, c.count])));
+  const ZOOMS = $derived([
+    { value: "0", label: t("modengine.maps_view.fit_height") },
+    { value: "0.1", label: "10%" },
+    { value: "0.25", label: "25%" },
+    { value: "0.5", label: "50%" },
+    { value: "1", label: "100%" },
+  ]);
+  const zoomText = $derived(String(zoom));
+  const zoomItems = $derived(ZOOMS.some((z) => z.value === zoomText) ? ZOOMS : [...ZOOMS, { value: zoomText, label: `${Math.round(zoom * 100)}%` }]);
+
+  const viewItems = $derived([
+    { label: t("modengine.maps_view.screens"), description: t("modengine.maps_view.screens_title"), checked: show.screens, onselect: () => (show.screens = !show.screens) },
+    { label: t("modengine.maps_view.starts"), description: t("modengine.maps_view.starts_title"), checked: show.starts, onselect: () => (show.starts = !show.starts) },
+    { label: t("modengine.maps_view.footprints"), description: t("modengine.maps_view.footprints_title"), checked: show.footprints, onselect: () => (show.footprints = !show.footprints) },
+    { label: t("modengine.maps_view.areas"), description: t("modengine.maps_view.areas_title"), checked: show.areas, onselect: () => (show.areas = !show.areas) },
+    { label: t("modengine.maps_view.auras"), description: t("modengine.maps_view.auras_title"), checked: show.auras, onselect: () => (show.auras = !show.auras) },
+    { label: t("modengine.maps_view.fade_roofs"), description: t("modengine.maps_view.fade_roofs_title"), checked: show.fadeRoofs, onselect: () => (show.fadeRoofs = !show.fadeRoofs) },
+    { label: t("modengine.maps_view.night"), description: t("modengine.maps_view.the_night_the_game_lays"), checked: show.night, onselect: () => (show.night = !show.night) },
+    { label: t("modengine.maps_view.show_hidden"), description: t("modengine.maps_view.draw_the_enemy_soldiers_guns"), checked: show.reveal, onselect: () => (show.reveal = !show.reveal), separatorBefore: true },
+    { label: t("modengine.maps_view.compare"), description: t("modengine.maps_view.compare_text"), checked: compare, onselect: () => (compare = !compare), separatorBefore: true },
+  ]);
+
+  const counts = $derived(new Map((a?.preview.counts ?? []).map((c) => [c.list, c.count])));
   const summary = $derived.by(() => {
-    if (!preview) return "";
+    if (!a) return "";
+    const p = a.preview;
     const n = (k: string) => counts.get(k) ?? 0;
     const parts = [
       t("modengine.maps_view.buildings", { count: n("buildings") }),
@@ -144,135 +239,239 @@
       t("modengine.maps_view.deco", { count: n("deco") }),
     ];
     // A battle shows enemy soldiers, guns, vehicles, mines and crates once they are spotted.
-    if (n("hidden") > 0) parts.push(reveal ? t("modengine.maps_view.hidden_shown", { count: n("hidden") }) : t("modengine.maps_view.hidden", { count: n("hidden") }));
+    if (n("hidden") > 0) parts.push(show.reveal ? t("modengine.maps_view.hidden_shown", { count: n("hidden") }) : t("modengine.maps_view.hidden", { count: n("hidden") }));
     if (n("lootables") > 0) parts.push(t("modengine.maps_view.loot", { count: n("lootables") }));
-    return t("modengine.maps_view.summary", { px: Math.round(preview.end_line), parts: parts.join(", "), draws: preview.draws.length, ms: took });
+    let s = t("modengine.maps_view.summary", { px: Math.round(p.end_line), parts: parts.join(", "), draws: p.draws.length, ms: a.ms });
+    const replaced = p.images.filter((i) => i.from !== "game").length;
+    // The mod's map type that built it in place of the game's map, by its name.
+    if (p.map_type && !typeKey) s += " " + t("modengine.maps_view.built_as", { name: qm(gens?.types.find((c) => c.generator.name === p.map_type)?.label) ?? p.map_type });
+    if (replaced > 0) s += " " + t("modengine.maps_view.replaced", { count: replaced });
+    return s;
   });
-  const replaced = $derived((preview?.images ?? []).filter((i) => i.from !== "game").length);
-  /** The mod's map type that built it in place of the game's map, by its name. */
-  const builtAs = $derived.by(() => {
-    const mt = preview?.map_type;
-    if (!mt || isType) return "";
-    const name = qm(gens?.types.find((c) => c.generator.name === mt)?.label) ?? mt;
-    return " " + t("modengine.maps_view.built_as", { name });
-  });
+  const labelOf = (s: string) => t("modengine.maps_view.canvas_label", { name: current?.label ?? t("modengine.maps_view.the_map"), seed: s });
+  const takenKeys = $derived((gens?.types ?? []).map((c) => typeKeyOf(c.generator)));
+
+  async function created(key: string) {
+    await loadChoices();
+    const g = gens?.types.find((c) => typeKeyOf(c.generator) === key);
+    if (g) await choose(keyOf(g.generator));
+    panel = "edit";
+    panelOpen = true;
+  }
 </script>
 
 <section class="maps" aria-label={t("modengine.maps_view.maps")}>
-  {#if gens?.why_not}
-    <Callout tone="warn" title={t("modengine.maps_view.the_maps_can_t_be")}>{qm(gens.why_not)}</Callout>
-  {/if}
-  <div class="bar">
+  <div class="toolbar" role="toolbar" aria-label={t("modengine.maps_view.toolbar")}>
     <div class="pick">
-      <Select label={t("modengine.maps_view.map")} items={choices.map((c) => ({ value: keyOf(c.generator), label: c.label }))} bind:value={chosen} />
+      <Select label={t("modengine.maps_view.map")} hideLabel items={choices.map((c) => ({ value: keyOf(c.generator), label: c.label }))} bind:value={() => chosen, (v) => void choose(v ?? "")} />
     </div>
-    <div class="seed">
-      <TextField label={t("modengine.maps_view.seed")} type="number" bind:value={seedText} />
+    <div class="seed" title={t("modengine.maps_view.seed_title")}>
+      <span class="tag" aria-hidden="true">{t("modengine.maps_view.seed")}</span>
+      <TextField label={t("modengine.maps_view.seed")} hideLabel type="number" bind:value={seed} disabled={lockSeed} />
+      <IconButton icon={lockSeed ? IconLock : IconUnlock} label={t("modengine.maps_view.lock_seed")} aria-pressed={lockSeed} onclick={() => (lockSeed = !lockSeed)} />
+      <Button size="sm" title={t("modengine.maps_view.new_seed_title")} onclick={newSeed} disabled={building || lockSeed}>{t("modengine.maps_view.new_seed")}</Button>
     </div>
-    <Button size="sm" onclick={newSeed} disabled={building}>{t("modengine.maps_view.new_seed")}</Button>
-    <Button size="sm" variant="ghost" title={t("modengine.maps_view.read_the_mod_s_files")} onclick={() => void build()} disabled={building}>{t("modengine.maps_view.build_again")}</Button>
-    <div class="zoom"><Select label={t("modengine.maps_view.zoom")} items={ZOOMS} bind:value={zoom} /></div>
-    <Checkbox label={t("modengine.maps_view.screens")} bind:checked={screens} />
-    <span title={t("modengine.maps_view.draw_the_enemy_soldiers_guns")}><Checkbox label={t("modengine.maps_view.show_hidden")} bind:checked={reveal} /></span>
-    {#if preview?.night}
-      <span title={t("modengine.maps_view.the_night_the_game_lays")}><Checkbox label={t("modengine.maps_view.night")} bind:checked={night} /></span>
+    {#if compare}
+      <div class="seed">
+        <span class="tag" aria-hidden="true">{t("modengine.maps_view.second_seed")}</span>
+        <TextField label={t("modengine.maps_view.second_seed")} hideLabel type="number" bind:value={seedB} />
+      </div>
     {/if}
+    <Button size="sm" variant="ghost" title={t("modengine.maps_view.read_the_mod_s_files")} onclick={() => void build()} disabled={building}>{t("modengine.maps_view.build_again")}</Button>
+    <span class="divider" aria-hidden="true"></span>
+    <Menu items={viewItems} keepOpen>
+      {#snippet trigger({ props })}
+        <Button {...props} size="sm" variant="ghost">{t("modengine.maps_view.view")} <IconChevronDown /></Button>
+      {/snippet}
+    </Menu>
+    <div class="zoom" title={t("modengine.maps_view.zoom_title")}>
+      <Select label={t("modengine.maps_view.zoom")} hideLabel items={zoomItems} bind:value={() => zoomText, (v) => (zoom = Number.parseFloat(v ?? "0") || 0)} />
+    </div>
+    <div class="end">
+      <Button size="sm" variant="primary" title={t("modengine.maps_view.new_map_type_title")} onclick={() => (newOpen = true)}>{t("modengine.maps_view.new_map_type")}</Button>
+      <IconButton icon={IconSidebar} label={panelOpen ? t("modengine.maps_view.hide_panel") : t("modengine.maps_view.show_panel")} aria-pressed={panelOpen} onclick={() => (panelOpen = !panelOpen)} />
+    </div>
   </div>
 
-  {#if error}<Callout tone="danger" title={t("modengine.maps_view.the_map_can_t_be")}>{error}</Callout>{/if}
-  {#if preview}
-    <p class="facts qm-muted" aria-live="polite">{building ? t("modengine.maps_view.building") : summary}{builtAs}{replaced > 0 ? " " + t("modengine.maps_view.replaced", { count: replaced }) : ""}</p>
-    {#each preview.errors as e, i (i)}<Callout tone="danger" title={t("modengine.maps_view.the_game_s_code_stopped")}>{e}</Callout>{/each}
-    <MapCanvas {preview} {pictures} {version} zoom={Number.parseFloat(zoom) || 0} {screens} {night} label={t("modengine.maps_view.canvas_label", { name: current?.label ?? t("modengine.maps_view.the_map"), seed: seedText })} />
-    <p class="small qm-muted">
-      {t("modengine.maps_view.built_and_drawn_by_the")}
-    </p>
-    {#if preview.warnings.length > 0}
-      <details class="small">
-        <summary>{t("modengine.maps_view.notes", { count: preview.warnings.length })}</summary>
-        <ul class="plain" aria-label={t("modengine.maps_view.what_the_game_and_quartermaster")}>
-          {#each preview.warnings as w, i (i)}<li><Badge tone="warn">{t("modengine.maps_view.note")}</Badge> {qm(w)}</li>{/each}
-        </ul>
-      </details>
-    {/if}
-  {:else if building}
-    <p class="qm-muted">{t("modengine.maps_view.building_the_map")}</p>
-  {/if}
+  <div class="work" bind:clientWidth={workW}>
+    <div class="stage">
+      {#if gens?.why_not}<Callout tone="warn" title={t("modengine.maps_view.the_maps_can_t_be")}>{qm(gens.why_not)}</Callout>{/if}
+      {#if error}<Callout tone="danger" title={t("modengine.maps_view.the_map_can_t_be")}>{error}</Callout>{/if}
+      {#each a?.preview.errors ?? [] as e, i (i)}<Callout tone="danger" title={t("modengine.maps_view.the_game_s_code_stopped")}>{e}</Callout>{/each}
+      {#each leftOut as w, i (i)}<Callout tone="danger" title={t("modengine.maps_view.left_out")}>{qm(w) ?? w}</Callout>{/each}
+      {#if a}
+        <div class="canvases">
+          <MapCanvas
+            preview={a.preview}
+            pictures={a.pictures}
+            {version}
+            bind:zoom
+            screens={show.screens}
+            night={show.night}
+            areas={show.areas}
+            footprints={show.footprints}
+            starts={show.starts}
+            fadeRoofs={show.fadeRoofs}
+            auras={show.auras}
+            selected={picked}
+            {focus}
+            editing={typeKey !== null}
+            onpick={(i) => {
+              picked = i;
+              const p = i !== null ? a?.preview.pieces?.[i] : null;
+              if (p) {
+                mapEdits.pick(p);
+                panel = "edit";
+              }
+            }}
+            onmovefixed={(i, dx, dy) => mapEdits.moveFixed(i, dx, dy)}
+            onplace={(what, x, y) => {
+              if ("group" in what) mapEdits.placeGroupAt(what.group, x, y);
+              else {
+                const at = what.piece.indexOf(":");
+                if (at > 0) mapEdits.placeAt(what.piece.slice(0, at), what.piece.slice(at + 1), x, y);
+              }
+              panel = "edit";
+            }}
+            label={labelOf(seed)}
+          />
+          {#if compare && b}
+            <MapCanvas preview={b.preview} pictures={b.pictures} {version} {zoom} screens={show.screens} night={show.night} areas={show.areas} footprints={show.footprints} starts={show.starts} fadeRoofs={show.fadeRoofs} label={labelOf(seedB)} />
+          {/if}
+        </div>
+        <p class="status" aria-live="polite">{building ? t("modengine.maps_view.building") : summary}</p>
+      {:else if building}
+        <p class="status">{t("modengine.maps_view.building_the_map")}</p>
+      {/if}
+      {#if gens && gens.types.length === 0}
+        <p class="status">
+          {t("modengine.maps_view.no_types")}
+          <button type="button" class="link" onclick={() => engine.openTemplates("add")}>{t("modengine.maps_view.start_example")}</button>.
+        </p>
+      {/if}
+    </div>
 
-  {#if sketch}
-    <h3 class="head">{t("modengine.maps_view.plan", { name: sketch.name })}</h3>
-    <p class="small">
-      {[
-        t("modengine.maps_view.px_long", { n: sketch.length }),
-        ...(sketch.start ? [t("modengine.maps_view.starts_as", { name: sketch.start })] : []),
-        ...(sketch.background ? [t("modengine.maps_view.background", { name: sketch.background })] : []),
-        ...(sketch.snow !== null ? [sketch.snow ? t("modengine.maps_view.snow") : t("modengine.maps_view.no_snow")] : []),
-      ].join(", ")}.
-      {#if sketch.dropped > 0}{t("modengine.maps_view.dropped", { count: sketch.dropped })}{/if}
-    </p>
-    {#if sketch.notes.length > 0}
-      <ul class="plain small" aria-label={t("modengine.maps_view.checks")}>
-        {#each sketch.notes as n, i (i)}<li><Badge tone={n.error ? "danger" : "warn"}>{n.error ? t("modengine.common.error") : t("settings.appearance_card.sample_check")}</Badge> {qm(n.message)}</li>{/each}
-      </ul>
+    {#if panelOpen}
+      <!-- Dragged left, the panel grows: the splitter's value is its width, negated. -->
+      <Splitter bind:value={() => -panelAt, (v) => (panelW = -v)} min={-panelMax} max={-SIDE_MIN} label={t("modengine.maps_view.resize_panel")} onreset={() => (panelW = null)} />
+      <aside class="panel" style:width={`${panelAt}px`} aria-label={t("modengine.maps_view.panel")}>
+        <Tabs bind:value={() => panelTab, (v) => (panel = v ?? "report")} {tabs} fill>
+          {#snippet content(v)}
+            {#if v === "edit" && typeKey}
+              <MapInspector {folder} picked={pickedPiece} report={focusReport} length={a?.preview.end_line ?? 12600} onremoved={() => void loadChoices()} />
+            {:else}
+              <div class="report-pane"><MapReport preview={a?.preview ?? null} {sketch} /></div>
+            {/if}
+          {/snippet}
+        </Tabs>
+      </aside>
     {/if}
-  {:else if gens && gens.types.length === 0}
-    <p class="small qm-muted">
-      {t("modengine.maps_view.no_types")}
-      <button type="button" class="link" onclick={() => engine.openTemplates("add")}>{t("modengine.maps_view.start_example")}</button>.
-    </p>
-  {/if}
+  </div>
 </section>
+
+<NewMapTypeDialog bind:open={newOpen} {folder} taken={takenKeys} oncreated={(k) => void created(k)} />
 
 <style>
   .maps {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-3);
-    min-height: 0;
+    gap: var(--qm-space-2);
     min-width: 0;
-    overflow: auto;
-    padding-right: var(--qm-space-2);
+    min-height: 0;
   }
 
-  .bar {
+  .toolbar {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: center;
     gap: var(--qm-space-2);
+    padding-bottom: var(--qm-space-2);
+    border-bottom: 1px solid var(--qm-border);
   }
 
-  .head {
-    margin: 0;
-    font-size: var(--qm-text-14);
-  }
-
+  /* Narrow enough that the toolbar holds one line at 1280 wide; wider where there is room. */
   .pick {
-    width: 18rem;
+    flex: 1 1 12rem;
+    max-width: 20rem;
   }
 
   .seed {
-    width: 9rem;
+    display: flex;
+    align-items: center;
+    gap: var(--qm-space-1);
+  }
+
+  .seed :global(input) {
+    width: 6.5rem;
+  }
+
+  .tag {
+    color: var(--qm-text-muted);
+    font-size: var(--qm-text-12);
   }
 
   .zoom {
-    width: 8rem;
+    width: 7rem;
+  }
+
+  .divider {
+    align-self: stretch;
+    width: 1px;
+    margin: 0 var(--qm-space-1);
+    background: var(--qm-border);
+  }
+
+  /* At the right, also when the toolbar wraps. */
+  .end {
+    display: flex;
+    align-items: center;
+    gap: var(--qm-space-2);
     margin-left: auto;
   }
 
-  .facts,
-  .small {
-    margin: 0;
-    font-size: var(--qm-text-13);
+  .work {
+    display: flex;
+    flex: 1;
+    min-height: 0;
   }
 
-  .plain {
+  .stage {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-1);
+    gap: var(--qm-space-2);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .canvases {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--qm-space-2);
+    min-height: 0;
+  }
+
+  .status {
     margin: 0;
-    padding: 0;
-    list-style: none;
+    color: var(--qm-text-muted);
+    font-size: var(--qm-text-12);
+  }
+
+  .panel {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-height: 0;
+    padding-left: var(--qm-space-3);
+    border-left: 1px solid var(--qm-border);
+  }
+
+  .report-pane {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
 
   .link {
@@ -284,5 +483,4 @@
     text-decoration: underline;
     cursor: pointer;
   }
-
 </style>

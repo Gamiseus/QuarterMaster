@@ -472,3 +472,33 @@ fn a_library_mod_is_copied_into_the_workspace_without_its_integrity_record() {
         .iter()
         .any(|x| x.folder == folder && x.in_library));
 }
+
+/// A map type made with the editor and taken out again leaves qm.toml and mod.json as they
+/// were apart from the feature names: no empty [map] or [map_types]; a mod.json written one
+/// name a line gets its names one a line.
+#[test]
+fn a_map_type_made_and_deleted_leaves_no_empty_tables() {
+    let fx = support::Fixture::new();
+    let ws = workspace(&fx);
+    fs::create_dir_all(ws.join("Maps")).unwrap();
+    let before = "[manifest]\nversion = \"1.0.0\"\n";
+    fs::write(ws.join("Maps/qm.toml"), before).unwrap();
+    fs::write(
+        ws.join("Maps/mod.json"),
+        "{\n  \"id\": \"maps\",\n  \"qm_features\": [\n    \"ribbons\"\n  ]\n}\n",
+    )
+    .unwrap();
+    let svc = service(&fx.paths);
+    svc.engine_map_type_save("Maps", "fields", r#"{"name":"Fields"}"#, true)
+        .unwrap();
+    let text = fs::read_to_string(ws.join("Maps/qm.toml")).unwrap();
+    assert!(text.contains("{ type = \"fields\", weight = 1 }"), "{text}");
+    svc.engine_map_type_delete("Maps", "fields").unwrap();
+    let after = fs::read_to_string(ws.join("Maps/qm.toml")).unwrap();
+    assert_eq!(after.trim_end(), before.trim_end(), "{after}");
+    let json = fs::read_to_string(ws.join("Maps/mod.json")).unwrap();
+    assert!(
+        json.contains("    \"ribbons\",\n    \"map_types\"\n  ]"),
+        "{json}"
+    );
+}
