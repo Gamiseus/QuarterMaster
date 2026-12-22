@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const USER_AGENT: &str = "QuarterMaster-Launcher/1.0 (Mud and Blood Mod Manager)";
@@ -308,13 +309,42 @@ fn read_response(
     })
 }
 
+/// Tries `go(direct)` through Windows' proxy settings (`false`) and directly (`true`): a browser
+/// follows those settings, so the site can open there while a direct connection times out, and a
+/// proxy that is set but gone must not stop a direct connection that works. `direct_first`
+/// remembers the route that answered, so later requests don't wait for the other one again.
+fn either_route<T>(
+    direct_first: &AtomicBool,
+    go: impl Fn(bool) -> Result<T, String>,
+) -> Result<T, String> {
+    let first = direct_first.load(Ordering::Relaxed);
+    let a = match go(first) {
+        Ok(r) => return Ok(r),
+        Err(e) => e,
+    };
+    match go(!first) {
+        Ok(r) => {
+            direct_first.store(!first, Ordering::Relaxed);
+            Ok(r)
+        }
+        Err(b) if a == b => Err(a),
+        Err(b) => {
+            let (proxy, direct) = if first { (b, a) } else { (a, b) };
+            Err(format!(
+                "with Windows' proxy settings: {proxy}; directly: {direct}"
+            ))
+        }
+    }
+}
+
 /// One GET over WinHTTP (Schannel TLS, the Windows certificate store) with automatic
 /// redirects and cookies off, so the callers above see and check every hop.
 #[cfg(windows)]
 mod http {
-    use super::{CONNECT_TIMEOUT, READ_TIMEOUT};
+    use super::{either_route, CONNECT_TIMEOUT, READ_TIMEOUT};
     use std::ffi::c_void;
     use std::io::Read;
+    use std::sync::atomic::AtomicBool;
     use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::*;
 
@@ -374,6 +404,28 @@ mod http {
 
     /// GET `url` (http or https) with `headers`; a `User-Agent` among them becomes the agent.
     pub(super) fn get(url: &str, headers: &[(&str, String)]) -> Result<Response, String> {
+        static DIRECT_FIRST: AtomicBool = AtomicBool::new(false);
+        // Plain http only ever goes to this machine, which no proxy stands in front of.
+        if !url.starts_with("https://") {
+            return request(url, headers, WINHTTP_ACCESS_TYPE_NO_PROXY);
+        }
+        either_route(&DIRECT_FIRST, |direct| {
+            if direct {
+                return request(url, headers, WINHTTP_ACCESS_TYPE_NO_PROXY);
+            }
+            let resp = request(url, headers, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)?;
+            if resp.status == 407 {
+                return Err("the proxy asks for a sign-in (HTTP 407)".to_string());
+            }
+            Ok(resp)
+        })
+    }
+
+    fn request(
+        url: &str,
+        headers: &[(&str, String)],
+        access: WINHTTP_ACCESS_TYPE,
+    ) -> Result<Response, String> {
         let parsed = url::Url::parse(url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
         let secure = match parsed.scheme() {
             "https" => true,
@@ -407,7 +459,7 @@ mod http {
                 agent
                     .as_ref()
                     .map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
-                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                access,
                 PCWSTR::null(),
                 PCWSTR::null(),
                 0,
@@ -420,6 +472,13 @@ mod http {
                 ms(READ_TIMEOUT),
             )
             .map_err(|e| win_error(&e))?;
+            // IPv4 soon after an IPv6 address that does not answer, as browsers do. An older
+            // Windows without the option goes on as before.
+            let _ = WinHttpSetOption(
+                Some(session.0.cast_const()),
+                WINHTTP_OPTION_IPV6_FAST_FALLBACK,
+                Some(&1u32.to_ne_bytes()),
+            );
             let whost = wide(host);
             let connect = Handle::new(WinHttpConnect(session.0, PCWSTR(whost.as_ptr()), port, 0))?;
             let wtarget = wide(target);
@@ -745,6 +804,42 @@ mod tests {
         server.join().unwrap();
         assert_eq!(err, "not allowed: https://evil.example/payload.zip");
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_failed_route_falls_back_to_the_other_and_is_remembered() {
+        let direct_first = AtomicBool::new(false);
+        let tried = std::sync::Mutex::new(Vec::new());
+        let go = |works: Option<bool>| {
+            tried.lock().unwrap().clear();
+            either_route(&direct_first, |direct| {
+                tried.lock().unwrap().push(direct);
+                match works {
+                    Some(w) if w == direct => Ok(direct),
+                    _ => Err(format!("failed {direct}")),
+                }
+            })
+        };
+        // The proxy settings answer: no second request.
+        assert_eq!(go(Some(false)), Ok(false));
+        assert_eq!(*tried.lock().unwrap(), [false]);
+        // A proxy that is gone: the direct route answers, and is the first one from then on.
+        assert_eq!(go(Some(true)), Ok(true));
+        assert_eq!(*tried.lock().unwrap(), [false, true]);
+        assert_eq!(go(Some(true)), Ok(true));
+        assert_eq!(*tried.lock().unwrap(), [true]);
+        // Neither: both reasons, each under its own route, and nothing remembered.
+        assert_eq!(
+            go(None).unwrap_err(),
+            "with Windows' proxy settings: failed false; directly: failed true"
+        );
+        assert!(direct_first.load(Ordering::Relaxed));
+        // A proxy switched on while the launcher runs.
+        assert_eq!(go(Some(false)), Ok(false));
+        assert!(!direct_first.load(Ordering::Relaxed));
+        // The same reason twice is said once.
+        let same = either_route(&direct_first, |_| Err::<(), _>("timed out".to_string()));
+        assert_eq!(same.unwrap_err(), "timed out");
     }
 
     /// Serves `responses` in order, one per connection, and returns each request head.

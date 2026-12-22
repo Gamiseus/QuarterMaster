@@ -281,6 +281,19 @@ describe("logs store", () => {
     expect(logs.lines.runtime.at(-1)?.line).toBe("live 2");
   });
 
+  it("a launcher line reported after the seed read it is not shown twice", async () => {
+    let seed!: (v: unknown) => void;
+    vi.mocked(commands.logsTail).mockImplementation(() => new Promise((r) => (seed = r)) as never);
+    const loading = logs.load("launcher");
+    logs.handle({ type: "log_line", source: "launcher", line: "t1 a" });
+    logs.handle({ type: "log_line", source: "launcher", line: "t3 c" });
+    seed({ status: "ok", data: ["t1 a", "t2 b"] });
+    await loading;
+    logs.handle({ type: "log_line", source: "launcher", line: "t2 b" });
+    logs.handle({ type: "log_line", source: "launcher", line: "t4 d" });
+    expect(logs.lines.launcher.map((l) => l.line)).toEqual(["t1 a", "t2 b", "t3 c", "t4 d"]);
+  });
+
   it("logs_cap_per_source", () => {
     for (let i = 0; i < LOG_CAP + 25; i++) logs.handle({ type: "log_line", source: "launcher", line: `l${i}` });
     logs.handle({ type: "log_line", source: "runtime", line: "r" });

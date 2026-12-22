@@ -2,6 +2,12 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.0.1
+
+- launcher: Browse, mod downloads and update checks go through the proxy Windows is set to use, as a browser does, and connect directly when that fails. Before, they always connected directly, so behind a proxy the mod list could not be loaded
+- launcher: where IPv6 is set up but does not work, a request soon goes over IPv4
+- launcher: the launcher log in Diagnostics no longer shows some lines twice
+
 ## 3.0.0
 
 Needs Mud and Blood 1.0.
