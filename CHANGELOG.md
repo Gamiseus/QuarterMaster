@@ -2,6 +2,10 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.0.2
+
+- the game's Mods button no longer crashes the game when none of the mods running have settings, keybinds or other config, or when no mods are on
+
 ## 3.0.1
 
 - launcher: Browse, mod downloads and update checks go through the proxy Windows is set to use, as a browser does, and connect directly when that fails. Before, they always connected directly, so behind a proxy the mod list could not be loaded

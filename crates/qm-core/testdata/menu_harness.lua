@@ -445,6 +445,55 @@ eq(modSettings.early, 1, "modSettings has it as 1")
 eq(modSettings.earlyEnabled, 1, "under its Enabled name too")
 eq(QM.settings.example_mod2.early, true, "QM.settings has it")
 
+-- With no mod that has a config, neither the menu nor the input runtime is there: the page still
+-- opens, on About, from the Mods button and from everything else that opens it.
+QM = nil
+Mods = { page = 28, actions = {}, open = function() menuPage = 28 end, buttons = noop, draw = noop,
+  activate = noop, backAction = function() return "menu_closeMods" end }
+package.loaded["includes/modsMenu"] = Mods
+package.preload["qm"] = function()
+  return { save_info = "return { stamp = { mods = { ['" .. ("long_mod_id_"):rep(12) .. "'] = '1.0.0' } } }" }
+end
+drawState1 = function() return "game" end
+dofile(dir .. "/qm_page_runtime.lua")
+P = QM.Page
+check(P ~= nil and QM.Menu == nil and QM.Input == nil, "the page is there without the menu runtime")
+local function opens(what, open)
+  menuPage, buttons = 1, {}
+  local ok, err = pcall(function()
+    open()
+    Mods.buttons()
+    Mods.draw()
+    P.wheel(1)
+  end)
+  check(ok, "without the menu runtime, " .. what .. ": " .. tostring(err))
+  eq(menuPage, 28, what .. " opens the page")
+  eq(P.tab, "about", what .. " ends on About")
+  local ids = table.concat(P.ids(), " ")
+  check(ids:find("qmm%-tab%-about") and ids:find("menu_closeMods"), what .. ": About and Back are there")
+  for _, t in ipairs({ "settings", "operations", "controls", "pages" }) do
+    check(not ids:find("qmm-tab-" .. t, 1, true), what .. ": no " .. t .. " tab")
+  end
+end
+opens("the Mods button", function() Mods.open() end)
+for _, t in ipairs({ "settings", "operations", "controls", "pages", "about" }) do
+  opens("QM.Page.open " .. t, function() P.open(t) end)
+end
+opens("a page", function() P.open(nil, { id = "p", title = "P", action_label = "Go", action_on_click = "x" }) end)
+opens("the options button", function() menu_modOptionsButton() end)
+opens("the cards button", function() menu_modOpsButton() end)
+opens("the keybinds button", function() menu_controlsButton() end)
+for _, old in ipairs({ 85, 86, 87 }) do
+  opens("old screen " .. old, function() menuPage = old drawState1() end)
+end
+check(pcall(P.click, "qmm-tab-about"), "a tab can be clicked")
+P.click("qmm-guide")
+check(P.guide, "the guide opens")
+Mods.activate("menu_closeMods")
+check(not P.guide, "and closes")
+P.click("menu_closeMods")
+eq(menuPage, 1, "Back goes to the main menu")
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

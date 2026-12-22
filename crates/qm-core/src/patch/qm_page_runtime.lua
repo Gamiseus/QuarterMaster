@@ -15,7 +15,7 @@
 --   QM.Page.shown(tab)            whether that tab is on screen
 do
   _G.QM = _G.QM or {}
-  local menu = _G.QM.Menu
+  local menu = _G.QM.Menu     -- nil while no mod running has a config, as is input
   local input = _G.QM.Input
   local mods = package and package.loaded and package.loaded["includes/modsMenu"]
   if _G.QM.Page or type(mods) ~= "table" or type(mods.draw) ~= "function" then return end
@@ -96,7 +96,7 @@ do
       size = size - 2
       f = font(size, plain)
     end
-    if menu.fitLine and f:getWidth(str) > w then str = menu.fitLine(f, str, w) end
+    if menu and menu.fitLine and f:getWidth(str) > w then str = menu.fitLine(f, str, w) end
     return str, f
   end
 
@@ -130,7 +130,7 @@ do
   end
 
   local function select(tab)
-    if menu.stopTyping then menu.stopTyping(true) end
+    if menu and menu.stopTyping then menu.stopTyping(true) end
     stopCapture()
     P.tab, P.view = tab, nil
   end
@@ -144,7 +144,7 @@ do
     mouseOverText = ""
     P.guide = false
     select(tab or P.tab or defaultTab())
-    if tab == "settings" then
+    if tab == "settings" and menu then
       menu.openSubmenu = {}
       menu.optionsPageIndex = {}
     end
@@ -568,7 +568,7 @@ do
     end, list and "Back to the list of pages" or ("Back to " .. from.title:sub(1, 1) .. from.title:sub(2):lower()))
     if def.action_label then
       local run = def.action_on_click
-      button("qmm-page-action", 962, 614, 280, 42, tostring(def.action_label):upper(), run and function()
+      button("qmm-page-action", 962, 614, 280, 42, tostring(def.action_label):upper(), run and menu and function()
         click()
         menu.runHandler(def.modId or "global", run)
       end or nil, def.action_label, "gold")
