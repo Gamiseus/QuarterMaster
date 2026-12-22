@@ -14,6 +14,7 @@
 --     target: a place (front, enemy, anywhere, start, line), [x, y], or a place entry
 --       ({ object, image, at, ... }, as QM.Map's): the object put down there, which is the
 --       marker (and what destroy destroys).
+--     box: { x0, y0, x1, y1 }, in place of the radius round the target.
 --     minutes: the time it has, from the start of the battle (timer's time to win in). It is
 --       failed when they run out, and at the end of the battle when it is not met.
 --   A condition's objective = { ... } begins as the condition's battle starts.
@@ -145,6 +146,11 @@ do
     end
 
     local function near(d, s)
+      local b = s.box
+      if b then
+        local x, y = tonumber(d.x) or 0, tonumber(d.y) or 0
+        return x >= b[1] and x <= b[3] and y >= b[2] and y <= b[4]
+      end
       local dx, dy = (tonumber(d.x) or 0) - s.x, (tonumber(d.y) or 0) - s.y
       return dx * dx + dy * dy <= s.r * s.r
     end
@@ -229,6 +235,7 @@ do
       local s = { id = id, key = "objective:" .. id, kind = def.kind, state = "active", r = tonumber(def.radius) or O.RADIUS,
         reward = tonumber(def.reward) or 2, fail = tonumber(def.fail) or 0, start = now(),
         limit = tonumber(def.minutes) and tonumber(def.minutes) * 60 or nil, need = tonumber(def.seconds),
+        box = type(def.box) == "table" and { def.box[1], def.box[2], def.box[3], def.box[4] } or nil,
         held = 0, title = def.title, met_text = def.met_text, failed_text = def.failed_text }
       O.defs[id] = def
       if s.kind == "clear" and not s.need then s.need = 10 end

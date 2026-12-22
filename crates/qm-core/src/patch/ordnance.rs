@@ -20,7 +20,7 @@ pub const HOOKS: [(&str, &str, &str, &str, &str, bool, usize); 11] = [
         "qm_explosions_impact",
         "QuarterMaster Explosions: an impact explosion",
         "includes/urb_engine.lua",
-        "function  createExplosion(tag, x, y, dad)",
+        "function createExplosion(tag, x, y, dad, ribbonSource, memorialSource, smokeOnly)",
         "  if __qm_impact and __qm_impact(tag, x, y, dad) then return end",
         true,
         1,
@@ -128,10 +128,10 @@ end",
 
 /// (id, target, pattern, payload, times): the game's menus draw class skill images as the icons
 /// of other things (MnB2's Vehicles button and its jeep and Stuart, mines, calls; the Trench
-/// pools; the vehicle and gear mouse-over cards; an empty ability slot). They ask
+/// pools and cards; the vehicle and gear mouse-over cards). They ask
 /// `__qm_menu_icon` (loader), which gives the game's picture, or a mod's `menu_<name>` image, so
 /// a skill's own icon shows only on the skill.
-pub const MENU_SITES: [(&str, &str, &str, &str, usize); 7] = [
+pub const MENU_SITES: [(&str, &str, &str, &str, usize); 6] = [
     (
         "qm_skills_menu_mnb2",
         "includes/mnb2.lua",
@@ -154,18 +154,12 @@ pub const MENU_SITES: [(&str, &str, &str, &str, usize); 7] = [
         8,
     ),
     (
-        "qm_skills_menu_slot",
-        "includes/drawFiles.lua",
-        r"love\.graphics\.draw\(([a-z]+_skill_[1-3]),",
-        r#"love.graphics.draw(__qm_menu_icon("${1}"),"#,
-        1,
-    ),
-    (
-        "qm_skills_menu_pools_mnb2",
-        "includes/mnb2.lua",
-        r#"_G\[_G\[("(?:infantry|vehicle|things|calls)IconPool"\.\.\([a-zA-Z.\[]+\]?[a-zA-Z.]*(?:\+1)?\))\]\]"#,
+        // A Trench card's icon, by its pool (teams cards use infantry's, under their own badge).
+        "qm_skills_menu_pools_cards",
+        "includes/trenchCards.lua",
+        r#"_G\[_G\[(pool\.\."IconPool"\.\.tier)\]\]"#,
         "__qm_menu_icon(_G[${1}])",
-        5,
+        1,
     ),
     (
         "qm_skills_menu_pools_trench",
@@ -381,11 +375,11 @@ pub fn build_wall_patches(mods: &[ModMeta], faction_walls: bool) -> Vec<Patch> {
 mod tests {
     use super::*;
 
-    /// The steering hook goes in particleUpdate, before the game turns a grenade towards its
-    /// target point, once.
+    /// The steering hook goes in updateParticle (each particle's frame, which particleUpdate
+    /// runs), before the game turns a grenade towards its target point, once.
     #[test]
     fn the_guided_hook_fits_the_games_code() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -404,7 +398,9 @@ mod tests {
             .unwrap();
         assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
         let out = rope.to_string();
-        let update = out.find("function particleUpdate(dt)").unwrap();
+        let update = out
+            .find("local function updateParticle(ticle, dt)")
+            .unwrap();
         let hook = out
             .find("if ticle.qmGuided and QM and QM.Ordnance and QM.Ordnance.steer then QM.Ordnance.steer(ticle, dt) end")
             .unwrap();
@@ -421,7 +417,7 @@ mod tests {
     /// The aircraft drawing hook goes right before the game's planes loop, once.
     #[test]
     fn the_aircraft_hook_fits_the_games_code() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -451,7 +447,7 @@ mod tests {
     /// Each vehicle damage hook matches the game's code as many times as it says.
     #[test]
     fn the_vehicle_damage_hooks_fit_the_games_code() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -477,7 +473,7 @@ mod tests {
     /// The wall hook matches the game's wall check once.
     #[test]
     fn the_wall_hook_fits_the_games_code() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -517,7 +513,7 @@ mod tests {
 
     /// The game's Lua files from the local decompile, when it is there.
     fn game_file(rel: &str) -> Option<String> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let root = qm_schema::dev_decompile!();
         std::fs::read(root.join(rel))
             .ok()
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -698,7 +694,9 @@ mod tests {
         };
         // Only createExplosion's branches: other functions test the same tags.
         let from = game
-            .find("function  createExplosion(tag, x, y, dad)")
+            .find(
+                "function createExplosion(tag, x, y, dad, ribbonSource, memorialSource, smokeOnly)",
+            )
             .expect("createExplosion");
         let game = &game[from..];
         let runtime = include_str!("ordnance_runtime.lua");
@@ -807,7 +805,7 @@ mod tests {
 
     #[test]
     fn menu_sites_match_the_game() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let root = qm_schema::dev_decompile!();
         if !root.is_dir() {
             return;
         }

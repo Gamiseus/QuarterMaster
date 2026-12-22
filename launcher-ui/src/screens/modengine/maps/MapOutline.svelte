@@ -3,6 +3,7 @@
   import { Button, Menu } from "../../../components/ui";
   import { IconChevronDown } from "../../../components/icons";
   import { ENTRY_LISTS, GROUP_DRAG, PIECE_DRAG, groupColour, groupTree, memberLabel, setsOf, sharesOf, slotKind, summaryOf, type Json, type Path } from "../../../lib/engine/mapedit";
+  import { carriedBy } from "../../../lib/engine/maparea";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
 
   const tree = $derived(groupTree(mapEdits.doc));
@@ -33,6 +34,18 @@
   });
   const placedLabel = (f: Json, i: number) =>
     slotKind(f) === "group" && f !== null && typeof f === "object" && !Array.isArray(f) ? t("modengine.maps_editor.slot_of", { group: String(f.group) }) : memberLabel(f, i);
+  const areas = $derived(Array.isArray(mapEdits.doc.areas) ? mapEdits.doc.areas : []);
+  const areaLabel = (a: Json, i: number) => {
+    const o = a !== null && typeof a === "object" && !Array.isArray(a) ? a : {};
+    return typeof o.name === "string" && o.name ? o.name : typeof o.kind === "string" ? o.kind : t("modengine.maps_editor.area_n", { n: i + 1 });
+  };
+  const areaKind = (a: Json) => (a !== null && typeof a === "object" && !Array.isArray(a) ? carriedBy(a)[0] : undefined);
+  const CARRIES: Record<string, string> = {
+    zone: "modengine.maps_editor.carries_zone",
+    objective: "modengine.maps_editor.carries_objective",
+    garrison: "modengine.maps_editor.carries_garrison",
+    spawns: "modengine.maps_editor.carries_spawns",
+  };
   const members = (spec: { [k: string]: Json }) => (Array.isArray(spec.members) ? spec.members : []);
 
   /** One tab stop for the outline: the arrows, Home and End move along its rows and pick them. */
@@ -62,6 +75,7 @@
     <Button size="sm" variant="ghost" title={t("modengine.maps_editor.add_child_title")} onclick={() => mapEdits.addGroup(true)} disabled={!mapEdits.groupPath}>{t("modengine.maps_editor.add_child")}</Button>
     <Menu
       items={[
+        { label: t("modengine.maps_editor.add_area"), description: t("modengine.maps_editor.add_area_text"), onselect: () => (mapEdits.drawing = true) },
         { label: t("modengine.maps_editor.add_road"), description: t("modengine.maps_editor.add_road_text"), onselect: () => mapEdits.addEntry("roads") },
         { label: t("modengine.maps_editor.add_buildings"), description: t("modengine.maps_editor.add_buildings_text"), onselect: () => mapEdits.addEntry("buildings") },
         { label: t("modengine.maps_editor.add_objects"), description: t("modengine.maps_editor.add_objects_text"), onselect: () => mapEdits.addEntry("objects") },
@@ -132,6 +146,19 @@
         {/if}
       </li>
     {/each}
+    {#if areas.length > 0}
+      <li class="heading" aria-hidden="true">{t("modengine.maps_editor.areas_heading")}</li>
+      {#each areas as a, i (i)}
+        {@const what = areaKind(a)}
+        <li>
+          <button type="button" class="row entry" tabindex={on(["areas", i]) ? 0 : -1} aria-current={on(["areas", i]) ? "true" : undefined} onclick={() => (mapEdits.sel = ["areas", i])}>
+            <span class="qm-visually-hidden">{t("modengine.maps_editor.area")}</span>
+            <span class="label">{areaLabel(a, i)}</span>
+            {#if what}<span class="meta">{t(CARRIES[what])}</span>{/if}
+          </button>
+        </li>
+      {/each}
+    {/if}
     {#if fixed.length > 0}
       <li class="heading" aria-hidden="true">{t("modengine.maps_editor.fixed_pieces")}</li>
       {#each bySet as s (s.set)}

@@ -872,7 +872,7 @@ fn copy_table(patches: Vec<Patch>) -> PatchTable {
 /// The game's lua51.dll, when it is there (compile checks are skipped without it).
 fn compiler() -> Option<crate::compile::LuaCompiler> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    [root.join("../../../game"), root.join("../../game")]
+    [qm_schema::dev_game!(), root.join("../../game")]
         .iter()
         .find_map(|d| crate::compile::LuaCompiler::find(d))
         .and_then(|p| crate::compile::LuaCompiler::load(&p).ok())

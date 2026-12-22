@@ -297,7 +297,7 @@ fn a_faction_vehicle_and_its_variants_are_put_together() {
 fn ctx_with_lua() -> Option<(support::Fixture, Service)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dll = [
-        root.join("../../../game/lua51.dll"),
+        qm_schema::dev_game!().join("lua51.dll"),
         root.join("../../game/lua51.dll"),
     ]
     .into_iter()
@@ -338,8 +338,8 @@ fn near(a: f64, b: f64, what: &str) {
 /// One marker per turret, run by vehicles_runtime.lua and the game's own turret code on the
 /// game's LuaJIT: the cupola turns to its marker at its turn rate, the bow gun refuses one
 /// outside its arc and stays at rest, the cupola's gun fires once the cupola points at its
-/// target, and the game's turret turns at the Sherman's speed the way the game turns it (by
-/// the sign of the difference, here the long way round).
+/// target, and the game's turret turns at the Sherman's speed the way the game turns it (the
+/// short way round).
 #[test]
 fn turrets_run_against_their_markers_as_the_game_runs_them() {
     let Some((_fx, svc)) = ctx_with_lua() else {
@@ -382,7 +382,7 @@ fn turrets_run_against_their_markers_as_the_game_runs_them() {
 
     // From where it stopped, with the gunner out and a marker for the game's turret: the gun
     // holds its fire, and the Sherman's turret still turns (the game's turretManned: an
-    // armoured turret works all the time), at its speed, by the sign of the difference.
+    // armoured turret works all the time), at its speed, the short way round.
     let mut markers = markers;
     markers.push(marker(Some("turret"), 300.0, 0.0));
     let mut req = request(markers);
@@ -403,13 +403,13 @@ fn turrets_run_against_their_markers_as_the_game_runs_them() {
     );
     near(
         run.frames[0].turret,
-        0.798,
+        -0.798,
         "0.418 radians a second, one frame",
     );
     near(
         run.frames.last().unwrap().turret,
-        71.85,
-        "three seconds, the long way round",
+        -71.85,
+        "three seconds, the short way round to its aim 94 degrees off",
     );
     assert!(run.game_why.is_none());
 

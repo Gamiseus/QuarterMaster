@@ -144,7 +144,7 @@ fn world_of(conf: &str, mods: &[(&str, i32, &str)]) -> World {
 fn with_game_lua(w: &World) -> bool {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let found = [
-        root.join("../../../game/lua51.dll"),
+        qm_schema::dev_game!().join("lua51.dll"),
         root.join("../../game/lua51.dll"),
     ]
     .into_iter()

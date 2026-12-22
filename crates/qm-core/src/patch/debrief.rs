@@ -1,7 +1,8 @@
 //! Debrief lines: a mod's own lines on the screens after a battle. Hooks under the title of the
 //! Campaign's won debrief (`menuPage == 4`, "MISSION SUCCESSFUL"), under the tip of its lost
 //! screen (`menuPage == 5`), on Classic's end screen (`menuPage == 10`) and on Trench mode's
-//! screen (`menuPage == 20`) call `__qm_debrief_draw` (`debrief_runtime.lua`), which draws what
+//! after-action screen (`includes/trenchDebrief.lua`, under the summary's button once the
+//! battle's card is settled) call `__qm_debrief_draw` (`debrief_runtime.lua`), which draws what
 //! `QM.Debrief` handlers return. Added when a loaded mod lists `debrief_lines`.
 
 use crate::patch::faction::regex_patch_times;
@@ -34,9 +35,9 @@ pub const SITES: [(&str, &str, &str, &str, usize); 4] = [
     ),
     (
         "qm_debrief_trench",
-        "includes/drawFiles.lua",
-        // (\x22 for the quotes: the launcher's message scan reads quoted text in raw strings too)
-        r#"(\n[ \t]*)(setPrintWithColor\(\x22Trench Warfare\x22,\{76, 0, 0, 255\}, 0, 20, 1280, \x22center\x22\))"#,
+        "includes/trenchDebrief.lua",
+        // (\x27 for the quotes: the launcher's message scan reads quoted text in raw strings too)
+        r#"(\n[ \t]*)(UI\.button\(739,383,337,51,\x27RETURN TO TRENCH\x27,\x27gold\x27\))"#,
         r#"${1}${2}${1}if __qm_debrief_draw then __qm_debrief_draw("trench") end"#,
         1,
     ),
@@ -47,7 +48,7 @@ pub fn wanted(mods: &[ModMeta]) -> bool {
     mods.iter().any(|m| m.features.contains(DEBRIEF_FEATURE))
 }
 
-/// The two hooks, when debrief lines are wanted.
+/// The four hooks, when debrief lines are wanted.
 pub fn build_debrief_patches(mods: &[ModMeta]) -> Vec<Patch> {
     if !wanted(mods) {
         return Vec::new();
@@ -73,11 +74,11 @@ mod tests {
     use std::path::Path;
 
     /// Each hook matches the game's code once: right after the won debrief's title on page 4,
-    /// the lost screen's tip on page 5, Classic's wave count on page 10 and Trench mode's title
-    /// on page 20.
+    /// the lost screen's tip on page 5, Classic's wave count on page 10, and Trench mode's
+    /// summary button.
     #[test]
     fn hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -89,21 +90,24 @@ mod tests {
         };
         let patches = build_debrief_patches(&[meta]);
         assert_eq!(patches.len(), 4);
-        let target = SITES[0].1;
-        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
-        let mut rope = crop::Rope::from(text.as_str());
-        for p in &patches {
+        let mut texts: std::collections::HashMap<&str, crop::Rope> = Default::default();
+        for (p, site) in patches.iter().zip(SITES.iter()) {
             let Patch::Regex(p) = p else {
                 panic!("a regex patch")
             };
-            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
-            assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
+            let target = site.1;
+            let rope = texts.entry(target).or_insert_with(|| {
+                let text = std::fs::read(base.join(target)).unwrap();
+                crop::Rope::from(String::from_utf8_lossy(&text).as_ref())
+            });
+            let entry = p.apply(target, rope, Path::new("test")).unwrap();
+            assert_eq!(entry.matched_count, 1, "{}: {:?}", site.0, entry.warnings);
         }
-        let out = rope.to_string();
+        let out = texts["includes/drawFiles.lua"].to_string();
         for (kind, page, after) in [
             (
                 "won",
-                "elseif(menuPage == 4) then",
+                "if(menuPage == 4) then",
                 "\"MISSION SUCCESSFUL\"}, 0, 45, 1280",
             ),
             (
@@ -116,18 +120,14 @@ mod tests {
                 "elseif(menuPage == 10) then",
                 "waveCountTxt}, 50, 185, 1180",
             ),
-            (
-                "trench",
-                "elseif(menuPage == 20) then",
-                "{76, 0, 0, 255}, 0, 20, 1280",
-            ),
         ] {
             let hook = out
                 .find(&format!(
                     "if __qm_debrief_draw then __qm_debrief_draw(\"{kind}\") end"
                 ))
                 .unwrap_or_else(|| panic!("the {kind} hook"));
-            let at = out.find(page).unwrap();
+            // The last: drawState1's, the menus' (drawState0 checks page 4 and 10 first).
+            let at = out.rfind(page).unwrap();
             let line = out.find(after).unwrap();
             let next = out[at + page.len()..]
                 .find("elseif(menuPage ==")
@@ -138,6 +138,17 @@ mod tests {
                 "{kind}: on its page, after its line"
             );
         }
+        let trench = texts["includes/trenchDebrief.lua"].to_string();
+        let summary = trench.find("local function summary(lost)").unwrap();
+        let button = trench.find("'RETURN TO TRENCH','gold')").unwrap();
+        let hook = trench
+            .find("if __qm_debrief_draw then __qm_debrief_draw(\"trench\") end")
+            .expect("the trench hook");
+        let end = summary + trench[summary..].find("\nend").unwrap();
+        assert!(
+            summary < button && button < hook && hook < end,
+            "trench: in the summary, after its button"
+        );
         assert!(build_debrief_patches(&[ModMeta::default()]).is_empty());
     }
 }

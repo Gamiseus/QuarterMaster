@@ -471,9 +471,16 @@ do
     end
 
     -- The drawn conditions, in a Campaign battle (the only one with conditions).
+    -- The Campaign: game type 0, not Mazocore (its profile has `mazocore`; it builds its terrain
+    -- with the game's builders on a scratch profile, under __qm_in_mazocore).
+    local function in_campaign(p)
+      return type(p) == "table" and p.gameType == 0 and type(p.mazocore) ~= "table"
+        and not rawget(_G, "__qm_in_mazocore")
+    end
+
     local function held()
       local p = _G.player
-      if type(p) ~= "table" or p.gameType ~= 0 then return {} end
+      if not in_campaign(p) then return {} end
       return C.drawn()
     end
 
@@ -676,7 +683,7 @@ do
       if type(rawget(_G, "checkViolence")) == "function" then
         wrap("checkViolence", function(orig) return function(...)
           if orig(...) then return true end
-          return C.likes[1] == true and _G.player and player.gameType == 0 or false
+          return C.likes[1] == true and in_campaign(_G.player) or false
         end end)
       end
       if type(rawget(_G, "affectBc")) == "function" then
@@ -785,7 +792,7 @@ do
     -- bcReset clears it.
     function C.start()
       local p = _G.player
-      if type(p) ~= "table" or p.gameType ~= 0 or type(p.bc) ~= "table" then return end
+      if not in_campaign(p) or type(p.bc) ~= "table" then return end
       C.refresh()
       local G = _G.QM and _G.QM.Ordnance
       local E = _G.QM and _G.QM.Events

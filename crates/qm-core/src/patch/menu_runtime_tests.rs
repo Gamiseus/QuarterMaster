@@ -55,7 +55,9 @@ fn test_menu_runtime_lua_embedded_and_valid() {
     );
 }
 
-/// Submenu pages and `show_if`, run by a real Lua interpreter with the game's drawing stubbed.
+/// QuarterMaster's page in the game's menus, with its settings (submenus, `show_if`, pages,
+/// locks, text), cards, pages, controls and the game's guide, run by a real Lua interpreter with
+/// the game's drawing, menu parts and Mods page stubbed.
 #[test]
 fn submenus_and_show_if_in_the_options_screen() {
     let Some(lua) = ["luajit", "lua5.1", "lua"]
@@ -68,7 +70,7 @@ fn submenus_and_show_if_in_the_options_screen() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let out = std::process::Command::new(lua)
         .arg(dir.join("testdata/menu_harness.lua"))
-        .arg(dir.join("src/patch/menu_runtime.lua"))
+        .arg(dir.join("src/patch"))
         .output()
         .unwrap();
     let text = format!(

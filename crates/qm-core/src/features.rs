@@ -107,7 +107,26 @@ pub const QM_FEATURES: &[&str] = &[
     "tp_cap",
     "object_buffs",
     "map_groups",
+    "obstacles",
+    "particles",
+    "decals",
+    "zones",
+    "spawn_zones",
 ];
+
+/// Mods this QuarterMaster does not load, whatever their version, because the game it is for has
+/// no use for them: the id and why, after the mod's name.
+const RETIRED_MODS: &[(&str, &str)] = &[(
+    "save_guard",
+    "is for Mud and Blood before 1.0 and can be removed: 1.0 keeps saves small itself, and a battle saved with SaveGuard 1.0.1 or older does not load there",
+)];
+
+fn retired(id: &str) -> Option<String> {
+    RETIRED_MODS
+        .iter()
+        .find(|r| r.0.eq_ignore_ascii_case(id.trim()))
+        .map(|r| r.1.to_string())
+}
 
 /// Why this QuarterMaster cannot load the mod, or None when it can. The reason follows the
 /// mod's name and has no final period: "needs QuarterMaster 1.2.0 or newer (this is 1.0.0)".
@@ -115,9 +134,9 @@ pub fn gate_error(manifest: &ModManifest) -> Option<String> {
     gate_error_with(manifest, QM_VERSION, QM_FEATURES)
 }
 
-/// [`gate_error`] from a mod's `min_qm` and `qm_features` alone (a mod index entry).
-pub fn gate_error_for(min_qm: Option<&str>, qm_features: &[String]) -> Option<String> {
-    gate_error_from(min_qm, qm_features, QM_VERSION, QM_FEATURES)
+/// [`gate_error`] from a mod's id, `min_qm` and `qm_features` alone (a mod index entry).
+pub fn gate_error_for(id: &str, min_qm: Option<&str>, qm_features: &[String]) -> Option<String> {
+    retired(id).or_else(|| gate_error_from(min_qm, qm_features, QM_VERSION, QM_FEATURES))
 }
 
 /// [`gate_error`] for another QuarterMaster version and feature list (tests, older DLLs).
@@ -126,12 +145,14 @@ pub fn gate_error_with(
     qm_version: &str,
     features: &[&str],
 ) -> Option<String> {
-    gate_error_from(
-        manifest.min_qm.as_deref(),
-        &manifest.qm_features,
-        qm_version,
-        features,
-    )
+    retired(&manifest.id).or_else(|| {
+        gate_error_from(
+            manifest.min_qm.as_deref(),
+            &manifest.qm_features,
+            qm_version,
+            features,
+        )
+    })
 }
 
 fn gate_error_from(
@@ -217,6 +238,17 @@ mod tests {
     #[test]
     fn no_gates_loads() {
         assert_eq!(gate_error(&manifest(None, &[])), None);
+    }
+
+    /// A retired mod is refused by id, installed or listed, whatever it asks for.
+    #[test]
+    fn a_retired_mod_never_loads() {
+        let mut m = manifest(None, &[]);
+        m.id = "Save_Guard".into();
+        let why = gate_error(&m).expect("refused");
+        assert!(why.starts_with("is for Mud and Blood before 1.0"), "{why}");
+        assert_eq!(gate_error_for("save_guard", Some("1.0.0"), &[]), Some(why));
+        assert_eq!(gate_error_for("save_guard_plus", None, &[]), None);
     }
 
     #[test]

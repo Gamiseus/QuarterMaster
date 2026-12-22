@@ -394,8 +394,7 @@ mod tests {
     /// decompile by where each starts and ends.
     #[test]
     fn the_game_copies_match_the_decompile() {
-        let dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes");
+        let dir = qm_schema::dev_decompile!().join("includes");
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
         let (Some(urb), Some(ai)) = (read("urb_engine.lua"), read("ai.lua")) else {
             eprintln!("decompile/ not found; skipped");
@@ -437,7 +436,7 @@ mod tests {
             + 1;
         let e = s + a[s..]
             .iter()
-            .position(|l| l.contains("kubel, sd and jeep turret makes no sounds"))
+            .position(|l| l.contains("-- SECONDARY TURRET"))
             .unwrap();
         assert_eq!(copy_of("turn"), norm(&a[s..e]));
     }

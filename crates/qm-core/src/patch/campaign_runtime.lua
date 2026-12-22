@@ -37,7 +37,7 @@ do
       rural_brest = { "createRuralBrest", 68 }, new_brest = { "createNewBrest", 85 },
       aachen = { "createAachen", 108 }, forest = { "createForest", 137 }, rhine = { "createRhine", 163 },
       ardenne = { "createArdenne", 185 }, roer = { "createRoer", 216 }, cologne = { "createCologne", 232 },
-      heart_of_germany = { "createHeartOfGermany", 268 },
+      heart_of_germany = { "createHeartOfGermany", 268 }, magdeburg = { "createMagdeburg", 300 },
     }
 
     local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Campaign", tostring(msg)) else print("[QM][Campaign] " .. tostring(msg)) end end
@@ -47,21 +47,27 @@ do
       return math.random(1, n)
     end
 
+    -- The Campaign: game type 0, not Mazocore (its profile has `mazocore`; it builds its terrain
+    -- with the game's builders on a scratch profile, under __qm_in_mazocore).
+    local function in_campaign(p)
+      return type(p) == "table" and p.gameType == 0 and type(p.mazocore) ~= "table"
+        and not rawget(_G, "__qm_in_mazocore")
+    end
+
     local function campaign()
-      local p = rawget(_G, "player")
-      return type(p) == "table" and p.gameType == 0
+      return in_campaign(rawget(_G, "player"))
     end
 
     function M.builder()
       local p = rawget(_G, "player")
-      if type(p) ~= "table" or p.gameType ~= 0 then return nil end
+      if not in_campaign(p) then return nil end
       return p.qmMap
     end
 
     function M.beach()
       local p = rawget(_G, "player")
       if type(p) ~= "table" or tonumber(p.gainz) ~= 1 then return false end
-      local b = p.gameType == 0 and p.qmMap or nil
+      local b = in_campaign(p) and p.qmMap or nil
       return b == nil or b == "beach"
     end
     _G.__qm_beach = M.beach
@@ -330,7 +336,7 @@ do
       local p = rawget(_G, "player")
       if step == nil then step = type(p) == "table" and p.gainz end
       step = tonumber(step) or 1
-      if type(p) ~= "table" or p.gameType ~= 0 then return step end
+      if not in_campaign(p) then return step end
       local L, V = M.length(), M.VANILLA_LENGTH
       if L == V or step <= 1 then return step end
       if step >= L then return V + (step - L) end
@@ -344,7 +350,7 @@ do
     function M.stepOf(v)
       v = tonumber(v) or 1
       local p = rawget(_G, "player")
-      if type(p) ~= "table" or p.gameType ~= 0 then return v end
+      if not in_campaign(p) then return v end
       local L, V = M.length(), M.VANILLA_LENGTH
       if L == V or v <= 1 then return v end
       if v >= V then return L + (v - V) end
@@ -371,7 +377,7 @@ do
     function M.ribbonStep(a, b)
       local p = rawget(_G, "player")
       local g = type(p) == "table" and tonumber(p.gainz) or 1
-      if type(p) ~= "table" or p.gameType ~= 0 or M.length() == M.VANILLA_LENGTH then
+      if not in_campaign(p) or M.length() == M.VANILLA_LENGTH then
         return g >= a and g < b
       end
       return M.vanillaStep(g) >= a
@@ -381,7 +387,7 @@ do
     -- The top bar's "n/m" through the sector, counted in this Campaign's steps.
     function M.progress(game, ...)
       local p = rawget(_G, "player")
-      if type(p) ~= "table" or p.gameType ~= 0 or M.length() == M.VANILLA_LENGTH then return game(...) end
+      if not in_campaign(p) or M.length() == M.VANILLA_LENGTH then return game(...) end
       local W = _G.QM.Where
       if not W then return game(...) end
       local step = tonumber(p.gainz) or 1
@@ -479,7 +485,7 @@ do
       -- A save's map: its images again.
       E.on("game_loaded", function()
         local p = rawget(_G, "player")
-        if type(p) == "table" and p.gameType == 0 then hold(p.qmMapHeld) else hold(nil) end
+        if in_campaign(p) then hold(p.qmMapHeld) else hold(nil) end
       end, "qm:campaign")
     end
   end

@@ -1470,8 +1470,18 @@ fn layer_patches_with(
         ));
     }
 
-    // Menu framework: builds synthetic patches QuarterMaster owns to inject QM.Menu and compile active mod configs
-    for p in crate::patch::menu::build_menu_patches(&raw.configs) {
+    // Menu framework: QuarterMaster's page in the game's menus, the mods' configs, and the
+    // mods loaded for its About tab.
+    let about: Vec<crate::patch::menu::AboutMod> = raw
+        .mods
+        .iter()
+        .map(|m| crate::patch::menu::AboutMod {
+            id: m.id.clone(),
+            name: m.name.clone().unwrap_or_else(|| m.id.clone()),
+            version: m.version.clone().unwrap_or_default(),
+        })
+        .collect();
+    for p in crate::patch::menu::build_menu_patches(&raw.configs, &about) {
         out.push((
             p,
             crate::patch::menu::MENU_PATCH_PRIORITY,
@@ -1580,6 +1590,16 @@ fn layer_patches_with(
         ));
     }
 
+    // Zones: where they are drawn, for a mod that asks.
+    for p in crate::patch::zones::build_zone_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::menu::MENU_PATCH_PRIORITY,
+            PathBuf::from("qm/zones"),
+            HashMap::new(),
+        ));
+    }
+
     // Weapon behaviour: the hooks QM.Weapons needs, for a mod that asks or a faction's weapons.
     for p in crate::patch::weapons::build_weapon_patches(&raw.mods, &active) {
         out.push((
@@ -1606,6 +1626,26 @@ fn layer_patches_with(
             p,
             crate::patch::faction::FACTION_PATCH_PRIORITY,
             PathBuf::from("qm/darkness"),
+            HashMap::new(),
+        ));
+    }
+
+    // Obstacles: the game's steering also goes round QM.Obstacles.
+    for p in crate::patch::obstacles::build_obstacle_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/obstacles"),
+            HashMap::new(),
+        ));
+    }
+
+    // Draw layers: the game's particle and decal loops drawn through QM.Draw.
+    for p in crate::patch::layers::build_layer_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/draw"),
             HashMap::new(),
         ));
     }

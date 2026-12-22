@@ -37,8 +37,8 @@ fn ctx() -> Option<(support::Fixture, Service)> {
 }
 
 fn ctx_with(template: &str, files_of: &[&str]) -> Option<(support::Fixture, Service)> {
-    let dll = ws().join("game/lua51.dll");
-    let exe = ws().join("game/mnb.exe");
+    let dll = qm_schema::dev_game!().join("lua51.dll");
+    let exe = qm_schema::dev_game!().join("mnb.exe");
     if !dll.is_file() || !exe.is_file() {
         return None;
     }
@@ -404,7 +404,12 @@ fn the_games_builders_land_where_asked() {
         one("wire", "barbWire", 2000, 600),
         one("graves", "tomb", 5000, 300),
         one("mines", "minefield", 1200, 200),
-    );
+    ) + "[map_types.example_builders.groups.houses]\nmembers = [{ object = \"magdeburgHouse\" }]\ncount = 1\noverlap = true\narea = { from = 5500, to = 5502, top = 600, bottom = 602 }\n\n\
+         [map_types.example_builders.groups.track]\nspan = \"across\"\nroad = \"rail\"\narea = { from = 2500, to = 2500 }\n\n\
+         [map_types.example_builders.groups.posts]\nmembers = [{ object = \"crate\", garrison = { units = [{ unit = \"base\" }] } }]\ncount = 1\noverlap = true\narea = { from = 700, to = 702, top = 100, bottom = 102 }\n\n\
+         [[map_types.example_builders.areas]]\nfrom = 3500\nto = 3900\ntop = 100\nbottom = 300\nkind = \"impassable\"\nobstacle = true\nmargin = 12\n\n\
+         [[map_types.example_builders.areas]]\nx = 5200\ny = 200\nradius = 90\nzone = {}\n\n\
+         [[map_types.example_builders.roads]]\nkind = \"dirt\"\nfrom = 4100\nto = 4101\n";
     fs::write(wsdir.join("Maps/qm.toml"), toml).unwrap();
     let gens = svc.engine_map_generators("Maps").unwrap();
     let g = gens
@@ -467,6 +472,25 @@ fn the_games_builders_land_where_asked() {
     near("bigWater", 4501.0, 360.0, 2.0);
     near("barbWire", 2001.0, 601.0, 2.0);
     near("hayBale", 3000.0, 360.0, 1.0);
+    near("magdeburgHouse_floor", 5501.0, 601.0, 30.0);
+    near("railTop", 2500.0, 360.0, 60.0);
+    // The areas drawn on it, by their place in the list; its own road by its entry; what a
+    // piece starts with the battle.
+    let a: Vec<_> = p.areas.iter().filter(|a| a.index.is_some()).collect();
+    assert_eq!(a.len(), 2, "{:?}", p.areas);
+    assert!(a[0].obstacle && a[0].margin == 12.0 && !a[0].circle);
+    assert_eq!(a[0].nums, [3500.0, 100.0, 3900.0, 300.0]);
+    assert!(a[1].circle && !a[1].obstacle && a[1].index == Some(1));
+    let road = p
+        .pieces
+        .iter()
+        .find_map(|q| q.entry.as_ref().map(|e| (e, q.bx)));
+    let (e, bx) = road.expect("the type's road");
+    assert!(e.list == "roads" && e.index == 0 && bx[0] < 4101.0 && bx[2] > 4100.0);
+    assert!(p
+        .carried
+        .iter()
+        .any(|c| c.key == "garrison" && (c.x - 701.0).abs() <= 2.0));
     assert!(
         ["tomb1", "tomb2", "tomb3"].iter().any(|t| at(t)
             .iter()
@@ -687,7 +711,36 @@ fn maps_build_and_draw_on_the_games_code() {
             "{}: no interface shapes",
             g.name
         );
-        assert!(p.backdrop.is_some(), "{}: the ground", g.name);
+        // The ground the battle has there: the Campaign's by its step, a map type's own or
+        // the first step's.
+        let ground = p
+            .images
+            .iter()
+            .find(|i| Some(i.id) == p.backdrop)
+            .and_then(|i| i.picture.as_ref())
+            .map(|s| s.sprite.path.clone())
+            .unwrap_or_else(|| panic!("{}: the ground", g.name));
+        let own = match g.name.as_str() {
+            "hedgerows" | "st_lo" | "heart_of_germany" | "elbe_river" => Some("bg"),
+            "vire" => Some("bgBrest"),
+            "outskirts_of_brest" => Some("bgBrestActual"),
+            "hurtgen_forest" => Some("mudBg"),
+            "ardenne" | "Xmas" => Some("bgSnow"),
+            "cologne_plain" => Some("bgCologne"),
+            "magdeburg_corridor" => Some("bgMagdeburg"),
+            _ => None,
+        };
+        if let Some(own) = own {
+            assert_eq!(ground, format!("sprites/{own}.png"), "{}", g.name);
+        }
+        assert!(
+            !p.warnings
+                .iter()
+                .any(|w| w.contains("love.load") || w.contains("nothing in this")),
+            "{}: {:?}",
+            g.name,
+            p.warnings
+        );
         assert!(p.draws.len() > 50, "{}: {} draws", g.name, p.draws.len());
         let unread: Vec<&qm_service::ops::map_preview::MapImage> =
             p.images.iter().filter(|i| i.picture.is_none()).collect();
@@ -699,6 +752,15 @@ fn maps_build_and_draw_on_the_games_code() {
         if g.name == "hedgerows" {
             assert_eq!(p.map_type, None, "the game's own");
             assert!(p.night.is_none(), "a day battle");
+        }
+        // Each builds what the game builds on its days: the Elbe's town has no Magdeburg houses.
+        if ["heart_of_germany", "magdeburg_corridor", "elbe_river"].contains(&g.name.as_str()) {
+            let houses = p.images.iter().any(|i| {
+                i.global
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("magdeburgHouse"))
+            });
+            assert_eq!(houses, g.name == "magdeburg_corridor", "{}", g.name);
         }
         if g.name == "Halloween" {
             assert!(p.night.is_some(), "Moongrave is a night battle");

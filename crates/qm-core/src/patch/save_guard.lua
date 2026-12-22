@@ -17,7 +17,8 @@ do
     local origLoad, origWrite, origInfo, origRemove = fs.load, fs.write, fs.getInfo, fs.remove
 
     -- The files that hold a save, and so get a ".prev" copy.
-    local ROTATED = { ["saveMNB3.lua"] = true, ["saveMNB2.lua"] = true, ["saveMNBclassic.lua"] = true }
+    local ROTATED = { ["saveMNB3.lua"] = true, ["saveMNB2.lua"] = true, ["saveMNBclassic.lua"] = true,
+      ["saveMazocore.lua"] = true }
     local function guarded(name)
       return type(name) == "string"
         and (name:match("^saveMNB") or name:match("^backUp") or name:match("save.*%.lua$")) ~= nil

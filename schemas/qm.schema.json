@@ -572,6 +572,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -634,6 +635,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -926,6 +928,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -988,6 +991,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -1617,6 +1621,115 @@
       "pattern": "^[a-z0-9_]+$",
       "type": "string"
     },
+    "map_garrison": {
+      "additionalProperties": false,
+      "description": "The enemy's soldiers and vehicles there as the battle starts.",
+      "properties": {
+        "hold": {
+          "description": "They stay where they are, still fighting (true); false leaves them to the game's own AI.",
+          "type": "boolean"
+        },
+        "radius": {
+          "description": "On a piece: they stand within this many pixels of it (150). An area uses its own shape.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "units": {
+          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "enum": [
+                  "gunner",
+                  "sniper"
+                ]
+              },
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "unit": {
+                "description": "One of the enemy's units.",
+                "enum": [
+                  "base",
+                  "officer",
+                  "volks",
+                  "ss",
+                  "fj",
+                  "feld",
+                  "luft",
+                  "jager",
+                  "vg",
+                  "crew",
+                  "frie"
+                ]
+              },
+              "weapon": {
+                "description": "A weapon's tag, in place of the unit's own.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "vehicles": {
+          "description": "The enemy's vehicles: each a tag and how many.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "tag": {
+                "description": "An enemy vehicle's tag, such as panzer.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "map_group": {
       "additionalProperties": false,
       "description": "A group of objects, trees, rocks or decals put down by rules after the map type's own keys, on random numbers of its own. Needs \"map_groups\" in qm_features.",
@@ -2034,7 +2147,7 @@
         },
         "mark": {
           "additionalProperties": false,
-          "description": "Each member leaves an area of this kind (its box, or a circle of radius), listed for Lua (QM.Maps.areas); effects are buffs held by the soldiers inside one. QuarterMaster moves no one round them.",
+          "description": "Each member leaves an area of this kind (its box, or a circle of radius), listed for Lua (QM.Maps.areas); effects are buffs held by the soldiers inside one. With obstacle, the game's steering takes soldiers round it (QM.Obstacles); otherwise QuarterMaster moves no one round them.",
           "properties": {
             "effects": {
               "description": "Buffs held while inside.",
@@ -2046,6 +2159,15 @@
             "kind": {
               "description": "impassable (the default), water, or a name of your own.",
               "type": "string"
+            },
+            "margin": {
+              "description": "With obstacle: how far round the area soldiers keep clear, in pixels (0).",
+              "minimum": 0,
+              "type": "number"
+            },
+            "obstacle": {
+              "description": "true: each area also goes on QM.Obstacles, so the game's steering takes soldiers round it as it does round a fire. Needs obstacles in qm_features.",
+              "type": "boolean"
             },
             "radius": {
               "description": "A circle of this radius round each piece, in place of its box.",
@@ -2144,7 +2266,7 @@
                 "type": "string"
               },
               "garrison": {
-                "description": "Kept on the piece for Lua (QM.Maps.with(\"garrison\")): who holds it at the start."
+                "$ref": "#/definitions/map_garrison"
               },
               "id": {
                 "description": "Its name for rules, parents and buffs (\"<mod id>:<id>\" in held_by objects); its place in the list unless set.",
@@ -2221,7 +2343,7 @@
                 "type": "string"
               },
               "objective": {
-                "description": "Kept on the piece for Lua (QM.Maps.with(\"objective\"))."
+                "$ref": "#/definitions/map_objective"
               },
               "on_destroyed": {
                 "additionalProperties": false,
@@ -2386,11 +2508,8 @@
                 "exclusiveMinimum": 0,
                 "type": "number"
               },
-              "spawn_zone": {
-                "description": "Kept on the piece for Lua (QM.Maps.with(\"spawn_zone\"))."
-              },
               "spawns": {
-                "description": "Kept on the piece for Lua (QM.Maps.with(\"spawns\")): the spawn zones it holds."
+                "$ref": "#/definitions/map_spawns"
               },
               "state": {
                 "$ref": "#/definitions/map_state"
@@ -2434,6 +2553,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -2497,6 +2617,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -2590,7 +2711,7 @@
                 "type": "object"
               },
               "zone": {
-                "description": "Kept on the piece for Lua (QM.Maps.with(\"zone\"))."
+                "$ref": "#/definitions/map_zone"
               }
             },
             "type": "object"
@@ -2811,7 +2932,8 @@
             {
               "enum": [
                 "dirt",
-                "cobble"
+                "cobble",
+                "rail"
               ]
             }
           ]
@@ -2912,7 +3034,8 @@
                   "germanBuilding",
                   "mediumGermanBuilding",
                   "cityBlock",
-                  "boxCar"
+                  "boxCar",
+                  "magdeburgHouse"
                 ]
               },
               "type": "array"
@@ -3138,6 +3261,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -3201,6 +3325,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -3301,6 +3426,107 @@
       },
       "type": "object"
     },
+    "map_objective": {
+      "additionalProperties": false,
+      "description": "What the squad has to do here: a battle condition's objective with this piece or area as its target, begun as the battle starts. The battle's XP is multiplied by reward (2) when it is met and by fail (0) when it is not. On a group's member it is at one of its pieces. Needs \"objectives\" in qm_features.",
+      "properties": {
+        "fail": {
+          "description": "The battle's XP is multiplied by this when it is not (0).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "failed_text": {
+          "description": "The line on screen when it is failed (\"Objective failed: \" and the condition's title).",
+          "type": "string"
+        },
+        "from": {
+          "description": "carry: where the crate lies; escort: where the escort starts (start).",
+          "oneOf": [
+            {
+              "enum": [
+                "start",
+                "front",
+                "enemy",
+                "anywhere",
+                "line"
+              ]
+            },
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          ]
+        },
+        "id": {
+          "description": "Its id in Lua (QM.Objectives.get); the area's name unless set.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "reach (a soldier of the squad within the radius of the target), hold (the squad there with no enemy, for seconds in all), destroy (the target object destroyed), timer (the battle won within minutes), carry (the game's supply crate, laid at from, brought to the target or, with none, to the end of the map), escort (a soldier or vehicle that starts at from and goes to the target; failed if it dies), clear (no enemy within the radius for seconds on end).",
+          "enum": [
+            "reach",
+            "hold",
+            "destroy",
+            "timer",
+            "carry",
+            "escort",
+            "clear"
+          ]
+        },
+        "met_text": {
+          "description": "The line on screen when it is met (\"Objective met: \" and the condition's title).",
+          "type": "string"
+        },
+        "minutes": {
+          "description": "The time it has from the start of the battle: failed when they run out. A timer's time to win in.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "name": {
+          "description": "escort: the escorted soldier's name.",
+          "type": "string"
+        },
+        "radius": {
+          "description": "On a piece: it counts within this many pixels of it (150). An area uses its own shape.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "reward": {
+          "description": "The battle's XP is multiplied by this when it is met (2).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "seconds": {
+          "description": "hold: how long the spot is held, in all; clear: how long it stays clear, on end.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "text": {
+          "description": "A line on screen as the battle starts.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Its name in the lines on screen; the area's name unless set.",
+          "type": "string"
+        },
+        "unit": {
+          "description": "escort: the escorted soldier's unit (base).",
+          "type": "string"
+        },
+        "vehicle": {
+          "description": "escort: a vehicle tag, escorted instead of a soldier.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "map_shape": {
       "additionalProperties": false,
       "description": "A shape: rect { x0, y0, x1, y1 }, ellipse { x, y, rx, ry }, polygon { points = [[x, y], ...] }, blob { x, y, radius, roughness } (a circle with a ragged edge) or band { group, width } (within width / 2 of a span group's lines).",
@@ -3384,6 +3610,161 @@
       ],
       "type": "object"
     },
+    "map_spawns": {
+      "additionalProperties": false,
+      "description": "Enemy groups that come out of it while the battle goes on: a piece's stop when it is destroyed, and beside a zone they come only while the enemy holds it. zone_spawned(id, soldiers, vehicles) is sent for each. Needs \"spawn_zones\" in qm_features.",
+      "properties": {
+        "chance": {
+          "description": "The chance in 100 that a group comes each time it is due (100).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "clear": {
+          "description": "Nothing comes within this many pixels of a soldier of the squad (600).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "every": {
+          "description": "Seconds between groups (45).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "first": {
+          "description": "Seconds into the battle before the first (every's).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "max_alive": {
+          "description": "The most of its soldiers and vehicles alive at once; a group is cut to fit (8).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "off_screen": {
+          "description": "Only off the screen as the player has it.",
+          "type": "boolean"
+        },
+        "orders": {
+          "description": "hold (stay where they came in, fighting) or attack (go to the nearest soldier of the squad). Left out, the game's own AI has them.",
+          "enum": [
+            "hold",
+            "attack"
+          ]
+        },
+        "radius": {
+          "description": "On a piece: they come in within this many pixels of it (150). An area uses its own shape.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "total": {
+          "description": "The most it sends in a battle (no limit).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "units": {
+          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "enum": [
+                  "gunner",
+                  "sniper"
+                ]
+              },
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "unit": {
+                "description": "One of the enemy's units.",
+                "enum": [
+                  "base",
+                  "officer",
+                  "volks",
+                  "ss",
+                  "fj",
+                  "feld",
+                  "luft",
+                  "jager",
+                  "vg",
+                  "crew",
+                  "frie"
+                ]
+              },
+              "weapon": {
+                "description": "A weapon's tag, in place of the unit's own.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unseen": {
+          "description": "Only where no soldier of the squad has a clear line of sight within 1500 pixels.",
+          "type": "boolean"
+        },
+        "vehicles": {
+          "description": "The enemy's vehicles: each a tag and how many.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "tag": {
+                "description": "An enemy vehicle's tag, such as panzer.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "zone": {
+          "description": "Only while the enemy holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "map_state": {
       "additionalProperties": false,
       "description": "Put down as a blast left it (the game's blasts destroy objects, trees and concrete bunkers, not houses) or burnt (a burnt patch under it), by chances in 100; a member's own over its group's.",
@@ -3418,6 +3799,51 @@
             "group"
           ],
           "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "map_zone": {
+      "additionalProperties": false,
+      "description": "Ground a side holds: the side alone in it with enough soldiers takes it. Its edge and name are drawn in its owner's colour, and zone_taken(id, side, was) is sent when it changes hands. {} is enough: nobody's at the start. Needs \"zones\" in qm_features.",
+      "properties": {
+        "lost_text": {
+          "description": "The line on screen when the squad's side loses it (its name and \"lost\").",
+          "type": "string"
+        },
+        "name": {
+          "description": "What it is called on the map and on screen; the area's name unless set.",
+          "type": "string"
+        },
+        "need": {
+          "description": "How many of its soldiers that takes (1).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "owner": {
+          "description": "Who holds it at the start (nobody unless set).",
+          "enum": [
+            "axis",
+            "allied"
+          ]
+        },
+        "radius": {
+          "description": "On a piece: its ground is within this many pixels of it (150). An area uses its own shape.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "show": {
+          "description": "Drawn on the map, with a line on screen as it changes hands (true).",
+          "type": "boolean"
+        },
+        "take": {
+          "description": "Seconds a side has to be alone in it to take it (15).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "taken_text": {
+          "description": "The line on screen when the squad's side takes it (its name and \"taken\").",
+          "type": "string"
         }
       },
       "type": "object"
@@ -4337,6 +4763,363 @@
       ],
       "type": "object"
     },
+    "spawn_zone": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "additionalProperties": false,
+          "description": "Where they come in: a box by its sides, from and to along the map, top and bottom down from the top edge (a side left out is the map's own edge), or a circle, x, y and radius. The whole map unless set.",
+          "properties": {
+            "bottom": {
+              "description": "Where its bottom side is (the bottom edge unless set).",
+              "type": "number"
+            },
+            "from": {
+              "description": "Where its left side is, in pixels along the map (0).",
+              "type": "number"
+            },
+            "radius": {
+              "description": "A circle's radius.",
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            "to": {
+              "description": "Where its right side is (the far end unless set).",
+              "type": "number"
+            },
+            "top": {
+              "description": "Where its top side is, in pixels down from the top edge (0).",
+              "type": "number"
+            },
+            "x": {
+              "description": "A circle's middle, pixels along the map.",
+              "type": "number"
+            },
+            "y": {
+              "description": "A circle's middle, pixels down from the top edge.",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "chance": {
+          "description": "The chance in 100 that a group comes each time it is due (100).",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "clear": {
+          "description": "Nothing comes within this many pixels of a soldier of the squad (600).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "every": {
+          "description": "Seconds between groups (45).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "first": {
+          "description": "Seconds into the battle before the first (every's).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "id": {
+          "description": "Its name: \"<mod id>:<id>\" in Lua. Its place in the list unless set.",
+          "type": "string"
+        },
+        "max_alive": {
+          "description": "The most of its soldiers and vehicles alive at once; a group is cut to fit (8).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "off_screen": {
+          "description": "Only off the screen as the player has it.",
+          "type": "boolean"
+        },
+        "orders": {
+          "description": "hold (stay where they came in, fighting) or attack (go to the nearest soldier of the squad). Left out, the game's own AI has them.",
+          "enum": [
+            "hold",
+            "attack"
+          ]
+        },
+        "total": {
+          "description": "The most it sends in a battle (no limit).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "units": {
+          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "class": {
+                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "enum": [
+                  "gunner",
+                  "sniper"
+                ]
+              },
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "unit": {
+                "description": "One of the enemy's units.",
+                "enum": [
+                  "base",
+                  "officer",
+                  "volks",
+                  "ss",
+                  "fj",
+                  "feld",
+                  "luft",
+                  "jager",
+                  "vg",
+                  "crew",
+                  "frie"
+                ]
+              },
+              "weapon": {
+                "description": "A weapon's tag, in place of the unit's own.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "unit"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "unseen": {
+          "description": "Only where no soldier of the squad has a clear line of sight within 1500 pixels.",
+          "type": "boolean"
+        },
+        "vehicles": {
+          "description": "The enemy's vehicles: each a tag and how many.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "count": {
+                "description": "How many: a number, or [min, max] drawn each time (1).",
+                "oneOf": [
+                  {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "maxItems": 2,
+                    "minItems": 2,
+                    "type": "array"
+                  }
+                ]
+              },
+              "tag": {
+                "description": "An enemy vehicle's tag, such as panzer.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "where": {
+          "additionalProperties": false,
+          "description": "Only where this holds: game modes, and in the Campaign steps and sectors.",
+          "properties": {
+            "modes": {
+              "description": "The game modes it holds in; event is any special event, event:<name> one.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "mazocore",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "not_in": {
+              "description": "Sectors it never holds in.",
+              "items": {
+                "oneOf": [
+                  {
+                    "maximum": 19,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  {
+                    "enum": [
+                      "omaha_beach",
+                      "aure_valley",
+                      "hedgerows",
+                      "st_lo",
+                      "vire",
+                      "operation_luttich",
+                      "outskirts_of_brest",
+                      "brest_fortress",
+                      "siegfried_line",
+                      "aachen",
+                      "hurtgen_forest",
+                      "rhine",
+                      "ardenne",
+                      "roer",
+                      "cologne_plain",
+                      "munchen_gladbach",
+                      "heart_of_germany",
+                      "elbe_river",
+                      "berlin"
+                    ]
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "not_modes": {
+              "description": "Game modes it never holds in.",
+              "items": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "campaign",
+                      "mazocore",
+                      "classic",
+                      "rush",
+                      "trench",
+                      "hasty",
+                      "close_protection",
+                      "special_operation",
+                      "proper_planning",
+                      "last_stand",
+                      "airborne_challenge",
+                      "event"
+                    ]
+                  },
+                  {
+                    "pattern": "^event:.+$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "sectors": {
+              "description": "The Campaign sectors it holds in, by number (1 to 19) or name: a list, or a table of sector to \"always\" or a weight there.",
+              "oneOf": [
+                {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "maximum": 19,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "enum": [
+                          "omaha_beach",
+                          "aure_valley",
+                          "hedgerows",
+                          "st_lo",
+                          "vire",
+                          "operation_luttich",
+                          "outskirts_of_brest",
+                          "brest_fortress",
+                          "siegfried_line",
+                          "aachen",
+                          "hurtgen_forest",
+                          "rhine",
+                          "ardenne",
+                          "roer",
+                          "cologne_plain",
+                          "munchen_gladbach",
+                          "heart_of_germany",
+                          "elbe_river",
+                          "berlin"
+                        ]
+                      }
+                    ]
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "additionalProperties": {
+                    "oneOf": [
+                      {
+                        "const": "always"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$"
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "steps": {
+              "description": "[from, to], both included.",
+              "items": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "zone": {
+          "description": "Only while the enemy holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "spec": {
       "enum": [
         "rifle",
@@ -4447,6 +5230,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -4509,6 +5293,7 @@
                         {
                           "enum": [
                             "campaign",
+                            "mazocore",
                             "classic",
                             "rush",
                             "trench",
@@ -4636,6 +5421,7 @@
         "bofor",
         "m2hb",
         "clownCar",
+        "priest",
         "panzer4",
         "panther",
         "tiger",
@@ -5490,6 +6276,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -5552,6 +6339,7 @@
                   {
                     "enum": [
                       "campaign",
+                      "mazocore",
                       "classic",
                       "rush",
                       "trench",
@@ -6353,6 +7141,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
                     "barricade",
@@ -7352,6 +8141,7 @@
                           "bigWater",
                           "tomb",
                           "minefield",
+                          "magdeburgHouse",
                           "sandBags",
                           "barrelWall",
                           "barricade",
@@ -7653,6 +8443,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
                     "barricade",
@@ -7856,6 +8647,7 @@
                     {
                       "enum": [
                         "campaign",
+                        "mazocore",
                         "classic",
                         "rush",
                         "trench",
@@ -7919,6 +8711,7 @@
                     {
                       "enum": [
                         "campaign",
+                        "mazocore",
                         "classic",
                         "rush",
                         "trench",
@@ -8264,6 +9057,7 @@
                   "bigWater",
                   "tomb",
                   "minefield",
+                  "magdeburgHouse",
                   "sandBags",
                   "barrelWall",
                   "barricade",
@@ -8381,6 +9175,255 @@
       "additionalProperties": {
         "additionalProperties": false,
         "properties": {
+          "areas": {
+            "description": "Areas drawn on the map: a box by its sides (from and to along the map, top and bottom down from the top edge; a side left out is the map's own edge) or a circle (x, y, radius). Each is listed for Lua by kind (QM.Maps.areas) and can slow or help whoever is inside (effects), be walked round (obstacle), be fought over (zone), send out enemy groups (spawns), start with soldiers in it (garrison) or be the squad's objective. Needs \"map_groups\" in qm_features.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "bottom": {
+                  "description": "A box: where its bottom side is, in pixels down from the top edge (the bottom edge unless set).",
+                  "type": "number"
+                },
+                "chance": {
+                  "description": "The chance in 100 that it is on a map at all, rolled for each seed (100).",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "effects": {
+                  "description": "Buffs held by the soldiers inside.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "from": {
+                  "description": "A box: where its left side is, in pixels along the map from the squad's start (0).",
+                  "type": "number"
+                },
+                "garrison": {
+                  "$ref": "#/definitions/map_garrison"
+                },
+                "kind": {
+                  "description": "What it is, for Lua (QM.Maps.areas): impassable, water, or a name of your own (area unless set).",
+                  "type": "string"
+                },
+                "margin": {
+                  "description": "With obstacle: how far round the area soldiers keep clear, in pixels (0).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "name": {
+                  "description": "Its name: its zone's and objective's id, and what the map editor calls it.",
+                  "type": "string"
+                },
+                "objective": {
+                  "$ref": "#/definitions/map_objective"
+                },
+                "obstacle": {
+                  "description": "true: the game's steering takes soldiers round it as it does round a fire (QM.Obstacles). Needs obstacles in qm_features.",
+                  "type": "boolean"
+                },
+                "radius": {
+                  "description": "A circle: how far it reaches from its middle, in pixels.",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "spawns": {
+                  "$ref": "#/definitions/map_spawns"
+                },
+                "to": {
+                  "description": "A box: where its right side is, in pixels along the map (the far end unless set).",
+                  "type": "number"
+                },
+                "top": {
+                  "description": "A box: where its top side is, in pixels down from the top edge (0).",
+                  "type": "number"
+                },
+                "where": {
+                  "additionalProperties": false,
+                  "description": "Only where this holds: game modes, and in the Campaign steps and sectors.",
+                  "properties": {
+                    "modes": {
+                      "description": "The game modes it holds in; event is any special event, event:<name> one.",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "campaign",
+                              "mazocore",
+                              "classic",
+                              "rush",
+                              "trench",
+                              "hasty",
+                              "close_protection",
+                              "special_operation",
+                              "proper_planning",
+                              "last_stand",
+                              "airborne_challenge",
+                              "event"
+                            ]
+                          },
+                          {
+                            "pattern": "^event:.+$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "not_in": {
+                      "description": "Sectors it never holds in.",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "maximum": 19,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          {
+                            "enum": [
+                              "omaha_beach",
+                              "aure_valley",
+                              "hedgerows",
+                              "st_lo",
+                              "vire",
+                              "operation_luttich",
+                              "outskirts_of_brest",
+                              "brest_fortress",
+                              "siegfried_line",
+                              "aachen",
+                              "hurtgen_forest",
+                              "rhine",
+                              "ardenne",
+                              "roer",
+                              "cologne_plain",
+                              "munchen_gladbach",
+                              "heart_of_germany",
+                              "elbe_river",
+                              "berlin"
+                            ]
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "not_modes": {
+                      "description": "Game modes it never holds in.",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "campaign",
+                              "mazocore",
+                              "classic",
+                              "rush",
+                              "trench",
+                              "hasty",
+                              "close_protection",
+                              "special_operation",
+                              "proper_planning",
+                              "last_stand",
+                              "airborne_challenge",
+                              "event"
+                            ]
+                          },
+                          {
+                            "pattern": "^event:.+$",
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    "sectors": {
+                      "description": "The Campaign sectors it holds in, by number (1 to 19) or name: a list, or a table of sector to \"always\" or a weight there.",
+                      "oneOf": [
+                        {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "maximum": 19,
+                                "minimum": 1,
+                                "type": "integer"
+                              },
+                              {
+                                "enum": [
+                                  "omaha_beach",
+                                  "aure_valley",
+                                  "hedgerows",
+                                  "st_lo",
+                                  "vire",
+                                  "operation_luttich",
+                                  "outskirts_of_brest",
+                                  "brest_fortress",
+                                  "siegfried_line",
+                                  "aachen",
+                                  "hurtgen_forest",
+                                  "rhine",
+                                  "ardenne",
+                                  "roer",
+                                  "cologne_plain",
+                                  "munchen_gladbach",
+                                  "heart_of_germany",
+                                  "elbe_river",
+                                  "berlin"
+                                ]
+                              }
+                            ]
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        {
+                          "additionalProperties": {
+                            "oneOf": [
+                              {
+                                "const": "always"
+                              },
+                              {
+                                "minimum": 0,
+                                "type": "number"
+                              }
+                            ]
+                          },
+                          "minProperties": 1,
+                          "propertyNames": {
+                            "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$"
+                          },
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "steps": {
+                      "description": "[from, to], both included.",
+                      "items": {
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                },
+                "x": {
+                  "description": "A circle: its middle, in pixels along the map.",
+                  "type": "number"
+                },
+                "y": {
+                  "description": "A circle: its middle, in pixels down from the top edge.",
+                  "type": "number"
+                },
+                "zone": {
+                  "$ref": "#/definitions/map_zone"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "background": {
             "description": "One of the game's backgrounds; the battle's own unless set. A new one is sprites.bg.",
             "enum": [
@@ -8388,6 +9431,7 @@
               "mudBg",
               "bgSnow",
               "bgCologne",
+              "bgMagdeburg",
               "bgBrest",
               "bgBrestActual"
             ]
@@ -8445,7 +9489,8 @@
                         "germanBuilding",
                         "mediumGermanBuilding",
                         "cityBlock",
-                        "boxCar"
+                        "boxCar",
+                        "magdeburgHouse"
                       ]
                     },
                     {
@@ -8467,7 +9512,8 @@
                           "germanBuilding",
                           "mediumGermanBuilding",
                           "cityBlock",
-                          "boxCar"
+                          "boxCar",
+                          "magdeburgHouse"
                         ]
                       },
                       "minItems": 1,
@@ -8789,6 +9835,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
                     "barricade",
@@ -8890,10 +9937,11 @@
                   "type": "integer"
                 },
                 "kind": {
-                  "description": "dirt (the default) or cobble.",
+                  "description": "dirt (the default), cobble or rail (a railway: vehicles keep off it).",
                   "enum": [
                     "dirt",
-                    "cobble"
+                    "cobble",
+                    "rail"
                   ]
                 },
                 "rows": {
@@ -9016,7 +10064,8 @@
                     "germanBuilding",
                     "mediumGermanBuilding",
                     "cityBlock",
-                    "boxCar"
+                    "boxCar",
+                    "magdeburgHouse"
                   ]
                 },
                 "type": "array"
@@ -9179,7 +10228,8 @@
               "ardenne",
               "roer",
               "cologne",
-              "heart_of_germany"
+              "heart_of_germany",
+              "magdeburg"
             ]
           },
           "trees": {
@@ -10166,6 +11216,13 @@
       },
       "description": "Sound lines, for any mod: a sound of the mod's own, one file or a set picked from by weight, played in place of one or more of the game's sounds. Needs \"sound_lines\" in qm_features; a sounds.toml beside qm.toml takes the same tables. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
       "type": "object"
+    },
+    "spawn_zones": {
+      "description": "Areas enemy groups come out of while a battle goes on, on any map, for any mod: what comes, how often, and the rules for when (none of the squad near, out of its sight, off screen). A map type's areas and pieces have their own (spawns). Needs \"spawn_zones\" in qm_features. See the modding wiki's Zones and spawns page: https://gamiseus.github.io/wiki/zones-and-spawns/",
+      "items": {
+        "$ref": "#/definitions/spawn_zone"
+      },
+      "type": "array"
     },
     "sprites": {
       "additionalProperties": {

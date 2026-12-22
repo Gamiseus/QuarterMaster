@@ -29,12 +29,14 @@ pub mod debrief;
 pub mod edits;
 pub mod faction;
 pub mod fingerprint;
+pub mod layers;
 pub mod linemap;
 pub mod loader;
 pub mod map;
 pub mod menu;
 pub mod module;
 pub mod objectives;
+pub mod obstacles;
 pub mod order;
 pub mod ordnance;
 pub mod origin;
@@ -52,6 +54,7 @@ pub mod vars;
 pub mod vehicles;
 pub mod waves;
 pub mod weapons;
+pub mod zones;
 
 #[cfg(test)]
 mod events_combat_tests;
@@ -143,6 +146,7 @@ pub const DATA_TABLES: &[&str] = &[
     "map",
     "waves",
     "civilians",
+    "spawn_zones",
     "map_types",
     "resources",
     "sound_lines",
@@ -199,6 +203,8 @@ struct RawPatchFile {
     map: Option<toml::Value>,
     #[serde(default)]
     civilians: Option<toml::Value>,
+    #[serde(default)]
+    spawn_zones: Option<toml::Value>,
     #[serde(default)]
     map_types: Option<toml::Value>,
     #[serde(default)]
@@ -258,6 +264,7 @@ impl From<RawPatchFile> for PatchFile {
                 ("map", raw.map),
                 ("waves", raw.waves),
                 ("civilians", raw.civilians),
+                ("spawn_zones", raw.spawn_zones),
                 ("map_types", raw.map_types),
                 ("resources", raw.resources),
                 ("sound_lines", raw.sound_lines),

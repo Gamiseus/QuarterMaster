@@ -1,5 +1,6 @@
-//! Art for each soldier: the game draws a soldier's frame by his unit's tag
-//! (`_G[soldier.tag.."_"..soldier.state]`, in `drawSoldiers`: his shadow and himself) and
+//! Art for each soldier: the game looks a soldier's frame up by his unit's tag
+//! (`frame = frame or _G[soldier.tag.."_"..soldier.state]`, in `drawSoldiers`, then draws his
+//! shadow and himself with it; a Pionier at work has his own frames first) and
 //! leaves a corpse as a deco named `<tag>_dead`. The hooks ask `__qm_art` (art_runtime.lua)
 //! for the frame instead, so a soldier is drawn with his class's look or his unit variant's
 //! (each frame they lack is the unit's), and his corpse keeps the look. Added when a loaded mod
@@ -21,7 +22,7 @@ pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
         "includes/drawFiles.lua",
         r#"_G\[soldier\.tag\.\."_"\.\.soldier\.state\]"#,
         r#"__qm_art(soldier, "_"..soldier.state, true)"#,
-        7,
+        1,
     ),
     (
         "qm_art_corpse",
@@ -33,19 +34,18 @@ pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
 ];
 
 /// (id, target, pattern, payload) for each held-launcher hook: after the shadow (2 pixels
-/// down and right) and after the frame. Each pattern fits the line with or without the art
-/// hook's `__qm_art`.
+/// down and right) and after the frame, both drawn from `frame`.
 pub const HELD_SITES: [(&str, &str, &str, &str); 2] = [
     (
         "qm_held_shadow",
         "includes/drawFiles.lua",
-        r#"(love\.graphics\.draw\( [^\n]*, soldier\.x\+2, soldier\.y\+2, soldier\.rotation, 0\.5, 0\.5, [^\n]*:getHeight\( \)/2\))"#,
+        r#"(love\.graphics\.draw\(frame, soldier\.x\+2, soldier\.y\+2, soldier\.rotation, 0\.5, 0\.5, w/2, h/2\))"#,
         r#"${1}; __qm_held(soldier, 2)"#,
     ),
     (
         "qm_held_soldier",
         "includes/drawFiles.lua",
-        r#"(love\.graphics\.draw\( [^\n]*soldier\.state[^\n]*, soldier\.x, soldier\.y, soldier\.rotation, 0\.5, 0\.5, [^\n]*:getHeight\( \)/2\))"#,
+        r#"(love\.graphics\.draw\(frame, soldier\.x, soldier\.y, soldier\.rotation, 0\.5, 0\.5, w/2, h/2\))"#,
         r#"${1}; __qm_held(soldier, 0)"#,
     ),
 ];
@@ -104,11 +104,11 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// Each hook matches the game's code as often as it draws a soldier's frame or leaves his
-    /// corpse, and no frame is drawn by the tag alone after it.
+    /// Each hook matches the game's code once for the frame his shadow and he are drawn with,
+    /// and twice where he leaves his corpse; no frame is looked up by the tag alone after it.
     #[test]
     fn hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -135,9 +135,7 @@ mod tests {
         }
         let draw = &texts["includes/drawFiles.lua"];
         assert!(!draw.contains(r#"_G[soldier.tag.."_"..soldier.state]"#));
-        assert!(draw.contains(
-            r#"love.graphics.draw( __qm_art(soldier, "_"..soldier.state, true), soldier.x, soldier.y"#
-        ));
+        assert!(draw.contains(r#"frame = frame or __qm_art(soldier, "_"..soldier.state, true)"#));
         let urb = &texts["includes/urb_engine.lua"];
         assert_eq!(
             urb.matches(r#"name = dude.tag.."_dead"; __qm_art_deco(player.deco[#player.deco], dude, "_dead")"#)
@@ -148,10 +146,10 @@ mod tests {
     }
 
     /// The held-launcher hooks each fit one line, the shadow's and the frame's, with or without
-    /// the art hooks before them.
+    /// the art hook before them.
     #[test]
     fn held_hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;

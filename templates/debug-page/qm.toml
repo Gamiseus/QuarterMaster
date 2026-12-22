@@ -1,6 +1,6 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: a debug-mode page.
-# debug.lua adds a card and a page to Mod Operations only in debug mode, so players never see
+# debug.lua adds an Operations card and a page only in debug mode, so players never see
 # them. Turn debug mode on in the launcher's Settings.
 # Change first: what the page's button prints.
 # Wiki: https://gamiseus.github.io/wiki/testing-and-debugging/#debug-mode

@@ -67,13 +67,14 @@ pub const VARIANTS_FEATURE: &str = "vehicle_variants";
 
 /// (id, target, pattern, payload, times): the game draws a vehicle's parts by its tag
 /// (`_G[soldier.tag.."Body"]` ...); `__qm_art` (art_runtime.lua) gives a variant's, named by
-/// its `qmArt`, and the tag's for a part it lacks.
+/// its `qmArt`, and the tag's for a part it lacks. The body is looked up once (a priest with no
+/// gun then swaps in the game's `priestBody2`).
 pub const VARIANT_SITE: (&str, &str, &str, &str, usize) = (
     "qm_vehicles_variant_art",
     "includes/drawFiles.lua",
     r#"_G\[soldier\.tag\.\.("(?:Body|Driver|Turret|Gunner|SecondTurretGunner|SecondTurret|Module)"(?:\.\.soldier\.(?:secondTurret|module))?)\]"#,
     r#"__qm_art(soldier, ${1})"#,
-    33,
+    31,
 );
 
 /// The feature name for overlays: the drawing hooks, and the shot hook for `when = "firing"`.
@@ -106,7 +107,7 @@ pub const OVERLAY_SITES: &[(&str, &str, &str, &str, usize)] = &[
     (
         "qm_vehicles_overlays_top",
         "includes/drawFiles.lua",
-        r"(\r?\n)([ \t]*)(--\r?\n[ \t]*if\(#player\.explosions > 0\) then)",
+        r"(\r?\n)([ \t]*)(--\r?\n[ \t]*-- Damage is resolved when the blast is created\.)",
         r#"${1}${2}if __qm_veh_parts_top then __qm_veh_parts_top() end${1}${2}${3}"#,
         1,
     ),
@@ -328,7 +329,7 @@ mod tests {
     /// The hook matches the game's code once.
     #[test]
     fn hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -426,7 +427,7 @@ mod tests {
     /// drawing hook, and a mod that lists only vehicle_shots gets the shot hooks.
     #[test]
     fn overlay_hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -530,7 +531,7 @@ mod tests {
     #[test]
     fn shared_wrecks_fit_the_games_code() {
         use qm_schema::faction::{vanilla, Side};
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         let Ok(urb) = std::fs::read_to_string(base.join("includes/urb_engine.lua")) else {
             eprintln!("skipping: decompiled game sources not found");
             return;

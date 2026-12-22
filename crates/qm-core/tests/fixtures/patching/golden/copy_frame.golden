@@ -13,6 +13,6 @@ file main.lua
   record frame_mod:append_first applied 1
   record frame_mod:append_second applied 1
   record frame_mod:after_tail applied 1
-  prepared_sha256 4fb7735ca70f0f08c504fb7056239bba2fb701afa11b0377ed65045e6693c045
-  stack 22749 before frame_mod:prepend_second frame_mod:prepend_first
-  stack 22784 after frame_mod:append_first frame_mod:append_second
+  prepared_sha256 e7d361a3e64ec1ff655c7ae0cdc6bbe9c115a9d48e66ac888a445b0f672b3110
+  stack 24206 before frame_mod:prepend_second frame_mod:prepend_first
+  stack 24241 after frame_mod:append_first frame_mod:append_second

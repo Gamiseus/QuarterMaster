@@ -6,6 +6,7 @@
   import { call, errorText } from "../../../lib/api";
   import { commands, type MapGenerator, type MapGenerators, type MapPreview, type MapSketch, type SpriteItem } from "../../../lib/bindings";
   import type { Loaded } from "../../../lib/engine/mapdraw";
+  import { carriedBy, closedAt, linkLines, shapeOf } from "../../../lib/engine/maparea";
   import { allowedBox, getAt, groupKeyOf, type Obj } from "../../../lib/engine/mapedit";
   import { engine } from "../../../lib/stores/engine.svelte";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
@@ -76,6 +77,32 @@
     const group = groupKeyOf(g);
     return { group, box: allowedBox(spec as Obj, g.length > 2, a.preview.end_line, a.preview.height), label: t("modengine.maps_view.where_group", { name: group.replace(/:/g, " / ") }) };
   });
+  /** The editor's map type is the one shown. */
+  const held = $derived(typeKey !== null && mapEdits.holds(folder, typeKey));
+  const isTable = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+  const CARRIES: Record<string, string> = {
+    zone: "modengine.maps_editor.carries_zone",
+    objective: "modengine.maps_editor.carries_objective",
+    garrison: "modengine.maps_editor.carries_garrison",
+    spawns: "modengine.maps_editor.carries_spawns",
+  };
+  /** The map type's areas as edited, with a label: its name and what it starts. */
+  const drawnAreas = $derived.by(() => {
+    if (!held || !a) return null;
+    const { end_line, height } = a.preview;
+    return (Array.isArray(mapEdits.doc.areas) ? mapEdits.doc.areas : []).map((x) => {
+      const o: Obj = isTable(x) ? x : {};
+      const name = typeof o.name === "string" ? o.name : typeof o.kind === "string" ? o.kind : "";
+      const what = carriedBy(o).map((k) => t(CARRIES[k]));
+      return { shape: shapeOf(o, end_line, height), label: [name, ...what].filter((s) => s !== "").join(" · "), obstacle: o.obstacle === true, margin: typeof o.margin === "number" ? o.margin : 0 };
+    });
+  });
+  const editingNow = $derived(held && panelOpen && panelTab === "edit");
+  const areaSel = $derived(editingNow && mapEdits.kind === "area" ? Number(mapEdits.sel[1]) : null);
+  const entrySel = $derived(editingNow && mapEdits.kind === "entry" ? { list: String(mapEdits.sel[0]), index: Number(mapEdits.sel[1]) } : null);
+  const links = $derived(held && a ? linkLines(mapEdits.doc, a.preview.pieces ?? []) : []);
+  /** How far along the obstacles let a soldier get, when they close the map off. */
+  const closed = $derived(a ? closedAt(a.preview.areas, a.preview.end_line, a.preview.height) : null);
   /** What the focused group put down, from the last build. */
   const focusReport = $derived(focus && a ? (a.preview.groups.find((r) => r.group.split(":").slice(2).join(":") === focus.group) ?? null) : null);
   /** The check left the mod's map types out (an edit it can't read): the map shows none of them. */
@@ -120,6 +147,7 @@
     if (mapEdits.dirty && !(await engine.confirmLeave())) return;
     chosen = next;
     picked = null;
+    mapEdits.drawing = false;
   }
 
   // Each picture, read once (a mod's file again each build, so an edit to it shows).
@@ -315,6 +343,27 @@
             auras={show.auras}
             selected={picked}
             {focus}
+            entry={entrySel}
+            drawn={drawnAreas}
+            area={areaSel}
+            drawing={held && mapEdits.drawing}
+            {links}
+            ondraw={(s) => {
+              mapEdits.addArea(s);
+              show.areas = true;
+              panel = "edit";
+              panelOpen = true;
+            }}
+            ondrawcancel={() => (mapEdits.drawing = false)}
+            onpickarea={(i) => {
+              picked = null;
+              mapEdits.sel = ["areas", i];
+              panel = "edit";
+            }}
+            onshape={(i, s) => mapEdits.shapeArea(i, s)}
+            onfocusbox={(was, s) => {
+              if (mapEdits.groupPath) mapEdits.shapeGroup(mapEdits.groupPath, was, s);
+            }}
             editing={typeKey !== null}
             onpick={(i) => {
               picked = i;
@@ -339,7 +388,10 @@
             <MapCanvas preview={b.preview} pictures={b.pictures} {version} {zoom} screens={show.screens} night={show.night} areas={show.areas} footprints={show.footprints} starts={show.starts} fadeRoofs={show.fadeRoofs} label={labelOf(seedB)} />
           {/if}
         </div>
-        <p class="status" aria-live="polite">{building ? t("modengine.maps_view.building") : summary}</p>
+        <p class="status" aria-live="polite">
+          {#if closed !== null && !building}<span class="warn">{t("modengine.maps_view.closed_off", { px: closed })}</span>{/if}
+          {building ? t("modengine.maps_view.building") : summary}
+        </p>
       {:else if building}
         <p class="status">{t("modengine.maps_view.building_the_map")}</p>
       {/if}
@@ -457,6 +509,10 @@
     margin: 0;
     color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
+  }
+
+  .status .warn {
+    color: var(--qm-warn);
   }
 
   .panel {

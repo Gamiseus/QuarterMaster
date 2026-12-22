@@ -91,18 +91,19 @@ function preview(req: MapPreviewRequest): MapPreview {
     areas:
       g.kind === "type"
         ? [
-            { kind: "water", circle: true, nums: [3000, 300, 60] },
-            { kind: "impassable", circle: false, nums: [5000, 500, 5120, 620] },
+            { kind: "water", circle: true, nums: [3000, 300, 60], obstacle: false, margin: 0, index: null },
+            { kind: "impassable", circle: false, nums: [5000, 500, 5120, 620], obstacle: true, margin: 10, index: null },
           ]
         : [],
     // A mod's map type: where its groups put their pieces, and one fixed placement.
     pieces:
       g.kind === "type"
         ? [
-            { group: `${g.name}:trees`, member: "1", bx: [2000, 300, 2060, 360], fixed: null },
-            { group: `${g.name}:fixed`, member: "gate", bx: [4000, 340, 4080, 380], fixed: 0 },
+            { group: `${g.name}:trees`, member: "1", bx: [2000, 300, 2060, 360], fixed: null, entry: null },
+            { group: `${g.name}:fixed`, member: "gate", bx: [4000, 340, 4080, 380], fixed: 0, entry: null },
           ]
         : [],
+    carried: g.kind === "type" ? [{ key: "garrison", x: 4040, y: 360 }] : [],
     crossings: g.kind === "type" ? [{ x: 1800, y: 360, shape: "cross" }] : [],
     lights: [],
     auras: g.kind === "type" ? [[2030, 330, 120]] : [],

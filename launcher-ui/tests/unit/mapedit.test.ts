@@ -216,7 +216,7 @@ describe("map editor", () => {
     expect(startOf(scale.variants![1], 1)).toEqual({ average: 1, min: 0.8, max: 1.4 });
     expect(startOf(scale.variants![0], { average: 2, min: 1 })).toBe(2);
     const road = fields.find((f) => f.key === "road") as Field;
-    expect(road.choices).toEqual([true, false, "dirt", "cobble"]);
+    expect(road.choices).toEqual([true, false, "dirt", "cobble", "rail"]);
     expect(road.variants).toEqual([]);
     expect(variantOf(road, "cobble")).toBe("c:3");
     const rotation = fields.find((f) => f.key === "rotation") as Field;

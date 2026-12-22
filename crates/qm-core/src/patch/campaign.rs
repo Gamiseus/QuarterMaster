@@ -56,12 +56,13 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
         4,
     ),
     // Step 1 on another map: the faction's opening card ([intro] date and unit) over the field,
-    // drawn where the landing's is.
+    // drawn where the landing's cards are (`Landing.briefing`; the landing itself is off, since
+    // `landed` is set for another map).
     (
         "qm_campaign_opening",
         "includes/drawFiles.lua",
-        r#"if\(player\.gainz == 1 and player\.landed == 0\) then"#,
-        "if __qm_opening then __qm_opening() end\n  if(player.gainz == 1 and player.landed == 0) then",
+        r#"(\r?\n[ \t]*)(if landingTime then\r?\n[ \t]*Landing\.briefing\()"#,
+        "${1}if __qm_opening then __qm_opening() end${1}${2}",
         1,
     ),
     // The beach's overlay while the boats come in.
@@ -150,7 +151,9 @@ pub const SNOW_SITES: &[(&str, &str, &str, &str, usize)] = &[
         "includes/urb_engine.lua",
         r#"(?m)^([ \t]*)player\.snowDay = 0[ \t]*$"#,
         r#"${1}player.snowDay = 0 player.qmSnow = nil"#,
-        3,
+        // mapReset and newProfile; the profile migration that adds a missing snowDay
+        // (profileMigrations.lua) has no QuarterMaster snow to clear.
+        2,
     ),
 ];
 
@@ -199,7 +202,7 @@ pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
         "includes/urb_engine.lua",
         r#"player\.gainStart(\s*)(==|~=|<=|>=|<|>)(\s*)(\d+)"#,
         r#"__qm_vstep(player.gainStart)${1}${2}${3}${4}"#,
-        18,
+        19,
     ),
     // The chance of a German counter-attack grows with the step.
     (
@@ -215,13 +218,16 @@ pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
 /// loads, reads the matching step of the game's Campaign (`QM.Campaign.vanillaStep`, the step
 /// itself outside the Campaign or at the game's length). (target, matches in the game's code.)
 pub const STEP_MAP_FILES: &[(&str, usize)] = &[
-    ("main.lua", 1),
     ("includes/ai.lua", 34),
-    ("includes/bcChecks.lua", 28),
-    ("includes/drawFiles.lua", 4),
-    ("includes/mapBuild.lua", 138),
+    ("includes/bcChecks.lua", 34),
+    ("includes/campaignMemorial.lua", 1),
+    ("includes/casualtyScene.lua", 1),
+    ("includes/drawFiles.lua", 2),
+    ("includes/mapBuild.lua", 142),
     ("includes/mnb2.lua", 22),
-    ("includes/urb_engine.lua", 131),
+    ("includes/optionsMenu.lua", 2),
+    ("includes/pionier.lua", 1),
+    ("includes/urb_engine.lua", 133),
 ];
 
 /// A check of the step against a number.
@@ -344,7 +350,7 @@ mod tests {
     /// beach's is left in the lines it hooks.
     #[test]
     fn hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -384,7 +390,7 @@ mod tests {
         assert_eq!(urb.matches("__qm_beach()").count(), 9);
         let draw = files["includes/drawFiles.lua"].to_string();
         assert!(draw.contains(
-            "if __qm_opening then __qm_opening() end\n  if(player.gainz == 1 and player.landed == 0) then"
+            "if __qm_opening then __qm_opening() end\r\n  if landingTime then\r\n    Landing.briefing("
         ));
     }
 
@@ -407,7 +413,7 @@ mod tests {
     /// against a number is left in the files the game loads.
     #[test]
     fn length_hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -470,7 +476,7 @@ mod tests {
     /// The snow hooks match the game's code as often as they say.
     #[test]
     fn snow_hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;

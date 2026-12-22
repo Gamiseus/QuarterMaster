@@ -904,7 +904,12 @@ impl QuarterMasterPaths {
         let game_version = fs::read_to_string(&main_lua_cached)
             .ok()
             .and_then(|s| extract_game_version_from_main_lua(&s))
-            .unwrap_or_else(|| "0.5.3b".to_string());
+            .or_else(|| {
+                fs::read_to_string(cache_dir.join("includes/menuDispatch.lua"))
+                    .ok()
+                    .and_then(|s| extract_game_version_from_dispatch(&s))
+            })
+            .unwrap_or_else(|| DEFAULT_GAME_VERSION.to_string());
 
         let info = VanillaGameInfo {
             exe_path: game_exe.to_path_buf(),
@@ -956,7 +961,12 @@ impl QuarterMasterPaths {
                     let ver = files
                         .get("main.lua")
                         .and_then(|s| extract_game_version_from_main_lua(s))
-                        .unwrap_or_else(|| "0.5.3b".to_string());
+                        .or_else(|| {
+                            files
+                                .get("includes/menuDispatch.lua")
+                                .and_then(|s| extract_game_version_from_dispatch(s))
+                        })
+                        .unwrap_or_else(|| DEFAULT_GAME_VERSION.to_string());
                     return Ok((ver, files));
                 }
             }
@@ -987,9 +997,23 @@ fn read_lua_tree(root: &Path) -> HashMap<String, String> {
     map
 }
 
+/// The game version assumed when its files say none: the one this QuarterMaster is for.
+pub const DEFAULT_GAME_VERSION: &str = "1.0";
+
+/// The game's version from 1.0 on: `version = '1.0'` in `includes/menuDispatch.lua`, which
+/// `main.lua` reads it from (before 1.0, `main.lua` set `currentVersion = "0.5.3b"` itself).
+pub fn extract_game_version_from_dispatch(dispatch_lua: &str) -> Option<String> {
+    let re = regex::Regex::new(r#"\bversion\s*=\s*['"]([0-9]+\.[0-9]+(?:\.[0-9]+)?[a-zA-Z]?)['"]"#)
+        .ok()?;
+    re.captures(dispatch_lua).map(|c| c[1].to_string())
+}
+
+/// The game's version as main.lua sets it before 1.0 (`currentVersion = "0.5.3b"`).
 pub fn extract_game_version_from_main_lua(main_lua: &str) -> Option<String> {
-    let re =
-        regex::Regex::new(r#"\bversion\s*=\s*"([0-9]+\.[0-9]+(?:\.[0-9]+)?[a-zA-Z]?)""#).ok()?;
+    let re = regex::Regex::new(
+        r#"\b(?:currentVersion|gameVersion|version)\s*=\s*"([0-9]+\.[0-9]+(?:\.[0-9]+)?[a-zA-Z]?)""#,
+    )
+    .ok()?;
     re.captures(main_lua).map(|c| c[1].to_string())
 }
 
@@ -1146,6 +1170,31 @@ impl QuarterMasterPaths {
 
 #[cfg(test)]
 mod tests {
+    /// 1.0's main.lua reads its version from menuDispatch.lua; the version parses as a
+    /// mod's `game_version` range compares it.
+    #[test]
+    fn the_game_version_comes_from_main_lua_or_the_dispatch() {
+        use super::*;
+        let main = "  currentVersion = require(\"includes/menuDispatch\").version\n";
+        assert_eq!(extract_game_version_from_main_lua(main), None);
+        let dispatch =
+            "return {\n  version = '1.0',\n  headline = 'MUD AND BLOOD 1.0 IS HERE',\n}\n";
+        assert_eq!(
+            extract_game_version_from_dispatch(dispatch).as_deref(),
+            Some("1.0")
+        );
+        assert_eq!(
+            extract_game_version_from_main_lua("  currentVersion = \"0.5.3b\"\n").as_deref(),
+            Some("0.5.3b")
+        );
+        let v = qm_schema::version::ParsedVersion::parse("1.0").unwrap();
+        let req = qm_schema::version::VersionReq::parse(">=0.5.3").unwrap();
+        assert!(req.matches(&v));
+        assert!(!qm_schema::version::VersionReq::parse("<1.0")
+            .unwrap()
+            .matches(&v));
+    }
+
     use super::*;
 
     /// A settings file that cannot be read is kept beside the new one, not thrown away.

@@ -390,7 +390,7 @@ pub fn build_faction_patches_with(
         ));
     }
 
-    // [intro]: the landing's date and unit, and lines on the first screen.
+    // [intro]: the landing's date and unit (its briefing cards), and lines under the opening logo.
     let intros: Vec<_> = active
         .iter()
         .filter_map(|lf| lf.faction.intro.as_ref())
@@ -399,26 +399,26 @@ pub fn build_faction_patches_with(
         patches.push(regex_patch(
             "qm_factions_intro_date",
             "Faction intro: the date",
-            "includes/drawFiles.lua",
-            r#""June 6, 1944""#,
-            r#"(__qm_intro_date or "June 6, 1944")"#,
+            "includes/landingSequence.lua",
+            r#"'June 6, 1944'"#,
+            r#"(__qm_intro_date or 'June 6, 1944')"#,
         ));
     }
     if intros.iter().any(|i| i.unit.is_some()) {
         patches.push(regex_patch(
             "qm_factions_intro_unit",
             "Faction intro: the unit",
-            "includes/drawFiles.lua",
-            r#""Company C, 116th Regiment, 29th div""#,
-            r#"(__qm_intro_unit or "Company C, 116th Regiment, 29th div")"#,
+            "includes/landingSequence.lua",
+            r#"'Company C, 116th Regiment, 29th Division'"#,
+            r#"(__qm_intro_unit or 'Company C, 116th Regiment, 29th Division')"#,
         ));
     }
     if intros.iter().any(|i| !i.lines.is_empty()) {
         patches.push(pattern_patch(
             "qm_factions_intro_lines",
-            "Faction intro: lines on the first screen",
-            "includes/drawFiles.lua",
-            r#"love.graphics.print("URB and the MNB community presents", 500, 490)"#,
+            "Faction intro: lines under the opening logo",
+            "includes/menuIntro.lua",
+            "g.draw(logo,640,360,0,scale,scale,360,302)",
             InsertPosition::After,
             INTRO_LINES_PAYLOAD.to_string(),
         ));
@@ -501,12 +501,16 @@ fn with_times(mut p: Patch, n: usize) -> Patch {
 }
 
 /// Goes after the first screen's "URB and the MNB community presents".
-const INTRO_LINES_PAYLOAD: &str = r#"  if __qm_intro_lines then
-    love.graphics.setColor(love.math.colorFromBytes(190, 190, 190, textFade))
-    for __qm_i, __qm_line in ipairs(__qm_intro_lines) do
-      love.graphics.print(__qm_line, 500, 490 + 35 * __qm_i)
+/// Under the logo (which ends near y 537), fading with it; the logo's CRT shader is left off
+/// for the text. `g` and `level` are menuIntro.lua's own.
+const INTRO_LINES_PAYLOAD: &str = r#"    if __qm_intro_lines then
+      g.setShader()
+      if rawget(_G, "bigFont") then g.setFont(bigFont) end
+      g.setColor(190 / 255, 190 / 255, 190 / 255, level())
+      for __qm_i, __qm_line in ipairs(__qm_intro_lines) do
+        g.printf(__qm_line, 0, 525 + 35 * __qm_i, 1280, "center")
+      end
     end
-  end
 "#;
 
 /// Goes at the top of the game's `addParticle`.

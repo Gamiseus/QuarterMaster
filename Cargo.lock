@@ -2666,7 +2666,7 @@ checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
 
 [[package]]
 name = "qm-cli"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "qm-core",
  "qm-manager",
@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "qm-core"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "crop",
@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "qm-launcher"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "log",
  "qm-core",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "qm-manager"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "dunce",
  "flate2",
@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "qm-schema"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "regex",
  "serde",
@@ -2766,7 +2766,7 @@ dependencies = [
 
 [[package]]
 name = "qm-service"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "ed25519-compact",
  "flate2",
@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "qm-win"
-version = "2.6.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "forward-dll",

@@ -13,7 +13,7 @@ use crate::Service;
 use qm_schema::faction::maps::MapTypeDef;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, InlineTable, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table};
 
 /// A map type as the editor holds it, for the preview before it is saved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -136,12 +136,14 @@ fn value_of(item: &Item) -> Option<toml::Value> {
         .and_then(|mut t| t.remove("v"))
 }
 
-/// Where a table sits: a map type, a group container (`groups`, `children`), or a group.
+/// Where a table sits: a map type, a group container (`groups`, `children`), a group, or a
+/// headed list's entry.
 #[derive(Clone, Copy, PartialEq)]
 enum Level {
     MapType,
     Groups,
     Group,
+    Row,
 }
 
 /// `new` into `t`: unchanged keys stay as written, changed ones are written anew, the rest go.
@@ -159,6 +161,7 @@ fn merge(t: &mut Table, new: &toml::Table, level: Level) {
             Level::MapType => k == "groups",
             Level::Groups => true,
             Level::Group => k == "children",
+            Level::Row => false,
         };
         if let (true, toml::Value::Table(nt)) = (as_table, v) {
             let inner = match level {
@@ -179,8 +182,34 @@ fn merge(t: &mut Table, new: &toml::Table, level: Level) {
         if t.get(k).and_then(value_of).as_ref() == Some(v) {
             continue;
         }
+        // Areas read best one to a header; a list written so in the file stays so.
+        let headed = matches!(t.get(k), Some(Item::ArrayOfTables(_)))
+            || (level == Level::MapType && k == "areas");
+        if let (true, Some(rows)) = (headed, tables(v)) {
+            let was = match t.remove(k) {
+                Some(Item::ArrayOfTables(a)) => a,
+                _ => ArrayOfTables::new(),
+            };
+            let mut out = ArrayOfTables::new();
+            for (i, row) in rows.into_iter().enumerate() {
+                // Each keeps its comments and what of it did not change.
+                let mut one = was.get(i).cloned().unwrap_or_default();
+                merge(&mut one, row, Level::Row);
+                out.push(one);
+            }
+            t.insert(k, Item::ArrayOfTables(out));
+            continue;
+        }
         t.insert(k, Item::Value(inline(v)));
     }
+}
+
+/// A list of tables, one at least.
+fn tables(v: &toml::Value) -> Option<Vec<&toml::Table>> {
+    let rows = v.as_array()?;
+    (!rows.is_empty())
+        .then(|| rows.iter().map(|r| r.as_table()).collect())
+        .flatten()
 }
 
 fn read_text(path: &Path) -> QmResult<Option<(String, bool, bool)>> {
@@ -284,11 +313,7 @@ impl Service {
         let listed = fight_on && list_in_map(&mut doc, key);
         write_atomic(&path, &encode_text(&doc.to_string(), crlf, bom))?;
         let mut added = Vec::new();
-        let mut features = vec!["map_types"];
-        if !def.groups.is_empty() || !def.fixed.is_empty() {
-            features.push("map_groups");
-        }
-        for f in features {
+        for f in qm_schema::faction::maps::map_type_features(&def) {
             if crate::ops::studio::add_feature(&dir, f)? {
                 added.push(format!("\"{f}\""));
             }
@@ -638,6 +663,43 @@ mod tests {
             again["map_types"]["woods"]["groups"]["oaks"]["members"][0]["tree"].as_integer(),
             Some(2)
         );
+    }
+
+    /// Areas are written one to a header, before the groups' tables or after them; one that did
+    /// not change keeps its comments; a list with a header of its own stays so; none left, the
+    /// key goes.
+    #[test]
+    fn areas_are_written_under_headers() {
+        let text = "[map_types.woods]\nlength = 9000\n\n# the farm\n[[map_types.woods.areas]]\nname = \"farm\" # held\nfrom = 100\n\n[map_types.woods.groups.pines]\nmembers = [{ tree = 9 }]\n\n[[map_types.woods.fixed]]\nobject = \"barn\"\nx = 10\ny = 20\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        let mut new: toml::Table = toml::from_str(
+            "length = 9000\nareas = [{ name = \"farm\", from = 150, zone = { owner = \"axis\" } }, { x = 5, y = 6, radius = 7 }]\n\
+             fixed = [{ object = \"barn\", x = 30, y = 20 }]\n[groups.pines]\nmembers = [{ tree = 9 }]\n",
+        )
+        .unwrap();
+        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
+        merge(t, &new, Level::MapType);
+        let out = doc.to_string();
+        assert_eq!(out.matches("[[map_types.woods.areas]]").count(), 2, "{out}");
+        assert_eq!(out.matches("[[map_types.woods.fixed]]").count(), 1, "{out}");
+        for keep in [
+            "# the farm",
+            "name = \"farm\" # held",
+            "zone = { owner = \"axis\" }",
+            "x = 30",
+        ] {
+            assert!(out.contains(keep), "{keep}: {out}");
+        }
+        let again: toml::Table = toml::from_str(&out).unwrap();
+        assert_eq!(
+            again["map_types"]["woods"].as_table().unwrap(),
+            &new,
+            "{out}"
+        );
+        new.remove("areas");
+        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
+        merge(t, &new, Level::MapType);
+        assert!(!doc.to_string().contains("areas"));
     }
 
     /// The editor's nulls are dropped; a library group's images are rewritten.

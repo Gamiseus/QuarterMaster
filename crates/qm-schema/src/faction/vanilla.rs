@@ -382,7 +382,8 @@ pub fn game_condition(name: &str) -> Option<u32> {
         .map(|i| i as u32 + 1)
 }
 
-/// The Campaign's sectors, as the game names them for its steps (`sectorTell`): name, first
+/// The Campaign's sectors, as the game splits its steps (`sectorTell2`, `zoneNbrTell`,
+/// `generateBiome`; `sectorTell` leaves the Magdeburg corridor out): name, first
 /// step, last step (none: every step after). A sector's number is its place here, from 1.
 pub const SECTORS: &[(&str, u32, Option<u32>)] = &[
     ("omaha_beach", 1, Some(1)),
@@ -401,16 +402,19 @@ pub const SECTORS: &[(&str, u32, Option<u32>)] = &[
     ("roer", 216, Some(231)),
     ("cologne_plain", 232, Some(261)),
     ("munchen_gladbach", 262, Some(267)),
-    ("heart_of_germany", 268, Some(329)),
-    ("elbe_river", 330, Some(332)),
+    ("heart_of_germany", 268, Some(299)),
+    ("magdeburg_corridor", 300, Some(319)),
+    ("elbe_river", 320, Some(332)),
     ("berlin", 333, None),
 ];
 
-/// The game modes by the names `QM.Mode.name()` gives: the Campaign and Classic's sub-games
-/// (`player.mnb2SubGame`, set by the deploy buttons in `urb_engine.lua`). A special event is
-/// `event:<name>`; `event` in a `where` block stands for every one.
+/// The game modes by the names `QM.Mode.name()` gives: the Campaign, Mazocore (game type 0
+/// with `player.mazocore`) and Classic's sub-games (`player.mnb2SubGame`, set by the deploy
+/// buttons in `urb_engine.lua`). A special event is `event:<name>`; `event` in a `where` block
+/// stands for every one.
 pub const MODES: &[&str] = &[
     "campaign",
+    "mazocore",
     "classic",
     "hasty",
     "close_protection",
@@ -423,7 +427,7 @@ pub const MODES: &[&str] = &[
     "event",
 ];
 
-/// A sector's number (1 to 19) by its name.
+/// A sector's number (its place in [`SECTORS`], from 1) by its name.
 pub fn sector_number(name: &str) -> Option<u32> {
     SECTORS
         .iter()
@@ -450,6 +454,7 @@ pub const MAP_BUILDERS: &[(&str, &str, u32)] = &[
     ("roer", "createRoer", 216),
     ("cologne", "createCologne", 232),
     ("heart_of_germany", "createHeartOfGermany", 268),
+    ("magdeburg", "createMagdeburg", 300),
 ];
 
 /// A map builder by its name.
@@ -832,6 +837,25 @@ pub const OBJECT_BUFFS_FEATURE: &str = "object_buffs";
 /// The feature name a mod lists for `[map_types.<id>.groups]`.
 pub const MAP_GROUPS_FEATURE: &str = "map_groups";
 
+/// The feature name a mod lists for `QM.Obstacles` and a mark's `obstacle`: the game's
+/// steering hooks come only for a mod that lists it.
+pub const OBSTACLES_FEATURE: &str = "obstacles";
+
+/// The feature name a mod lists for `QM.Particles` and `QM.Draw`'s particle layers: the hooks
+/// round the game's two particle loops come only for a mod that lists it.
+pub const PARTICLES_FEATURE: &str = "particles";
+
+/// The feature name a mod lists for `QM.Decals` and `QM.Draw`'s decal layer: the hook round the
+/// game's decal loop comes only for a mod that lists it.
+pub const DECALS_FEATURE: &str = "decals";
+
+/// The feature name a mod lists for `QM.Zones` and a map type's `zone`: the hook that draws
+/// zones comes only for a mod that lists it.
+pub const ZONES_FEATURE: &str = "zones";
+
+/// The feature name a mod lists for `[[spawn_zones]]`, `QM.Spawns` and a map type's `spawns`.
+pub const SPAWN_ZONES_FEATURE: &str = "spawn_zones";
+
 /// The feature name a mod lists to use `QM_BUFF_STATS`.
 pub const BUFF_NUMBERS_FEATURE: &str = "buff_numbers";
 
@@ -942,6 +966,7 @@ pub fn vehicles(side: Side) -> &'static [&'static str] {
             "bofor",
             "m2hb",
             "clownCar",
+            "priest",
         ],
         Side::Axis => &[
             "panzer4",
@@ -1045,6 +1070,7 @@ pub const VEHICLE_SPAWNS: &[(&str, &str, bool)] = &[
     ("stug", "spawnStug", false),
     ("flakPanzer", "spawnFlakPanzer", false),
     ("wespe", "spawnWespe", false),
+    ("priest", "spawnPriest", false),
     ("puma", "spawnPuma", false),
     ("sdkfz", "spawnSdkfz", false),
     ("sdkfz2", "spawnSDKFZ2", false),
@@ -1278,6 +1304,14 @@ pub const GAME_OBJECTS: &[GameObject] = &[
         Some("tombDestroyed"),
     ),
     obj("minefield", "mineField", &[], None, false, None),
+    obj(
+        "magdeburgHouse",
+        "buildings",
+        &["magdeburgHouse"],
+        None,
+        true,
+        None,
+    ),
     obj(
         "sandBags",
         "placeables",
@@ -1751,6 +1785,7 @@ pub const TURRETLESS_VEHICLES: &[&str] = &[
     "ambulance",
     "stug",
     "wespe",
+    "priest",
 ];
 
 /// Each game vehicle as its spawn sets it up for drawing: (tag, it has a turret the game turns
@@ -1801,6 +1836,7 @@ pub const VEHICLE_DRAW: &[(&str, bool, bool, bool)] = &[
     ("tiger", true, false, false),
     ("weasel", false, true, false),
     ("wespe", false, true, true),
+    ("priest", false, true, true),
     ("zb60", true, false, true),
 ];
 
@@ -1860,6 +1896,7 @@ pub const VEHICLE_TURRET: &[(&str, f64, u8)] = &[
     ("tiger", 0.19, 2),
     ("weasel", 0.0, 1),
     ("wespe", 0.0, 1),
+    ("priest", 0.0, 1),
     ("zb60", 0.5, 1),
 ];
 

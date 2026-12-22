@@ -3661,13 +3661,13 @@ where = {{ not_in = [1] }}
         "{HEADER}
 [conditions.x]
 title = \"X\"
-where = {{ steps = [30, 5], sectors = {{ 20 = \"always\", paris = 1, 3 = \"often\", 4 = -1 }}, not_in = [0] }}
+where = {{ steps = [30, 5], sectors = {{ 21 = \"always\", paris = 1, 3 = \"often\", 4 = -1 }}, not_in = [0] }}
 "
     );
     let e = errors(&check_faction(&bad, dir.path()));
     for want in [
         "where.steps: [from, to]",
-        "where.sectors.20: 20 is not a Campaign sector",
+        "where.sectors.21: 21 is not a Campaign sector",
         "\"paris\" is not a Campaign sector",
         "where.sectors.3: \"always\", or a weight",
         "where.sectors.4: \"always\", or a weight",
@@ -6648,47 +6648,76 @@ fn json_schema_knows_the_blocks() {
     assert!(schema["properties"]["faction"]["items"]["$ref"] == "#/definitions/faction_block");
 }
 
-/// `vanilla::VEHICLE_DRAW` is what the game's spawn functions set: a tag's turret, and whether
-/// it draws its driver and gunner images.
-#[test]
-fn vehicle_draw_matches_the_spawns() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes");
+/// Each line of the game's vehicle spawns, with the tags the spawn makes: a literal
+/// `.tag = "x"`, or `.tag = tag` in a spawn that takes the tag (`spawnMobileArty("wespe")`).
+/// False when the decompile is not there.
+fn each_spawn_line(mut f: impl FnMut(&str, &str)) -> bool {
+    let dir = crate::dev_decompile!().join("includes");
     let Ok(entries) = std::fs::read_dir(&dir) else {
         eprintln!("decompile/ not found; skipped");
-        return;
+        return false;
     };
-    let tag_re = regex::Regex::new(
-        r#"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*"([A-Za-z0-9_]+)""#,
-    )
-    .unwrap();
-    let flag_re = regex::Regex::new(r"\]\.(showDriver|showGunner|turret)\s*=\s*(\d+)").unwrap();
     let mut files: Vec<_> = entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "lua"))
         .collect();
     files.sort();
-    let mut seen: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new();
-    for f in files {
-        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned();
-        let mut tag: Option<String> = None;
+    let texts: Vec<String> = files
+        .iter()
+        .map(|f| String::from_utf8_lossy(&std::fs::read(f).unwrap()).into_owned())
+        .collect();
+    let all = texts.concat();
+    let tag_re = regex::Regex::new(
+        r#"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*"([A-Za-z0-9_]+)""#,
+    )
+    .unwrap();
+    let param_re =
+        regex::Regex::new(r"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*tag\b")
+            .unwrap();
+    let fn_re = regex::Regex::new(r"^(?:local )?function (\w+)\(").unwrap();
+    for text in &texts {
+        let mut tags: Vec<String> = Vec::new();
+        let mut func = String::new();
         for line in text.lines() {
+            if let Some(c) = fn_re.captures(line) {
+                tags.clear();
+                func = c[1].to_string();
+            }
             if let Some(c) = tag_re.captures(line) {
-                tag = Some(c[1].to_string());
+                tags = vec![c[1].to_string()];
+            } else if param_re.is_match(line) {
+                let call = regex::Regex::new(&format!(r#"\b{}\("(\w+)"\)"#, regex::escape(&func)))
+                    .unwrap();
+                tags = call.captures_iter(&all).map(|c| c[1].to_string()).collect();
             }
-            if let (Some(c), Some(t)) = (flag_re.captures(line), tag.as_ref()) {
-                let e = seen.entry(t.clone()).or_default();
-                let on = &c[2] == "1";
-                match &c[1] {
-                    "turret" => e.0 = on,
-                    "showDriver" => e.1 = on,
-                    _ => e.2 = on,
-                }
-            }
-            if line.starts_with("function ") {
-                tag = None;
+            for t in &tags {
+                f(t, line);
             }
         }
+    }
+    true
+}
+
+/// `vanilla::VEHICLE_DRAW` is what the game's spawn functions set: a tag's turret, and whether
+/// it draws its driver and gunner images.
+#[test]
+fn vehicle_draw_matches_the_spawns() {
+    let flag_re = regex::Regex::new(r"\]\.(showDriver|showGunner|turret)\s*=\s*(\d+)").unwrap();
+    let mut seen: BTreeMap<String, (bool, bool, bool)> = BTreeMap::new();
+    let found = each_spawn_line(|t, line| {
+        if let Some(c) = flag_re.captures(line) {
+            let e = seen.entry(t.to_string()).or_default();
+            let on = &c[2] == "1";
+            match &c[1] {
+                "turret" => e.0 = on,
+                "showDriver" => e.1 = on,
+                _ => e.2 = on,
+            }
+        }
+    });
+    if !found {
+        return;
     }
     let table: BTreeMap<String, (bool, bool, bool)> = vanilla::VEHICLE_DRAW
         .iter()
@@ -6702,43 +6731,21 @@ fn vehicle_draw_matches_the_spawns() {
 /// VEHICLE_TURRET is each tag's last turretSpeed and armor in the decompile's spawns.
 #[test]
 fn vehicle_turret_matches_the_spawns() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        eprintln!("decompile/ not found; skipped");
-        return;
-    };
-    let tag_re = regex::Regex::new(
-        r#"deployedVehicles\[#player\.deployedVehicles\]\.tag\s*=\s*"([A-Za-z0-9_]+)""#,
-    )
-    .unwrap();
     let flag_re =
         regex::Regex::new(r"\]\.(turretSpeed|armor)\s*=\s*([0-9.]+)\s*(?:--.*)?$").unwrap();
-    let mut files: Vec<_> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "lua"))
-        .collect();
-    files.sort();
     let mut seen: BTreeMap<String, (Option<String>, Option<String>)> = BTreeMap::new();
-    for f in files {
-        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned();
-        let mut tag: Option<String> = None;
-        for line in text.lines() {
-            if let Some(c) = tag_re.captures(line) {
-                tag = Some(c[1].to_string());
-            }
-            if let (Some(c), Some(t)) = (flag_re.captures(line.trim_end()), tag.as_ref()) {
-                let e = seen.entry(t.clone()).or_default();
-                if &c[1] == "turretSpeed" {
-                    e.0 = Some(c[2].to_string());
-                } else {
-                    e.1 = Some(c[2].to_string());
-                }
-            }
-            if line.starts_with("function ") {
-                tag = None;
+    let found = each_spawn_line(|t, line| {
+        if let Some(c) = flag_re.captures(line.trim_end()) {
+            let e = seen.entry(t.to_string()).or_default();
+            if &c[1] == "turretSpeed" {
+                e.0 = Some(c[2].to_string());
+            } else {
+                e.1 = Some(c[2].to_string());
             }
         }
+    });
+    if !found {
+        return;
     }
     let seen: BTreeMap<String, (f64, u8)> = seen
         .into_iter()
@@ -6764,7 +6771,7 @@ fn vehicle_turret_matches_the_spawns() {
 #[test]
 fn vanilla_sounds_match_the_decompile() {
     use std::collections::BTreeSet;
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    let dir = crate::dev_decompile!();
     if !dir.join("main.lua").is_file() {
         eprintln!("decompile/ not found; skipped");
         return;

@@ -8,5 +8,5 @@ file main.lua
   lines 41
   record tactical_overhaul:main_lua:6 applied 1
   record gcore:main_lua:16 applied 1
-  prepared_sha256 e2a8e00c5f703b0d4e787e6e3112f4d2e8d47fc392c10ce52a2d914beb0a363f
-  stack 22771 after gcore:main_lua:16 tactical_overhaul:main_lua:6
+  prepared_sha256 bc5a78e3dc2393ef9dd0432a0a829559250016fb2be89add2bd56a2854c7eeea
+  stack 24228 after gcore:main_lua:16 tactical_overhaul:main_lua:6

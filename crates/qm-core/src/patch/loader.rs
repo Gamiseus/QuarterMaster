@@ -1396,10 +1396,18 @@ _G.__qm_faction_save_cleanup = function(p)
   -- A soldier's weapon with no image of its own is replaced too: the game draws top_<tag>
   -- for every soldier and would stop there. (A tag in an unlock list is built when it is
   -- used, and the game's builder turns a tag it does not know into a K98.)
-  local function gone_weapon(t) return gone(t) or (not known(t) and rawget(_G, "top_" .. t) == nil) end
+  -- The game's art is loaded (top_k98 is there), so a tag with no top_ image is one it can't draw:
+  -- a game weapon it never hands out (scopedG43) too.
+  local art = rawget(_G, "top_k98") ~= nil
+  local function drawn(t) return not art or rawget(_G, "top_" .. t) ~= nil end
+  local function gone_weapon(t)
+    return gone(t) or (not known(t) and rawget(_G, "top_" .. t) == nil)
+      or (__qm_vanilla_weapon_tags[t] ~= nil and not drawn(t))
+  end
+  -- The base a mod named, when it is a game weapon the game can draw; else the K98.
   local function base_of(t)
     local b = bases[t] or declared[t]
-    if b and __qm_vanilla_weapon_tags[b] then return b end
+    if b and __qm_vanilla_weapon_tags[b] and drawn(b) then return b end
     return "k98"
   end
   local fixed = 0
@@ -1518,7 +1526,8 @@ _G.__qm_wrap = function(name, make, current)
 end
 
 local __qm_reassert_told = {}
-_G.__qm_reassert_wrappers = function()
+-- quiet: the game's own wrappers were just installed (1.0's SessionServices.install), not a mod's.
+_G.__qm_reassert_wrappers = function(quiet)
   local names = {}
   for name, e in pairs(__qm_wrappers) do
     local now = rawget(_G, name)
@@ -1531,7 +1540,7 @@ _G.__qm_reassert_wrappers = function()
     __qm_wrappers[name] = nil
     for _, make in ipairs(e.makes) do _G.__qm_wrap(name, make) end
     -- Said once per name: a mod that sets the function again and again is put right each time.
-    if not __qm_reassert_told[name] then
+    if not __qm_reassert_told[name] and not quiet then
       __qm_reassert_told[name] = true
       print("[QM] " .. name .. " was replaced after QuarterMaster wrapped it; QuarterMaster's part was put back around the new one.")
     end
@@ -1811,7 +1820,13 @@ end
     "\n",
     include_str!("mapgroups_runtime.lua"),
     "\n",
+    include_str!("obstacles_runtime.lua"),
+    "\n",
+    include_str!("draw_runtime.lua"),
+    "\n",
     include_str!("ai_runtime.lua"),
+    "\n",
+    include_str!("zones_runtime.lua"),
     "\n",
     include_str!("resources_runtime.lua"),
     "\n",
@@ -1857,6 +1872,8 @@ pub const MAP_RUNTIMES: &[(&str, &str)] = &[
     ("campaign", include_str!("campaign_runtime.lua")),
     ("maps", include_str!("maps_runtime.lua")),
     ("mapgroups", include_str!("mapgroups_runtime.lua")),
+    ("obstacles", include_str!("obstacles_runtime.lua")),
+    ("zones", include_str!("zones_runtime.lua")),
 ];
 
 /// The runtime files of `STEAM_SAFETY_PAYLOAD`, in its order, with their newline counts: a
@@ -1977,7 +1994,19 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         "mapgroups_runtime.lua",
         newlines(include_str!("mapgroups_runtime.lua")),
     ),
+    (
+        "obstacles_runtime.lua",
+        newlines(include_str!("obstacles_runtime.lua")),
+    ),
+    (
+        "draw_runtime.lua",
+        newlines(include_str!("draw_runtime.lua")),
+    ),
     ("ai_runtime.lua", newlines(include_str!("ai_runtime.lua"))),
+    (
+        "zones_runtime.lua",
+        newlines(include_str!("zones_runtime.lua")),
+    ),
     (
         "resources_runtime.lua",
         newlines(include_str!("resources_runtime.lua")),
@@ -2624,6 +2653,35 @@ fn resolve_map_types(
             why.join("; ")
         ));
     }
+}
+
+/// `qm.toml`'s `[[spawn_zones]]`, checked: with an error they are left out, with a warning.
+fn resolve_spawn_zones(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    use qm_schema::faction::ground::{check_spawn_zones, SpawnZoneDef};
+    let Some(raw) = data.get("spawn_zones").cloned() else {
+        return;
+    };
+    let mut diags = Vec::new();
+    let why = match raw.try_into::<Vec<SpawnZoneDef>>() {
+        Ok(list) if check_spawn_zones(&list, &mut diags) => return,
+        Ok(_) => diags
+            .iter()
+            .filter(|d| d.severity == qm_schema::manifest::DiagnosticSeverity::Error)
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+            .join("; "),
+        Err(e) => e.to_string(),
+    };
+    data.remove("spawn_zones");
+    warnings.push(format!(
+        "{}: qm.toml: [[spawn_zones]] left out: {}",
+        ctx.mod_id,
+        why.trim_end()
+    ));
 }
 
 /// `qm.toml`'s `[resources]`, checked: a resource with an error is left out, with a warning.
@@ -5258,6 +5316,7 @@ fn load_mod(
         compile_mod_ordnance(ctx, &mut patch_file.data, &mut warnings);
         resolve_data_icons(ctx, &mut patch_file.data, &mut warnings);
         resolve_map_types(ctx, &mut patch_file.data, &mut warnings);
+        resolve_spawn_zones(ctx, &mut patch_file.data, &mut warnings);
         resolve_resources(ctx, &mut patch_file.data, &mut warnings);
         resolve_sound_lines(ctx, &mut patch_file.data, &mut warnings);
         resolve_condition_sprites(ctx, &mut patch_file.data, &mut warnings);

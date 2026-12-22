@@ -89,6 +89,8 @@ end
 run("payload.lua")
 
 randNbr = function(n) return math.random(1, n) end
+-- The game's weapons table, which main.lua loads before the engine (weaponCreator reads it).
+Weapons = dofile(engine_path:match("^(.*)[/\\]") .. "/weapons.lua")
 vanilla("weaponCreator")
 updateProfile = function(p) end -- wrapped by the loader runtime as it is defined
 

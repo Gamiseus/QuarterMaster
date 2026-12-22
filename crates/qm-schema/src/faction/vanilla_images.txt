@@ -299,6 +299,7 @@ bg6
 bgBrest
 bgBrestActual
 bgCologne
+bgMagdeburg
 bgSnow
 bigArmorHit
 bigCart
@@ -484,10 +485,10 @@ camNetIcon
 camNet_destroyed
 camNet_floor
 camNet_roof
-campaingIcon1
 cannon
 cannonBall
 cannonBalls
+cannonCasing
 cannon_debris1
 cannon_debris2
 cannon_debris3
@@ -514,6 +515,7 @@ cargoCrate
 cart
 cartBarricade
 cartWheel
+casingSmoke
 cemetaryBG
 chicken_dead
 chicken_idle
@@ -578,7 +580,6 @@ classFrame_rifle
 classFrame_sapper
 classFrame_scout
 classFrame_sniper
-classicIcon1
 cloud1
 cloud2
 cloud3
@@ -1834,7 +1835,9 @@ m5_debris6
 m5_debris7
 m5_debris8
 m5_husk
-mainPic
+magdeburgHouse_destroyed
+magdeburgHouse_floor
+magdeburgHouse_roof
 manor_destroyed
 manor_floor
 manor_roof
@@ -1851,11 +1854,6 @@ medic_skill_3
 mediumGermanBuilding_destroyed
 mediumGermanBuilding_floor
 mediumGermanBuilding_roof
-menuLightsBase
-menuLightsBase1
-menuLightsBase2
-menuLightsBase3
-menuLightsBase4
 metalChunk1
 metalChunk10
 metalChunk2
@@ -1886,8 +1884,6 @@ molotov_debris1
 molotov_debris2
 molotov_debris3
 molotov_debris4
-moonGraveCornerDeco
-moonGraveDeco
 moraled
 mortarPit
 mortarPitIcon
@@ -1915,7 +1911,6 @@ nebelDriver
 nebelGunner
 nebelTurret
 nebel_husk
-newsIcon1
 nightSky
 noGoZone
 noSkill
@@ -1994,7 +1989,6 @@ opel_debris7
 opel_debris8
 opel_debris9
 opel_husk
-optionsIcon1
 oss
 pack_HEMine
 pack_actionableIntelligence
@@ -2249,7 +2243,25 @@ potato2_post
 potatoPot1_post
 potatoPot2_post
 ppshMag
-profileIcon1
+priestBody
+priestBody2
+priestIcon
+priest_debris1
+priest_debris10
+priest_debris11
+priest_debris12
+priest_debris13
+priest_debris14
+priest_debris15
+priest_debris2
+priest_debris3
+priest_debris4
+priest_debris5
+priest_debris6
+priest_debris7
+priest_debris8
+priest_debris9
+priest_husk
 promoAnim
 promptTriangle
 pumaBody
@@ -2664,6 +2676,7 @@ side_mp41
 side_ppsh41
 side_pz39
 side_scopedEnfield
+side_scopedG43
 side_scopedGarand
 side_scopedK98
 side_scopedSpringfield
@@ -2750,7 +2763,6 @@ splash2
 splash3
 splash4
 splash5
-squadIcon1
 ss_aim
 ss_attack1
 ss_attack2
@@ -2952,6 +2964,7 @@ top_mp41
 top_ppsh41
 top_pz39
 top_scopedEnfield
+top_scopedG43
 top_scopedGarand
 top_scopedK98
 top_scopedSpringfield
@@ -2988,8 +3001,6 @@ tractorDebris9
 tractor_destroyed
 trainArmored
 trainReinforcedWagon
-trainingFace
-trainingFaceOff
 trainingIcon
 trapDoorDebris1
 trapDoorDebris2
@@ -3064,7 +3075,6 @@ trenchRank8
 trenchRank9
 trench_bg
 upgradesIcon
-urbLogo
 usedExtinguisher
 uxoCrater
 uxoSprite
@@ -3174,8 +3184,6 @@ volks_reload8
 volks_reload9
 volks_unjam1
 volks_unjam2
-warFace
-warFaceOff
 waterBall1
 waterBall2
 waterBall3

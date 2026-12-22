@@ -24,7 +24,7 @@ local function registerButtons()
 end
 
 function example_mod_backButton()  -- clicking a button calls the global <label>Button
-  menuPage = 1                     -- 1 is the main menu
+  QM.Page.open("pages")            -- back to Mod pages; menuPage = 1 is the main menu
 end
 
 function example_mod_resetButton()

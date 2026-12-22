@@ -10,6 +10,9 @@
 --                                 game makes its own (SS, Fallschirmjager, Volkssturm ...)
 --   QM.Waves.spawn(entry[, x, y]) -> the soldiers and vehicles of an entry, made now (around x, y,
 --                                 or where the game sends the enemy)
+--   QM.Waves.spawn_at(entry, spot[, top[, most]]) -> the same, each at spot() -> x, y; top:
+--                                 only up to its counts, less those of it alive; most: no more
+--                                 than this many in all
 --   QM.Waves.matching([wave])     the entries for a Classic wave, or with none the Campaign
 --                                 battle now
 --   QM.Waves.UNITS                unit -> the tag the game gives it
@@ -56,7 +59,7 @@ do
       local W = _G.QM.Where
       if W and W.campaign then return W.campaign() end
       local p = game_player()
-      return p ~= nil and p.gameType == 0
+      return p ~= nil and p.gameType == 0 and type(p.mazocore) ~= "table" and not rawget(_G, "__qm_in_mazocore")
     end
 
     -- A count: a number, or { min, max } drawn each time.
@@ -174,7 +177,8 @@ do
     -- An entry's soldiers and vehicles: up to its counts less those of it still alive when top
     -- is set (a battle fought again). Vehicles come where their game spawn puts them, or at
     -- spot when at is set (a place given to QM.Waves.spawn).
-    local function spawn_entry(e, spot, top, at)
+    local function spawn_entry(e, spot, top, at, most)
+      most = most or math.huge
       local p = game_player()
       local soldiers, vehicles = {}, {}
       if not p then return soldiers, vehicles end
@@ -189,6 +193,7 @@ do
         local key = e.id .. ":u" .. j
         local n = draw(u.count)
         if top then n = n - alive(p.deployedTroops, key) end
+        n = math.min(n, most - #soldiers)
         for _ = 1, n do
           local x, y = spot()
           local d = M.soldier(u.unit, x, y, u.class, u.weapon)
@@ -203,6 +208,7 @@ do
         local key = e.id .. ":v" .. j
         local n = draw(v.count)
         if top then n = n - alive(p.deployedVehicles, key) end
+        n = math.min(n, most - #soldiers - #vehicles)
         for _ = 1, n do
           local vx, vy
           if at then vx, vy = spot() end
@@ -232,6 +238,12 @@ do
         spot = function() return wx, random(720) end
       end
       return spawn_entry(e, spot, false, tonumber(x) ~= nil)
+    end
+
+    function M.spawn_at(e, spot, top, most)
+      if type(e) ~= "table" or type(spot) ~= "function" then return {}, {} end
+      e.id = e.id or "lua"
+      return spawn_entry(e, spot, top == true, true, most)
     end
 
     function M.matching(wave)

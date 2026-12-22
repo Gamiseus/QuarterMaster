@@ -1,0 +1,69 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: zones, spawns, garrisons and an objective on a map, in qm.toml, no Lua.
+# A valley with a village the enemy holds: soldiers in it from the start, more coming while he
+# holds it, taken by standing in it alone for 20 seconds, and holding it for a minute doubles
+# the battle's experience (missing it loses it). Camps past it send out a soldier each half
+# minute until their tent is destroyed. Soldiers walk round a bog. In the Campaign, stragglers
+# come from the far end of any map, where nobody is looking.
+# mod.json lists "map_types" and "map_groups" for the map type, then a feature for each thing
+# on it: "zones", "spawn_zones", "objectives" and "obstacles".
+# Change first: the village's units and take. The Mod Engine's Maps view draws and moves areas.
+# Wiki: https://gamiseus.github.io/wiki/zones-and-spawns/#areas-on-a-map-type
+
+[manifest]
+version = "1.0.0"
+
+[map_types.example_valley]
+length = 9000
+
+# A village the enemy holds: taken by standing in it alone for 20 seconds.
+[[map_types.example_valley.areas]]
+name = "village"
+from = 5000
+to = 5800
+top = 150
+bottom = 520
+zone = { name = "Oak Farm", owner = "axis", take = 20 }
+garrison = { units = [{ unit = "base", count = [4, 6] }, { unit = "ss", count = 1, class = "gunner" }] }
+spawns = { units = [{ unit = "base", count = 3 }], every = 40, max_alive = 6 }
+objective = { kind = "hold", seconds = 60, title = "Hold Oak Farm" }
+
+# A bog soldiers walk round.
+[[map_types.example_valley.areas]]
+kind = "bog"
+x = 3000
+y = 420
+radius = 90
+obstacle = true
+margin = 10
+
+[map_types.example_valley.groups.farm]
+members = [{ object = "smallHouse" }, { object = "tinyHouse" }]
+count = 3
+spacing = { min = 330, max = 420 }
+pad = 30
+area = { from = 5000, to = 5800, top = 150, bottom = 520 }
+
+[map_types.example_valley.groups.camps]
+members = [{ object = "tent", garrison = { units = [{ unit = "base", count = 2 }], radius = 80 }, spawns = { units = [{ unit = "base" }], every = 30 } }]
+count = 3
+spacing = 900
+area = { from = 4000 }
+
+[map_types.example_valley.groups.trees]
+members = [{ tree = 2 }, { tree = 9 }]
+density = 9
+edge_weight = 8
+
+# Classic: the valley or the game's own field, one battle in two.
+[map]
+types = [{ type = "example_valley" }, { type = "game" }]
+
+# Stragglers from the far end, where nobody is looking.
+[[spawn_zones]]
+id = "stragglers"
+area = { from = 9000 }
+units = [{ unit = "volks", count = [1, 3] }]
+every = 60
+unseen = true
+where = { modes = ["campaign"] }

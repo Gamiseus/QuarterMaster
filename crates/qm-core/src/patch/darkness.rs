@@ -1,8 +1,9 @@
 //! A battle condition's `darkness`: the game draws its night sky at a strength of 0 to 1.
 //! The game draws night in one place (`drawState0`, `nightSky` over the field and under the
-//! HUD) and lights it by fires in `updateLight`, both only while `player.bcModNight == 1`.
-//! Two hooks ask `__qm_night` (conditions_runtime.lua) instead, and the sky's alpha is
-//! multiplied by `__qm_night_strength`. Added when a loaded mod lists `condition_keys`, or an
+//! HUD, at a `nightBlend` that is Mazocore's day and night in that mode, else 1 while
+//! `player.bcModNight == 1`) and lights it by fires in `updateLight`, only while
+//! `player.bcModNight == 1`. Two hooks ask `__qm_night` (conditions_runtime.lua) instead of that
+//! check, and the sky's alpha is multiplied by `__qm_night_strength`. Added when a loaded mod lists `condition_keys`, or an
 //! active faction's condition sets `darkness`.
 
 use crate::patch::faction::{regex_patch_times, LoadedFaction};
@@ -19,16 +20,16 @@ pub fn sites() -> [(&'static str, &'static str, String, &'static str, usize); 3]
         (
             "qm_night_draw",
             "includes/drawFiles.lua",
-            format!(r"if\(({NIGHT_ON})\) then(\s*\n[ \t]*local foo = ambientLight\+ambientLightFlash)"),
-            "if(__qm_night(${1})) then${2}",
+            format!(r"or \(\(({NIGHT_ON})\) and 1 or 0\)"),
+            "or ((__qm_night(${1})) and 1 or 0)",
             1,
         ),
         (
             "qm_night_strength",
             "includes/drawFiles.lua",
-            r"love\.graphics\.setColor\( love\.math\.colorFromBytes\(255, 255, 255, 255-foo\)\)"
+            r"love\.graphics\.setColor\( love\.math\.colorFromBytes\(255, 255, 255, \(255-foo\)\*nightBlend\)\)"
                 .to_string(),
-            "love.graphics.setColor( love.math.colorFromBytes(255, 255, 255, (255-foo) * __qm_night_strength()))",
+            "love.graphics.setColor( love.math.colorFromBytes(255, 255, 255, (255-foo)*nightBlend * __qm_night_strength()))",
             1,
         ),
         (
@@ -78,7 +79,7 @@ mod tests {
     /// Each hook matches the game's code once, in the night drawing and in updateLight.
     #[test]
     fn hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -104,9 +105,9 @@ mod tests {
             *text = rope.to_string();
         }
         let draw = &texts["includes/drawFiles.lua"];
-        let at = draw.find("if(__qm_night(player.bcModNight == 1 or (player.mnb2SubGame == 99 and specialEvent == \"Halloween\"))) then").expect("the draw hook");
+        let at = draw.find("or ((__qm_night(player.bcModNight == 1 or (player.mnb2SubGame == 99 and specialEvent == \"Halloween\"))) and 1 or 0)").expect("the draw hook");
         let strength = draw
-            .find("(255-foo) * __qm_night_strength()")
+            .find("(255-foo)*nightBlend * __qm_night_strength()")
             .expect("the strength");
         let sky = draw.find("love.graphics.draw(nightSky").expect("the sky");
         assert!(

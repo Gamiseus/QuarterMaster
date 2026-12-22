@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Where {
-    /// The game modes it holds in, by `QM.Mode.name()`: `campaign`, `classic`, `rush`, `trench`,
+    /// The game modes it holds in, by `QM.Mode.name()`: `campaign`, `mazocore`, `classic`, `rush`, `trench`,
     /// `hasty`, `close_protection`, `special_operation`, `proper_planning`, `last_stand`,
     /// `airborne_challenge`, or `event` (any special event) and `event:<name>` (one). Leave it
     /// out for every mode.
@@ -40,7 +40,7 @@ pub enum WhereSectors {
     Table(BTreeMap<String, SectorRule>),
 }
 
-/// A sector by its number (1 to 19) or its name (`omaha_beach`).
+/// A sector by its number (from 1) or its name (`omaha_beach`).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum SectorRef {
@@ -489,9 +489,10 @@ fn resolve_length(
             STEPS_AHEAD - 1
         )));
     }
-    if def.length.is_some_and(|l| l < 19) {
+    let sectors = vanilla::SECTORS.len();
+    if def.length.is_some_and(|l| l < sectors as i64) {
         diags.push(ManifestDiagnostic::warning(format!(
-            "{label}.length: shorter than the game's 19 sectors, so some sectors never come."
+            "{label}.length: shorter than the game's {sectors} sectors, so some sectors never come."
         )));
     }
     Some((def.length.map(|l| l as u32), def.days.map(|d| d as u32)))
@@ -574,6 +575,6 @@ mod length_tests {
         let (_, d) = check("length = 200\ndays = 190");
         assert!(d.is_empty(), "{d:?}");
         let (_, d) = check("length = 10");
-        assert!(d.iter().any(|x| x.message.contains("19 sectors")), "{d:?}");
+        assert!(d.iter().any(|x| x.message.contains("20 sectors")), "{d:?}");
     }
 }

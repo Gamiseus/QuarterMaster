@@ -785,8 +785,7 @@ fn lua_exe() -> Option<String> {
 }
 
 fn decompiled_engine() -> Option<PathBuf> {
-    let p =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/urb_engine.lua");
+    let p = qm_schema::dev_decompile!().join("includes/urb_engine.lua");
     p.is_file().then_some(p)
 }
 
@@ -979,7 +978,7 @@ fn runtime_cleans_up_a_save_after_the_faction_is_removed() {
 /// still compiles.
 #[test]
 fn patches_match_the_vanilla_sources_once() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    let base = qm_schema::dev_decompile!();
     if !base.join("main.lua").is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -1034,6 +1033,10 @@ fn patches_match_the_vanilla_sources_once() {
 genericMag, ppshMag, ownMag = img, img, img
 randNbr = function(n) return 1 end
 player = {{ option_maxParticles = 1 }}
+-- The modules the file requires as it loads; addParticle uses none of them.
+for _, m in ipairs({{ 'particleLifecycle', 'cannonCasings', 'campaignMemorial' }}) do
+  package.preload['includes/' .. m] = function() return {{}} end
+end
 assert((loadstring or load)(io.open([[{}]], 'rb'):read('*a'), '@particlesSystem.lua'))()
 local function drop(typez) local p = {{}} addParticle(p, typez, 1, 2, 0) return p end
 assert(drop('ppshMag').sprite == 'ppshMag')
@@ -1094,7 +1097,7 @@ print('MAGAZINES OK')"#,
 /// him, and the patched files still compile.
 #[test]
 fn sarge_title_patches_match_the_vanilla_sources() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    let base = qm_schema::dev_decompile!();
     if !base.join("includes/urb_engine.lua").is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -1179,7 +1182,7 @@ fn sarge_title_patches_match_the_vanilla_sources() {
 /// mod's own patches did, and the patched files still compile.
 #[test]
 fn intro_promotion_and_trait_patches_match_the_vanilla_sources() {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    let base = qm_schema::dev_decompile!();
     if !base.join("includes/urb_engine.lua").is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -1258,10 +1261,21 @@ ammo = "magazine"
     }
     assert_eq!(seen.len(), 4, "{seen:?}");
     let urb = &files["includes/urb_engine.lua"];
-    let draw = &files["includes/drawFiles.lua"];
-    assert!(draw.contains(r#"(__qm_intro_date or "June 6, 1944")"#));
-    assert!(draw.contains(r#"(__qm_intro_unit or "Company C, 116th Regiment, 29th div")"#));
-    assert!(draw.contains("for __qm_i, __qm_line in ipairs(__qm_intro_lines) do"));
+    let landing = &files["includes/landingSequence.lua"];
+    assert!(landing.contains("title(hugeFont,(__qm_intro_date or 'June 6, 1944'),640,267,a)"));
+    assert!(landing.contains("(__qm_intro_unit or 'Company C, 116th Regiment, 29th Division')"));
+    let intro = &files["includes/menuIntro.lua"];
+    let logo = intro
+        .find("g.draw(logo,640,360,0,scale,scale,360,302)")
+        .unwrap();
+    let lines = intro
+        .find("for __qm_i, __qm_line in ipairs(__qm_intro_lines) do")
+        .unwrap();
+    let end = intro[logo..].find("\n  end").unwrap() + logo;
+    assert!(
+        logo < lines && lines < end,
+        "under the logo, while it shows"
+    );
     for n in [("1", "5"), ("2", "10"), ("3", "15")] {
         assert!(
             urb.contains(&format!(

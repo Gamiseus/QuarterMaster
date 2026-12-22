@@ -3624,9 +3624,19 @@ installed_version: string | null;
 folder: string }
 export type ManualSkipped = { folder: string; reason: string }
 /**
- * An area a group marked: a circle (`x, y, r`) or a box (`x0, y0, x1, y1`) in `nums`.
+ * An area a group marked, or one drawn on the map type (`index` in its `areas`): a circle
+ * (`x, y, r`) or a box (`x0, y0, x1, y1`) in `nums`.
  */
-export type MapAreaMark = { kind: string; circle: boolean; nums: number[] }
+export type MapAreaMark = { kind: string; circle: boolean; nums: number[]; 
+/**
+ * Soldiers are taken round it, `margin` pixels clear.
+ */
+obstacle: boolean; margin: number; index: number | null }
+/**
+ * A piece with something that starts with the battle: `zone`, `spawns`, `garrison` or
+ * `objective`, and where it is.
+ */
+export type MapCarried = { key: string; x: number; y: number }
 /**
  * How many of each list the map holds.
  */
@@ -3648,6 +3658,10 @@ add: boolean;
  * The part of the image drawn, in its box: x, y, width, height.
  */
 quad: [number, number, number, number] | null }
+/**
+ * An entry of a map type's own list: `roads`, `buildings` or `objects`, and its index.
+ */
+export type MapEntryRef = { list: string; index: number }
 /**
  * What builds the map: `sector` (a sector of the Campaign, `name` its key in
  * `CAMPAIGN_SECTORS`), `classic` (a Classic battle: `battle`, or `trench` for Trench mode),
@@ -3717,9 +3731,10 @@ kind: string;
 list: string; picture: SpriteItem | null }
 /**
  * A piece a map type's group put down: its group, member and box (`x0, y0, x1, y1`); a fixed
- * placement's index in `fixed`.
+ * placement's index in `fixed`; or one the type's own `roads`, `buildings` or `objects` put
+ * down, by its entry (no group then).
  */
-export type MapPieceMark = { group: string; member: string; bx: [number, number, number, number]; fixed: number | null }
+export type MapPieceMark = { group: string; member: string; bx: [number, number, number, number]; fixed: number | null; entry: MapEntryRef | null }
 export type MapPreview = { 
 /**
  * Where the battle ends (`player.endLine`); the map is drawn to past it.
@@ -3771,6 +3786,10 @@ pieces?: MapPieceMark[];
  * Where roads meet, and rivers are crossed: x, y and the shape (cross, T, L, bridge, ford).
  */
 crossings?: MapCrossing[]; 
+/**
+ * Pieces that start something with the battle.
+ */
+carried?: MapCarried[]; 
 /**
  * The fires and lamps that light the night: x, y and the game's fire size.
  */

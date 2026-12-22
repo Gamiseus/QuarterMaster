@@ -2,6 +2,45 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.0.0
+
+Needs Mud and Blood 1.0.
+
+- QuarterMaster follows Mud and Blood 1.0's code: unit art and held launchers, night, vehicle overlays and variants, map objects, debrief lines, the Campaign's opening card, maps and length, snow, weapon kinds' prone aim, impact explosions, guided rounds, menu icons and faction intros each hook where 1.0 does that work
+- faction `[intro]`: `lines` show under the game's opening logo, fading with it; `date` and `unit` go on the landing's opening card
+- debrief lines: on Trench mode's after-action screen they show under its summary, once the battle's card is settled
+- combat events: a kill by a launcher or a vehicle's gun counts for the soldier or vehicle that fired, also when the game's Campaign memorial follows the shot
+- `game_loaded` comes when a save the game reads is put in play; reading one only to show it (the records, the Trench menu) is no load. Mazocore's save gets a previous copy and `game_saved` like the others
+- Mazocore is a mode of its own: `QM.Mode.name()` says `"mazocore"` and `where` takes it in `modes`; the Campaign's maps, length, battle conditions and steps and sectors stay the Campaign's, also while Mazocore builds its terrain
+- the game's Mods button opens QuarterMaster's page while it runs, drawn with the game's own menu parts: Settings, Operations, Controls and Mod pages (each while a mod has something there) and About (QuarterMaster's version, the mods running, the game's guide to mods). It takes the place of QuarterMaster's main-menu buttons and its Mod Settings, Mod Operations and Keybinds screens; setting `menuPage` to their old numbers (85, 86, 87) or to a mod page's number opens the matching tab or page. A page an Operations card opens stays under Operations, and its way back leads to the cards. Escape goes back a step, the arrow keys, Tab and Enter work its buttons
+- Lua: `QM.Page.open(tab[, page])` and `QM.Page.shown(tab)`; a mod's own screen (`QM.Menu.allocatePage`) is listed under Mod pages and drawn over the game's menu backdrop
+- Controls: the game's Inspect Soldier (I) and Field Drills (F2) keys, rebindable
+- saves: a weapon whose base is a game weapon the game has no picture for (or such a weapon itself) becomes the K98 as a save loads; before, a save from a faction that based a rifle on one stopped the game at the battle's first frame
+- the M7 Priest is one of the game's vehicles (Allied) for faction vehicles and checks
+- QuarterMaster's part of a game function the game wraps itself as it starts (Mazocore, Trench mode's cards) runs once, around the game's, and is not reported as a mod replacing it
+- launcher: the game's version is read from its files (1.0 keeps it apart from `main.lua`), so a mod's `game_version` range is checked against the game you have
+- launcher: the Vehicles view turns the game's turret as 1.0 does, the short way round, and its main gun locks on where the game checks it
+- `QM.Obstacles` (feature `obstacles`): a list of boxes and circles, empty until a mod or a map type adds to it, that the game's own infantry steering walks round as it walks round a fire. Each takes a `margin`; `configure` sets the lookahead, how many touching ones a soldier walks along, and whether the player's own soldiers in the Campaign and Mazocore are steered. A check looks only at the obstacles along the soldier's way, so long maps with many of them cost no more. `crossing` and `at` answer a mod's own path checks
+- map types: a group's `mark` with `obstacle = true` (and `margin`) puts each marked area on `QM.Obstacles`
+- `QM.Particles` and `QM.Decals` (features `particles`, `decals`): a mod's own particle and decal types live on QuarterMaster's lists, moved and drawn right after the game's own of their layer, saved with the battle, swept by the broom and emptied with the map; every other type stays the game's
+- `QM.Draw`: the game's decal, particle and top particle loops are wrapped as they stand, other mods' patches inside kept, so a mod can take a layer and run the same loop over only part of the list (what is on screen, or onto its own canvas) instead of replacing it
+- map types: `areas`, boxes and circles drawn on the map: listed by `QM.Maps.areas`, with `effects`, `obstacle` and `margin` as a group's `mark`, a `chance` and a `where`
+- zones (feature `zones`): ground a side holds and the other takes by standing in it alone (`take` seconds, `need` soldiers), drawn on the map in its owner's colour; on a map type's areas and group members as `zone`, in Lua as `QM.Zones`. `zone_taken(id, side, was)` comes as one changes hands
+- spawn zones (feature `spawn_zones`): enemy groups that come out of an area while a battle goes on, by time, number alive, distance from the squad, sight and screen; on areas and members as `spawns` (a piece's stop when it is destroyed, a zone's while the enemy doesn't hold it), as `[[spawn_zones]]` in `qm.toml` for any map, in Lua as `QM.Spawns`. `zone_spawned(id, soldiers, vehicles)` comes with each
+- map types: `garrison` on an area or a member puts the enemy's soldiers and vehicles there as the battle starts, and `objective` begins a battle condition's objective there
+- map types: a hand placement a group fills counts as one of the group's pieces, so the group's children go round it and its `rooftops` and `mark` apply to it
+- the Magdeburg corridor, new in 1.0: `where` takes the sector `magdeburg_corridor` (steps 300 to 319), Heart of Germany ends at step 299 and the Elbe River starts at 320. Sector numbers from 18 on move up by one: the Elbe River is 19, Berlin 20
+- maps: `magdeburg` as a `start` and a Campaign `builder`, `bgMagdeburg` as a `background`, `magdeburgHouse` as a building and a map object, and `rail` as a kind of road (vehicles keep off it)
+- a barn, a workshop or a Magdeburg house can be fortified: the game marks them but has no picture of them fortified, and stopped drawing. They show as their plain floor, the workshop as the picture the game ships and never loads
+- SaveGuard isn't loaded: it is for the game before 1.0, which keeps saves small itself since then, and a battle saved with SaveGuard 1.0.1 or older doesn't load there. The launcher, Browse and modpacks say so
+- Lua: `QM.Waves.spawn_at(entry, spot, top, most)` makes a wave entry's soldiers and vehicles at the spots a function gives
+- launcher: the Maps view draws areas: drag one on the map, move it, size it by its handles, make it a circle; its zone, objective, garrison and spawns are in the panel. The box a group stays inside has handles too
+- launcher: the Maps view hatches the areas soldiers are walked round and says where obstacles leave no way through; names what a piece starts with the battle; joins linked placements with a line; a click on a road, building or object of the map type's own picks the entry that put it down
+- launcher: the Maps view builds the Magdeburg corridor; Heart of Germany was drawn as the Elbe's town
+- launcher: the Maps view draws a Campaign sector, and a map type without a `background`, on the ground its battle has (the open field, snow, Cologne's and the rest); all of them were on mud
+- Mod Engine: saving a map type adds every feature it uses to `mod.json`, and writes areas one to a header
+- lint asks for `zones`, `spawn_zones` and `objectives` where a map type, `[[spawn_zones]]` or the mod's Lua uses them, and checks `[[spawn_zones]]`
+
 ## 2.6.0
 
 - launcher: a Browse card has Versions when the mod list names more than one release of the mod: older releases and betas install from there, each checked against its own SHA-256 like the latest. A picked version goes beside the one installed, and only the active profile uses it; other profiles keep theirs. A beta is a release marked as a prerelease on GitHub, or one whose version says so (`1.2.0-beta.1`). A player on a beta is offered the next beta or the finished release as updates, never one this QuarterMaster can't run; everyone else is offered finished releases only, as before
@@ -57,7 +96,7 @@ Versions are `Major.Minor.Patch`.
 - map types: `river = true` makes a span a river (the game's river piece, water that slows, the old keys' trees beside it cleared); road spans crossing it get the group's `bridge` member and a dry deck, or a ford by `ford_chance`; groups' `overlap` can name `water`
 - map objects: `river`, `bridge`, `crater` and `bigWater` (the game's own, built where its builders choose and moved to the spot), `tomb` (one with the game's tomb cover; Halloween zombies rise from tombs) and `minefield` (the game's mines round the spot) for `place`, `QM.Map.place` and groups
 - map types: `state = { destroyed, burnt, rubble }` puts a group's or member's pieces down as a blast left them (the game's own destruction, without debris, sound or later blasts) or burnt, with a rubble group round the destroyed; a group with `shelling` lays shell holes after the rest and destroys or scorches what stands round them by chance
-- map types: a member's `on_destroyed` sets off an explosion, a fire, a group's pieces round the spot or a buff held by its wreck when destroyed in battle (five deep at most); `light` lights the night as a fire would; `spawns`, `garrison`, `zone`, `objective` and `spawn_zone` are kept on the pieces and listed by `QM.Maps.with`
+- map types: a member's `on_destroyed` sets off an explosion, a fire, a group's pieces round the spot or a buff held by its wreck when destroyed in battle (five deep at most); `light` lights the night as a fire would; `QM.Maps.with` lists the pieces with a `zone`, `spawns`, `garrison` or `objective`
 - buffs: an object with `burns` catches a fire as big as itself, at most 20 burn at once, and it burns down (destroyed, never to catch again) when its fire is out
 - map types: a member's `layer` (`ground`, `flat`, `standing`, `over`) says where its pieces draw, a ground patch drawing a mod's own image too; `looks` gives it other looks picked by where, snow and the sides' factions; a group with `hill` makes hills with high ground on them and slopes that slow those walking up
 - map types: a hill with `ridge = true` blocks sight across its crest for those not on it; with map groups, the game's sight checks look only at the trees and rocks near each step, with the same answers

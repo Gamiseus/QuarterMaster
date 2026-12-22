@@ -2,10 +2,8 @@
 //! decompiled game: the functions they wrap and their arguments, how the game calls them, and
 //! the marks they read.
 
-use std::path::Path;
-
 fn game() -> Option<String> {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+    let base = qm_schema::dev_decompile!();
     if !base.join("main.lua").is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return None;
@@ -35,13 +33,13 @@ fn body<'a>(game: &'a str, signature: &str) -> &'a str {
 fn the_wrapped_functions_are_the_games() {
     let Some(game) = game() else { return };
     for sig in [
-        "function death(dude)",
+        "function death(dude, killerId, outcome)",
         "function soldierHit(arg1, arg2, arg3, arg4, arg5)",
         "function soldierHit2(arg1, arg2, arg3, arg4, arg5)",
         "function vehicleHitBySmallArms(shooter, vehicle, secondary)",
         "function pak36Hit(veh, target)",
         "function cqc(attacker, defender)",
-        "function  createExplosion(tag, x, y, dad)",
+        "function createExplosion(tag, x, y, dad, ribbonSource, memorialSource, smokeOnly)",
         "function fireUpdate()",
         "function soldierAI(soldier, i)",
         "function promoSelectButton()",
@@ -80,7 +78,8 @@ fn the_arguments_are_as_the_runtime_reads_them() {
     let hit2 = body(&game, "function soldierHit2(arg1");
     assert!(hit2.contains("local idz = arg1") && hit2.contains("player.deployedVehicles[idz]"));
     assert!(hit2.contains("player.deployedTroops[tgt].dead = 1"));
-    // The guns' queued hits: (x, y, rotation, shooter), and only rotation reaches the explosion.
+    // The guns' queued hits: (x, y, rotation, shooter). The shooter reaches the explosion as is
+    // or through the Campaign memorial's copy (CampaignMemorial.launch); rotation is its dad.
     let list = &RUNTIME[RUNTIME.find("C.HITS = {").unwrap()..];
     let list = &list[..list.find('}').unwrap()];
     let names: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
@@ -90,24 +89,30 @@ fn the_arguments_are_as_the_runtime_reads_them() {
             &game,
             &format!("function {name}(arg1, arg2, arg3, arg4, arg5)"),
         );
+        let call = &b[b.find("createExplosion(").unwrap_or(0)..];
         assert!(
-            b.contains(", arg1, arg2, arg3, arg4)"),
-            "{name} passes arg4 on"
+            call.contains(", arg1, arg2, arg3, ")
+                && call[..call.find('\n').unwrap_or(call.len())].contains("arg4"),
+            "{name} passes its shooter, arg4, on"
         );
-        assert!(
-            b.contains("createExplosion(\""),
-            "{name} makes an explosion"
-        );
+        assert!(b.contains("createExplosion("), "{name} makes an explosion");
     }
     let main_gun = body(&game, "function vehicleMainGunExplo(veh, tgt, dist)");
-    assert!(main_gun.contains(".arg3 = veh.rotation") && main_gun.contains(".arg4 = veh"));
+    // (or the Campaign memorial's copy of the vehicle, which the runtime finds by id)
+    assert!(
+        main_gun.contains(".arg3 = veh.rotation")
+            && main_gun.contains("round.arg4, round.arg5 = veh,")
+    );
     // The explosion keeps its dad, and the game asks whether it is a number.
     assert!(game.contains("player.explosions[#player.explosions].dad = dad"));
     assert!(
         body(&game, "function shooterBehind(veh, shooter)").contains("type(shooter) ~= \"number\"")
     );
     // Explosions do their damage inside createExplosion, crews and passengers too.
-    let boom = body(&game, "function  createExplosion(tag, x, y, dad)");
+    let boom = body(
+        &game,
+        "function createExplosion(tag, x, y, dad, ribbonSource, memorialSource, smokeOnly)",
+    );
     assert!(boom.contains("exploDamageCheck(dude, player.explosions[#player.explosions])"));
     assert!(boom.contains("spawnAxisTroops(dedx, dedy, \"dead\")"));
 }
@@ -116,11 +121,12 @@ fn the_arguments_are_as_the_runtime_reads_them() {
 fn the_deaths_and_marks_are_where_the_runtime_looks() {
     let Some(game) = game() else { return };
     // death only marks a soldier whose health is gone, once.
-    let d = body(&game, "function death(dude)");
+    let d = body(&game, "function death(dude, killerId, outcome)");
     assert!(d.contains("if(dude.health <= 0) then") && d.contains("if(dude.dead == 0) then"));
     // The update calls death on the frame after; a wounded soldier bleeds a point at a time.
     let inf = body(&game, "function infantryUpdate(dt)");
-    assert!(inf.matches("death(player.deployedTroops[i])").count() >= 2);
+    // (the bleeding one passes the game's own outcome, "bleed")
+    assert!(inf.matches("death(player.deployedTroops[i]").count() >= 2);
     assert!(inf.contains("player.deployedTroops[i].health = player.deployedTroops[i].health - 1"));
     assert!(inf.contains("soldierAI(player.deployedTroops[i], i)"));
     // A burning soldier dies in his own update.
@@ -129,7 +135,12 @@ fn the_deaths_and_marks_are_where_the_runtime_looks() {
     // Crewing a vehicle and leaving at the map's edge put a soldier at (10000, 10000), dead.
     let off = "player.deployedTroops[i].x = 10000\n                player.deployedTroops[i].y = 10000\n                player.deployedTroops[i].dead = 1";
     assert!(game.contains(off), "crewing");
-    assert!(game.contains("player.deployedTroops[i].x = 10000\n          player.deployedTroops[i].y = 10000\n          player.deployedTroops[i].dead = 1"), "the trench's touchdown");
+    assert!(
+        game.contains(
+            "soldier.x, soldier.y = 10000, 10000\n        soldier.dead, soldier.health = 1, 0"
+        ),
+        "the trench's touchdown"
+    );
     // A crew member killed in the vehicle is put back on the map, health 0 and dead.
     let crew = body(
         &game,

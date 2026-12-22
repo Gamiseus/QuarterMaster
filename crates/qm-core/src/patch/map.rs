@@ -1,5 +1,6 @@
 //! Placed objects: the game draws a map object as the global its name holds
-//! (`_G[player.placeables[n].name]`, the same for `deco` and `rocks`, in `drawFiles.lua`), and
+//! (`_G[player.placeables[n].name]`, the same for `rocks`, and `_G[deco.name]` for `deco`, in
+//! `drawFiles.lua`), and
 //! keeps those tables in the save. QM.Map (`map_runtime.lua`) keeps a game image's name on every
 //! object it puts down and holds a new image on it as `qmArt`; the hooks ask `__qm_map_img` for
 //! what to draw, which is the object's own image while its mod is loaded and the game's
@@ -20,13 +21,20 @@ use qm_schema::faction::vanilla::{
 /// (id, target, pattern, payload, times) for each hook. A building's floor and roof and a
 /// tree are drawn as `<name>_floor`, `<name>_roof` and `tree<type>`; the fortified floor stays
 /// the game's.
-pub const SITES: [(&str, &str, &str, &str, usize); 5] = [
+pub const SITES: [(&str, &str, &str, &str, usize); 6] = [
     (
         "qm_map_draw",
         "includes/drawFiles.lua",
         r#"_G\[player\.(placeables|deco|rocks|bgPatch)\[n\]\.name\]"#,
         r#"__qm_map_img(player.${1}[n])"#,
-        18,
+        15,
+    ),
+    (
+        "qm_map_deco",
+        "includes/drawFiles.lua",
+        r#"or _G\[deco\.name\]"#,
+        r#"or __qm_map_img(deco)"#,
+        1,
     ),
     (
         "qm_map_floor",
@@ -166,7 +174,7 @@ mod tests {
     use std::path::Path;
 
     fn base() -> Option<std::path::PathBuf> {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if base.join("main.lua").is_file() {
             Some(base)
         } else {
@@ -258,6 +266,8 @@ mod tests {
                 "{list}"
             );
         }
+        assert!(out.contains("or __qm_map_img(deco)"));
+        assert!(!out.contains("_G[deco.name]"));
         for left in [
             r#"_G[player.buildings[n].name.."_floor"]"#,
             r#"_G[player.buildings[n].name.."_roof"]"#,

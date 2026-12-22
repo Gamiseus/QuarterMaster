@@ -8,6 +8,7 @@
 
 pub mod campaign;
 pub mod civilians;
+pub mod ground;
 pub mod maps;
 pub mod resources;
 pub mod vanilla;
@@ -259,12 +260,13 @@ pub const SHARED_KEYS: &[&str] = &[
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntroDef {
-    /// The date over the landing, or on black as a first battle on another map starts (the
-    /// game's "June 6, 1944"). The Allies' only.
+    /// The date on the landing's opening card, or on black as a first battle on another map
+    /// starts (the game's "June 6, 1944"). The Allies' only.
     pub date: Option<String>,
-    /// The unit line under it (the game's "Company C, 116th Regiment, 29th div"). The Allies' only.
+    /// The unit line under it (the game's "Company C, 116th Regiment, 29th Division"). The
+    /// Allies' only.
     pub unit: Option<String>,
-    /// Lines shown on the first screen, under "URB and the MNB community presents".
+    /// Lines shown under the game's opening logo as it starts, fading with it.
     #[serde(default)]
     pub lines: Vec<String>,
     /// The war's years, in place of the game's 1944 and 1945 on a fallen soldier's text and in

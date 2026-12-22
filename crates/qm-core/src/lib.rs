@@ -59,7 +59,10 @@ pub const QM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub static RUNTIME: OnceLock<QuarterMaster> = OnceLock::new();
 
-pub const QM_RUNTIME_FOOTER_PAYLOAD: &str = r#"
+/// The code QuarterMaster adds at the end of main.lua: crash attribution, the save stamp, its
+/// wrappers put back after love.load, and its page in the game's menus (`patch/qm_page_runtime.lua`).
+pub const QM_RUNTIME_FOOTER_PAYLOAD: &str = concat!(
+    r#"
 -- Quartermaster: Crash Attribution, Save Fingerprinting & Hot-Reload Hooks
 do
   local ok_qm, qm_mod = pcall(require, "qm")
@@ -169,6 +172,47 @@ do
       return qm_unpack(r, 1, r.n)
     end
     love.quit = qm_quit_wrapper
+    -- The game wraps some of its own functions as love.load ends (SessionServices.install:
+    -- Mazocore, Trench mode's cards and menu, the session's waves). QuarterMaster's part goes
+    -- back around those at once, without a word: they are the game's, not a mod's.
+    local qm_services = package and package.loaded and package.loaded["includes/sessionServices"]
+    if type(qm_services) == "table" and type(qm_services.install) == "function" then
+      local game_install = qm_services.install
+      qm_services.install = function(...)
+        local r = qm_pack(game_install(...))
+        local again = rawget(_G, "__qm_reassert_wrappers")
+        if type(again) == "function" then pcall(again, true) end
+        return qm_unpack(r, 1, r.n)
+      end
+    end
+    -- Mazocore builds its terrain with the game's own builders on a scratch profile that looks
+    -- like the Campaign's: QuarterMaster's Campaign checks know it is Mazocore meanwhile.
+    local qm_terrain = package and package.loaded and package.loaded["includes/mazocoreTerrain"]
+    if type(qm_terrain) == "table" and type(qm_terrain.build) == "function" then
+      local game_build = qm_terrain.build
+      qm_terrain.build = function(...)
+        local was = rawget(_G, "__qm_in_mazocore")
+        rawset(_G, "__qm_in_mazocore", true)
+        local r = qm_pack(pcall(game_build, ...))
+        rawset(_G, "__qm_in_mazocore", was)
+        if not r[1] then error(r[2], 0) end
+        return qm_unpack(r, 2, r.n)
+      end
+    end
+    -- The game reads its saves itself (ProfileStore.load, which recovers a damaged one from
+    -- its backups), not through love.filesystem.load: QM.Events hears of each profile read.
+    local qm_store = package and package.loaded and package.loaded["includes/profileStore"]
+    if type(qm_store) == "table" and type(qm_store.load) == "function" then
+      local game_store_load = qm_store.load
+      qm_store.load = function(slot, ...)
+        local r = qm_pack(game_store_load(slot, ...))
+        local qm_ev = rawget(_G, "QM") and rawget(_G, "QM").Events
+        if type(r[1]) == "table" and type(qm_ev) == "table" and type(qm_ev.loading) == "function" then
+          pcall(qm_ev.loading, slot, r[1])
+        end
+        return qm_unpack(r, 1, r.n)
+      end
+    end
     local orig_load = love.load
     if type(orig_load) == "function" then
       love.load = function(...)
@@ -402,7 +446,11 @@ do
     end
   end
 end
-"#;
+"#,
+    "(function()\n",
+    include_str!("patch/qm_page_runtime.lua"),
+    "\nend)()\n"
+);
 
 /// Printed (to the game console and log) by the first chunk after mods were turned off.
 pub const DEGRADED_NOTICE: &str =

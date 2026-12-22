@@ -12,7 +12,7 @@ fn test_input_runtime_lua_embedded_and_valid() {
     );
     assert!(
         runtime.contains("PAGE_CONTROLS = 87"),
-        "Page 87 must be defined"
+        "the old Controls screen number is kept"
     );
 
     // Action and Keybinding Registry
@@ -133,49 +133,22 @@ fn test_input_runtime_lua_embedded_and_valid() {
         runtime.contains("input.pendingConflict"),
         "Must track pending conflicts"
     );
-    assert!(
-        runtime.contains("qm_conf_replace"),
-        "Must provide conflict Replace option"
-    );
-    assert!(
-        runtime.contains("qm_conf_both"),
-        "Must provide conflict Keep Both option"
-    );
-
-    // Screen 87 Controls UI & Pagination
-    assert!(
-        runtime.contains("function input.registerControlsButtons"),
-        "Must implement registerControlsButtons"
-    );
-    assert!(
-        runtime.contains("function input.drawControlsMenu"),
-        "Must implement drawControlsMenu"
-    );
-    assert!(
-        runtime.contains("qm_page_prev"),
-        "Must provide row pagination prev button"
-    );
-    assert!(
-        runtime.contains("qm_page_next"),
-        "Must provide row pagination next button"
-    );
-    assert!(
-        runtime.contains("_G.menu_controlsButton"),
-        "Must export global menu_controlsButton"
-    );
-
-    // Modifiers and Title-Case Button Styling
+    // The Controls tab of QuarterMaster's page: the conflict's choices, the rows' pages, and
+    // the old button that opened the screen.
+    let page = include_str!("qm_page_runtime.lua");
+    for id in [
+        "qmm-conf-replace",
+        "qmm-conf-both",
+        "qmm-conf-cancel",
+        "qmm-kbrows",
+        "qmm-kb-reset",
+    ] {
+        assert!(page.contains(id), "{id}");
+    }
+    assert!(page.contains("_G.menu_controlsButton"));
     assert!(
         runtime.contains("def.modifiers"),
         "Must support declarative modifiers list"
-    );
-    assert!(
-        runtime.contains(r#"drawCleanShadowText("Back""#),
-        "Must use Title Case 'Back'"
-    );
-    assert!(
-        runtime.contains(r#"drawCleanShadowText("Reset Tab to Defaults""#),
-        "Must use Title Case 'Reset Tab to Defaults'"
     );
 }
 

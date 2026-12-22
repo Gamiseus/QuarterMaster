@@ -117,6 +117,7 @@ do
       -- (createTombs' tomb1 to 3), a cluster of mines round the spot.
       tomb = { list = "placeables", images = { "tomb1", "tomb2", "tomb3" }, maker = "tomb", destroyed = "tombDestroyed", fixed = true },
       minefield = { list = "mineField", maker = "minefield" },
+      magdeburgHouse = { list = "buildings", image = "magdeburgHouse", maker = "magdeburgHouse" },
       -- Built as the game's builders build them.
       car = { list = "placeables", image = "car", size = 9.5, turn = "across", cover = sides(50, 110, 30), destroyed = "car_destroyed", roads = "along" },
       cart = { list = "placeables", image = "cart", size = 10, turn = "across", cover = sides(50, 50, 13), destroyed = "crate2_destroyed", roads = "along" },
@@ -175,6 +176,24 @@ do
         local h = Mt and Mt.size and Mt.size().height or 720
         local my = math.max(20, math.min(h - 20, y + love.math.random(-150, 150)))
         placeMine2(mx, my, kind)
+      end
+    end
+
+    -- One of createMagdeburdHouse's houses (the game lays up to six beside a road), its floor and
+    -- props with it.
+    function M.MAKERS.magdeburgHouse(x, y)
+      local p = player
+      local turned = type(rawget(_G, "setBuildingRotation")) == "function" and setBuildingRotation() or 0
+      local h = { name = "magdeburgHouse", x = x, y = y, rotation = math.rad(turned), roofAlpha = 255, targetRoofAlpha = 255,
+        fading = 0, fortifiable = "yes", fortified = 0, radius = 200, cheeseID = cheese_id(), save = 75 }
+      p.buildings[#p.buildings + 1] = h
+      p.groundType[#p.groundType + 1] = { name = "wood", incline = 0, x = x - 130, y = y - 90, radius = 0, width = 240, length = 160,
+        offSet = 0, noisy = "yes", noiseRange = 300, slowy = "no", parts = "no", smoke = "no", water = "no", cover = 55,
+        roofed = true, midpoint = 0, cheeseID = h.cheeseID }
+      if type(rawget(_G, "houseClear")) == "function" then houseClear(h) end
+      for _ = 1, 5 do
+        p.deco[#p.deco + 1] = { name = "houseProp" .. love.math.random(1, 23), x = x + 100 - love.math.random(1, 200),
+          y = y + 100 - love.math.random(1, 200), size = 8, imunity = 1, rotation = math.rad(love.math.random(1, 360)) }
       end
     end
 
@@ -1249,13 +1268,33 @@ do
       local t = type(v)
       return (t == "userdata" or t == "table") and type(v.getWidth) == "function" and type(v.getHeight) == "function"
     end
+    -- The game marks a barn, a workshop or a Magdeburg house fortified (fortify) but has no
+    -- picture of one, and stops drawing: each is shown as its plain floor (the workshop as the
+    -- picture the game ships and never loads).
+    function M.fortified_floors()
+      for _, name in ipairs({ "barn", "workshop", "magdeburgHouse" }) do
+        local key = "fortified_" .. name .. "_floor"
+        local plain = rawget(_G, name .. "_floor")
+        if rawget(_G, key) == nil and plain ~= nil then
+          local file, img = "sprites/fortified_" .. name .. ".png", nil
+          local fs = love and love.filesystem
+          if fs and fs.getInfo and fs.getInfo(file) then
+            local ok, got = pcall(love.graphics.newImage, file)
+            if ok then img = got end
+          end
+          _G[key] = img or plain
+        end
+      end
+    end
+
     function M.centre_fortified()
+      M.fortified_floors()
       local S = _G.QM and _G.QM.Sprites
       if not (S and S.setTransform and S.transformOf) then return end
       for name, fort in pairs(_G) do
         local base = type(name) == "string" and name:match("^fortified_(.+_floor)$")
         local plain = base and rawget(_G, base)
-        if plain and is_image(fort) and is_image(plain) then
+        if plain and fort ~= plain and is_image(fort) and is_image(plain) then
           local now, mine = S.transformOf(fort), M.centred[fort]
           local ours = now == nil or (mine and now.offset[1] == mine[1] and now.offset[2] == mine[2] and now.rotate == 0 and now.flip == nil and now.draw_size == nil)
           if ours then

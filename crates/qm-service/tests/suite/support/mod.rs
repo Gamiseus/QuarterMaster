@@ -271,7 +271,7 @@ pub fn wait_health(svc: &Service) -> HealthReport {
 pub fn with_game_lua(fx: &Fixture) -> bool {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let found = [
-        root.join("../../../game/lua51.dll"),
+        qm_schema::dev_game!().join("lua51.dll"),
         root.join("../../game/lua51.dll"),
     ]
     .into_iter()

@@ -1,9 +1,10 @@
--- Runs QuarterMaster's menu runtime outside the game, with the game's drawing and buttons
--- stubbed. Called by qm-core's menu runtime tests:
---   lua menu_harness.lua <path to menu_runtime.lua>
+-- Runs QuarterMaster's menu runtimes outside the game (menu_runtime.lua, input_runtime.lua and
+-- qm_page_runtime.lua, the page that takes the game's Mods page), with the game's drawing, its
+-- menu parts and its Mods page stubbed. Called by qm-core's menu runtime tests:
+--   lua menu_harness.lua <folder holding the runtimes>
 -- Prints FAIL lines and exits non-zero when a check fails.
 
-local runtime_path = arg[1]
+local dir = arg[1]
 loadstring = loadstring or load
 
 local failures = 0
@@ -23,15 +24,59 @@ love = {
   graphics = setmetatable({}, { __index = function() return noop end }),
   math = { colorFromBytes = function(r, g, b, a) return r, g, b, a end },
   mouse = { getPosition = function() return 0, 0 end },
+  keyboard = { isDown = function() return false end },
 }
-local font = { getWidth = function() return 10 end }
-bigFont, cardFont, nonoFont = font, font, font
+local font = { getWidth = function(_, s) return #tostring(s) * 8 end, getHeight = function() return 18 end }
 Button = { new = function(x, y, w, h, label) return { label = label } end }
 buttons = {}
-menuPage = 86
+menuPage = 1
 
-local menu = dofile(runtime_path)
+-- The game's menu parts and its Mods page, as 1.0 has them.
+local UI = { ink = {}, olive = {}, edge = {}, cream = {}, muted = {}, brass = {}, red = {}, rust = {} }
+for _, f in ipairs({ "text", "line", "rect", "frame", "fade", "panel", "hint", "color", "backdrop", "rivet" }) do UI[f] = noop end
+UI.font = function() return font end
+UI.inside = function() return false end
+UI.button = function() return false end
+package.preload["includes/trenchUI"] = function() return UI end
+local headers = 0
+package.preload["includes/menuChrome"] = function()
+  return { header = function() headers = headers + 1 end, back = noop }
+end
+local guideOpened, guideClicks = 0, {}
+local Mods = { page = 28, actions = { { id = "menu_modLink" } } }
+function Mods.open() menuPage = Mods.page guideOpened = guideOpened + 1 end
+function Mods.buttons() end
+function Mods.draw() end
+function Mods.activate(id) guideClicks[#guideClicks + 1] = id end
+function Mods.backAction() return "menu_closeMods" end
+package.loaded["includes/modsMenu"] = Mods
+__qm_wrap = function(name, make) _G[name] = make(rawget(_G, name)) end
+drawState1 = function() return "game" end
+
+local menu = dofile(dir .. "/menu_runtime.lua")
+dofile(dir .. "/input_runtime.lua")
+dofile(dir .. "/qm_page_runtime.lua")
+local P = menu.page
+check(P ~= nil, "the page takes the game's Mods page")
 menu.savedSettings = { example_mod = { advanced = true, flag = false } }
+
+local function has(id)
+  for _, i in ipairs(P.ids()) do if i == id then return true end end
+  return false
+end
+local function back() return P.click(Mods.backAction()) end
+
+-- The page: the game's Mods button opens it on its tabs, with Back to the main menu.
+Mods.open()
+eq(menuPage, 28, "the game's Mods button opens QuarterMaster's page")
+eq(P.tab, "about", "with no mod settings or cards, on About")
+check(has("qmm-tab-controls") and has("qmm-tab-about"), "Controls and About are always there")
+for _, t in ipairs({ "settings", "operations", "pages" }) do
+  check(not has("qmm-tab-" .. t), "no " .. t .. " tab while no mod has any")
+end
+check(has("menu_closeMods"), "Back to the main menu")
+Mods.buttons()
+check(#Mods.actions > 0 and #buttons > 0, "the buttons go to the game and to the keyboard's list")
 
 menu.applyConfigs({
   example_mod = {
@@ -49,6 +94,9 @@ menu.applyConfigs({
     },
   },
 })
+P.open("settings")
+check(has("qmm-tab-settings") and not has("qmm-tab-operations"), "a mod's settings bring their tab")
+eq(P.tab, "settings", "and it opens")
 
 local function ids(list)
   local out = {}
@@ -56,12 +104,10 @@ local function ids(list)
   return table.concat(out, ",")
 end
 local function page()
-  buttons = {}
-  menu.registerModOptionsButtons()
-  menu.drawModOptions()
+  P.ids()
   return ids(menu.getVisibleOptions("example_mod"))
 end
-local function click(n) _G["qm_opt_" .. n .. "Button"]() end
+local function click(id) return P.click(id) end
 
 -- The top page: a submenu is one row; an option naming no submenu stays on the top page.
 eq(page(), "speed,advanced,stray", "top page")
@@ -70,10 +116,12 @@ eq(menu.savedSettings.example_mod.advanced, nil, "a value saved under a submenu'
 eq(menu.getOptionValue("example_mod", { id = "advanced", option_type = "submenu" }), nil, "and none is read back")
 
 -- Opening it shows its own options; show_if hides one until its switch is on.
-click(2)
+click("qmm-opt-2")
 eq(menu.currentSubmenu("example_mod"), "advanced", "the row opens the submenu")
 eq(page(), "flag,inner", "submenu page, extra hidden while flag is off")
-click(1)
+check(has("qmm-up"), "a submenu has Up")
+eq(Mods.backAction(), "qmm-up", "and Escape goes up")
+click("qmm-opt-1")
 eq(QM.settings.example_mod.flag, true, "a switch in a submenu changes its option")
 eq(page(), "flag,extra,inner", "extra shows once flag is on")
 QM.settings.example_mod.flag = 1
@@ -81,25 +129,28 @@ eq(page(), "flag,extra,inner", "show_if = true also matches a switch saved as 1"
 eq(ids(menu.getVisibleOptions("example_mod", nil)), "flag,extra,inner", "no submenu given: the open one")
 
 -- A submenu inside a submenu; Back goes up one level at a time.
-click(3)
+click("qmm-opt-3")
 eq(page(), "deep", "a nested submenu")
-_G.qm_opt_backButton()
+back()
 eq(page(), "flag,extra,inner", "Back goes up to the parent submenu")
-click(3)
+click("qmm-opt-3")
 -- The open submenu hidden by show_if: the page falls back to the one it sits in.
 QM.settings.example_mod.speed = false
 eq(menu.currentSubmenu("example_mod"), "advanced", "a hidden submenu closes to its parent")
 eq(page(), "flag,extra", "and its row is gone")
-_G.qm_opt_backButton()
+back()
 eq(menu.currentSubmenu("example_mod"), nil, "Back from a submenu reaches the top page")
-eq(menuPage, 86, "without leaving the options screen")
-_G.qm_opt_backButton()
-eq(menuPage, 1, "Back on the top page leaves the screen")
+eq(menuPage, 28, "without leaving the page")
+eq(Mods.backAction(), "menu_closeMods", "on the top page Escape leaves")
+back()
+eq(menuPage, 1, "Back on the top page goes to the main menu")
 
--- Entering the screen again starts on the top page.
+-- Entering the settings again starts on the top page.
 menu.openSubmenu.example_mod = "advanced"
 menu_modOptionsButton()
-eq(menu.currentSubmenu("example_mod"), nil, "the options screen opens on the top page")
+eq(menuPage, 28, "the old Mod Settings button opens the page")
+eq(P.tab, "settings", "on Settings")
+eq(menu.currentSubmenu("example_mod"), nil, "the settings open on the top page")
 
 -- Without submenus, getVisibleOptions behaves as before.
 menu.registerOption("plain_mod", "Plain", { id = "a", label = "A", option_type = "checkbox", default = true })
@@ -109,6 +160,11 @@ eq(ids(menu.getVisibleOptions("plain_mod")), "a", "show_if still hides on a mod 
 menu.registerOption("plain_mod", "Plain", { id = "c", label = "C", option_type = "checkbox", default = true,
   show_if = { option_id = "a", values = { false } } })
 eq(ids(menu.getVisibleOptions("plain_mod")), "a", "show_if takes values as config.toml does")
+
+-- The mods down the left: a click picks one.
+check(has("qmm-mod-1") and has("qmm-mod-2"), "a button per mod with settings")
+click("qmm-mod-2")
+eq(menu.modList[menu.activeModIndex], "plain_mod", "a click picks the mod")
 
 -- More options than fit on the screen are split into pages of 14.
 local long = {}
@@ -122,9 +178,7 @@ end
 menu.applyConfigs({ long_mod = { name = "Long Mod", options = long } })
 for i, m in ipairs(menu.modList) do if m == "long_mod" then menu.activeModIndex = i end end
 local function onScreen()
-  buttons = {}
-  menu.registerModOptionsButtons()
-  menu.drawModOptions()
+  P.ids()
   local list, pageIdx, totalPages = menu.getPagedOptions("long_mod")
   return ids(list), pageIdx, totalPages
 end
@@ -132,35 +186,30 @@ local shown, pageIdx, totalPages = onScreen()
 eq(totalPages, 3, "31 rows make three pages")
 eq(shown, "o1,o2,o3,o4,o5,o6,o7,o8,o9,o10,o11,o12,o13,o14", "the first page holds 14 rows")
 eq(pageIdx, 1, "page 1")
-local hasPrev, hasNext = false, false
-for _, b in ipairs(buttons) do
-  if b.label == "qm_opt_page_prev" then hasPrev = true end
-  if b.label == "qm_opt_page_next" then hasNext = true end
-end
-check(not hasPrev and hasNext, "page 1 has a Next button and no Previous")
-qm_opt_page_nextButton()
+check(not has("qmm-opts-prev") and has("qmm-opts-next"), "page 1 can turn on, not back")
+click("qmm-opts-next")
 shown, pageIdx = onScreen()
 eq(pageIdx, 2, "Next turns the page")
 eq(shown:match("^[^,]+"), "o15", "page 2 starts at the 15th row")
-qm_opt_page_nextButton()
+click("qmm-opts-next")
 shown, pageIdx = onScreen()
 eq(shown, "o29,o30,sub", "the last page holds the rest")
 -- The submenu opens on its own first page; Back returns to the page it was opened from.
-click(3)
+click("qmm-opt-3")
 shown, pageIdx, totalPages = onScreen()
 eq(totalPages, 2, "the submenu has its own pages")
 eq(pageIdx, 1, "and opens on its first")
-menu.scrollOptions(-1)
+check(P.wheel(-1), "the wheel is taken on the page")
 shown, pageIdx = onScreen()
 eq(pageIdx, 2, "the wheel down turns to the next page")
 eq(shown, "s15,s16", "the submenu's second page")
-menu.scrollOptions(-1)
+P.wheel(-1)
 shown, pageIdx = onScreen()
 eq(pageIdx, 2, "the wheel stops at the last page")
-menu.scrollOptions(1)
+P.wheel(1)
 shown, pageIdx = onScreen()
 eq(pageIdx, 1, "the wheel up turns back")
-_G.qm_opt_backButton()
+back()
 shown, pageIdx = onScreen()
 eq(pageIdx, 3, "Back returns to the page the submenu was opened from")
 -- Fewer rows than the page held (options hidden): the page moves back to the last one.
@@ -168,13 +217,12 @@ for i = 1, 30 do QM.Menu.optionsByMod.long_mod.options[i].show_if = { option_id 
 shown, pageIdx, totalPages = onScreen()
 eq(totalPages, 1, "with rows hidden there is one page")
 eq(pageIdx, 1, "and the page follows")
--- Entering the screen starts on the first page.
+-- Entering the settings starts on the first page.
 menu.optionsPageIndex["long_mod/"] = 3
 menu_modOptionsButton()
-eq(menu.optionsPageIndex["long_mod/"], nil, "the options screen opens on page 1")
+eq(menu.optionsPageIndex["long_mod/"], nil, "the settings open on page 1")
 
 -- Mod Operations cards and pages: on_click from config.toml or from Lua, run when clicked.
-playClickSound = noop
 local clicked = {}
 function exampleStart() clicked[#clicked + 1] = "global" end
 ExampleTable = { open = function() clicked[#clicked + 1] = "dotted" end }
@@ -187,7 +235,7 @@ menu.applyConfigs({
       { id = "c", title = "C", on_click = "page:brief" },
       { id = "d", title = "D", on_click = "definedLater" },
     },
-    pages = { { id = "brief", title = "Brief", action_label = "Go", action_on_click = "ExampleTable.open" } },
+    pages = { { id = "brief", title = "Brief", content = "Read me.", action_label = "Go", action_on_click = "ExampleTable.open" } },
   },
 })
 QM.Menu.registerMenuButton({ id = "e", title = "E", modId = "card_mod", on_click = function() clicked[#clicked + 1] = "fn" end })
@@ -204,23 +252,76 @@ local brief = menu.getPage("card_mod", "brief")
 check(brief ~= nil, "the mod's page has a number")
 menuPage = 1
 card.c.onClick()
-eq(menuPage, brief, "a page: card from config.toml opens the mod's page")
+check(menuPage == 28 and P.view and P.view.id == "brief", "a page: card from config.toml opens the mod's page")
 menuPage = 1
 card.f.onClick()
-eq(menuPage, brief, "a page: card registered from Lua opens it too")
+check(menuPage == 28 and P.view and P.view.id == "brief", "a page: card registered from Lua opens it too")
 -- A card added from Lua without its modId still finds a page only one mod has.
 QM.Menu.registerMenuButton({ id = "g", title = "G", on_click = "page:brief" })
 for _, b in ipairs(menu.menuButtons) do card[b.id] = b end
 menuPage = 1
+P.view = nil
 card.g.onClick()
-eq(menuPage, brief, "a page: card without its modId finds the one page with that id")
-buttons = {}
-menu.customPages[brief].registerButtons()
-_G.menu_custom_actionButton()
+check(menuPage == 28 and P.view and P.view.id == "brief", "a page: card without its modId finds the one page with that id")
+check(has("qmm-page-action") and has("qmm-page-close"), "the page has its button and a way back to the list")
+click("qmm-page-action")
 eq(clicked[#clicked], "dotted", "the page's button calls its dotted name")
+eq(Mods.backAction(), "qmm-page-close", "Escape on a page goes back to the list")
+back()
+check(P.view == nil and P.tab == "pages", "the list of pages")
+check(has("qmm-pg-1"), "the page is listed")
+click("qmm-pg-1")
+eq(P.view and P.view.id, "brief", "a click on it opens it")
+P.view = nil
+-- Its number, set as menuPage, opens it the same way.
+menuPage = brief
+P.redirect()
+check(menuPage == 28 and P.view and P.view.id == "brief", "the page's number opens it on QuarterMaster's page")
+P.view = nil
+-- The cards on Operations.
+P.open("operations")
+check(has("qmm-tab-operations") and has("qmm-tab-pages"), "cards and pages bring their tabs")
+check(has("qmm-card-1") and has("qmm-card-4") and not has("qmm-card-5"), "four cards to a page")
+check(has("qmm-cards-next"), "and a page of the rest")
+clicked = {}
+click("qmm-card-1")
+eq(clicked[1], "global", "a card's click runs it")
+-- A card's page stays under Operations, and its way back goes there.
+P.open("operations")
+card.c.onClick()
+check(P.tab == "operations" and P.view and P.view.id == "brief", "a card's page opens under Operations")
+check(has("qmm-tab-operations") and has("qmm-page-close"), "with its way back")
+back()
+check(P.view == nil and P.tab == "operations", "back goes to the cards, not the list of pages")
+P.open("operations", brief and menu.customPages[brief].qmPage)
+check(P.tab == "operations" and P.view and P.view.id == "brief", "QM.Page.open with a tab and a page: on that tab")
+P.view = nil
+
+-- QuarterMaster's old screen numbers open their tabs.
+for n, t in pairs({ [85] = "operations", [86] = "settings", [87] = "controls" }) do
+  menuPage = n
+  P.redirect()
+  check(menuPage == 28 and P.tab == t, n .. " opens " .. t)
+end
+
+-- A mod's own screen: listed under Mod pages, drawn over the game's menu backdrop.
+local drawn = 0
+local screen = menu.allocatePage("card_mod", "stats", function() drawn = drawn + 1 end, noop)
+P.open("pages")
+check(has("qmm-pg-2"), "a mod's own screen is listed after its pages")
+click("qmm-pg-2")
+eq(menuPage, screen, "and opens its screen")
+local panels = 0
+MainMenu = { panelBackdrop = function() panels = panels + 1 end }
+local before = headers
+eq(drawState1(), nil, "the game's menu does not draw over it")
+check(drawn == 1 and headers == before + 1, "the mod's screen is drawn under the game's menu header")
+eq(panels, 1, "over the game's own page backdrop")
+MainMenu = nil
+menuPage = 1
+eq(drawState1(), "game", "the game's own screens are the game's")
 
 -- Locked rows and text rows.
-menuPage = 86
 local setCalls = {}
 QM.Menu.registerOption("lock_mod", "Lock Mod", { id = "mode", label = "Mode", option_type = "cycle",
   options = { "Easy", "Custom" }, default = "Easy", set = function(v) setCalls[#setCalls + 1] = v end })
@@ -233,30 +334,32 @@ menu.applyConfigs({
         locked_if = { option_id = "mode", equals = { "Easy" } } },
       { id = "always", label = "Always", option_type = "checkbox", default = false, locked = true },
       { id = "name", label = "Name", option_type = "text", default = "", max_length = 5, placeholder = "Name" },
+      { id = "go", label = "Go", option_type = "button", on_click = "exampleStart" },
     },
   },
 })
+P.open("settings")
 for i, m in ipairs(menu.modList) do if m == "lock_mod" then menu.activeModIndex = i end end
 menu.openSubmenu.lock_mod = nil
-page()
-eq(ids(menu.getVisibleOptions("lock_mod")), "mode,count,always,name", "lock_mod page")
-click(2)
-eq(QM.settings.lock_mod.count, 1, "a row locked by locked_if ignores a click")
-click(3)
-eq(QM.settings.lock_mod.always, false, "a locked row ignores a click")
-click(1)
+eq(ids(menu.getVisibleOptions("lock_mod")), "mode,count,always,name,go", "lock_mod page")
+check(not has("qmm-opt-2-next") and not has("qmm-opt-2-prev"), "a row locked by locked_if takes no click")
+eq(click("qmm-opt-2-next"), false, "and a click on it does nothing")
+eq(QM.settings.lock_mod.count, 1, "its value stays")
+check(not has("qmm-opt-3"), "a locked row takes no click")
+eq(QM.settings.lock_mod.always, false, "and keeps its value")
+click("qmm-opt-1-next")
 eq(QM.settings.lock_mod.mode, "Custom", "the row it names still changes")
 eq(setCalls[#setCalls], "Custom", "a config.toml option keeps the set its module gave it")
-page()
-click(2)
-eq(QM.settings.lock_mod.count, 3, "unlocked once locked_if no longer holds (a click at the left steps back)")
+click("qmm-opt-2-prev")
+eq(QM.settings.lock_mod.count, 3, "unlocked once locked_if no longer holds; the left arrow steps back")
 menu.registerOption("lock_mod", "Lock Mod", { id = "always", label = "Always", option_type = "checkbox",
   default = false, locked = function() return QM.settings.lock_mod.mode == "Custom" end })
-page()
-click(3)
-eq(QM.settings.lock_mod.always, false, "locked by a function")
+check(not has("qmm-opt-3"), "locked by a function")
+clicked = {}
+click("qmm-opt-5")
+eq(clicked[1], "global", "a button row runs its on_click")
 
-click(4)
+click("qmm-opt-4")
 check(menu.typing ~= nil, "a text row takes the keyboard on a click")
 check(menu.typeText("Ab") and menu.typeText("cdefg"), "typed text is taken")
 eq(menu.typing.text, "Abcde", "held to max_length")
@@ -264,18 +367,17 @@ menu.typeKey("backspace")
 eq(menu.typing.text, "Abcd", "backspace")
 menu.typeKey("escape")
 check(menu.typing == nil and QM.settings.lock_mod.name == "", "escape drops the typing")
-click(4)
+click("qmm-opt-4")
 menu.typeText("Zed")
 menu.typeKey("return")
 check(menu.typing == nil and QM.settings.lock_mod.name == "Zed", "enter keeps it")
-click(4)
+click("qmm-opt-4")
 menu.typeText("s")
-click(1)
+click("qmm-opt-1-next")
 eq(QM.settings.lock_mod.name, "Zeds", "a click elsewhere keeps the typing")
 eq(QM.settings.lock_mod.mode, "Easy", "and does what it does")
 love.system = { getClipboardText = function() return "XY\nZ" end }
-page()
-click(4)
+click("qmm-opt-4")
 QM.settings.lock_mod.name = ""
 menu.typing.text = ""
 menu.typeKey("v", true)
@@ -286,7 +388,43 @@ local mono = { getWidth = function(_, s) return #s * 10 end }
 eq(menu.fitLine(mono, "abcdef", 60), "abcdef", "a value that fits is drawn whole")
 eq(menu.fitLine(mono, "abcdefgh", 60), "abc...", "a long one is cut with dots")
 eq(menu.fitLine(mono, "abcdefgh_", 60, true), "defgh_", "while typing, its end shows")
-menuPage = 86
+
+-- Controls: a key's box captures it; a conflict asks, and nothing else takes a click meanwhile.
+local input = QM.Input
+input.registerAction({ id = "example_fire", name = "Fire", tab = "uncategorized", defaultPrimary = "f" })
+P.open("controls")
+input.activeTab = "uncategorized"
+check(has("qmm-bind1-1") and has("qmm-bind2-1") and has("qmm-kbreset-1"), "an action's two boxes and its reset")
+click("qmm-bind1-1")
+check(input.capturingAction == "example_fire" and input.capturingSlot == 1, "a box waits for keys")
+click("qmm-bind1-1")
+eq(input.capturingAction, nil, "a second click lets it go")
+click("qmm-bind2-1")
+P.open("about")
+eq(input.capturingAction, nil, "another tab ends the wait")
+P.open("controls")
+input.pendingConflict = { actionId = "example_fire", slot = 1, newKey = "g", conflictingId = "example_fire", conflictingSlot = 2 }
+local now = P.ids()
+eq(table.concat(now, ","), "qmm-conf-replace,qmm-conf-both,qmm-conf-cancel", "a conflict takes only its own choices")
+eq(Mods.backAction(), "qmm-conf-cancel", "Escape leaves the keys as they were")
+back()
+eq(input.pendingConflict, nil, "the conflict is gone")
+menu_controlsButton()
+eq(P.tab, "controls", "the old Keybinds button opens Controls")
+
+-- About: QuarterMaster, the mods, and the game's own guide, whose Back comes here.
+menu.about = { version = "3.0.0", mods = { { id = "a", name = "A", version = "1.0.0" } } }
+P.open("about")
+local before = guideOpened
+click("qmm-guide")
+check(P.guide and guideOpened == before + 1, "the guide is the game's page")
+eq(#P.ids(), 0, "while it shows, QuarterMaster has no buttons")
+Mods.buttons()
+eq(Mods.actions[1].id, "menu_modLink", "the keyboard walks the game's own buttons")
+Mods.activate("menu_modLink")
+eq(guideClicks[#guideClicks], "menu_modLink", "its clicks are the game's")
+Mods.activate("menu_closeMods")
+check(not P.guide and P.tab == "about" and menuPage == 28, "its Back comes back to About")
 
 -- An option a module registers before the settings load (at the top of its file) gets its
 -- saved value when they load: its set function, every modSettings name, 1/0 for a switch.
@@ -297,7 +435,7 @@ love.filesystem = {
   read = function() return "return { example_mod2 = { early = true } }" end,
   write = noop,
 }
-local early = dofile(runtime_path)
+local early = dofile(dir .. "/menu_runtime.lua")
 local setTo = {}
 early.registerOption("example_mod2", "Example", { id = "early", label = "Early", option_type = "checkbox",
   default = false, set = function(v) setTo[#setTo + 1] = v end })

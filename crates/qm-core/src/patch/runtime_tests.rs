@@ -1268,6 +1268,23 @@ player.deployedTroops[#player.deployedTroops + 1] = { faction = "axis", fromSave
 E.loading("saveMNB3.lua")
 E.tick()
 check(#seen == 7, "a save read in: its soldiers are not new")
+
+-- The game's own save store: a profile read only to look at it changes nothing; once it is
+-- the one in play, its soldiers are not new and the game is loaded.
+local loaded = {}
+E.on("game_loaded", function(f) loaded[#loaded + 1] = f end, "t")
+local read = { gameState = 1, deployedTroops = { { faction = "allied", fromSave = true } } }
+E.loading("saveMNB2.lua", read)
+E.tick()
+check(#seen == 7 and #loaded == 0, "only looked at")
+local before = player
+player = read
+E.tick()
+check(#seen == 7, "in play: its soldiers are not new")
+check(#loaded == 1 and loaded[1] == "saveMNB2.lua", "the game is loaded, once it is in play")
+player = before
+E.tick()
+check(#loaded == 1, "told once")
 done()
 "#,
     );
@@ -1389,8 +1406,10 @@ check(shown[2] == "Battles fought: 1", "a battle counted: " .. tostring(shown[2]
 example_mod_resetButton()
 shown = {} drawFn()
 check(shown[2] == "Battles fought: 0", "the count starts again")
+local opened
+QM.Page = { open = function(tab) opened = tab end }
 menuPage = 101 example_mod_backButton()
-check(menuPage == 1, "back to the main menu")
+check(opened == "pages", "back to QuarterMaster's page, on Mod pages")
 done()
 "#
     .replace("@DIR@", &dir.display().to_string());
@@ -1873,7 +1892,7 @@ done()
 /// adding, none in Last stand, no cap in Trench mode, and nil putting the game's 20 back.
 #[test]
 fn tp_cap() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/mnb2.lua");
+    let path = qm_schema::dev_decompile!().join("includes/mnb2.lua");
     let Ok(game) = std::fs::read_to_string(&path) else {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -1886,6 +1905,8 @@ fn tp_cap() {
 ribs = {}
 function hasRib(n) return ribs[n] == true end
 function checkRibCondition() end
+-- The game's battle records: a gain adds to the TP (and to its records, left out here).
+BattleRecords = { gain = function(p, amount) return p.tp + amount end }
 player = { tp = 0, tpGiven = 0, tpGivenCheck = 1, sessionTPSpent = 0, mnb2SubGame = 0, gameType = 1 }
 --GIVE--
 --RUNTIMES--
@@ -1946,6 +1967,17 @@ check(W.check({ sectors = { 3 } }, 10) == true and W.check({ sectors = { 3 } }, 
 player.gameType = 0
 check(W.check({ modes = { "campaign" }, sectors = { 4 } }) == true, "in the Campaign: both")
 check(W.check({ modes = { "classic" }, sectors = { 4 } }) == nil, "a Campaign block left out by its modes")
+-- Mazocore: game type 0 with its own table, a mode of its own; its steps and sectors are not
+-- the Campaign's. While it builds terrain on a scratch profile it is still Mazocore.
+player.mazocore = {}
+check(M.name() == "mazocore" and not W.campaign(), "Mazocore")
+check(W.check({ modes = { "mazocore" } }) == true and W.check({ modes = { "campaign" } }) == nil, "by its name")
+check(W.check({ sectors = { 4 } }) == nil, "sectors hold in the Campaign only")
+player.mazocore = nil
+__qm_in_mazocore = true
+check(M.name() == "mazocore", "its terrain, built on a profile with no mazocore table")
+__qm_in_mazocore = nil
+check(M.name() == "campaign" and W.campaign(), "the Campaign again")
 done()
 "#,
     );
@@ -1969,8 +2001,10 @@ function setNewBc() for i = 1, 3 do player.bc[i] = { id = i } end end
 --RUNTIMES--
 local W = QM.Where
 check(W.sector(1) == 1 and W.sector(4) == 2 and W.sector(5) == 3 and W.sector(62) == 6, "sectors by step")
+check(select(2, W.sector(299)) == "heart_of_germany" and select(2, W.sector(300)) == "magdeburg_corridor"
+  and select(2, W.sector(320)) == "elbe_river", "the Magdeburg corridor, steps 300 to 319")
 local n, name = W.sector(400)
-check(n == 19 and name == "berlin", "past the last: " .. tostring(name))
+check(n == 20 and name == "berlin", "past the last: " .. tostring(name))
 check(W.check({ steps = { 5, 30 } }, 4) == nil and W.check({ steps = { 5, 30 } }, 30) == true, "steps")
 check(W.check({ sectors = { 3, "st_lo" } }, 30) == true and W.check({ sectors = { 3, "st_lo" } }, 50) == nil, "a list, by number or name")
 check(W.check({ sectors = { ["6"] = "always", brest_fortress = 3.5 } }, 62) == "always", "always")
@@ -2186,7 +2220,7 @@ end
 check(M.vanillaStep(199) >= 330 and M.vanillaStep(199) < 333, "the Elbe's step: " .. M.vanillaStep(199))
 player.gainz = 100
 check(__qm_vstep() == 166 and __qm_vstep(player.gainz) == 166, "the step now")
-check(W.sector() == 12 and W.sector(1) == 1 and W.sector(200) == 19, "sectors by the game's step: " .. W.sector())
+check(W.sector() == 12 and W.sector(1) == 1 and W.sector(200) == 20, "sectors by the game's step: " .. W.sector())
 -- The top bar: through the Rhine (163 to 184) in this Campaign's steps.
 local first, after = M.stepOf(163), M.stepOf(185)
 check(progressTell() == (100 - first) .. "/" .. (after - first), "the top bar's count: " .. progressTell())
@@ -3493,6 +3527,12 @@ E.tick()
 check(#wrecks == 1 and wrecks[1].v == panzer and wrecks[1].k == gi and wrecks[1].w == "explosion", "the vehicle, on the next frame")
 E.tick()
 check(#wrecks == 1, "the vehicle told once")
+-- The game's Campaign memorial queues a copy of the shooter (CampaignMemorial.launch): the live
+-- one is told as the killer.
+local copied = soldier(15, "axis", 800)
+n = #kills
+bazookaHit(800, 100, 1.57, { x = gi.x, y = gi.y, id = gi.id, faction = gi.faction, tag = "rifle", vehicle = false })
+check(#kills == n + 1 and last().v == copied and last().k == gi, "a copy of the shooter is the live one")
 
 local mortared = soldier(8, "axis", 610)
 QM.Ordnance = { now = { g = { id = "t:shell" }, at = #player.explosions + 1 } }
@@ -3575,7 +3615,7 @@ done()
 /// mod's data under the mod.
 #[test]
 fn mod_save() {
-    let ser = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/ser.lua");
+    let ser = qm_schema::dev_decompile!().join("includes/ser.lua");
     if !ser.is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -3659,7 +3699,7 @@ done()
 /// kept through a reset, taken away.
 #[test]
 fn ribbons() {
-    let ser = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile/includes/ser.lua");
+    let ser = qm_schema::dev_decompile!().join("includes/ser.lua");
     if !ser.is_file() {
         eprintln!("skipping: decompiled game sources not found");
         return;
@@ -5631,7 +5671,7 @@ check(#sp == 4 and math.abs(sp[1][2] - 0.9) < 1e-6 and math.abs(sp[4][1] - 630) 
 sp = G.span_pieces(720, 200, "centre", "overflow")
 check(#sp == 4 and math.abs(sp[1][1] - 60) < 1e-6, "overflow from the centre: past both edges by 40")
 -- A town: two roads across, one along with a junction piece where they cross, crates along it.
-dirtRoad = img(90, 720)
+dirtRoad = img(90, 1217)
 local town = { length = 5000, groups = {
   streets = { span = "across", road = "dirt", count = 2, spacing = 800, area = { from = 1000, to = 4500 } },
   high_street = { span = "along", road = true, members = { { id = "sq", as = "decal", image = "dirt1" } }, junction = "sq",
@@ -5708,6 +5748,13 @@ ap = G.segment_pieces({ { 0, 0 }, { 50, 0 }, { 250, 0 } }, 200, false, false)
 check(ap[1][1] == -50, "a short first segment at the map's edge runs past it: " .. ap[1][1])
 ap = G.segment_pieces({ { 0, 0 }, { 0, 150 } }, 200, false, true)
 check(ap[1][2] == 50, "one short segment fixed at its end: the piece ends there: " .. ap[1][2])
+-- Rough ends lie over each other and past the line's ends, but not past a junction.
+ap = G.segment_pieces({ { 0, 0 }, { 450, 0 } }, 200, false, false, 50)
+check(#ap == 3 and ap[1][1] == 75 and ap[2][1] == 225 and ap[3][1] == 375, "overlapping by the rough ends")
+ap = G.segment_pieces({ { 0, 0 }, { 450, 0 } }, 200, true, true, 50)
+check(ap[1][1] == 100 and ap[2][1] == 225 and ap[3][1] == 350, "and kept off the junctions")
+ap = G.segment_pieces({ { 0, 0 }, { 0, 150 } }, 200, false, true, 50)
+check(#ap == 1 and ap[1][2] == 50, "a short line's one piece too")
 ap = G.segment_pieces({ { 0, 0 }, { 0, 150 } }, 200, true, false)
 check(ap[1][2] == 100, "fixed at its start: it starts there")
 check(math.abs(G.path_distance({ { 0, 0 }, { 100, 0 } }, 50, 30) - 30) < 1e-9, "distance to a line")
@@ -5744,10 +5791,10 @@ for _, c in ipairs(player.qmCrossings or {}) do if c.shape == "T" then tees = te
 check(tees == 2, "each lane ends at the main road in a T: " .. tees)
 for _, e in ipairs(player.road) do
   if e.qmMapGroup == "ex8:bend:lane" then
-    -- The game's road image is 720 long: a lane shorter than that ends at the junction.
+    -- The game's road image is 1217 long: a lane shorter than that ends at the junction.
     local j
     for _, c in ipairs(player.qmCrossings) do if math.abs(c.x - e.x) < 1 then j = c end end
-    if not (j and math.abs(e.y + 360 - j.y) < 1) then lanes_ok = false end
+    if not (j and math.abs(e.y + 1217 / 2 - j.y) < 1) then lanes_ok = false end
   end
 end
 check(lanes_ok, "the lanes stop at the main road, their pieces ending at the junction")
@@ -6961,6 +7008,14 @@ check(tf[fortified_boxCar_floor].offset[1] == -61.5, "centred again, not moved t
 tf[fortified_boxCar_floor] = { offset = { 5, 5 }, rotate = 0 }
 QM.Events.emit("game_loaded")
 check(tf[fortified_boxCar_floor].offset[1] == 5, "a mod's place is kept")
+-- A building the game can fortify without a picture of it (drawFiles.lua draws nil).
+barn_floor, magdeburgHouse_floor, workshop_floor = img(300, 200), img(240, 203), img(340, 253)
+fortified_workshop_floor = nil
+QM.Events.emit("battle_start")
+check(fortified_barn_floor == barn_floor and fortified_magdeburgHouse_floor == magdeburgHouse_floor,
+  "a fortified barn and Magdeburg house are drawn as their floors")
+check(fortified_workshop_floor ~= nil, "and the workshop has a picture")
+check(fortified_church_floor ~= church_floor, "the game's own pictures are left")
 
 -- Snow: true is snowy ground, snow falling anywhere and no grass or mud patches; "patchy"
 -- keeps the patches and mud; false is the plain ground where the step's would be snowy.
@@ -7842,7 +7897,8 @@ check(#printed == 0, "Trench mode's screen before a battle ends: nothing")
 QM.Events.emit("battle_won", "held")
 __qm_debrief_draw("trench")
 check(seen.screen == "trench" and seen.won == true and seen.how == "held", "the line held: won")
-check(#printed == 15 and printed[5].y == 470, "three lines on Trench mode's screen")
+check(#printed == 15 and printed[5].y == 448 and printed[5].x == 739 and printed[5].font == "nono", "three lines under Trench mode's summary button")
+check(printed[5].col[4] == 1, "whole: that screen has no uiFade")
 done()
 "#,
     );
@@ -8470,6 +8526,378 @@ check(said[1].text == "the rifle skill 2 is set by example_mod and by other_mod;
 check(said[1].mod == "other_mod", "under the later mod")
 QM.Skills.set({ class = "rifle", slot = 2, game = "light:3" })
 check(#said == 2 and said[2].text == "the rifle skill 2 is set by other_mod and by example_mod; example_mod's holds", said[2] and said[2].text)
+done()
+"#,
+    );
+}
+/// Ground (zones_runtime.lua): a map type's areas and pieces start their zones, spawns,
+/// garrisons and objectives with the battle; a zone is taken, contested and given back; spawns
+/// keep their rules and stop with their piece or their zone; a battle from a save goes on; a
+/// group's children go round a hand placement it fills; the type's entries are marked.
+#[test]
+fn zones_and_spawns() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "where_runtime.lua",
+            "images_runtime.lua",
+            "buffs_runtime.lua",
+            "map_runtime.lua",
+            "objectives_runtime.lua",
+            "waves_runtime.lua",
+            "maps_runtime.lua",
+            "mapgroups_runtime.lua",
+            "obstacles_runtime.lua",
+            "zones_runtime.lua",
+        ],
+        r##"
+local state = 1
+local function rnd(a, b)
+  state = (state * 48271) % 2147483647
+  if a == nil then return state / 2147483647 end
+  if b == nil then a, b = 1, a end
+  return a + state % (b - a + 1)
+end
+love = { math = { random = rnd, setRandomSeed = function(s) state = (s % 2146483646) + 1 end,
+    getRandomState = function() return tostring(state) end, setRandomState = function(s) state = tonumber(s) end },
+  graphics = { newImage = function(path) return { getWidth = function() return 100 end, getHeight = function() return 60 end } end } }
+function randNbr(n) return rnd(1, n) end
+local function img(w, h) return { getWidth = function() return w end, getHeight = function() return h end } end
+crate1, bg, cobbleRoad = img(60, 60), img(10, 10), img(120, 600)
+function mapSanity() return true end
+function roadClear() end
+function deleteRelatedCover() end
+function buffUpdate() end
+local said = {}
+function anounceStuff(t) said[#said + 1] = t end
+function spawnAxisTroops(x, y)
+  player.deployedTroops[#player.deployedTroops + 1] = { x = x, y = y, faction = "axis", health = 100, dead = 0, tag = "axis", weapon = {} }
+end
+player = { gameType = 1, gameState = 1, gainz = 1, endLine = 6000, missionTime = 0, groundType = {}, deco = {}, placeables = {},
+  buildings = {}, forest = {}, rocks = {}, leaves = {}, bgPatch = {}, road = {}, lootables = {}, deployedTroops = {},
+  deployedVehicles = {}, skill = {}, bc = {}, screenx = 0, screeny = 0 }
+--RUNTIMES--
+local Mt, Z, S, E = QM.Maps, QM.Zones, QM.Spawns, QM.Events
+local held = {}
+QM.AI = { hold = function(d) held[d] = true end, move = function(d, x, y) d.to = { x, y } end }
+
+Mt.define("t:town", { length = 6000,
+  roads = { { kind = "cobble", count = 1, from = 3000, to = 3001 } },
+  areas = {
+    { name = "village", from = 4000, to = 4400, top = 100, bottom = 500, zone = { owner = "axis", take = 4 },
+      spawns = { units = { { unit = "base", count = 3 } }, every = 10, first = 5, max_alive = 5, clear = 900, orders = "attack" },
+      objective = { kind = "hold", seconds = 3 } },
+    { x = 2000, y = 300, radius = 60, kind = "bog", obstacle = true, margin = 10, effects = { "t:bog" } },
+    { name = "never", chance = 0, zone = {} },
+    { name = "ruins", where = { modes = { "trench" } }, zone = {} },
+  },
+  groups = {
+    posts = { members = { { id = "post", object = "crate", garrison = { units = { { unit = "base", count = 2 } }, radius = 40 },
+        objective = { kind = "destroy", id = "posts", title = "Posts" } } },
+      count = 2, spacing = 300, area = { from = 5000, to = 5900 } },
+    nests = { members = { { id = "nest", object = "crate", spawns = { units = { { unit = "base" } }, every = 3, clear = 0, max_alive = 50 } } }, count = 0,
+      children = { stuff = { members = { { id = "bit", object = "crate" } }, per_parent = 2, parent_distance = { min = 80, max = 160 } } } },
+  },
+  fixed = { { x = 5500, y = 650, group = "nests" } } })
+check(Mt.build("t:town", 5), "built")
+local areas = Mt.areas()
+check(#areas == 2 and areas[1].name == "village" and areas[2].kind == "bog" and areas[2].r == 60, "areas: chance and where: " .. #areas)
+check(#QM.Obstacles.list("bog") == 1 and areas[2].obstacle and areas[2].margin == 10, "an area is an obstacle")
+local n = {}
+for _, q in ipairs(Mt.Groups.pieces()) do n[q.group] = (n[q.group] or 0) + 1 end
+check(n["t:town:fixed"] == 1 and n["t:town:nests"] == nil, "a slot is listed once")
+check(n["t:town:nests:stuff"] == 2, "its group's children go round it: " .. tostring(n["t:town:nests:stuff"]))
+check(#Mt.last_entries == 1 and Mt.last_entries[1][1] == "roads" and Mt.last_entries[1][2] == 1, "the road's entry marked")
+
+-- The battle.
+local clock = 0
+local function run_to(t)
+  while clock < t do
+    clock = clock + 1
+    player.missionTime = clock
+    E.tick()
+    if QM.Objectives.get("village") then QM.Objectives.check() end
+  end
+end
+player.gameState = 0
+E.tick()
+local troops = player.deployedTroops
+check(#troops == 4 and held[troops[1]], "garrisons at both posts, holding: " .. #troops)
+check(Z.owner("village") == "axis" and Z.get("never") == nil and Z.get("ruins") == nil, "zones")
+check(#Z.at(4200, 300) == 1 and #Z.at(10, 10) == 0 and Z.list()[1].box[1] == 4000, "at and list")
+local O = QM.Objectives
+check(#O.list() == 2 and O.get("village").box and O.get("posts").mark, "objectives: one for the group, one for the area")
+for i = #troops, 1, -1 do table.remove(troops, i) end
+
+-- Spawns: first at 5, up to max_alive, on the attack, none too near the squad.
+local man = { x = 3000, y = 300, faction = "allied", playerControlled = 1, health = 100, dead = 0 }
+troops[1] = man
+local spawned = 0
+E.on("zone_spawned", function(id, men) if id == "village" then spawned = spawned + #men end end)
+run_to(6)
+check(spawned == 3 and S.alive("village") == 3, "a group at 5 seconds: " .. spawned)
+local one for _, d in ipairs(troops) do if d.qmSpawnZone == "village" then one = d end end
+check(one.x >= 3940 and one.x <= 4460 and one.to[1] == 3000, "in the zone, sent at the squad")
+run_to(16)
+check(S.alive("village") == 5, "cut to max_alive: " .. S.alive("village"))
+run_to(27)
+check(S.alive("village") == 5, "no more while they live")
+
+-- The nest's come until it is destroyed.
+local nests = S.list()
+local nest for _, z in ipairs(nests) do if z.id ~= "village" then nest = z end end
+check(nest and nest.made > 0, "a piece's spawns")
+for i = #player.placeables, 1, -1 do
+  local e = player.placeables[i]
+  if e.qmGroundId == nest.id then table.remove(player.placeables, i) end
+end
+run_to(31)
+check(#S.list() == 1, "gone with the piece")
+
+-- The squad takes the village: contested first, then alone, then lost ground while it is empty.
+local taken = {}
+E.on("zone_taken", function(id, side, was) taken[#taken + 1] = id .. ":" .. tostring(side) .. ":" .. tostring(was) end)
+man.x, man.y = 4200, 300
+local guard = { x = 4200, y = 200, faction = "axis", health = 100, dead = 0 }
+for i = #troops, 1, -1 do if troops[i] ~= man then table.remove(troops, i) end end
+troops[2] = guard
+run_to(33)
+check(Z.get("village").held == 0 and Z.owner("village") == "axis", "contested: nobody takes it")
+guard.health = 0
+run_to(35)
+check(Z.get("village").by == "allied" and Z.get("village").held == 2, "being taken: " .. Z.get("village").held)
+
+-- A save here: read back, the battle goes on where it was, with nothing put down twice.
+local before = #troops
+player.gameState = 1
+local ground = player.qmGround
+E.lastState = nil
+player.gameState = 0
+E.tick()
+check(player.qmGround == ground and Z.get("village").held == 2 and #troops == before, "a battle from a save goes on")
+man.x = 100
+run_to(36)
+check(Z.get("village").held == 1, "given back while nobody is there")
+for i = #troops, 1, -1 do if troops[i] ~= man then table.remove(troops, i) end end
+man.x = 4200
+run_to(40)
+check(Z.owner("village") == "allied" and taken[1] == "village:allied:axis" and said[#said] == "village taken", "taken: " .. tostring(taken[1]))
+local made = S.list()[1].made
+man.x = 100
+run_to(60)
+check(S.list()[1].made == made, "no spawns while the enemy does not hold it")
+check(Z.set("village", "axis") and said[#said] == "village lost", "set from Lua")
+run_to(80)
+check(S.list()[1].made > made, "and they come again")
+check(QM.Objectives.get("village").state == "met", "the squad alone in it for 3 seconds: " .. QM.Objectives.get("village").held)
+
+-- From Lua, in a battle and before one.
+check(S.add("t:x", { area = { x = 1000, y = 300, radius = 50 }, units = { { unit = "base", count = 1 } }, every = 1000, clear = 5000 }), "add")
+check(#S.run("t:x") == 1, "run: now, whatever the rules")
+Z.define("t:hill", { area = { from = 100, to = 300 }, name = "The hill" })
+check(Z.get("t:hill").owner == nil and Z.get("t:hill").box[4] == 720, "nobody's, over the whole height")
+player.gameState = 1
+E.tick()
+check(player.qmGround == nil and #Z.list() == 0, "over with the battle")
+player.gameState = 0
+E.tick()
+check(Z.get("t:hill") ~= nil and Z.owner("village") == "axis", "the next battle starts afresh")
+Z.remove("t:hill")
+check(Z.get("t:hill") == nil, "removed")
+done()
+"##,
+    );
+}
+
+/// QM.Obstacles in the game's own steering (includes/infantryHazards.lua with the hooks in): a
+/// box or circle in the way is walked round, the lookahead and the extra lane steps follow
+/// configure, a soldier inside one is not held, the Campaign's player soldiers only when asked,
+/// a new map empties the list and Mazocore's shift moves it.
+#[test]
+fn obstacles_steering() {
+    let path = qm_schema::dev_decompile!().join("includes/infantryHazards.lua");
+    let Ok(game) = std::fs::read_to_string(&path) else {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    };
+    let meta = crate::patch::plan::ModMeta {
+        features: ["obstacles".to_string()].into_iter().collect(),
+        ..Default::default()
+    };
+    let mut text = game;
+    for p in crate::patch::obstacles::build_obstacle_patches(&[meta]) {
+        let crate::patch::Patch::Regex(p) = p else {
+            panic!("a regex patch")
+        };
+        let mut rope = crop::Rope::from(text.as_str());
+        p.apply("includes/infantryHazards.lua", &mut rope, Path::new("test"))
+            .unwrap();
+        text = rope.to_string();
+    }
+    let file = std::env::temp_dir().join(format!("qm_hazards_{}.lua", std::process::id()));
+    std::fs::write(&file, &text).unwrap();
+    let body = r#"
+randNbr = function(n) return 1 end
+reset = 0
+function mapReset() reset = reset + 1 end
+package.loaded["includes/worldOrigin"] = { shift = function(p, delta) return true, delta + 0.125 end }
+--RUNTIMES--
+local H = dofile([[--FILE--]])
+local O = QM.Obstacles
+player = { fire = {}, groundType = {}, gameType = 1, endLine = 5000 }
+local s = { x = 100, y = 300, targetx = 900, targety = 300, pinned = 0, temporaryStop = 0, onFire = 0,
+  playerControlled = 1, skill = 50, spec = "", rotation = 0 }
+local function steer() H.refresh(player) return H.steer(player, s) end
+check(steer() == nil, "nothing in the way: straight on")
+local box = O.add({ x = 250, y = 300, w = 60, h = 60, tag = "crate" }, "example_mod")
+local bx, by = steer()
+check(bx and math.abs(by - 300) > 30, "a box in the way: a lane round it")
+check(O.crossing(100, 300, 900, 300) == box and #O.at(250, 300) == 1 and #O.at(100, 300) == 0, "crossing and at")
+check(#O.list("crate") == 1 and #O.list("other") == 0, "list by tag")
+O.clear()
+check(steer() == nil, "cleared: straight on")
+O.add({ x = 250, y = 340, w = 20, h = 20 })
+check(steer() == nil, "beside the line: straight on")
+O.clear()
+O.add({ x = 250, y = 340, w = 20, h = 20, margin = 40 })
+check(steer() ~= nil, "a margin brings it into the way")
+O.clear()
+O.add({ x = 600, y = 300, r = 40 })
+check(steer() == nil, "beyond the game's 260 px: not seen yet")
+O.configure({ lookahead = 600 })
+check(steer() ~= nil, "a longer lookahead sees it")
+O.configure({ lookahead = false })
+check(O.config().lookahead == nil and steer() == nil, "and back to the game's")
+s.x = 600
+check(steer() == nil, "a soldier standing in one is not held by it")
+s.x = 100
+-- Three boxes touching, across the way: the lane goes round all three.
+O.clear()
+for _, y in ipairs({ 240, 300, 360 }) do O.add({ box = { 230, y - 30, 270, y + 30 } }) end
+O.configure({ chain = 0 })
+check(steer() == false, "with no extra lane steps the soldier waits")
+O.configure({ chain = 8 })
+bx, by = steer()
+check(bx and (by < 210 or by > 390), "with them he goes round the whole row (" .. tostring(by) .. ")")
+-- The Campaign: the player's own soldiers are the player's to steer, unless a mod asks.
+player.gameType = 0
+check(steer() == nil, "Campaign: the player's soldier walks where he was sent")
+O.configure({ player_soldiers = true })
+check(steer() ~= nil, "unless player_soldiers is on")
+O.configure({ player_soldiers = false })
+player.gameType = 1
+-- Many far away cost nothing here: only the cells along the line are looked at.
+for i = 1, 3000 do O.add({ x = 3000 + i * 20, y = (i * 37) % 700, r = 10 }) end
+check(steer() ~= nil and #O.list() == 3003, "thousands elsewhere on the map")
+-- Wrong specs are refused.
+check(O.add({ x = 1 }) == nil and O.add({ x = 1, y = 2, w = -3, h = 4 }) == nil, "a spec with no size is refused")
+-- Mazocore's shift moves them with the world; a new map empties the list.
+local first = O.list()[1]
+local x0 = first.x
+package.loaded["includes/worldOrigin"].shift(player, 400)
+check(first.x == x0 - 400.125, "moved with the world, by the amount the game used")
+mapReset()
+check(reset == 1 and #O.list() == 0, "a new map: the list is empty")
+check(steer() == nil, "and nothing is in the way")
+done()
+"#
+    .replace("--FILE--", &file.display().to_string());
+    run(&["events_runtime.lua", "obstacles_runtime.lua"], &body);
+    let _ = std::fs::remove_file(&file);
+}
+
+/// QM.Particles, QM.Decals and QM.Draw: the game's loop runs as it is unless a taker runs it
+/// over part of the list (the game's list standing in while it does); registered types live on
+/// QuarterMaster's lists, move as the game's top particles do, are swept, emptied with the map
+/// and moved with Mazocore's world; nothing of the game is wrapped until a mod uses them.
+#[test]
+fn draw_layers() {
+    run(
+        &["events_runtime.lua", "draw_runtime.lua"],
+        r#"
+drawn = {}
+love = { graphics = { draw = function(img, x) drawn[#drawn + 1] = { img = img, x = x } end,
+  setColor = function() end }, math = { colorFromBytes = function(r, g, b, a) return r, g, b, a end } }
+local function image(name) return { name = name, getWidth = function() return 10 end, getHeight = function() return 10 end } end
+blood1, spark, shell = image("blood1"), image("spark"), image("shell")
+gameAdds = 0
+function addParticle(p, typez, x, y, r) gameAdds = gameAdds + 1 p.typez, p.sprite, p.x, p.y = typez, typez, x, y end
+gameUpdates = 0
+function particleUpdate(dt) gameUpdates = gameUpdates + 1 end
+function topParticleUpdate(dt) end
+swept = 0
+function broomerButton() swept = swept + 1 end
+resets = 0
+function mapReset() resets = resets + 1 end
+package.loaded["includes/worldOrigin"] = { shift = function(p, d) return true, d end }
+local origUpdate = particleUpdate
+player = { gameType = 1, deco = { { name = "blood1", x = 1 }, { name = "blood1", x = 2 }, { name = "blood1", x = 3 } },
+  particles = {}, topParticles = {} }
+--RUNTIMES--
+local D, P, C = QM.Draw, QM.Particles, QM.Decals
+check(particleUpdate == origUpdate, "nothing wrapped before a mod uses the layers")
+-- The game's loop as the hook hands it over: it draws player.deco.
+local seen
+local function loop() seen = {} for n = 1, #player.deco do seen[#seen + 1] = player.deco[n].x end end
+__qm_layer("decals", loop)
+check(#seen == 3 and D.hooked("decals"), "by default the game's loop runs over the game's list")
+-- A taker runs it over part of the list.
+local mine = player.deco
+D.take("decals", function(list, draw) draw({ list[2] }) end, "example_mod")
+__qm_layer("decals", loop)
+check(#seen == 1 and seen[1] == 2 and player.deco == mine, "a taker draws a part; the game's list is back after")
+check(D.taken("decals") == "example_mod", "taken")
+D.take("decals", function(list, draw) draw({ list[1] }) error("broken") end, "example_mod")
+__qm_layer("decals", loop)
+check(player.deco == mine and D.taken("decals") == nil, "a taker that fails is dropped, the list put back")
+__qm_layer("decals", loop)
+check(#seen == 3, "and the game's loop runs again")
+-- Registered decals on QuarterMaster's list, drawn after the game's.
+C.register("example_scorch", { image = "blood1" })
+check(particleUpdate ~= origUpdate, "registering wraps the game's update")
+local d = C.add("example_scorch", 50, 60, 0, 10, { tint = "red", bad = {} })
+drawn = {}
+__qm_layer("decals", loop)
+check(#drawn == 1 and drawn[1].img == blood1 and drawn[1].x == 50 and d.tint == "red" and d.bad == nil, "the registered decal is drawn after the game's")
+local custom = 0
+C.register("example_mark", { draw = function(e) custom = custom + 1 end, live = true })
+C.add("example_mark", 5, 5)
+__qm_layer("decals", loop)
+check(custom == 1 and C.isLive({ name = "example_mark" }) and not C.isLive(d), "its own draw; live")
+local v = D.version.decals
+check(C.remove(d) and D.version.decals == v + 1, "remove, and the version moves")
+-- Particles: registered on QuarterMaster's list, others through the game.
+P.register("example_spark", { setup = function(p) p.sprite = "spark" p.velocity = 60 p.drag = 1 p.lifeSpan = 0.5 end,
+  on_death = function(p) died = (died or 0) + 1 end })
+local p = P.spawn("example_spark", 100, 100, 0)
+check(#P.list() == 1 and p.sprite == "spark" and p.scale == 1 and #player.particles == 0, "a registered type goes on QuarterMaster's list")
+local g = P.spawn("smoke1", 1, 1, 0)
+check(gameAdds == 1 and player.particles[1] == g, "another goes through the game's addParticle onto its list")
+local raw = {}
+addParticle(raw, "example_spark", 3, 4, 0)
+check(raw.sprite == "spark" and gameAdds == 1, "the game's addParticle gives a registered type its setup")
+particleUpdate(0.1)
+check(gameUpdates == 1 and p.velocity < 60 and p.y ~= 100, "the game's update runs, then ours moves it")
+for _ = 1, 10 do particleUpdate(0.1) end
+check(#P.list() == 0 and died == 1, "it ends, once")
+local a = P.spawn("example_spark", 1, 1, 0)
+P.register("example_ash", { setup = function(q) q.lifeSpan = 99 end, broom = false })
+local keep = P.spawn("example_ash", 2, 2, 0)
+broomerButton()
+check(swept == 1 and #P.list() == 1 and P.list()[1] == keep, "Classic's broom sweeps ours, but not a type that says broom = false")
+player.gameType = 0
+C.add("example_scorch", 1, 1)
+broomerButton()
+check(#C.list() == 1, "outside Classic the broom leaves them, as the game's does")
+package.loaded["includes/worldOrigin"].shift(player, 100)
+check(keep.x == -98, "moved with Mazocore's world")
+mapReset()
+check(resets == 1 and #P.list() == 0 and #C.list() == 0, "a new map empties them")
+-- Top particles.
+P.register("example_ember", { setup = function(q) q.lifeSpan = 9 end, top = true })
+P.spawn("example_ember", 1, 1, 0)
+check(#P.list(true) == 1 and #P.list() == 0, "top = true: the top list")
 done()
 "#,
     );

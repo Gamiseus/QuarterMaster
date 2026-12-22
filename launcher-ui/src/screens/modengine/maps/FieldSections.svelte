@@ -36,6 +36,7 @@
     parent: "modengine.maps_editor.section_parent",
     paths: "modengine.maps_editor.section_paths",
     battle: "modengine.maps_editor.section_battle",
+    area: "modengine.maps_editor.section_area",
     placed: "modengine.maps_editor.section_placed",
     piece: "modengine.maps_editor.section_piece",
     look: "modengine.maps_editor.section_look",

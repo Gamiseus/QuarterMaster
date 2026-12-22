@@ -45,6 +45,8 @@ function Img:typeOf(t) return t == "Image" or t == "Texture" or t == "Drawable" 
 function Img:setFilter() end
 function Img:setWrap() end
 function Img:getFilter() return "linear", "linear" end
+function Img:setMipmapFilter() end
+function Img:getMipmapFilter() return nil end
 function Img:release() end
 local function is_image(v) return getmetatable(v) == Img end
 local function image(name, path, w, h)
@@ -99,6 +101,7 @@ love.math = lenient({
 local G = lenient({})
 love.graphics = G
 G.newImage = function(src)
+  if type(src) == "table" and src.qmData then return image(nil, nil, src.w, src.h) end
   if type(src) == "table" and src.bytes then
     local w, h = png_size(src.bytes)
     return image(nil, nil, w, h)
@@ -121,7 +124,23 @@ G.newShader = function() return lenient({}) end
 G.newQuad = function(x, y, w, h) return { qmQuad = { x or 0, y or 0, w or 0, h or 0 } } end
 G.newParticleSystem = function() return lenient({}) end
 G.newSpriteBatch = function() return lenient({}) end
-love.image = lenient({ newImageData = function(w, h) return { qmData = true, w = w, h = h } end })
+-- Image data, new or read from a game file (its size from the game's list); the game recolours
+-- some as it loads (mapPixel), which changes nothing here.
+local Data = {}
+Data.__index = function(_, k) return Data[k] or nop end
+function Data:getWidth() return self.w end
+function Data:getHeight() return self.h end
+function Data:getDimensions() return self.w, self.h end
+function Data:mapPixel() end
+function Data:getPixel() return 0, 0, 0, 0 end
+function Data:setPixel() end
+love.image = lenient({ newImageData = function(w, h)
+  if type(w) == "string" then
+    local f = game_file(w)
+    w, h = f and f.w or 1, f and f.h or 1
+  end
+  return setmetatable({ qmData = true, w = w, h = h }, Data)
+end })
 love.filesystem = lenient({
   newFileData = function(bytes, name) return { bytes = bytes, name = name } end,
   getInfo = function() return nil end,
@@ -131,7 +150,7 @@ love.filesystem = lenient({
 love.timer = lenient({ getTime = os.clock, getDelta = function() return 1 / 60 end })
 love.audio = lenient({ newSource = function() return lenient({}) end })
 love.sound = lenient({})
-love.window = lenient({})
+love.window = lenient({ getMode = function() return 1280, 720, {} end, getFullscreen = function() return false end })
 love.mouse = lenient({ getX = function() return 0 end, getY = function() return 0 end, getPosition = function() return 0, 0 end })
 love.keyboard = lenient({ isDown = function() return false end })
 love.system = lenient({ getOS = function() return "Windows" end })
@@ -198,17 +217,19 @@ if type(RUN.draw_files) == "string" then
     return chunk()
   end
 end
-for _, f in ipairs({ "ai", "urb_engine", "localisation", "drawFiles", "particlesSystem", "mapBuild", "bcChecks", "mnb2",
-  "external", "mapGeneration", "vehicleEngine", "trench", "directives" }) do
-  local ok, err = pcall(require, "includes/" .. f)
-  if not ok then warn("the game's includes/" .. f .. ".lua: " .. tostring(err)) end
-end
+-- main.lua first: it loads the game's modules into globals (SoldierStats, Weapons ...) before
+-- the files that read them as they load. Then any file it did not get to, on its own.
 do
   local chunk, err = loadfile(GAME .. "/main.lua")
   if not chunk then warn("the game's main.lua: " .. tostring(err)) else
     local ok, e = pcall(chunk)
     if not ok then warn("the game's main.lua: " .. tostring(e)) end
   end
+end
+for _, f in ipairs({ "ai", "urb_engine", "localisation", "drawFiles", "particlesSystem", "mapBuild", "bcChecks", "mnb2",
+  "external", "mapGeneration", "vehicleEngine", "trench", "directives" }) do
+  local ok, err = pcall(require, "includes/" .. f)
+  if not ok then warn("the game's includes/" .. f .. ".lua: " .. tostring(err)) end
 end
 
 -- The game's love.load: its fonts, timers and the rest its drawing reads. Then each image
@@ -268,6 +289,20 @@ player.screenx, player.screeny, player.masterScreenx, player.bgx = 0, 0, 0, 0
 -- any day.
 specialEvent = nil
 seed(RUN.seed)
+
+-- The Campaign's ground for the step, by the game's own lines: menu_goButton picks it as the
+-- battle starts, after the map is built (a map type's own ground is held over it).
+do
+  local f = io.open(GAME .. "/includes/bcChecks.lua", "rb")
+  local s = f and f:read("*a") or ""
+  if f then f:close() end
+  local at = s:find('bg = love.graphics.newImage("sprites/mudBg.png")', 1, true)
+  local from, to
+  for i in s:sub(1, at or 1):gmatch("()\n  if%(") do from = i end
+  if from then _, to = s:find("\n  end", at, true) end
+  local chunk = to and loadstring(s:sub(from, to), "=the battle's ground")
+  if not (chunk and pcall(chunk)) then warn("the battle's ground could not be read from the game") end
+end
 
 local built, berr
 if RUN.gen.kind == "type" then
@@ -357,9 +392,24 @@ if type(player.qmMapType) == "string" and QM and QM.Maps and QM.Maps.Groups then
     emit("P\t" .. tostring(pc.group) .. "\t" .. tostring(pc.member) .. "\t" .. bx[1] .. "\t" .. bx[2] .. "\t" .. bx[3] .. "\t" .. bx[4]
       .. "\t" .. (pc.fixed and tostring(pc.fixed) or "-"))
   end
+  -- Areas: whether soldiers are taken round them and how far, and a drawn one's place in areas.
+  local function word(s) return (tostring(s or "-"):gsub("[\r\n\t]", " ")) end
   for _, a in ipairs(QM.Maps.areas and QM.Maps.areas() or {}) do
-    if a.r then emit("A\t" .. tostring(a.kind) .. "\tc\t" .. a.x .. "\t" .. a.y .. "\t" .. a.r)
-    elseif a.box then emit("A\t" .. tostring(a.kind) .. "\tb\t" .. a.box[1] .. "\t" .. a.box[2] .. "\t" .. a.box[3] .. "\t" .. a.box[4]) end
+    local nums = a.r and { a.x, a.y, a.r } or a.box
+    if nums then
+      emit("A\t" .. word(a.kind) .. "\t" .. (a.r and "c" or "b") .. "\t" .. (a.obstacle and 1 or 0) .. "\t" .. (tonumber(a.margin) or 0)
+        .. "\t" .. (a.index and tostring(a.index - 1) or "-") .. "\t" .. table.concat(nums, "\t"))
+    end
+  end
+  -- The type's own roads, buildings and objects, by entry.
+  for i, q in ipairs(QM.Maps.last_entries or {}) do
+    if i <= 3000 then emit("Y\t" .. q[1] .. "\t" .. (q[2] - 1) .. "\t" .. table.concat(q[3], "\t")) end
+  end
+  -- Pieces with something that starts with the battle.
+  for _, key in ipairs(QM.Maps.Groups.KEPT) do
+    for i, w in ipairs(QM.Maps.with(key)) do
+      if i <= 500 then emit("K\t" .. key .. "\t" .. w.entry.x .. "\t" .. w.entry.y) end
+    end
   end
 end
 
@@ -480,7 +530,7 @@ end
 G.print, G.printf = function() end, function() end
 
 -- Timers of the game's interface that a battle has running by now.
-for _, k in ipairs({ "majorTimer", "dragTimerz", "specSoundSpam" }) do
+for _, k in ipairs({ "majorTimer", "dragTimerz", "specSoundSpam", "gameClock" }) do
   if rawget(_G, k) == nil then rawset(_G, k, 0) end
 end
 local ok, derr = xpcall(drawState0, debug.traceback)

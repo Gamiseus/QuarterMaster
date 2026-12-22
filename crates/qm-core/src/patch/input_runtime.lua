@@ -7,6 +7,7 @@ _G.QM = _G.QM or {}
 local input = {}
 _G.QM.Input = input
 
+-- QuarterMaster's old Controls screen number: setting menuPage to it opens the Controls tab.
 input.PAGE_CONTROLS = 87
 
 -- State Storage
@@ -32,11 +33,9 @@ input.waitingForRelease = false
 -- Persistence & Conflicts
 input.pendingConflict = nil  -- { actionId, slot, newKey, conflictingId, conflictingSlot }
 input.savedKeybinds = {}     -- Persistent table saved to saveKeybinds.lua
-input.previousPage = 86
-
 -- Row Pagination
 input.pageIndex = 1
-input.visibleRows = 11
+input.visibleRows = 9      -- rows on a page of the Controls tab
 
 -- Sound helper
 local function playClickSound()
@@ -50,17 +49,6 @@ local function playClickSound()
 end
 
 -- Text drawing helper with 1px drop shadow
-local function drawCleanShadowText(text, x, y, limit, align, font, textColor)
-  local f = font or cardFont or bigFont
-  local fade = uiFade or 255
-  local tc = textColor or { 255, 255, 255, fade }
-
-  if f then love.graphics.setFont(f) end
-  love.graphics.printf({{love.math.colorFromBytes(0, 0, 0, math.min(180, fade))}, text}, x + 1, y + 1, limit or 200, align or "left")
-  love.graphics.printf({{love.math.colorFromBytes(tc[1], tc[2], tc[3], tc[4] or fade)}, text}, x, y, limit or 200, align or "left")
-end
-
--- Key display name formatting
 local KEY_LABELS = {
   lctrl = "L-CTRL", rctrl = "R-CTRL", ctrl = "CTRL",
   lshift = "L-SHIFT", rshift = "R-SHIFT", shift = "SHIFT",
@@ -523,6 +511,26 @@ local function initVanillaActions()
     type = "trigger",
     vanillaKey = "h",
     description = "Orders all player-controlled soldiers to stop moving",
+  })
+  input.registerAction({
+    id = "inspect_soldier",
+    name = "Inspect Soldier",
+    category = "Squad Orders",
+    tab = "vanilla",
+    default = "i",
+    type = "trigger",
+    vanillaKey = "i",
+    description = "Says how the selected soldier is doing, in a battle",
+  })
+  input.registerAction({
+    id = "field_drills",
+    name = "Field Drills",
+    category = "Training",
+    tab = "vanilla",
+    default = "f2",
+    type = "trigger",
+    vanillaKey = "f2",
+    description = "Starts the next field drill in a training battle, or stops them",
   })
   input.registerAction({
     id = "grouping",
@@ -1058,28 +1066,9 @@ function input.handleMouseReleased(x, y, button, ...)
 end
 
 function input.handleWheelMoved(x, y)
-  if menuPage == input.PAGE_CONTROLS then
-    local filtered = {}
-    for _, act in ipairs(input.actions) do
-      if act.tab == input.activeTab then
-        table.insert(filtered, act)
-      end
-    end
-    local totalPages = math.max(1, math.ceil(#filtered / input.visibleRows))
-
-    if y > 0 then
-      input.pageIndex = math.max(1, input.pageIndex - 1)
-      playClickSound()
-    elseif y < 0 then
-      input.pageIndex = math.min(totalPages, input.pageIndex + 1)
-      playClickSound()
-    end
-  end
-
-  -- Screen 86 (Mod Options) pages its option rows the same way.
-  if _G.QM and _G.QM.Menu and _G.QM.Menu.scrollOptions and menuPage == _G.QM.Menu.PAGE_MOD_OPTIONS then
-    _G.QM.Menu.scrollOptions(y)
-  end
+  -- On QuarterMaster's page the wheel turns the list under it a page.
+  local page = _G.QM and _G.QM.Menu and _G.QM.Menu.page
+  if page and page.wheel and page.wheel(y) then return end
 
   if input.origWheelMoved then
     input.origWheelMoved(x, y)
@@ -1184,493 +1173,6 @@ function input.applyConfigs(compiledData)
         input.registerAction(kb)
       end
     end
-  end
-end
-
--- ============================================================================
--- SCREEN 87: CONTROLS CONFIGURATION UI
--- ============================================================================
-
-function _G.menu_controlsButton()
-  playClickSound()
-  input.previousPage = menuPage or 86
-  menuPage = input.PAGE_CONTROLS
-  input.pageIndex = 1
-  input.capturingAction = nil
-  input.capturingSlot = 1
-  input.heldKeys = {}
-  input.capturedCombo = {}
-  input.waitingForRelease = false
-  input.pendingConflict = nil
-  mouseOverText = ""
-  contextualText = ""
-end
-
-function input.registerControlsButtons()
-  local visibleTabs = input.getVisibleTabs()
-  local foundActive = false
-  for _, t in ipairs(visibleTabs) do
-    if t == input.activeTab then foundActive = true; break end
-  end
-  if not foundActive then
-    input.activeTab = visibleTabs[1] or "vanilla"
-  end
-
-  buttons[#buttons + 1] = Button.new(32, 686, 60, 30, "qm_ctrl_back", "active", true, mouseOverBack)
-  _G.qm_ctrl_backButton = function()
-    playClickSound()
-    menuPage = input.previousPage or 1
-    mouseOverText = ""
-    contextualText = ""
-  end
-  buttons[#buttons + 1] = Button.new(110, 686, 210, 30, "qm_reset_tab", "active", true, "Reset current tab to default keybindings")
-
-  _G.qm_reset_tabButton = function()
-    playClickSound()
-    input.resetTab(input.activeTab)
-  end
-
-  -- Tab Bar Pagination Buttons
-  local totalTabPages = math.max(1, math.ceil(#visibleTabs / input.tabsPerPage))
-  if input.tabPageIndex > totalTabPages then input.tabPageIndex = totalTabPages end
-  if input.tabPageIndex < 1 then input.tabPageIndex = 1 end
-
-  local tabStartX = 30
-  local tabY = 175
-  local tabW = 145
-  local tabH = 26
-  local tabGap = 8
-
-  if #visibleTabs > input.tabsPerPage then
-    tabStartX = 65
-    if input.tabPageIndex > 1 then
-      buttons[#buttons + 1] = Button.new(30, tabY, 28, tabH, "qm_kbtab_prev", "active", true, "Previous controls tab page")
-      _G.qm_kbtab_prevButton = function()
-        playClickSound()
-        input.tabPageIndex = math.max(1, input.tabPageIndex - 1)
-      end
-    end
-
-    if input.tabPageIndex < totalTabPages then
-      local nextX = tabStartX + input.tabsPerPage * (tabW + tabGap)
-      buttons[#buttons + 1] = Button.new(nextX, tabY, 28, tabH, "qm_kbtab_next", "active", true, "Next controls tab page")
-      _G.qm_kbtab_nextButton = function()
-        playClickSound()
-        input.tabPageIndex = math.min(totalTabPages, input.tabPageIndex + 1)
-      end
-    end
-  end
-
-  local tStart = (input.tabPageIndex - 1) * input.tabsPerPage + 1
-  local tEnd = math.min(#visibleTabs, tStart + input.tabsPerPage - 1)
-
-  for tIdx = tStart, tEnd do
-    local tabKey = visibleTabs[tIdx]
-    local tabName = input.tabNames[tabKey] or tabKey:upper()
-    local relIdx = tIdx - tStart
-    local tabX = tabStartX + relIdx * (tabW + tabGap)
-    local btnLabel = "qm_tab_" .. tabKey
-
-    buttons[#buttons + 1] = Button.new(tabX, tabY, tabW, tabH, btnLabel, "active", true, "Switch to " .. tabName)
-    _G[btnLabel .. "Button"] = function()
-      playClickSound()
-      input.activeTab = tabKey
-      input.pageIndex = 1
-      input.capturingAction = nil
-      input.capturingSlot = 1
-      input.heldKeys = {}
-      input.capturedCombo = {}
-      input.waitingForRelease = false
-      input.pendingConflict = nil
-    end
-  end
-
-  -- Filter actions for active tab
-  local filtered = {}
-  for _, act in ipairs(input.actions) do
-    if act.tab == input.activeTab then
-      table.insert(filtered, act)
-    end
-  end
-
-  local totalPages = math.max(1, math.ceil(#filtered / input.visibleRows))
-  if input.pageIndex > totalPages then input.pageIndex = totalPages end
-  if input.pageIndex < 1 then input.pageIndex = 1 end
-
-  -- Action Rows
-  local startY = 230
-  local rowH = 34
-  local startIndex = (input.pageIndex - 1) * input.visibleRows + 1
-  local endIndex = math.min(#filtered, startIndex + input.visibleRows - 1)
-
-  for i = startIndex, endIndex do
-    local act = filtered[i]
-    local relIndex = i - startIndex
-    local rowY = startY + relIndex * rowH
-
-    -- Primary Bind Slot Button (x = 460, width = 175)
-    local slot1Label = "qm_bind1_" .. act.id
-    buttons[#buttons + 1] = Button.new(460, rowY - 4, 175, 26, slot1Label, "active", true, "Click to reassign primary key (Esc to clear)")
-    _G[slot1Label .. "Button"] = function()
-      playClickSound()
-      if input.capturingAction == act.id and input.capturingSlot == 1 then
-        input.capturingAction = nil
-        input.heldKeys = {}
-        input.capturedCombo = {}
-        input.waitingForRelease = false
-      else
-        input.capturingAction = act.id
-        input.capturingSlot = 1
-        input.heldKeys = {}
-        input.capturedCombo = {}
-        input.waitingForRelease = false
-        input.pendingConflict = nil
-      end
-    end
-
-    -- Secondary Bind Slot Button (x = 645, width = 175)
-    local slot2Label = "qm_bind2_" .. act.id
-    buttons[#buttons + 1] = Button.new(645, rowY - 4, 175, 26, slot2Label, "active", true, "Click to reassign secondary key (Esc to clear)")
-    _G[slot2Label .. "Button"] = function()
-      playClickSound()
-      if input.capturingAction == act.id and input.capturingSlot == 2 then
-        input.capturingAction = nil
-        input.heldKeys = {}
-        input.capturedCombo = {}
-        input.waitingForRelease = false
-      else
-        input.capturingAction = act.id
-        input.capturingSlot = 2
-        input.heldKeys = {}
-        input.capturedCombo = {}
-        input.waitingForRelease = false
-        input.pendingConflict = nil
-      end
-    end
-
-    -- Reset Button (x = 830, width = 60)
-    local resetLabel = "qm_rst_" .. act.id
-    buttons[#buttons + 1] = Button.new(830, rowY - 4, 60, 26, resetLabel, "active", true, "Reset to default keys")
-    _G[resetLabel .. "Button"] = function()
-      playClickSound()
-      input.resetAction(act.id)
-    end
-  end
-
-  -- Action Rows Page Navigation Buttons (x = 460 to 730)
-  if totalPages > 1 then
-    if input.pageIndex > 1 then
-      buttons[#buttons + 1] = Button.new(460, 686, 80, 30, "qm_page_prev", "active", true, "Previous controls page")
-      _G.qm_page_prevButton = function()
-        playClickSound()
-        input.pageIndex = math.max(1, input.pageIndex - 1)
-      end
-    end
-
-    if input.pageIndex < totalPages then
-      buttons[#buttons + 1] = Button.new(650, 686, 80, 30, "qm_page_next", "active", true, "Next controls page")
-      _G.qm_page_nextButton = function()
-        playClickSound()
-        input.pageIndex = math.min(totalPages, input.pageIndex + 1)
-      end
-    end
-  end
-
-  -- Conflict resolution buttons
-  if input.pendingConflict ~= nil then
-    buttons[#buttons + 1] = Button.new(410, 390, 130, 30, "qm_conf_replace", "active", true, "Rebind and remove from previous action")
-    buttons[#buttons + 1] = Button.new(550, 390, 160, 30, "qm_conf_both", "active", true, "Keep both actions bound to this key")
-    buttons[#buttons + 1] = Button.new(720, 390, 110, 30, "qm_conf_cancel", "active", true, "Cancel key assignment")
-
-    _G.qm_conf_replaceButton = function()
-      playClickSound()
-      local p = input.pendingConflict
-      if p then
-        input.clearBindingSlot(p.conflictingId, p.conflictingSlot)
-        input.setBindingSlot(p.actionId, p.slot, p.newKey, false)
-      end
-      input.pendingConflict = nil
-    end
-
-    _G.qm_conf_bothButton = function()
-      playClickSound()
-      local p = input.pendingConflict
-      if p then
-        input.setBindingSlot(p.actionId, p.slot, p.newKey, true)
-      end
-      input.pendingConflict = nil
-    end
-
-    _G.qm_conf_cancelButton = function()
-      playClickSound()
-      input.pendingConflict = nil
-    end
-  end
-end
-
-function input.drawControlsMenu()
-  local fade = uiFade or 255
-  local mx, my = love.mouse.getPosition()
-  local visibleTabs = input.getVisibleTabs()
-
-  drawCleanShadowText("CONTROLS CONFIGURATION", 30, 115, 600, "left", bigFont)
-  if nonoFont then
-    love.graphics.setFont(nonoFont)
-    love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-    love.graphics.print("CUSTOMIZE KEYBOARD SHORTCUTS & INPUT BINDINGS", 32, 145)
-  end
-
-  -- Tab Bar
-  local totalTabPages = math.max(1, math.ceil(#visibleTabs / input.tabsPerPage))
-  local tabStartX = 30
-  local tabY = 175
-  local tabW = 145
-  local tabH = 26
-  local tabGap = 8
-
-  if #visibleTabs > input.tabsPerPage then
-    tabStartX = 65
-    -- Left tab arrow
-    if input.tabPageIndex > 1 then
-      local prevHov = (mx >= 30 and mx <= 58 and my >= tabY and my <= tabY + tabH)
-      love.graphics.setColor(love.math.colorFromBytes(prevHov and 101 or 35, prevHov and 24 or 35, prevHov and 24 or 35, fade))
-      love.graphics.rectangle("fill", 30, tabY, 28, tabH)
-      love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-      love.graphics.rectangle("line", 30, tabY, 28, tabH)
-      drawCleanShadowText("<", 30, tabY + 4, 28, "center", cardFont or bigFont, { 255, 255, 255, fade })
-    end
-
-    -- Right tab arrow
-    if input.tabPageIndex < totalTabPages then
-      local nextX = tabStartX + input.tabsPerPage * (tabW + tabGap)
-      local nextHov = (mx >= nextX and mx <= nextX + 28 and my >= tabY and my <= tabY + tabH)
-      love.graphics.setColor(love.math.colorFromBytes(nextHov and 101 or 35, nextHov and 24 or 35, nextHov and 24 or 35, fade))
-      love.graphics.rectangle("fill", nextX, tabY, 28, tabH)
-      love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-      love.graphics.rectangle("line", nextX, tabY, 28, tabH)
-      drawCleanShadowText(">", nextX, tabY + 4, 28, "center", cardFont or bigFont, { 255, 255, 255, fade })
-    end
-  end
-
-  local tStart = (input.tabPageIndex - 1) * input.tabsPerPage + 1
-  local tEnd = math.min(#visibleTabs, tStart + input.tabsPerPage - 1)
-
-  for tIdx = tStart, tEnd do
-    local tabKey = visibleTabs[tIdx]
-    local tabName = input.tabNames[tabKey] or tabKey:upper()
-    local relIdx = tIdx - tStart
-    local tabX = tabStartX + relIdx * (tabW + tabGap)
-    local isSelected = (input.activeTab == tabKey)
-    local hovered = (mx >= tabX and mx <= tabX + tabW and my >= tabY and my <= tabY + tabH)
-
-    if isSelected then
-      love.graphics.setColor(love.math.colorFromBytes(101, 24, 24, fade))
-      love.graphics.rectangle("fill", tabX, tabY, tabW, tabH)
-      love.graphics.setColor(love.math.colorFromBytes(255, 255, 255, fade))
-    elseif hovered then
-      love.graphics.setColor(love.math.colorFromBytes(40, 40, 40, fade))
-      love.graphics.rectangle("fill", tabX, tabY, tabW, tabH)
-      love.graphics.setColor(love.math.colorFromBytes(220, 220, 220, fade))
-    else
-      love.graphics.setColor(love.math.colorFromBytes(20, 20, 20, fade))
-      love.graphics.rectangle("fill", tabX, tabY, tabW, tabH)
-      love.graphics.setColor(love.math.colorFromBytes(160, 160, 160, fade))
-    end
-    love.graphics.rectangle("line", tabX, tabY, tabW, tabH)
-    drawCleanShadowText(tabName, tabX + 6, tabY + 4, tabW - 12, "center", cardFont)
-  end
-
-  -- Table Column Headers
-  local hdrY = 208
-  if nonoFont then
-    love.graphics.setFont(nonoFont)
-    love.graphics.setColor(love.math.colorFromBytes(150, 150, 150, fade))
-    love.graphics.print("CATEGORY", 35, hdrY)
-    love.graphics.print("ACTION", 145, hdrY)
-    love.graphics.print("PRIMARY BIND", 465, hdrY)
-    love.graphics.print("SECONDARY BIND", 650, hdrY)
-    love.graphics.print("RESET", 835, hdrY)
-  end
-
-  -- Action Rows
-  local filtered = {}
-  for _, act in ipairs(input.actions) do
-    if act.tab == input.activeTab then
-      table.insert(filtered, act)
-    end
-  end
-
-  local totalPages = math.max(1, math.ceil(#filtered / input.visibleRows))
-  local startY = 230
-  local rowH = 34
-  local startIndex = (input.pageIndex - 1) * input.visibleRows + 1
-  local endIndex = math.min(#filtered, startIndex + input.visibleRows - 1)
-
-  for i = startIndex, endIndex do
-    local act = filtered[i]
-    local relIndex = i - startIndex
-    local rowY = startY + relIndex * rowH
-
-    -- Category badge
-    local catText = "[" .. (act.category or "General"):upper() .. "]"
-    if nonoFont then
-      love.graphics.setFont(nonoFont)
-      love.graphics.setColor(love.math.colorFromBytes(140, 140, 140, fade))
-      love.graphics.print(catText, 35, rowY + 3)
-    end
-
-    -- Action Name
-    drawCleanShadowText(act.name, 145, rowY + 1, 305, "left", cardFont)
-
-    -- Primary Bind Slot (x = 460, w = 175)
-    local isCapturing1 = (input.capturingAction == act.id and input.capturingSlot == 1)
-    local slot1Hovered = (mx >= 460 and mx <= 635 and my >= rowY - 4 and my <= rowY + 22)
-    local key1Text
-    if isCapturing1 then
-      if input.waitingForRelease and #input.capturedCombo > 0 then
-        key1Text = "REL: " .. input.formatKey(input.buildComboString(input.capturedCombo))
-      else
-        key1Text = "[PRESS KEY]"
-      end
-    else
-      key1Text = input.formatKey(act.primaryKey)
-    end
-
-    if isCapturing1 then
-      love.graphics.setColor(love.math.colorFromBytes(101, 24, 24, fade))
-    elseif slot1Hovered then
-      love.graphics.setColor(love.math.colorFromBytes(60, 60, 60, fade))
-    else
-      love.graphics.setColor(love.math.colorFromBytes(30, 30, 30, fade))
-    end
-    love.graphics.rectangle("fill", 460, rowY - 4, 175, 26)
-    love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-    love.graphics.rectangle("line", 460, rowY - 4, 175, 26)
-    local text1Color = isCapturing1 and { 255, 255, 100, fade } or { 255, 255, 255, fade }
-    drawCleanShadowText(key1Text, 465, rowY + 1, 165, "center", cardFont, text1Color)
-
-    -- Secondary Bind Slot (x = 645, w = 175)
-    local isCapturing2 = (input.capturingAction == act.id and input.capturingSlot == 2)
-    local slot2Hovered = (mx >= 645 and mx <= 820 and my >= rowY - 4 and my <= rowY + 22)
-    local key2Text
-    if isCapturing2 then
-      if input.waitingForRelease and #input.capturedCombo > 0 then
-        key2Text = "REL: " .. input.formatKey(input.buildComboString(input.capturedCombo))
-      else
-        key2Text = "[PRESS KEY]"
-      end
-    else
-      key2Text = input.formatKey(act.secondaryKey)
-    end
-
-    if isCapturing2 then
-      love.graphics.setColor(love.math.colorFromBytes(101, 24, 24, fade))
-    elseif slot2Hovered then
-      love.graphics.setColor(love.math.colorFromBytes(60, 60, 60, fade))
-    else
-      love.graphics.setColor(love.math.colorFromBytes(30, 30, 30, fade))
-    end
-    love.graphics.rectangle("fill", 645, rowY - 4, 175, 26)
-    love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-    love.graphics.rectangle("line", 645, rowY - 4, 175, 26)
-    local text2Color = isCapturing2 and { 255, 255, 100, fade } or { 255, 255, 255, fade }
-    drawCleanShadowText(key2Text, 650, rowY + 1, 165, "center", cardFont, text2Color)
-
-    -- Reset Button (x = 830, w = 60)
-    local resetHovered = (mx >= 830 and mx <= 890 and my >= rowY - 4 and my <= rowY + 22)
-    love.graphics.setColor(love.math.colorFromBytes(30, 30, 30, fade))
-    love.graphics.rectangle("fill", 830, rowY - 4, 60, 26)
-    love.graphics.setColor(love.math.colorFromBytes(120, 120, 120, fade))
-    love.graphics.rectangle("line", 830, rowY - 4, 60, 26)
-    local rstColor = resetHovered and { 255, 255, 255, fade } or { 160, 160, 160, fade }
-    drawCleanShadowText("RESET", 830, rowY + 1, 60, "center", nonoFont or cardFont, rstColor)
-
-    -- Conflict / Shared badge
-    if act.overrideConflict then
-      if nonoFont then
-        love.graphics.setFont(nonoFont)
-        love.graphics.setColor(love.math.colorFromBytes(220, 180, 50, fade))
-        love.graphics.print("[SHARED]", 905, rowY + 3)
-      end
-    end
-  end
-
-  -- Bottom Navigation Bar
-  local backHovered = (mx >= 30 and mx <= 100 and my >= 680 and my <= 715)
-  local backColor = backHovered and { 101, 24, 24, fade } or { 255, 255, 255, fade }
-  drawCleanShadowText("Back", 35, 685, 100, "left", bigFont, backColor)
-
-  local rstTabHovered = (mx >= 110 and mx <= 320 and my >= 680 and my <= 715)
-  local rstTabColor = rstTabHovered and { 101, 24, 24, fade } or { 211, 211, 211, fade }
-  drawCleanShadowText("Reset Tab to Defaults", 110, 685, 220, "left", cardFont, rstTabColor)
-
-  -- Action row pagination (x = 460 to 730)
-  if totalPages > 1 then
-    local prevHov = (mx >= 460 and mx <= 540 and my >= 686 and my <= 716 and input.pageIndex > 1)
-    love.graphics.setColor(love.math.colorFromBytes(prevHov and 101 or 35, prevHov and 24 or 35, prevHov and 24 or 35, fade))
-    love.graphics.rectangle("fill", 460, 686, 80, 26)
-    love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-    love.graphics.rectangle("line", 460, 686, 80, 26)
-    local prevTextColor = input.pageIndex > 1 and { 255, 255, 255, fade } or { 120, 120, 120, fade }
-    drawCleanShadowText("< PREV", 460, 690, 80, "center", cardFont, prevTextColor)
-
-    local pageLabel = string.format("PAGE %d / %d", input.pageIndex, totalPages)
-    drawCleanShadowText(pageLabel, 545, 690, 100, "center", cardFont, { 211, 211, 211, fade })
-
-    local nextHov = (mx >= 650 and mx <= 730 and my >= 686 and my <= 716 and input.pageIndex < totalPages)
-    love.graphics.setColor(love.math.colorFromBytes(nextHov and 101 or 35, nextHov and 24 or 35, nextHov and 24 or 35, fade))
-    love.graphics.rectangle("fill", 650, 686, 80, 26)
-    love.graphics.setColor(love.math.colorFromBytes(180, 180, 180, fade))
-    love.graphics.rectangle("line", 650, 686, 80, 26)
-    local nextTextColor = input.pageIndex < totalPages and { 255, 255, 255, fade } or { 120, 120, 120, fade }
-    drawCleanShadowText("NEXT >", 650, 690, 80, "center", cardFont, nextTextColor)
-  end
-
-  if nonoFont then
-    love.graphics.setFont(nonoFont)
-    love.graphics.setColor(love.math.colorFromBytes(150, 150, 150, fade))
-    love.graphics.print("CLICK BOX TO BIND. ESC CLEARS. RELEASE ALL KEYS TO CONFIRM.", 750, 692)
-  end
-
-  -- Conflict Modal Dialog
-  if input.pendingConflict ~= nil then
-    local p = input.pendingConflict
-    local act = input.actionMap[p.actionId]
-    local confAct = input.actionMap[p.conflictingId]
-    local keyName = input.formatKey(p.newKey)
-
-    love.graphics.setColor(love.math.colorFromBytes(0, 0, 0, 220))
-    love.graphics.rectangle("fill", 0, 0, 1280, 720)
-
-    love.graphics.setColor(love.math.colorFromBytes(25, 25, 25, 255))
-    love.graphics.rectangle("fill", 370, 250, 540, 200)
-    love.graphics.setColor(love.math.colorFromBytes(101, 24, 24, 255))
-    love.graphics.rectangle("line", 370, 250, 540, 200)
-
-    drawCleanShadowText("KEY CONFLICT DETECTED", 390, 270, 500, "left", bigFont, { 255, 100, 100, 255 })
-    local msg = string.format("Key '%s' is already assigned to '%s'.\nWould you like to replace the existing binding or keep both?", keyName, confAct and confAct.name or "Another Action")
-    drawCleanShadowText(msg, 390, 310, 500, "left", cardFont)
-
-    local rHover = (mx >= 410 and mx <= 540 and my >= 390 and my <= 420)
-    love.graphics.setColor(love.math.colorFromBytes(rHover and 101 or 40, rHover and 24 or 40, rHover and 24 or 40, 255))
-    love.graphics.rectangle("fill", 410, 390, 130, 30)
-    love.graphics.setColor(love.math.colorFromBytes(200, 200, 200, 255))
-    love.graphics.rectangle("line", 410, 390, 130, 30)
-    drawCleanShadowText("REPLACE", 410, 396, 130, "center", cardFont)
-
-    local bHover = (mx >= 550 and mx <= 710 and my >= 390 and my <= 420)
-    love.graphics.setColor(love.math.colorFromBytes(bHover and 101 or 40, bHover and 24 or 40, bHover and 24 or 40, 255))
-    love.graphics.rectangle("fill", 550, 390, 160, 30)
-    love.graphics.setColor(love.math.colorFromBytes(200, 200, 200, 255))
-    love.graphics.rectangle("line", 550, 390, 160, 30)
-    drawCleanShadowText("KEEP BOTH", 550, 396, 160, "center", cardFont)
-
-    local cHover = (mx >= 720 and mx <= 830 and my >= 390 and my <= 420)
-    love.graphics.setColor(love.math.colorFromBytes(cHover and 101 or 40, cHover and 24 or 40, cHover and 24 or 40, 255))
-    love.graphics.rectangle("fill", 720, 390, 110, 30)
-    love.graphics.setColor(love.math.colorFromBytes(200, 200, 200, 255))
-    love.graphics.rectangle("line", 720, 390, 110, 30)
-    drawCleanShadowText("CANCEL", 720, 396, 110, "center", cardFont)
   end
 end
 

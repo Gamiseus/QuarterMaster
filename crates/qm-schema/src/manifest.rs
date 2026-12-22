@@ -751,11 +751,10 @@ fn add_map_group(schema: &mut serde_json::Value) {
                         "fire": { "type": "number", "exclusiveMinimum": 0, "description": "A fire of the game's of this size at its spot (the game's createFire size; 4 is a small one)." },
                         "spawn": { "type": "string", "description": "A group of this map type: its members put round the spot (per_parent of them, within parent_distance)." },
                         "buff": { "type": "string", "description": "A buff held by what it left (its wreck)." } } },
-                    "spawns": { "description": "Kept on the piece for Lua (QM.Maps.with(\"spawns\")): the spawn zones it holds." },
-                    "garrison": { "description": "Kept on the piece for Lua (QM.Maps.with(\"garrison\")): who holds it at the start." },
-                    "zone": { "description": "Kept on the piece for Lua (QM.Maps.with(\"zone\"))." },
-                    "objective": { "description": "Kept on the piece for Lua (QM.Maps.with(\"objective\"))." },
-                    "spawn_zone": { "description": "Kept on the piece for Lua (QM.Maps.with(\"spawn_zone\"))." },
+                    "zone": { "$ref": "#/definitions/map_zone" },
+                    "spawns": { "$ref": "#/definitions/map_spawns" },
+                    "garrison": { "$ref": "#/definitions/map_garrison" },
+                    "objective": { "$ref": "#/definitions/map_objective" },
                     "light": { "type": "object", "additionalProperties": false, "required": ["size"], "description": "Light at night, as a fire of this size near the screen gives (the game's createFire size); no flames, harm or spreading.", "properties": {
                         "size": { "type": "number", "exclusiveMinimum": 0, "description": "The size of the fire whose light it gives (the game's createFire size; 4 is a small one)." } } },
                     "prefab": { "type": "array", "description": "Pieces put down together at their offsets from the spot, turned as one: all fit, or none goes down.", "items": {
@@ -810,10 +809,12 @@ fn add_map_group(schema: &mut serde_json::Value) {
             "parent_distance": min_max("A child group: how far from the middle of its parent piece, in pixels (0 to 80).", "At least this far (0).", "At most this far (80)."),
             "on_parent": { "type": "boolean", "description": "A child group: right on its parent's spot, not round it." },
             "children": { "type": "object", "description": "Groups put down round this group's members.", "additionalProperties": { "$ref": "#/definitions/map_group" } },
-            "mark": { "type": "object", "additionalProperties": false, "description": "Each member leaves an area of this kind (its box, or a circle of radius), listed for Lua (QM.Maps.areas); effects are buffs held by the soldiers inside one. QuarterMaster moves no one round them.", "properties": {
+            "mark": { "type": "object", "additionalProperties": false, "description": "Each member leaves an area of this kind (its box, or a circle of radius), listed for Lua (QM.Maps.areas); effects are buffs held by the soldiers inside one. With obstacle, the game's steering takes soldiers round it (QM.Obstacles); otherwise QuarterMaster moves no one round them.", "properties": {
                 "kind": { "type": "string", "description": "impassable (the default), water, or a name of your own." },
                 "radius": { "type": "number", "exclusiveMinimum": 0, "description": "A circle of this radius round each piece, in place of its box." },
-                "effects": { "type": "array", "items": { "type": "string" }, "description": "Buffs held while inside." } } },
+                "effects": { "type": "array", "items": { "type": "string" }, "description": "Buffs held while inside." },
+                "obstacle": { "type": "boolean", "description": "true: each area also goes on QM.Obstacles, so the game's steering takes soldiers round it as it does round a fire. Needs obstacles in qm_features." },
+                "margin": { "type": "number", "minimum": 0, "description": "With obstacle: how far round the area soldiers keep clear, in pixels (0)." } } },
             "span": { "enum": ["across", "along"], "description": "Lines from edge to edge: across the map (top to bottom) or along it (start to far end). count says how many lines (1); the group's rules pick where, at least spacing apart (a number, or its min; 300 unless set). Spans go down before other groups (priority 90 unless set)." },
             "span_by": { "enum": ["repeat", "scale"], "description": "Pieces end to end (repeat, the default), or one piece stretched to the whole line." },
             "span_from": { "enum": ["top", "bottom", "start", "end", "centre"], "description": "Which end the pieces start from; the overlapping one goes at the other end (or both, from the centre)." },
@@ -842,7 +843,7 @@ fn add_map_group(schema: &mut serde_json::Value) {
             "span_end": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "string" }], "description": "Where the line ends: a distance along its run, or a span group it ends at (a T where it meets it)." },
             "junction_spacing": { "type": "number", "minimum": 0, "description": "Crossings closer than this along the road are one junction (200)." },
             "junction_clear": { "type": "number", "minimum": 0, "description": "A square this wide kept clear round each junction." },
-            "road": { "oneOf": [{ "type": "boolean" }, { "enum": ["dirt", "cobble"] }], "description": "A span that is a road of the game's: drawn and cleared as its roads, kept off by buildings, driven along when along the map; true is dirt. With no members, the game's road image." },
+            "road": { "oneOf": [{ "type": "boolean" }, { "enum": crate::faction::maps::MAP_ROADS }], "description": "A span that is a road of the game's: drawn and cleared as its roads, kept off by buildings, driven along when along the map; true is dirt. With no members, the game's road image." },
             "width": { "type": "number", "exclusiveMinimum": 0, "description": "A span's width, for what keeps off it (its image's width)." },
             "junction": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": false, "properties": {
                 "cross": { "type": "string", "description": "The member id where two roads cross." },
@@ -919,6 +920,14 @@ fn add_map_group(schema: &mut serde_json::Value) {
         .and_then(|d| d.as_object_mut())
     {
         defs.insert("map_group".into(), group);
+        for (name, def) in crate::faction::ground::schema_defs(
+            &objective_schema(),
+            where_schema(
+                "Only where this holds: game modes, and in the Campaign steps and sectors.",
+            ),
+        ) {
+            defs.insert(name.into(), def);
+        }
         defs.insert(
             "map_shape".into(),
             serde_json::json!({
@@ -992,6 +1001,11 @@ fn add_ordnance_tables(schema: &mut serde_json::Value) {
             "type": "array",
             "description": "The enemy's soldiers and vehicles, for any mod: by Classic wave (wave) and Campaign battle (where), each entry's units made as the game makes its own (SS, Fallschirmjager, Volkssturm and the rest) and its vehicles sent in as the game's, with the game's own or in place of its regular soldiers and vehicles (mode = \"replace\"). Needs \"wave_tables\" in qm_features. See the modding wiki's Campaign maps and waves page: https://gamiseus.github.io/wiki/campaign-maps-and-waves/",
             "items": { "$ref": "#/definitions/wave" }
+        }));
+        props.insert("spawn_zones".into(), serde_json::json!({
+            "type": "array",
+            "description": "Areas enemy groups come out of while a battle goes on, on any map, for any mod: what comes, how often, and the rules for when (none of the squad near, out of its sight, off screen). A map type's areas and pieces have their own (spawns). Needs \"spawn_zones\" in qm_features. See the modding wiki's Zones and spawns page: https://gamiseus.github.io/wiki/zones-and-spawns/",
+            "items": { "$ref": "#/definitions/spawn_zone" }
         }));
         props.insert("civilians".into(), serde_json::json!({
             "type": "array",
@@ -1172,7 +1186,7 @@ fn cover_schema() -> serde_json::Value {
 
 /// A where block: game modes, and in the Campaign steps and sectors.
 fn where_schema(what: &str) -> serde_json::Value {
-    serde_json::json!({ "type": "object", "additionalProperties": false, "description": what, "properties": { "modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "The game modes it holds in; event is any special event, event:<name> one." }, "not_modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "Game modes it never holds in." }, "steps": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[from, to], both included." }, "sectors": { "description": "The Campaign sectors it holds in, by number (1 to 19) or name: a list, or a table of sector to \"always\" or a weight there.", "oneOf": [{ "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } }, { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$" }, "additionalProperties": { "oneOf": [{ "const": "always" }, { "type": "number", "minimum": 0 }] } }] }, "not_in": { "description": "Sectors it never holds in.", "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } } } })
+    serde_json::json!({ "type": "object", "additionalProperties": false, "description": what, "properties": { "modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "mazocore", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "The game modes it holds in; event is any special event, event:<name> one." }, "not_modes": { "type": "array", "items": { "anyOf": [{ "enum": ["campaign", "mazocore", "classic", "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning", "last_stand", "airborne_challenge", "event"] }, { "type": "string", "pattern": "^event:.+$" }] }, "description": "Game modes it never holds in." }, "steps": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[from, to], both included." }, "sectors": { "description": "The Campaign sectors it holds in, by number (1 to 19) or name: a list, or a table of sector to \"always\" or a weight there.", "oneOf": [{ "type": "array", "minItems": 1, "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } }, { "type": "object", "minProperties": 1, "propertyNames": { "pattern": "^([1-9]|1[0-9]|omaha_beach|aure_valley|hedgerows|st_lo|vire|operation_luttich|outskirts_of_brest|brest_fortress|siegfried_line|aachen|hurtgen_forest|rhine|ardenne|roer|cologne_plain|munchen_gladbach|heart_of_germany|elbe_river|berlin)$" }, "additionalProperties": { "oneOf": [{ "const": "always" }, { "type": "number", "minimum": 0 }] } }] }, "not_in": { "description": "Sectors it never holds in.", "type": "array", "items": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 19 }, { "enum": ["omaha_beach", "aure_valley", "hedgerows", "st_lo", "vire", "operation_luttich", "outskirts_of_brest", "brest_fortress", "siegfried_line", "aachen", "hurtgen_forest", "rhine", "ardenne", "roer", "cologne_plain", "munchen_gladbach", "heart_of_germany", "elbe_river", "berlin"] }] } } } })
 }
 
 /// A rooftops table, the map type's or a group's: what stands on a roof, holding the high ground.
@@ -1257,7 +1271,7 @@ fn map_types_schema() -> serde_json::Value {
                         "type": "object",
                         "additionalProperties": false,
                         "properties": {
-                            "kind": { "enum": maps::MAP_ROADS, "description": "dirt (the default) or cobble." },
+                            "kind": { "enum": maps::MAP_ROADS, "description": "dirt (the default), cobble or rail (a railway: vehicles keep off it)." },
                             "count": { "type": "integer", "minimum": 0, "maximum": 20, "description": "How many (1); at least 300 apart." },
                             "from": x("The leftmost x (700; along: 0)."),
                             "to": x("The rightmost x (the length less 300; along: the length)."),
@@ -1295,6 +1309,7 @@ fn map_types_schema() -> serde_json::Value {
                 "hedges": count("How many hedges, lines of trees and rocks, over the whole map (none)."),
                 "objects": objects,
                 "groups": { "type": "object", "description": "Groups of objects, trees, rocks and decals put down by rules after the keys above. Needs \"map_groups\" in qm_features.", "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" }, "additionalProperties": { "$ref": "#/definitions/map_group" } },
+                "areas": crate::faction::ground::areas_schema(where_schema("Only where this holds: game modes, and in the Campaign steps and sectors.")),
                 "fixed": { "type": "array", "description": "Pieces put down where given, before the groups, which keep off them: each a group member's keys (object, tree, rock, image, as, layer, prefab, cover, buffs and the rest) with x, y, rotation and scale. Needs \"map_groups\" in qm_features.", "items": {
                     "type": "object", "required": ["x", "y"], "properties": {
                         "x": { "type": "number", "description": "Pixels along from the map's start." },

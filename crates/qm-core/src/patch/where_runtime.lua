@@ -33,7 +33,10 @@ do
     function MODE.name()
       local p = rawget(_G, "player")
       if type(p) ~= "table" then return nil end
-      if p.gameType == 0 then return "campaign" end
+      if p.gameType == 0 then
+        if type(p.mazocore) == "table" or rawget(_G, "__qm_in_mazocore") then return "mazocore" end
+        return "campaign"
+      end
       if p.gameType ~= 1 then return nil end
       local s = tonumber(p.mnb2SubGame) or 0
       if s == 99 then
@@ -43,14 +46,16 @@ do
       return MODE.SUBGAMES[s] or ("classic_" .. s)
     end
 
-    -- name, first step, last step (nil: the rest), in the order of sectorTell.
+    -- name, first step, last step (nil: the rest), in the order of sectorTell2 and zoneNbrTell
+    -- (sectorTell in mnb2.lua leaves the Magdeburg corridor out).
     W.SECTORS = {
       { "omaha_beach", 1, 1 }, { "aure_valley", 2, 4 }, { "hedgerows", 5, 24 }, { "st_lo", 25, 47 },
       { "vire", 48, 61 }, { "operation_luttich", 62, 67 }, { "outskirts_of_brest", 68, 84 },
       { "brest_fortress", 85, 104 }, { "siegfried_line", 105, 107 }, { "aachen", 108, 136 },
       { "hurtgen_forest", 137, 162 }, { "rhine", 163, 184 }, { "ardenne", 185, 215 },
       { "roer", 216, 231 }, { "cologne_plain", 232, 261 }, { "munchen_gladbach", 262, 267 },
-      { "heart_of_germany", 268, 329 }, { "elbe_river", 330, 332 }, { "berlin", 333, nil },
+      { "heart_of_germany", 268, 299 }, { "magdeburg_corridor", 300, 319 }, { "elbe_river", 320, 332 },
+      { "berlin", 333, nil },
     }
     W.BY_NAME = {}
     for n, s in ipairs(W.SECTORS) do W.BY_NAME[s[1]] = n end
@@ -61,8 +66,7 @@ do
     end
 
     function W.campaign()
-      local p = rawget(_G, "player")
-      return type(p) == "table" and p.gameType == 0
+      return MODE.name() == "campaign"
     end
 
     -- A Campaign of another length ([campaign] length): its step's sector is the sector of the

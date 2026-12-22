@@ -45,7 +45,7 @@ mod tests {
     /// The hook matches the game's code once, inside giveTp, before the ribbons add to the cap.
     #[test]
     fn hook_fits_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;

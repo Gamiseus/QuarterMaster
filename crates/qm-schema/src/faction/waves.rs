@@ -42,7 +42,7 @@ pub struct WaveDef {
     pub chance: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaveUnitDef {
     /// One of the enemy's units (`base`, `ss`, `fj` ...).
@@ -54,7 +54,7 @@ pub struct WaveUnitDef {
     pub weapon: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaveVehicleDef {
     /// An enemy vehicle's tag.

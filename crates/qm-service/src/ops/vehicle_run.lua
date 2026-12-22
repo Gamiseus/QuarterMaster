@@ -94,28 +94,37 @@ local function game_turn(veh, dt)
       local turretMoving = 0
       local dAngle = 0
       local currentRotation = 0
-      if(veh.turret == 1 and turretManned(veh)) then
-        currentRotation = math.deg(veh.turretCurrentAngle )
-        if currentRotation > 360 then currentRotation = currentRotation - 360 end
-        if currentRotation < -180 then currentRotation = currentRotation + 360 end
-        local diff = currentRotation - math.deg(veh.turretTargetAngle)
-        if diff > 180 then veh.turretCurrentAngle = veh.turretCurrentAngle - 360 end
-        if diff < -180 then veh.turretCurrentAngle = veh.turretCurrentAngle + 360 end
-        veh.turretCurrentAngle = math.rad(currentRotation)
-        if(math.deg(math.abs(veh.turretTargetAngle - veh.turretCurrentAngle)) > 1) then
-          if(veh.tag ~= "flakPanzer" or veh.gunner > 0) then
-            if(veh.turretTargetAngle > veh.turretCurrentAngle) then
-              veh.turretCurrentAngle = veh.turretCurrentAngle + (veh.turretSpeed * dt)
+      local v = veh
+      if v.turret == 1 and turretManned(v) then
+          local current = v.turretCurrentAngle or 0        -- radians
+          local target  = v.turretTargetAngle or 0         -- radians
+
+          -- normalize current into [-pi, pi] just to keep numbers sane
+          current = ((current + math.pi) % (2 * math.pi)) - math.pi
+          target  = ((target  + math.pi) % (2 * math.pi)) - math.pi
+
+          -- shortest signed angle from current -> target, in [-pi, pi]
+          local diff = ((target - current + math.pi) % (2 * math.pi)) - math.pi
+
+          -- how much we can move this frame (radians)
+          local maxStep = v.turretSpeed * dt
+
+          if math.abs(diff) > math.rad(1) then   -- 1 degree tolerance
+              local step
+              if math.abs(diff) <= maxStep then
+                  step = diff                    -- we can reach the target this frame
+              else
+                  step = (diff > 0 and maxStep) or -maxStep
+              end
+
+              v.turretCurrentAngle = current + step
               turretMoving = 1
-            else
-              veh.turretCurrentAngle = veh.turretCurrentAngle - (veh.turretSpeed * dt)
-              turretMoving = 1
-            end
+          else
+              -- close enough, snap / stay
+              v.turretCurrentAngle = target
           end
-        else
-        end
+      end
 -- game copy: turn (end)
-  end
   return turretMoving
 end
 
@@ -171,16 +180,21 @@ local out = {}
 local dt = 1 / 30
 for _ = 1, math.max(1, math.floor(RUN.seconds / dt + 0.5)) do
   V.ttime = V.ttime + dt
-  if veh.turret == 1 and game_marker then game_aim(veh, game_marker) end
+  -- The game checks its main gun's lock as it aims, with both angles just put into 0 to 360
+  -- there (its turn leaves the turret's within -180 to 180).
+  local locked = 0
+  if veh.turret == 1 and game_marker then
+    game_aim(veh, game_marker)
+    if turretManned(veh) and has_cannon(veh) and math.abs(math.deg(veh.turretTargetAngle) - math.deg(veh.turretCurrentAngle)) < 1 then locked = 1 end
+  end
   if veh.turret == 1 then game_turn(veh, dt) end
   fired = {}
   if #list > 0 then V.step_turrets(veh, list, dt) end
   -- The game's turret: its marker in the coax's cone (15 degrees, 5 at a vehicle) with the
-  -- gunner in; and its main gun within a degree of its aim, when it has one.
-  local sights, locked = 0, 0
+  -- gunner in; and its main gun within a degree of its aim, when it has one (above).
+  local sights = 0
   if veh.turret == 1 and game_marker and turretManned(veh) then
     if veh.gunner > 0 and turretConeOfVision(veh, game_marker, RUN.vehicles and 5 or 15) then sights = 1 end
-    if has_cannon(veh) and math.abs(math.deg(veh.turretTargetAngle) - math.deg(veh.turretCurrentAngle)) < 1 then locked = 1 end
   end
   out[#out + 1] = "F " .. num(math.deg(veh.turretCurrentAngle) - RUN.hull) .. " " .. sights .. " " .. locked
   for _, c in ipairs(list) do

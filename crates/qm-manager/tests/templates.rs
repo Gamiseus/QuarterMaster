@@ -4,15 +4,10 @@
 use qm_manager::devtools::lint_mod_directory;
 use qm_manager::templates::{self, TemplateNames};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
 
 /// The game's Lua files from the local decompile (relative path to text), when present.
 fn game_files() -> Option<HashMap<String, String>> {
-    let root = workspace().join("decompile");
+    let root = qm_schema::dev_decompile!();
     if !root.join("main.lua").is_file() {
         return None;
     }

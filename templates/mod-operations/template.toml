@@ -1,8 +1,8 @@
-name = "Mod Operations cards and screens"
+name = "Operations cards and screens"
 page = "Settings, keybinds and menus"
 order = 3
 section = "Mod Operations: cards and pages"
-summary = "Cards on the game's Mod Operations screen: one opens a page with a button, the other a screen the mod draws itself."
+summary = "Cards under Operations on QuarterMaster's page in the game: one opens a page with a button, the other a screen the mod draws itself."
 open = "config.toml"
 aliases = ["custom-screen"]
 try_next = ["Make the Begin button start something in the game: its code is exampleStartOperation in operations.lua.", "Draw your mod's own statistics on the screen."]

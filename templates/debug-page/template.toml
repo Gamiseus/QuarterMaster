@@ -2,7 +2,7 @@ name = "A debug-mode page"
 page = "Testing and debugging"
 order = 1
 section = "Debug mode"
-summary = "A Mod Operations card and page for the mod's author, shown only in debug mode."
+summary = "An Operations card and page for the mod's author, shown only in debug mode."
 open = "debug.lua"
 try_next = ["Print more of your mod's state from ExampleMod.report, the page's button."]
 [[examples]]

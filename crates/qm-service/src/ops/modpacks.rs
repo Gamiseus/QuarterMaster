@@ -393,6 +393,7 @@ impl Service {
                     ModpackSource::Download => index.find(&m.id).and_then(|e| {
                         if e.latest_version == p.version {
                             return qm_core::features::gate_error_for(
+                                &m.id,
                                 e.min_qm.as_deref(),
                                 &e.qm_features,
                             );
@@ -402,6 +403,7 @@ impl Service {
                             .find(|v| v.version == p.version)
                             .and_then(|v| {
                                 qm_core::features::gate_error_for(
+                                    &m.id,
                                     v.min_qm.as_deref(),
                                     &v.qm_features,
                                 )

@@ -2904,6 +2904,104 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's map types have groups. Add \"{groups_feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.6.0 does not know them and leaves the whole map type out."
         )));
     }
+    // Particle and decal layers.
+    for (api, feature) in [
+        (
+            "QM.Particles",
+            qm_schema::faction::vanilla::PARTICLES_FEATURE,
+        ),
+        ("QM.Decals", qm_schema::faction::vanilla::DECALS_FEATURE),
+    ] {
+        if uses(api) && !listed(feature) {
+            out.push(ManifestDiagnostic::warning(format!(
+                "The mod's Lua uses {api}. Add \"{feature}\" to \"qm_features\" in mod.json: QuarterMaster draws its layer through the game's loop only for a mod that lists it, and one older than 3.0.0 does not have it."
+            )));
+        }
+    }
+    let draw_layers = [
+        qm_schema::faction::vanilla::PARTICLES_FEATURE,
+        qm_schema::faction::vanilla::DECALS_FEATURE,
+    ];
+    if uses("QM.Draw") && !draw_layers.iter().any(|f| listed(f)) {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Draw. Add \"particles\" or \"decals\" (or both) to \"qm_features\" in mod.json, for the layers it takes: QuarterMaster wraps the game's loops only for a mod that lists them.".to_string(),
+        ));
+    }
+    // Obstacles: QM.Obstacles in the Lua, or a group's mark with obstacle.
+    let marks = fs::read_to_string(mod_dir.join("qm.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+        .and_then(|v| v.get("map_types").cloned())
+        .is_some_and(|v| toml_has_key(&v, &["obstacle"]));
+    let obstacles = qm_schema::faction::vanilla::OBSTACLES_FEATURE;
+    // Zones and spawn zones: on a map type's areas and pieces, in [[spawn_zones]] or the Lua.
+    let qm_toml = fs::read_to_string(mod_dir.join("qm.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
+    let map_types = qm_toml.as_ref().and_then(|v| v.get("map_types"));
+    let carries = |key: &str| map_types.is_some_and(|v| toml_has_key(v, &[key]));
+    if let Some(list) = qm_toml.as_ref().and_then(|v| v.get("spawn_zones").cloned()) {
+        match list.try_into::<Vec<qm_schema::faction::ground::SpawnZoneDef>>() {
+            Ok(list) => {
+                let mut d = Vec::new();
+                qm_schema::faction::ground::check_spawn_zones(&list, &mut d);
+                out.extend(d.into_iter().map(|d| ManifestDiagnostic {
+                    message: format!("qm.toml: {}", d.message),
+                    ..d
+                }));
+            }
+            Err(e) => out.push(ManifestDiagnostic::error(format!(
+                "qm.toml [[spawn_zones]]: {}",
+                e.to_string().trim_end()
+            ))),
+        }
+    }
+    let spawn_zones = qm_schema::faction::vanilla::SPAWN_ZONES_FEATURE;
+    if (carries("spawns")
+        || uses("QM.Spawns")
+        || qm_toml
+            .as_ref()
+            .is_some_and(|v| v.get("spawn_zones").is_some()))
+        && !listed(spawn_zones)
+    {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod has spawn zones. Add \"{spawn_zones}\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.0.0 does not have them."
+        )));
+    }
+    let zones = qm_schema::faction::vanilla::ZONES_FEATURE;
+    // "zone" beside spawns' own keys names a zone; a table is one.
+    let has_zone = map_types.is_some_and(|v| {
+        fn table_zone(v: &toml::Value) -> bool {
+            match v {
+                toml::Value::Table(t) => t
+                    .iter()
+                    .any(|(k, x)| (k == "zone" && x.is_table()) || table_zone(x)),
+                toml::Value::Array(a) => a.iter().any(table_zone),
+                _ => false,
+            }
+        }
+        table_zone(v)
+    });
+    if (has_zone || uses("QM.Zones") || uses("zone_taken")) && !listed(zones) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod has zones. Add \"{zones}\" to \"qm_features\" in mod.json: QuarterMaster draws them only for a mod that lists it, and one older than 3.0.0 does not have them."
+        )));
+    }
+    if carries("objective") && !listed(qm_schema::faction::vanilla::OBJECTIVES_FEATURE) {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's map types have objectives. Add \"objectives\" to \"qm_features\" in mod.json: QuarterMaster adds the hook that pays an objective's XP only for a mod that lists it.".to_string(),
+        ));
+    }
+    if (marks || uses("QM.Obstacles")) && !listed(obstacles) {
+        let what = if marks {
+            "The mod's map types mark obstacles"
+        } else {
+            "The mod's Lua uses QM.Obstacles"
+        };
+        out.push(ManifestDiagnostic::warning(format!(
+            "{what}. Add \"{obstacles}\" to \"qm_features\" in mod.json: the game's steering goes round them only for a mod that lists it, and a QuarterMaster older than 3.0.0 does not have them."
+        )));
+    }
     // A condition's game numbers, darkness and blocks, in qm.toml, faction.toml or the Lua.
     let cond_keys = ["bc_mods", "darkness", "blocks"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
@@ -4010,6 +4108,56 @@ mod tests {
         assert!(!md.contains("kept out"), "locals stay in the bundle only");
         assert!(md.contains("  - example_mod: faction.toml\n"));
         assert!(md.ends_with("```text\ntrace\n```\n"));
+    }
+
+    /// QM.Obstacles, a mark's obstacle, QM.Particles and QM.Decals each ask for their feature.
+    #[test]
+    fn obstacle_and_layer_features() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[map_types.example_town.groups.rocks]\nmembers = [{ rock = 1 }]\nmark = { obstacle = true }\n",
+        )
+        .unwrap();
+        fs::write(
+            m.path().join("main.lua"),
+            "QM.Particles.spawn('x', 1, 2)\nQM.Decals.add('y', 1, 2)\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &[]);
+        for f in ["\"obstacles\"", "\"particles\"", "\"decals\""] {
+            assert!(d.iter().any(|x| x.message.contains(f)), "{f}: {d:?}");
+        }
+        let all = ["obstacles", "particles", "decals", "map_groups"].map(String::from);
+        let d = lua_feature_diagnostics(m.path(), &all);
+        for f in ["\"obstacles\"", "\"particles\"", "\"decals\""] {
+            assert!(!d.iter().any(|x| x.message.contains(f)), "{f}: {d:?}");
+        }
+    }
+
+    /// Zones, spawns and objectives on a map type each ask for their feature, and
+    /// [[spawn_zones]] are checked; a zone named by spawns is no zone.
+    #[test]
+    fn zone_features() {
+        let m = tempfile::tempdir().unwrap();
+        let qm = |t: &str| fs::write(m.path().join("qm.toml"), t).unwrap();
+        qm("[[map_types.example_town.areas]]\nzone = {}\nobjective = { kind = \"hold\", seconds = 60 }\n\
+            spawns = { units = [{ unit = \"base\" }] }\n\n[[spawn_zones]]\nunits = [{ unit = \"para\" }]\n");
+        let d = lua_feature_diagnostics(m.path(), &[]);
+        for f in [
+            "\"zones\"",
+            "\"spawn_zones\"",
+            "\"objectives\"",
+            "spawn_zones[0].units[0].unit: \"para\"",
+        ] {
+            assert!(d.iter().any(|x| x.message.contains(f)), "{f}: {d:?}");
+        }
+        qm("[[map_types.example_town.areas]]\nspawns = { units = [{ unit = \"base\" }], zone = \"farm\" }\n");
+        let d = lua_feature_diagnostics(m.path(), &["spawn_zones".to_string()]);
+        assert!(
+            !d.iter().any(|x| x.message.contains("The mod has")),
+            "{d:?}"
+        );
     }
 
     /// A structures.toml: the feature asked for, and the file checked by lint.

@@ -1,6 +1,6 @@
 # Example Mod: a keybind.
 # Ctrl+T in the game prints where the mouse points on the map, and Ctrl+G sends the selected
-# soldiers there. The keys show on the game's Keybinds screen under their own tab, where
+# soldiers there. The keys show under Controls on QuarterMaster's page in the game, in their own group, where
 # players can change them.
 # Change first: default (the key), modifiers and name.
 # Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#keybinds

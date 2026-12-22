@@ -677,7 +677,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
         released_at: e.released_at.clone(),
         prerelease: is_beta(&e.latest_version),
         download_url: e.download_url.clone(),
-        skipped: qm_core::features::gate_error_for(e.min_qm.as_deref(), &e.qm_features),
+        skipped: qm_core::features::gate_error_for(&e.id, e.min_qm.as_deref(), &e.qm_features),
     }];
     for v in &e.versions {
         if out.iter().any(|o| o.download_url == v.download_url) {
@@ -689,7 +689,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
             released_at: v.released_at.clone(),
             prerelease: v.prerelease || is_beta(&v.version),
             download_url: v.download_url.clone(),
-            skipped: qm_core::features::gate_error_for(v.min_qm.as_deref(), &v.qm_features),
+            skipped: qm_core::features::gate_error_for(&e.id, v.min_qm.as_deref(), &v.qm_features),
         });
     }
     // Newest first; a version that does not parse keeps its place after the ones that do.
@@ -723,7 +723,8 @@ fn offered<'a>(entry: &'a IndexEntry, installed: &str) -> (&'a str, &'a str) {
         .versions
         .iter()
         .filter(|v| {
-            qm_core::features::gate_error_for(v.min_qm.as_deref(), &v.qm_features).is_none()
+            qm_core::features::gate_error_for(&entry.id, v.min_qm.as_deref(), &v.qm_features)
+                .is_none()
         })
         .map(|v| (v.version.as_str(), v.download_url.as_str()))
         .fold(

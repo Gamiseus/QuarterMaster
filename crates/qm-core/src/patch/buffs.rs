@@ -97,7 +97,7 @@ mod tests {
     /// dealt and after the cover and veterancy checks.
     #[test]
     fn hook_fits_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
@@ -150,7 +150,7 @@ mod tests {
     /// condition speed; the burst hook the above-0 read in combatDecision. One match each.
     #[test]
     fn move_and_burst_hooks_fit_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;

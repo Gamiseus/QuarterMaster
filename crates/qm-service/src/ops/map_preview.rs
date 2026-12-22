@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 const HARNESS: &str = include_str!("map_preview.lua");
 
 /// The Campaign's sectors in order: QuarterMaster's key (`QM.Where`, what `[campaign]`'s
-/// `where = { sectors = [...] }` takes), the game's name (`sectorTell`), and the first and last
+/// `where = { sectors = [...] }` takes), the game's name, and the first and last
 /// step of the Campaign it is built for (`generateBiome`, by `player.gainz`). Every
 /// step of a sector is built the same (measured: one seed, any step of the sector, the same
 /// draws), so a sector is built as its last step, with all its progress switched on (the
@@ -37,8 +37,9 @@ pub const CAMPAIGN_SECTORS: &[(&str, &str, u32, u32)] = &[
     ("roer", "Roer", 216, 231),
     ("cologne_plain", "Cologne Plain", 232, 261),
     ("munchen_gladbach", "München-Gladbach", 262, 267),
-    ("heart_of_germany", "Heart of Germany", 268, 329),
-    ("elbe_river", "Elbe River", 330, 332),
+    ("heart_of_germany", "Heart of Germany", 268, 299),
+    ("magdeburg_corridor", "Magdeburg Corridor", 300, 319),
+    ("elbe_river", "Elbe River", 320, 332),
 ];
 
 /// The game's special events, by their `specialEvent` (the battles `mapReset` builds for each
@@ -158,13 +159,31 @@ pub struct MapGroupReport {
 }
 
 /// A piece a map type's group put down: its group, member and box (`x0, y0, x1, y1`); a fixed
-/// placement's index in `fixed`.
+/// placement's index in `fixed`; or one the type's own `roads`, `buildings` or `objects` put
+/// down, by its entry (no group then).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct MapPieceMark {
     pub group: String,
     pub member: String,
     pub bx: [f64; 4],
     pub fixed: Option<u32>,
+    pub entry: Option<MapEntryRef>,
+}
+
+/// An entry of a map type's own list: `roads`, `buildings` or `objects`, and its index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct MapEntryRef {
+    pub list: String,
+    pub index: u32,
+}
+
+/// A piece with something that starts with the battle: `zone`, `spawns`, `garrison` or
+/// `objective`, and where it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct MapCarried {
+    pub key: String,
+    pub x: f64,
+    pub y: f64,
 }
 
 /// Where roads meet: x, y and the shape.
@@ -175,12 +194,17 @@ pub struct MapCrossing {
     pub shape: String,
 }
 
-/// An area a group marked: a circle (`x, y, r`) or a box (`x0, y0, x1, y1`) in `nums`.
+/// An area a group marked, or one drawn on the map type (`index` in its `areas`): a circle
+/// (`x, y, r`) or a box (`x0, y0, x1, y1`) in `nums`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct MapAreaMark {
     pub kind: String,
     pub circle: bool,
     pub nums: Vec<f64>,
+    /// Soldiers are taken round it, `margin` pixels clear.
+    pub obstacle: bool,
+    pub margin: f64,
+    pub index: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -216,6 +240,9 @@ pub struct MapPreview {
     /// Where roads meet, and rivers are crossed: x, y and the shape (cross, T, L, bridge, ford).
     #[serde(default)]
     pub crossings: Vec<MapCrossing>,
+    /// Pieces that start something with the battle.
+    #[serde(default)]
+    pub carried: Vec<MapCarried>,
     /// The fires and lamps that light the night: x, y and the game's fire size.
     #[serde(default)]
     pub lights: Vec<[f64; 3]>,
@@ -267,6 +294,7 @@ fn read_lines(text: &str) -> (Vec<UsedImage>, MapPreview) {
         areas: Vec::new(),
         pieces: Vec::new(),
         crossings: Vec::new(),
+        carried: Vec::new(),
         lights: Vec::new(),
         auras: Vec::new(),
     };
@@ -365,13 +393,34 @@ fn read_lines(text: &str) -> (Vec<UsedImage>, MapPreview) {
                         member: f[2].to_string(),
                         bx: [n[0], n[1], n[2], n[3]],
                         fixed: f[7].parse::<u32>().ok().and_then(|i| i.checked_sub(1)),
+                        entry: None,
                     });
                 }
             }
-            "A" if f.len() >= 6 && p.areas.len() < 2000 => p.areas.push(MapAreaMark {
+            "Y" if f.len() == 7 && p.pieces.len() < 9000 => {
+                p.pieces.push(MapPieceMark {
+                    group: String::new(),
+                    member: String::new(),
+                    bx: four(&nums(&f[3..7])),
+                    fixed: None,
+                    entry: f[2].parse().ok().map(|index| MapEntryRef {
+                        list: f[1].to_string(),
+                        index,
+                    }),
+                });
+            }
+            "K" if f.len() == 4 && p.carried.len() < 2000 => p.carried.push(MapCarried {
+                key: f[1].to_string(),
+                x: f[2].parse().unwrap_or(0.0),
+                y: f[3].parse().unwrap_or(0.0),
+            }),
+            "A" if f.len() >= 9 && p.areas.len() < 2000 => p.areas.push(MapAreaMark {
                 kind: f[1].to_string(),
                 circle: f[2] == "c",
-                nums: nums(&f[3..]),
+                obstacle: f[3] == "1",
+                margin: f[4].parse().unwrap_or(0.0),
+                index: f[5].parse().ok(),
+                nums: nums(&f[6..]),
             }),
             _ => {}
         }
@@ -800,40 +849,52 @@ impl Service {
 mod tests {
     use super::*;
 
-    /// The sectors are the game's: its names and where each starts, in sectorTell.
+    /// The sectors are the game's: where each starts, as `sectorTell2` and `zoneNbrTell` split
+    /// the steps, each built by one builder (`generateBiome`), the one `MAP_BUILDERS` names from
+    /// its first step. (`sectorTell`, the mixed-case names, has no Magdeburg corridor.)
     #[test]
     fn the_sectors_are_the_games() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
-        let Ok(urb) = std::fs::read_to_string(dir.join("includes/mnb2.lua")) else {
+        let dir = qm_schema::dev_decompile!();
+        let read = |f: &str| {
+            std::fs::read(dir.join("includes").join(f))
+                .map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n"))
+        };
+        let (Ok(urb), Ok(build)) = (read("urb_engine.lua"), read("mapBuild.lua")) else {
             eprintln!("decompile/ not found; skipped");
             return;
         };
-        let s = urb.find("\nfunction sectorTell()").expect("sectorTell");
-        let e = urb[s + 1..].find("\nend").expect("its end") + s + 1;
-        let body: Vec<&str> = urb[s..e]
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("--"))
-            .collect();
-        let bound = regex::Regex::new(r"player\.gainz\s*(==|<)\s*(\d+)").unwrap();
-        let name = regex::Regex::new(r#"return "([^"]+)""#).unwrap();
-        // (name, first map) as the game writes them.
-        let mut game: Vec<(String, u32)> = Vec::new();
-        let mut first = 1;
-        let mut pending: Option<u32> = None;
-        for l in body {
-            if let Some(c) = bound.captures(l) {
-                let n: u32 = c[2].parse().unwrap();
-                pending = Some(first);
-                first = if &c[1] == "==" { n + 1 } else { n };
-            } else if let (Some(c), Some(f)) = (name.captures(l), pending.take()) {
-                game.push((c[1].to_string(), f));
+        let bound = regex::Regex::new(r"(?:player\.gainz|foo)\s*(==|<)\s*(\d+)").unwrap();
+        // (what the branch gives, its first step), by the first line `value` matches after it.
+        let split = |src: &str, name: &str, value: &str| -> Vec<(String, u32)> {
+            let s = src.find(&format!("\nfunction {name}()")).expect(name) + 1;
+            let e = src[s..].find("\nend").expect("its end") + s;
+            // generateBiome first picks its step (foo), which the bounds would read too.
+            let s = src[s..e].find("shuffledMap = foo").map_or(s, |p| s + p);
+            let value = regex::Regex::new(value).unwrap();
+            let (mut out, mut first, mut pending) = (Vec::new(), 1, None);
+            for l in src[s..e].lines() {
+                if l.trim_start().starts_with("--") {
+                    continue;
+                }
+                if let Some(c) = bound.captures(l) {
+                    let n: u32 = c[2].parse().unwrap();
+                    pending = Some(first);
+                    first = if &c[1] == "==" { n + 1 } else { n };
+                } else if let (Some(c), Some(f)) = (value.captures(l), pending) {
+                    out.push((c[1].to_string(), f));
+                    pending = None;
+                }
             }
+            out
+        };
+        let ours: Vec<u32> = CAMPAIGN_SECTORS.iter().map(|s| s.2).collect();
+        for (name, value) in [
+            ("sectorTell2", r#"return "([^"]+)""#),
+            ("zoneNbrTell", r"return (\d+)"),
+        ] {
+            let game: Vec<u32> = split(&urb, name, value).iter().map(|g| g.1).collect();
+            assert_eq!(ours, game, "{name}");
         }
-        let ours: Vec<(String, u32)> = CAMPAIGN_SECTORS
-            .iter()
-            .map(|(_, n, f, _)| (n.to_string(), *f))
-            .collect();
-        assert_eq!(ours, game);
         for w in CAMPAIGN_SECTORS.windows(2) {
             assert_eq!(
                 w[0].3 + 1,
@@ -844,13 +905,37 @@ mod tests {
             );
         }
         assert_eq!(CAMPAIGN_SECTORS.last().map(|s| s.3), Some(332));
+
+        let builds = split(&build, "generateBiome", r"\b(create\w+)\(\)");
+        let builder = |step: u32| {
+            let at = builds.iter().rposition(|b| b.1 <= step).unwrap();
+            builds[at].0.as_str()
+        };
+        for (key, _, first, last) in CAMPAIGN_SECTORS {
+            for step in [*first, *last] {
+                assert!(
+                    qm_schema::faction::vanilla::MAP_BUILDERS
+                        .iter()
+                        .any(|b| b.1 == builder(step)),
+                    "{key}: {} at step {step}",
+                    builder(step)
+                );
+            }
+        }
+        for (name, f, first) in qm_schema::faction::vanilla::MAP_BUILDERS {
+            assert_eq!(&builder(*first), f, "{name}");
+            assert!(
+                *first == 1 || builder(first - 1) != *f,
+                "{name} starts at {first}"
+            );
+        }
     }
 
     /// The events are the ones mapReset builds (all but chaos, a random Classic map), each with
     /// the game's own description.
     #[test]
     fn the_events_are_the_games() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let dir = qm_schema::dev_decompile!();
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
         let (Some(urb), Some(loc)) = (
             read("includes/urb_engine.lua"),
@@ -962,7 +1047,7 @@ mod tests {
     #[test]
     fn the_lines_are_read() {
         let (imgs, p) = read_lines(
-            "I\t1\tbg\tsprites/bg.png\nI\t2\t-\tC:/m/a.png\nI\t3\t-\tC:/m/b.png\t40\t30\nG\tm:t:trees\t60\t58\t2\t12\tspacing\nP\tm:t:fixed\tgate\t10\t20\t30\t40\t2\nC\t100\t360\tT\nL\t500\t300\t0.6\nR\t700\t200\t120\nP\tm:t:trees\toak\t1\t2\t3\t4\t-\nA\twater\tc\t100\t200\t50\nB\t1\nD\t2\t1\t0\t0\t1\t10\t20\t1\t1\t1\t0.5\t0\nD\t2\t1\t0\t0\t1\t0\t0\t1\t1\t1\t1\t1\t0\t0\t8\t8\nS\trectangle\t1\t1\t0\t0\t1\t0\t0\t0\t0\t0\t1\t5\t6\t7\t8\nL\t9000\nN\tbuildings\t4\nW\tx\nE\ty",
+            "I\t1\tbg\tsprites/bg.png\nI\t2\t-\tC:/m/a.png\nI\t3\t-\tC:/m/b.png\t40\t30\nG\tm:t:trees\t60\t58\t2\t12\tspacing\nP\tm:t:fixed\tgate\t10\t20\t30\t40\t2\nC\t100\t360\tT\nL\t500\t300\t0.6\nR\t700\t200\t120\nP\tm:t:trees\toak\t1\t2\t3\t4\t-\nA\twater\tc\t1\t10\t4\t100\t200\t50\nY\troads\t2\t1\t2\t3\t4\nK\tzone\t5\t6\nB\t1\nD\t2\t1\t0\t0\t1\t10\t20\t1\t1\t1\t0.5\t0\nD\t2\t1\t0\t0\t1\t0\t0\t1\t1\t1\t1\t1\t0\t0\t8\t8\nS\trectangle\t1\t1\t0\t0\t1\t0\t0\t0\t0\t0\t1\t5\t6\t7\t8\nL\t9000\nN\tbuildings\t4\nW\tx\nE\ty",
         );
         assert_eq!(imgs[1], (2, None, Some("C:/m/a.png".into()), None));
         assert_eq!(
@@ -984,7 +1069,12 @@ mod tests {
             ),
             ("oak", [1.0, 2.0, 3.0, 4.0], None)
         );
-        assert!(p.areas[0].circle && p.areas[0].nums == [100.0, 200.0, 50.0]);
+        let a = &p.areas[0];
+        assert!(a.circle && a.nums == [100.0, 200.0, 50.0]);
+        assert_eq!((a.obstacle, a.margin, a.index), (true, 10.0, Some(4)));
+        let e = p.pieces[2].entry.as_ref().unwrap();
+        assert_eq!((e.list.as_str(), e.index), ("roads", 2));
+        assert_eq!((p.carried[0].key.as_str(), p.carried[0].x), ("zone", 5.0));
         assert_eq!(p.backdrop, Some(1));
         assert_eq!(p.draws[0].m, [1.0, 0.0, 0.0, 1.0, 10.0, 20.0]);
         assert_eq!(p.draws[0].color[3], 0.5);

@@ -20,7 +20,8 @@
 --       per_parent = n | { min, max }, parent_distance = { min, max }, on_parent = true } } }
 --     mark = { kind = "impassable" | "<a mod's own>", radius, effects = { "<buff>" } }: each member
 --       leaves an area of that kind (its box, or a circle of radius), kept with the map;
---       effects are buffs held by the soldiers inside one. QuarterMaster moves no one round them.
+--       effects are buffs held by the soldiers inside one. obstacle = true also puts each
+--       area on QM.Obstacles (margin: px kept clear round it), for the game's steering.
 --   Lines across or along the map: span = "across" | "along", count (1), span_by = "repeat" |
 --     "scale", span_from = "top" | "bottom" | "start" | "end" | "centre", span_bounds = "inside"
 --     | "overflow", span_fit = "edges" | "scale", pieces = { start, middle, ending } (member ids),
@@ -726,7 +727,7 @@ do
     local function allowed(m)
       if m.where == nil then return true end
       local W = _G.QM.Where
-      return not (W and W.check) or W.check(m.where) ~= false
+      return not (W and W.check) or W.check(m.where) ~= nil
     end
 
     local SHELL_HOLE = { id = "crater", as = "decal", image = "crater", named = false }
@@ -850,16 +851,49 @@ do
       return rec
     end
 
+    -- An area on the map's list, and with obstacle on QM.Obstacles too.
+    function G.add_area(p, a, how)
+      p.qmAreas = p.qmAreas or {}
+      p.qmAreas[#p.qmAreas + 1] = a
+      if type(how.effects) == "table" then a.effects = how.effects end
+      if how.obstacle ~= true then return end
+      a.obstacle, a.margin = true, tonumber(how.margin) or 0
+      local O = _G.QM.Obstacles
+      if O and O.add then
+        local spec = { tag = a.kind, margin = a.margin, group = a.group }
+        if a.r then spec.x, spec.y, spec.r = a.x, a.y, a.r else spec.box = a.box end
+        O.add(spec, "map")
+      end
+    end
+
     -- A group's mark: an area round one of its pieces (a circle of radius, else the box).
     function G.mark(p, spec, group, x, y, box)
       local mk = spec.mark
       if type(mk) ~= "table" then return end
       local r = tonumber(mk.radius)
-      local a = { kind = tostring(mk.kind or "impassable"), x = x, y = y, group = group,
-        effects = type(mk.effects) == "table" and mk.effects or nil }
+      local a = { kind = tostring(mk.kind or "impassable"), x = x, y = y, group = group }
       if r then a.r = r else a.box = { box[1], box[2], box[3], box[4] } end
-      p.qmAreas = p.qmAreas or {}
-      p.qmAreas[#p.qmAreas + 1] = a
+      G.add_area(p, a, mk)
+    end
+
+    -- The areas drawn on the map type (areas): a box by its sides, or a circle.
+    function G.place_areas(p, t, ctx)
+      local full = tostring(t.id) .. ":areas"
+      for i, d in ipairs(t.areas) do
+        if type(d) == "table" and (d.where == nil or allowed(d)) then
+          local c = tonumber(d.chance)
+          if not c or G.dice(ctx.seed, full .. ":" .. tostring(d.name or i)).float() * 100 < c then
+            local a = { kind = tostring(d.kind or "area"), group = full, name = d.name, index = i }
+            if tonumber(d.radius) then a.x, a.y, a.r = tonumber(d.x) or 0, tonumber(d.y) or 0, tonumber(d.radius)
+            else
+              a.box = { tonumber(d.from) or 0, tonumber(d.top) or 0, tonumber(d.to) or ctx.size.length, tonumber(d.bottom) or ctx.size.height }
+              a.x, a.y = (a.box[1] + a.box[3]) / 2, (a.box[2] + a.box[4]) / 2
+            end
+            for _, k in ipairs(G.KEPT) do a[k] = d[k] end
+            G.add_area(p, a, d)
+          end
+        end
+      end
     end
 
     -- One group placed: its spots weighed and thinned (a child's: round each parent), then each
@@ -891,8 +925,11 @@ do
       local clock = os.clock()
       local rep = { group = g.full, wanted = 0, placed = 0, ms = 0 }
       ctx.report[#ctx.report + 1] = rep
-      local placed = {}
+      -- Hand placements this group fills are among its pieces already (its children go round
+      -- them, its rooftops on them); they don't count toward what its own rules put down.
+      local placed = ctx.placed[g.full] or {}
       ctx.placed[g.full] = placed
+      rep.slots = #placed
       if spec.where ~= nil and not allowed(spec) then rep.skipped = "where" return placed end
       if not on_map(spec, ctx, g.full) then rep.skipped = "chance" return placed end
       local empty = vacancy(spec, ctx, g.full, rep)
@@ -1126,7 +1163,7 @@ do
           for _ = 1, want do if empty() then left_empty = left_empty + 1 end end
         end
         for _, q in ipairs(keep) do
-          if want and #placed + left_empty >= want then break end
+          if want and (#placed - rep.slots) + left_empty >= want then break end
           if os.clock() - ctx.start > ctx.budget then rep.out_of_time = true break end
           if not want and empty and empty() then
             left_empty = left_empty + 1
@@ -1134,8 +1171,8 @@ do
             if not try_place(pick(r, members), q[1], q[2], nil) then why.room = why.room + 1 end
           else why.spacing = why.spacing + 1 end
         end
-        if want and #placed + left_empty < want then
-          rep.short = want - #placed - left_empty
+        if want and (#placed - rep.slots) + left_empty < want then
+          rep.short = want - (#placed - rep.slots) - left_empty
           -- Why: too few spots left by the edges and area, or by its rules; else most tries
           -- were too near its others, or had no room for the piece.
           if #weighed < want then rep.why = why.rules > why.edge and "rules" or "edge"
@@ -1149,7 +1186,7 @@ do
       -- States: members put down as a blast left them, or burnt.
       G.apply_states(p, g, spec, ctx, r, placed, members)
       -- A span counts its lines (place_span set it), not their pieces.
-      if not spec.span and not spec.line then rep.placed = #placed end
+      if not spec.span and not spec.line then rep.placed = (#placed - rep.slots) end
       rep.ms = math.floor((os.clock() - clock) * 1000 + 0.5)
       -- Its buffs: held by every object it put down.
       local B = _G.QM.Buffs
@@ -1243,8 +1280,12 @@ do
     -- segment: { x, y, angle } each. A segment longer than a piece takes whole pieces from its
     -- start, the last moved back to end at its end. One shorter than a piece takes one, kept off
     -- a fixed end (a junction: start_fixed, end_fixed) and run past the map's edge instead.
-    function G.segment_pieces(pts, len, start_fixed, end_fixed)
+    -- lap: how much of a piece is its rough ends, which lie over its neighbours and past a line's
+    -- ends, but not past a fixed one.
+    function G.segment_pieces(pts, len, start_fixed, end_fixed, lap)
       local out = {}
+      local whole = len
+      len = math.max(1, len - (lap or 0))
       local n = #pts
       for i = 1, n - 1 do
         local x0, y0, x1, y1 = pts[i][1], pts[i][2], pts[i + 1][1], pts[i + 1][2]
@@ -1266,6 +1307,12 @@ do
             if from_start == true then spots[1] = len / 2
             elseif from_start == false then spots[1] = seg - len / 2
             else spots[1] = seg / 2 end
+          end
+          for q, s in ipairs(spots) do
+            local on, off = i == 1 and start_fixed, i == n - 1 and end_fixed
+            if on and (seg >= whole or not off) then s = math.max(s, whole / 2) end
+            if off and (seg >= whole or not on) then s = math.min(s, seg - whole / 2) end
+            spots[q] = s
           end
           for _, s in ipairs(spots) do out[#out + 1] = { x0 + ux * s, y0 + uy * s, ang } end
         end
@@ -1323,7 +1370,10 @@ do
       return across and pts[1][1] or pts[1][2]
     end
 
-    local ROAD_IMAGES = { dirt = "dirtRoad", cobble = "cobbleRoad" }
+    -- How much of a game image's length is its rough ends, both together: pieces of it go down
+    -- that much over each other, or the road shows gaps (the dirt road's are 120 pixels each).
+    G.ROUGH = { dirtRoad = 250, cobbleRoad = 10, railTop = 60, river = 14 }
+    local ROAD_IMAGES = { dirt = "dirtRoad", cobble = "cobbleRoad", rail = "railTop" }
 
     -- Trees, rocks and leaves the map type's own keys left within reach of a line go (the game
     -- clears round its roads and rivers so).
@@ -1562,6 +1612,8 @@ do
         if spec.scale == nil then slo, savg, shi = 1, 1, 1 elseif type(spec.scale) == "number" then slo, savg, shi = spec.scale, spec.scale, spec.scale end
         local k = r.tri(slo, savg, shi)
         local len = len0 * k
+        local lap = not middles[1].qmImage and type(middles[1].image) == "string" and G.ROUGH[middles[1].image] or 0
+        lap = lap * k
         local id = math.floor(r.float() * 9999999999)
         local boxes = {}
         -- A piece: a road piece of the game's image goes in its roads' list, drawn in their
@@ -1593,7 +1645,7 @@ do
           if spec.span_by == "scale" then
             list = { { total / 2, total / len } }
           else
-            list = G.span_pieces(total, len, spec.span_from, spec.span_bounds, spec.span_fit)
+            list = G.span_pieces(total, len - lap, spec.span_from, spec.span_bounds, spec.span_fit)
           end
           for i, q in ipairs(list) do
             local m = piece_member(i, #list)
@@ -1606,7 +1658,7 @@ do
           for _, en in ipairs(ends) do
             if en[1] == pts[1][1] and en[2] == pts[1][2] then start_fixed = true else end_fixed = true end
           end
-          local list = G.segment_pieces(pts, len, start_fixed, end_fixed)
+          local list = G.segment_pieces(pts, len, start_fixed, end_fixed, lap)
           for i, q in ipairs(list) do
             local m = piece_member(i, #list)
             lay(m, q[1], q[2], k, math.deg(q[3]) + (across and -90 or 90) + (tonumber(m.rotation) or 0))
@@ -1959,7 +2011,7 @@ do
         local ok, depth = one(m, side, cursor, set, s, along_len)
         if not ok then return false end
         for _ = 2, rows do
-          if want and #placed >= want then break end
+          if want and (#placed - rep.slots) >= want then break end
           local m2 = pick(r, members)
           -- Set back so it starts gap behind the one before.
           local ok2, d2 = one(m2, side, cursor, depth + gap - s.width / 2, s, along_len)
@@ -1982,7 +2034,7 @@ do
           local cursors = {}
           for i in ipairs(sides) do cursors[i] = start end
           local tries, turn = 0, 0
-          while tries < 400 and not (want and #placed + (rep.vacant or 0) >= want) do
+          while tries < 400 and not (want and (#placed - rep.slots) + (rep.vacant or 0) >= want) do
             turn = turn % #sides + 1
             local side, cursor = sides[turn], cursors[turn]
             local open = false
@@ -2036,8 +2088,8 @@ do
       for _, rec in ipairs(placed) do
         if rec.list == "buildings" and M.face then pcall(M.face, rec.e, roads, boxes) end
       end
-      rep.wanted = want or #placed
-      if want and #placed + (rep.vacant or 0) < want then rep.short = want - #placed - (rep.vacant or 0) end
+      rep.wanted = want or (#placed - rep.slots)
+      if want and (#placed - rep.slots) + (rep.vacant or 0) < want then rep.short = want - (#placed - rep.slots) - (rep.vacant or 0) end
     end
 
     -- One object as a blast leaves it: the game's destruction on it alone (its wreck, a mod's
@@ -2184,7 +2236,7 @@ do
       end
     end
 
-    G.KEPT = { "spawns", "garrison", "zone", "objective", "spawn_zone" }
+    G.KEPT = { "spawns", "garrison", "zone", "objective" }
     -- The pieces of the battle's map carrying one of those keys: { entry, list, value } each.
     function G.with(key)
       local p, out = rawget(_G, "player"), {}
@@ -2644,6 +2696,16 @@ do
         for _, rec in ipairs(recs) do
           grid_add(ctx.grid, rec.box, rec.kind, rec.e)
           table.insert(ctx.placed[full], rec)
+          -- One of a group's: a piece of that group too, for what goes by its pieces.
+          local g = type(f.group) == "string" and by_name and by_name[f.group]
+          if g then
+            local also = {}
+            for k, v in pairs(rec) do also[k] = v end
+            also.slot = true
+            ctx.placed[g.full] = ctx.placed[g.full] or {}
+            table.insert(ctx.placed[g.full], also)
+            G.mark(p, g.spec, g.full, rec.e.x, rec.e.y, rec.box)
+          end
         end
         done[i] = { recs = recs, box = box, member = m, rot = rot }
       end
@@ -2706,7 +2768,7 @@ do
     -- Every group of a map type, after its own keys. seed: the battle's.
     function G.build(t, seed, owner)
       local p = rawget(_G, "player")
-      if type(t) ~= "table" or (type(t.groups) ~= "table" and type(t.fixed) ~= "table") or type(p) ~= "table" then return {} end
+      if type(t) ~= "table" or (type(t.groups) ~= "table" and type(t.fixed) ~= "table" and type(t.areas) ~= "table") or type(p) ~= "table" then return {} end
       for _, l in ipairs({ "forest", "rocks", "deco", "placeables" }) do
         if type(p[l]) ~= "table" then p[l] = {} end
       end
@@ -2717,6 +2779,10 @@ do
       local order, by_name = G.order(t)
       -- Looks are picked on random numbers of their own, as the groups' places are.
       G.look_r = G.random(G.seed_of(seed, tostring(t.id) .. ":looks"))
+      if type(t.areas) == "table" then
+        local ok, err = pcall(G.place_areas, p, t, ctx)
+        if not ok then warn(tostring(t.id) .. ":areas: " .. tostring(err)) end
+      end
       if type(t.fixed) == "table" then
         local ok, err = pcall(G.place_fixed, p, t, ctx, by_name)
         if not ok then warn(tostring(t.id) .. ":fixed: " .. tostring(err)) end
@@ -2757,7 +2823,7 @@ do
       local pieces = {}
       for full, recs in pairs(ctx.placed) do
         for _, rec in ipairs(recs) do
-          if #pieces < 6000 and rec.e and tonumber(rec.e.x) then
+          if #pieces < 6000 and not rec.slot and rec.e and tonumber(rec.e.x) then
             local bx = rec.box or { rec.e.x - 20, rec.e.y - 20, rec.e.x + 20, rec.e.y + 20 }
             pieces[#pieces + 1] = { group = full, member = tostring(rec.member_id), box = bx, fixed = rec.fixed }
           end
@@ -2789,8 +2855,8 @@ do
       return c ~= nil and x >= c[1] and x <= c[3] and y >= c[2] and y <= c[4]
     end
     G.inside = inside
-    -- QM.Maps.with(key): the map's pieces carrying a group member's spawns, garrison, zone,
-    -- objective or spawn_zone key.
+    -- QM.Maps.with(key): the map's pieces carrying a group member's spawns, garrison, zone or
+    -- objective key (QM.Zones starts them with the battle).
     function M.with(key) return G.with(key) end
 
     function M.areas(kind)

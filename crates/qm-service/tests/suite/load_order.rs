@@ -465,7 +465,7 @@ fn glue_world(payload: &str, lua: bool) -> Option<Ctx> {
     if lua {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let dll = [
-            root.join("../../../game/lua51.dll"),
+            qm_schema::dev_game!().join("lua51.dll"),
             root.join("../../game/lua51.dll"),
         ]
         .into_iter()

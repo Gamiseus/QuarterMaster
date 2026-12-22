@@ -2,6 +2,7 @@
   import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge } from "../../../components/ui";
   import type { MapPreview, MapSketch } from "../../../lib/bindings";
+  import { closedAt } from "../../../lib/engine/maparea";
   import { groupColour } from "../../../lib/engine/mapedit";
   import { whyText } from "./why";
 
@@ -13,6 +14,7 @@
 
   let { preview, sketch }: Props = $props();
 
+  const closed = $derived(preview ? closedAt(preview.areas, preview.end_line, preview.height) : null);
   const facts = $derived(
     sketch
       ? [
@@ -61,6 +63,10 @@
         </tbody>
       </table>
     </section>
+  {/if}
+
+  {#if closed !== null}
+    <p><Badge tone="warn">{t("modengine.maps_view.note")}</Badge> {t("modengine.maps_view.closed_off", { px: closed })}</p>
   {/if}
 
   {#if preview && preview.warnings.length > 0}

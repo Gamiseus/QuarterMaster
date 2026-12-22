@@ -287,7 +287,8 @@ pub const SITES: &[Site] = &[
         target: "includes/ai.lua",
         pattern: r#"(player\.deployedTroops\[i\]|dude|soldier)\.bipod == 1 or (?:player\.deployedTroops\[i\]|dude|soldier)\.primarySwap ~= """#,
         payload: r#"__qm_wk_prone(${1})"#,
-        times: 4,
+        // Four orders to fire and releaseVehicleTarget's pose.
+        times: 5,
         keys: &["prone"],
     },
     Site {

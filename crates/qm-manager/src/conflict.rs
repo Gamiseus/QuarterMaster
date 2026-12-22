@@ -2129,7 +2129,7 @@ end
 
     fn game_lua() -> Option<LuaCompiler> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        [root.join("../../../game"), root.join("../../game")]
+        [qm_schema::dev_game!(), root.join("../../game")]
             .iter()
             .find_map(|d| LuaCompiler::find(d))
             .and_then(|p| LuaCompiler::load(&p).ok())

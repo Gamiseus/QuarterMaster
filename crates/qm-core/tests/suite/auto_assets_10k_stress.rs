@@ -64,7 +64,7 @@ fn find_workspace_lua51_dll() -> Option<PathBuf> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let candidates = [
         manifest_dir.join("../../game/lua51.dll"),
-        manifest_dir.join("../../../game/lua51.dll"),
+        qm_schema::dev_game!().join("lua51.dll"),
         PathBuf::from("D:/WindowsGames/SteamLibrary/steamapps/common/MudandBlood/lua51.dll"),
     ];
     candidates.into_iter().find(|p| p.is_file())

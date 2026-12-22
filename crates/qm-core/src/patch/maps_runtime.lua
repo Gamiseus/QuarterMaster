@@ -24,6 +24,12 @@ do
   _G.QM = _G.QM or {}
   if not _G.QM.Maps then
     local M = { types = {}, list = {}, classics = {}, installed = false }
+    -- The Campaign: game type 0, not Mazocore (its profile has `mazocore`; it builds its terrain
+    -- with the game's builders on a scratch profile, under __qm_in_mazocore).
+    local function in_campaign(p)
+      return type(p) == "table" and p.gameType == 0 and type(p.mazocore) ~= "table"
+        and not rawget(_G, "__qm_in_mazocore")
+    end
     _G.QM.Maps = M
 
     local function warn(msg) if _G.QM.Log then _G.QM.Log.warn("Maps", tostring(msg)) else print("[QM][Maps] " .. tostring(msg)) end end
@@ -45,10 +51,11 @@ do
       woodBunker = { 70, 180, true }, concreteBunker = { 100, 180, true }, ruins = { 240, 240, false },
       ruinedTower = { 200, 200, false }, germanBuilding = { 320, 490, true },
       mediumGermanBuilding = { 430, 430, true }, cityBlock = { 585, 585, true }, boxCar = { 90, 300, true },
+      magdeburgHouse = { 240, 200, true },
     }
     M.LAYOUTS = { scatter = true, rows = true, blocks = true }
-    M.ROADS = { dirt = "dirtRoad", cobble = "cobbleRoad" }
-    M.BACKGROUNDS = { bg = "bg", mudBg = "mudBg", bgSnow = "bgSnow", bgCologne = "bgCologne",
+    M.ROADS = { dirt = "dirtRoad", cobble = "cobbleRoad", rail = "railTop" }
+    M.BACKGROUNDS = { bg = "bg", mudBg = "mudBg", bgSnow = "bgSnow", bgCologne = "bgCologne", bgMagdeburg = "bgMagdeburg",
       bgBrest = "bgBrest", bgBrestActual = "bgBrestActual" }
     M.LENGTH = 12600
 
@@ -83,6 +90,7 @@ do
       local H = M.height_of(t)
       local out = { roads = {}, buildings = {}, rooftops = {}, crossings = {}, lots = {}, dropped = 0 }
       local rects = {}
+      local from   -- { list, index }: the map type's entry a road or building comes from
       local function road_ok(x)
         for _, r in ipairs(out.roads) do
           if not r.along and math.abs(r.x - x) < 300 then return false end
@@ -125,17 +133,18 @@ do
           x0 = m - half(M.ALONG_MIN)
           x1 = x0 + M.ALONG_MIN
         end
-        out.roads[#out.roads + 1] = { kind = kind, x = half(x0 + x1), y = y, length = x1 - x0, along = true }
+        out.roads[#out.roads + 1] = { kind = kind, x = half(x0 + x1), y = y, length = x1 - x0, along = true, from = from }
       end
       local function put(object, x0, y0, w, l)
         rects[#rects + 1] = { x0, y0, x0 + w, y0 + l }
-        out.buildings[#out.buildings + 1] = { object = object, x = x0 + half(w), y = y0 + half(l), w = w, l = l }
+        out.buildings[#out.buildings + 1] = { object = object, x = x0 + half(w), y = y0 + half(l), w = w, l = l, from = from }
       end
       local function lot(x0, y0, w, l)
         rects[#rects + 1] = { x0, y0, x0 + w, y0 + l }
         out.lots[#out.lots + 1] = { x = x0 + half(w), y = y0 + half(l), w = w, l = l }
       end
-      for _, e in ipairs(type(t.roads) == "table" and t.roads or {}) do
+      for i, e in ipairs(type(t.roads) == "table" and t.roads or {}) do
+        from = { "roads", i }
         if e.along then
           local a = math.floor(tonumber(e.from) or 0)
           local b = math.floor(tonumber(e.to) or L)
@@ -163,14 +172,15 @@ do
             for _ = 1, 30 do
               local x = a + R(b - a + 1) - 1
               if road_ok(x) then
-                out.roads[#out.roads + 1] = { kind = e.kind or "dirt", x = x, y = half(H), length = H }
+                out.roads[#out.roads + 1] = { kind = e.kind or "dirt", x = x, y = half(H), length = H, from = from }
                 break
               end
             end
           end
         end
       end
-      for _, e in ipairs(type(t.buildings) == "table" and t.buildings or {}) do
+      for i, e in ipairs(type(t.buildings) == "table" and t.buildings or {}) do
+        from = { "buildings", i }
         -- object: one building, or a list of them, one picked for each place.
         local kinds = {}
         for _, o in ipairs(type(e.object) == "table" and e.object or { e.object }) do
@@ -259,7 +269,7 @@ do
               col = col + 1
               if col % section == 0 then
                 if k < count and street ~= "none" then
-                  out.roads[#out.roads + 1] = { kind = street, x = x0 + w + half(sw), y = half(H), length = H }
+                  out.roads[#out.roads + 1] = { kind = street, x = x0 + w + half(sw), y = half(H), length = H, from = from }
                 end
                 cur = x0 + w + sw
               else
@@ -479,11 +489,14 @@ do
       local name = M.ROADS[kind] or "dirtRoad"
       local id = dice(9999999999)
       local x0 = x - half(length)
-      local n = math.max(1, math.ceil(length / 1100))
-      local step = n > 1 and (length - M.ALONG_MIN) / (n - 1) or 0
+      -- The railway's image is shorter than the roads'.
+      local piece, every = M.ALONG_MIN, 1100
+      if kind == "rail" then piece, every = 822, 760 end
+      local n = math.max(1, math.ceil(length / every))
+      local step = n > 1 and (length - piece) / (n - 1) or 0
       p.road = type(p.road) == "table" and p.road or {}
       for i = 0, n - 1 do
-        local cx = n > 1 and math.floor(x0 + half(M.ALONG_MIN) + i * step) or x
+        local cx = n > 1 and math.floor(x0 + half(piece) + i * step) or x
         p.road[#p.road + 1] = { name = name, x = cx, y = y, size = 10, rotation = math.pi / 2, cheeseID = id }
       end
       p.groundType[#p.groundType + 1] = { name = kind == "cobble" and "concrete" or "", incline = 0, x = x0, y = y - 45,
@@ -712,7 +725,7 @@ do
       end
       -- The length: the type's, stretched by the Campaign battle's own field modifier.
       if tonumber(t.length) then
-        local stretch = p.gameType == 0 and (tonumber(p.bcModfieldIncrease) or 0) or 0
+        local stretch = in_campaign(p) and (tonumber(p.bcModfieldIncrease) or 0) or 0
         p.endLine = math.floor(tonumber(t.length) * (1 + stretch / 100))
       end
       local L = tonumber(p.endLine) or M.LENGTH
@@ -741,12 +754,25 @@ do
       -- The roads along the map, { from, to, y }: vehicles come onto them (QM.Vehicles.settle).
       p.qmRoadsAlong = {}
       for _, r in ipairs(plan.roads) do
-        if r.along then p.qmRoadsAlong[#p.qmRoadsAlong + 1] = { r.x - half(r.length), r.x + half(r.length), r.y } end
+        if r.along and r.kind ~= "rail" then p.qmRoadsAlong[#p.qmRoadsAlong + 1] = { r.x - half(r.length), r.x + half(r.length), r.y } end
       end
       local Map = _G.QM.Map
       local made = {}
+      -- What the type's own entries put down, for the Maps view: { list, index, box }.
+      local marks = {}
+      M.last_entries = marks
+      for _, r in ipairs(plan.roads) do
+        if r.from then
+          local long, wide = half(r.length), 80
+          marks[#marks + 1] = { r.from[1], r.from[2], r.along and { r.x - long, r.y - wide, r.x + long, r.y + wide }
+            or { r.x - wide, r.y - long, r.x + wide, r.y + long } }
+        end
+      end
       for i, b in ipairs(plan.buildings) do
         made[i] = Map and Map.place(b.object, b.x, b.y, { center = true, id = "map_type" }) or nil
+        if made[i] and b.from then
+          marks[#marks + 1] = { b.from[1], b.from[2], made[i].qmBox or { b.x - half(b.w), b.y - half(b.l), b.x + half(b.w), b.y + half(b.l) } }
+        end
       end
       local boxes = {}
       for i = 1, #plan.buildings do
@@ -775,7 +801,7 @@ do
       local left = math.floor(M.CAPS.objects * L / 1000 * (H / 720))
       local occ = Map and Map.occupied and Map.occupied() or {}
       local dropped = 0
-      for _, o in ipairs(type(t.objects) == "table" and t.objects or {}) do
+      for oi, o in ipairs(type(t.objects) == "table" and t.objects or {}) do
         local def = Map and Map.OBJECTS[o.object or "prop"]
         local roads = plan.roads
         local share = o.on_roads == true and 1 or (o.on_roads == nil and def and def.roads and #roads > 0) and 3 or 0
@@ -809,6 +835,7 @@ do
             if b[2] < 0 or b[4] > H then return false end
             if not Map.fits_in(occ, b, { roads = on_road, pad = 15 }) then return false end
             occ[#occ + 1] = { b, "object", e }
+            marks[#marks + 1] = { "objects", oi, b }
             return true
           end
           for _ = 1, math.max(1, math.floor(tonumber(o.count) or 1)) do
@@ -827,7 +854,7 @@ do
       end
       if dropped > 0 then warn(t.id .. ": " .. dropped .. " objects found no room") end
       -- Groups, after the type's own keys and on random numbers of their own.
-      if (type(t.groups) == "table" or type(t.fixed) == "table") and M.Groups then M.Groups.build(t, seed, t.owner) end
+      if (type(t.groups) == "table" or type(t.fixed) == "table" or type(t.areas) == "table") and M.Groups then M.Groups.build(t, seed, t.owner) end
       -- Deco to the end, so the game's check for an empty far end keeps the length.
       p.deco[#p.deco + 1] = { name = "dirt1", x = L + 300, y = 360, size = 2, rotation = 0 }
       M.snow(p, t.snow)
@@ -859,7 +886,7 @@ do
       local g = tonumber(p.gainz) or 0
       local C = _G.QM.Campaign
       if C and C.vanillaStep then g = C.vanillaStep(g) end
-      return p.gameType == 0 and ((g > 186 and g < 216) or (g > 67 and g < 85))
+      return in_campaign(p) and ((g > 186 and g < 216) or (g > 67 and g < 85))
     end
     local function snow_ground()
       local I = _G.QM.Images

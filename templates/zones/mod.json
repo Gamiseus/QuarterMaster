@@ -1,0 +1,22 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Ground to hold, without Lua: a valley with a village the enemy holds, camps his soldiers come out of, a bog walked round, and stragglers from the far end on any Campaign map.",
+  "category": "Content",
+  "game_version": ">=1.0",
+  "min_qm": "3.0.0",
+  "qm_features": [
+    "map_types",
+    "map_groups",
+    "zones",
+    "spawn_zones",
+    "objectives",
+    "obstacles"
+  ]
+}

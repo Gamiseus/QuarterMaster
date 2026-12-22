@@ -1,5 +1,6 @@
 import { call, errorText } from "../api";
 import { commands } from "../bindings";
+import { asOther, withShape, type Shape } from "../engine/maparea";
 import {
   History,
   NAME_RE,
@@ -232,7 +233,7 @@ class MapEditStore {
     if (this.sel.length === 0) return;
     const sel = this.sel;
     const up = this.kind === "member" ? sel.slice(0, -2) : [];
-    if (this.kind === "entry" && Array.isArray(getAt(this.doc, [sel[0]])) && (getAt(this.doc, [sel[0]]) as Json[]).length === 1) {
+    if ((this.kind === "entry" || this.kind === "area") && Array.isArray(getAt(this.doc, [sel[0]])) && (getAt(this.doc, [sel[0]]) as Json[]).length === 1) {
       // Its list goes with its last entry, as a reset takes an emptied table.
       this.change(setAt(this.doc, [sel[0]], undefined));
       this.sel = [];
@@ -256,6 +257,49 @@ class MapEditStore {
     const all = Array.isArray(was) ? was : [];
     this.change(setAt(this.doc, [list], [...all, newEntry(list)]));
     this.sel = [list, all.length];
+  }
+
+  /** An area is being drawn: the next drag on the map is it. */
+  drawing = $state(false);
+
+  /** A new area of shape `s`, picked. */
+  addArea(s: Shape): void {
+    const was = getAt(this.doc, ["areas"]);
+    const all = Array.isArray(was) ? was : [];
+    const taken = all.map((a) => String((a as Obj | null)?.name ?? ""));
+    const one = withShape({ name: freeName(`area_${all.length + 1}`, taken) }, s, this.length, this.height);
+    this.change(setAt(this.doc, ["areas"], [...all, one]));
+    this.sel = ["areas", all.length];
+    this.drawing = false;
+  }
+
+  /** Area `i` given shape `s`, as dragged on the map. */
+  shapeArea(i: number, s: Shape): void {
+    const a = getAt(this.doc, ["areas", i]);
+    if (!a || typeof a !== "object" || Array.isArray(a)) return;
+    this.change(setAt(this.doc, ["areas", i], withShape(a as Obj, s, this.length, this.height)));
+    this.sel = ["areas", i];
+  }
+
+  /** The area picked made a circle, or a box again, about where it is. */
+  turnArea(): void {
+    const a = getAt(this.doc, this.sel);
+    if (this.kind !== "area" || !a || typeof a !== "object" || Array.isArray(a)) return;
+    this.change(setAt(this.doc, this.sel, asOther(a as Obj, this.length, this.height)));
+  }
+
+  /** The box group `g` stays inside, as dragged on the map: only the sides that moved. */
+  shapeGroup(g: Path, was: Shape, s: Shape): void {
+    if (was.kind !== "box" || s.kind !== "box") return;
+    let doc = this.doc;
+    const sides: [string, number, number][] = [
+      ["from", was.x0, s.x0],
+      ["to", was.x1, s.x1],
+      ["top", was.y0, s.y0],
+      ["bottom", was.y1, s.y1],
+    ];
+    for (const [k, a, b] of sides) if (Math.round(a) !== Math.round(b)) doc = setAt(doc, [...g, "area", k], Math.round(b));
+    if (doc !== this.doc) this.change(doc);
   }
 
   /** The set hand placements go into ("" for none): the editor's, not the file's. */

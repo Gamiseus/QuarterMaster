@@ -1,0 +1,20 @@
+name = "Zones and spawns"
+page = "Zones and spawns"
+order = 1
+section = "Areas on a map type"
+summary = "Ground to hold, without Lua: a village the enemy holds, with soldiers in it and more coming until it is taken, which is the battle's objective; camps that send out soldiers until their tents are destroyed; a bog soldiers walk round; stragglers from the far end on any Campaign map."
+open = "qm.toml"
+aliases = ["spawn-zones", "garrisons", "capture", "map-areas"]
+try_next = ["Open the Mod Engine's Maps view and drag the village somewhere else.", "Make it nobody's at the start: take owner out of its zone.", "Send a counterattack: orders = \"attack\" on the village's spawns.", "Let the squad see where they come from less: unseen = true.", "Give the camps a leader: another unit, { unit = \"officer\" }, in their garrison."]
+[[examples]]
+section = "Areas on a map type"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Areas on a map type"
+block = 2
+file = "qm.toml"
+[[examples]]
+section = "Spawn zones: `[[spawn_zones]]`"
+block = 1
+file = "qm.toml"

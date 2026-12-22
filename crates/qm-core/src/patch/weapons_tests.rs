@@ -17,7 +17,7 @@ fn lua() -> Option<&'static str> {
 }
 
 fn decompile() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile")
+    qm_schema::dev_decompile!()
 }
 
 /// Every hook matches the game's code as many times as it says, the hooks don't step on each
@@ -65,10 +65,9 @@ fn hooks_fit_the_games_code() {
     );
     assert!(urb.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedTroops[tgt])) then elseif(dicez < baseBonus) then"));
     assert!(ai.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedVehicles[tgt])) then elseif(randNbr(100) < baseBonus) then"));
-    assert!(
-        !ai.contains(r#"primarySwap ~= "") then"#) || ai.matches("__qm_wk_prone(").count() == 4
-    );
-    assert_eq!(ai.matches("__qm_wk_prone(").count(), 4, "every prone check");
+    let prone = regex::Regex::new(r#"\.bipod == 1 or [\w.\[\]]+\.primarySwap ~= """#).unwrap();
+    assert!(!prone.is_match(&ai), "no prone check left");
+    assert_eq!(ai.matches("__qm_wk_prone(").count(), 5, "every prone check");
     for f in [urb, ai] {
         assert!(f.contains("if(not __qm_wk_prone_fire(player.deployedTroops[idz])) then"));
     }

@@ -4,6 +4,7 @@
 //! number, as `maps_runtime.lua`'s `QM.Maps.plan`: the Mod Engine draws its preview from this
 //! one and the game builds from that one, from the same seed.
 
+use super::ground::{MapAreaDef, MapGarrison, MapObjective, MapSpawns, MapZone};
 use super::{check_place_entry, vanilla, PlaceDef, PlaceOn, SpriteEntry};
 use crate::manifest::{DiagnosticSeverity, ManifestDiagnostic};
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,7 @@ pub const MAP_BUILDINGS: &[(&str, i64, i64, bool)] = &[
     ("mediumGermanBuilding", 430, 430, true),
     ("cityBlock", 585, 585, true),
     ("boxCar", 90, 300, true),
+    ("magdeburgHouse", 240, 200, true),
 ];
 
 /// A building of [`MAP_BUILDINGS`] by name: width, length, roof.
@@ -92,8 +94,8 @@ pub fn map_building(name: &str) -> Option<(i64, i64, bool)> {
 /// How a `buildings` entry is laid out.
 pub const MAP_LAYOUTS: &[&str] = &["scatter", "rows", "blocks"];
 
-/// The kinds of road: the game's dirt road and cobbled road.
-pub const MAP_ROADS: &[&str] = &["dirt", "cobble"];
+/// The kinds of road: the game's dirt road, cobbled road and railway.
+pub const MAP_ROADS: &[&str] = &["dirt", "cobble", "rail"];
 
 /// The game's backgrounds (the image drawn under the whole map).
 pub const MAP_BACKGROUNDS: &[&str] = &[
@@ -101,6 +103,7 @@ pub const MAP_BACKGROUNDS: &[&str] = &[
     "mudBg",
     "bgSnow",
     "bgCologne",
+    "bgMagdeburg",
     "bgBrest",
     "bgBrestActual",
 ];
@@ -187,6 +190,9 @@ pub struct MapTypeDef {
     /// Pieces put down where given, before the groups (which keep off them).
     #[serde(default)]
     pub fixed: Vec<MapFixed>,
+    /// Areas drawn on the map: boxes and circles, with what they do in battle.
+    #[serde(default)]
+    pub areas: Vec<MapAreaDef>,
 }
 
 /// A range: `{ average, min, max }`, or one number (the average).
@@ -319,12 +325,11 @@ pub struct MapMember {
     /// Other looks, one picked as each piece goes down.
     #[serde(default)]
     pub looks: Vec<MapLook>,
-    /// Kept on the piece for Lua (`QM.Maps.with`): what isn't built yet acts on them.
-    pub spawns: Option<toml::Value>,
-    pub garrison: Option<toml::Value>,
-    pub zone: Option<toml::Value>,
-    pub objective: Option<toml::Value>,
-    pub spawn_zone: Option<toml::Value>,
+    /// What each piece starts with the battle (`ground`), also listed by `QM.Maps.with`.
+    pub spawns: Option<MapSpawns>,
+    pub garrison: Option<MapGarrison>,
+    pub zone: Option<MapZone>,
+    pub objective: Option<MapObjective>,
 }
 
 /// `on_destroyed = { explosion, fire, spawn, buff }`.
@@ -509,7 +514,7 @@ pub struct MapGroupDef {
     pub span_bounds: Option<String>,
     pub span_fit: Option<String>,
     pub pieces: Option<MapPieces>,
-    /// A span that is a road of the game's: true (dirt), `"dirt"` or `"cobble"`.
+    /// A span that is a road of the game's: true (dirt) or one of [`MAP_ROADS`].
     pub road: Option<MapRoadKind>,
     pub width: Option<f64>,
     /// The member put where this road span meets another: one for every shape, or one each.
@@ -693,7 +698,7 @@ pub enum MapSpanEnd {
     Group(String),
 }
 
-/// `road = true | "dirt" | "cobble"`.
+/// `road = true | "dirt" | "cobble" | "rail"`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum MapRoadKind {
@@ -715,8 +720,9 @@ pub struct MapAlong {
     pub shift_max: Option<f64>,
 }
 
-/// `mark = { kind, radius, effects }`: an area round each member (its box unless radius is
-/// given), listed for Lua by kind; effects are buffs held by the soldiers inside one.
+/// `mark = { kind, radius, effects, obstacle, margin }`: an area round each member (its box
+/// unless radius is given), listed for Lua by kind; effects are buffs held by the soldiers
+/// inside one; with `obstacle` it also goes on `QM.Obstacles`, `margin` px kept clear round it.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MapMark {
@@ -724,6 +730,8 @@ pub struct MapMark {
     pub radius: Option<f64>,
     #[serde(default)]
     pub effects: Vec<String>,
+    pub obstacle: Option<bool>,
+    pub margin: Option<f64>,
 }
 
 /// The kinds a group's `overlap` names.
@@ -1517,6 +1525,15 @@ fn check_groups(
             if m.weight.is_some_and(|w| !(0.0..=1000.0).contains(&w)) {
                 err(diags, format!("{mat}.weight: 0 to 1000."));
             }
+            super::ground::check_carried(
+                &mat,
+                m.zone.as_ref(),
+                m.spawns.as_ref(),
+                m.garrison.as_ref(),
+                m.objective.as_ref(),
+                Some(m.object.as_deref()),
+                diags,
+            );
             if let Some(s) = &m.side {
                 if s != "allied" && s != "axis" {
                     err(diags, format!("{mat}.side: \"allied\" or \"axis\"."));
@@ -1766,8 +1783,11 @@ fn check_groups(
         );
         one_of(&g.span_fit, "span_fit", &["edges", "scale"], diags);
         if let Some(MapRoadKind::Kind(k)) = &g.road {
-            if k != "dirt" && k != "cobble" {
-                err(diags, format!("{at}.road: true, \"dirt\" or \"cobble\"."));
+            if !MAP_ROADS.contains(&k.as_str()) {
+                err(
+                    diags,
+                    format!("{at}.road: true, \"{}\".", MAP_ROADS.join("\", \"")),
+                );
             }
         }
         let spanning = g.span.is_some();
@@ -2136,6 +2156,15 @@ fn check_groups(
                     format!("{at}.mark.kind: a name (\"impassable\", \"water\" or your own)."),
                 );
             }
+            if mk.margin.is_some_and(|m| m < 0.0 || !m.is_finite()) {
+                err(diags, format!("{at}.mark.margin: 0 or more pixels."));
+            }
+            if mk.margin.is_some() && mk.obstacle != Some(true) {
+                warn(
+                    diags,
+                    format!("{at}.mark.margin: only for an obstacle; add obstacle = true or take it out."),
+                );
+            }
         }
         if !child
             && !rubble.contains(&name.as_str())
@@ -2308,6 +2337,54 @@ fn check_rooftops(
     if rt.radius.is_some_and(|r| !r.is_finite() || r <= 0.0) {
         err(diags, format!("{at}.radius: more than 0."));
     }
+}
+
+/// The features a mod lists for what a map type uses.
+pub fn map_type_features(t: &MapTypeDef) -> Vec<&'static str> {
+    #[derive(Default)]
+    struct Used {
+        obstacle: bool,
+        zone: bool,
+        spawns: bool,
+        objective: bool,
+    }
+    fn member(m: &MapMember, u: &mut Used) {
+        u.zone |= m.zone.is_some();
+        u.spawns |= m.spawns.is_some();
+        u.objective |= m.objective.is_some();
+    }
+    fn groups(all: &BTreeMap<String, MapGroupDef>, u: &mut Used) {
+        for g in all.values() {
+            u.obstacle |= g.mark.as_ref().is_some_and(|m| m.obstacle == Some(true));
+            g.members.iter().for_each(|m| member(m, u));
+            groups(&g.children, u);
+        }
+    }
+    let mut u = Used::default();
+    groups(&t.groups, &mut u);
+    t.fixed.iter().for_each(|f| member(&f.member, &mut u));
+    for a in &t.areas {
+        u.obstacle |= a.obstacle == Some(true);
+        u.zone |= a.zone.is_some();
+        u.spawns |= a.spawns.is_some();
+        u.objective |= a.objective.is_some();
+    }
+    let mut out = vec![vanilla::MAP_TYPES_FEATURE];
+    for (used, feature) in [
+        (
+            !(t.groups.is_empty() && t.fixed.is_empty() && t.areas.is_empty()),
+            vanilla::MAP_GROUPS_FEATURE,
+        ),
+        (u.obstacle, vanilla::OBSTACLES_FEATURE),
+        (u.zone, vanilla::ZONES_FEATURE),
+        (u.spawns, vanilla::SPAWN_ZONES_FEATURE),
+        (u.objective, vanilla::OBJECTIVES_FEATURE),
+    ] {
+        if used {
+            out.push(feature);
+        }
+    }
+    out
 }
 
 /// One map type, checked; `at` names it in the messages and `exists` says whether a file is
@@ -2621,6 +2698,7 @@ pub fn check_map_type(
         }
         objects += i64::from(o.count.unwrap_or(1));
     }
+    super::ground::check_areas(at, &t.areas, length as f64, height as f64, diags);
     if !t.fixed.is_empty() {
         // Each checked as a member is; its place on the map.
         // A slot a group fills has no piece of its own: its group's members are checked there.
@@ -3185,7 +3263,7 @@ span_by = "scale"
             "t.groups.loop.members[1].id: \"a\" is another member's too.",
             "t.groups.loop.near[0]: a group's own spacing",
             "t.groups.lane.span: \"sideways\" is not one of across, along.",
-            "t.groups.lane.road: true, \"dirt\" or \"cobble\".",
+            "t.groups.lane.road: true, \"dirt\", \"cobble\", \"rail\".",
             "t.groups.lane.junction: \"square\" is none of the group's member ids.",
             "t.groups.shops.along.group: \"nowhere\" is no group of this map type.",
             "t.groups.shops.along.side: both, left or right.",

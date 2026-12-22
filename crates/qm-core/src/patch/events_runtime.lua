@@ -202,8 +202,15 @@ do
     end
 
     -- A save was read; the game puts it in play after the read, so the event waits a frame.
-    function E.loading(file)
-      E.pendingLoad = file
+    -- With the profile read (the game's own save store, ProfileStore.load), it counts once it
+    -- is in play, whenever that is: some reads only look (the records, the Trench menu).
+    E.loadedProfiles = setmetatable({}, { __mode = "k" })
+    function E.loading(file, profile)
+      if type(profile) == "table" then
+        E.loadedProfiles[profile] = file
+      else
+        E.pendingLoad = file
+      end
     end
 
     -- Once a frame (QuarterMaster wraps love.update after love.load).
@@ -213,6 +220,16 @@ do
         E.pendingLoad = nil
         if E.watchSoldiers then mark_all() end
         E.emit("game_loaded", file)
+      end
+      local now = rawget(_G, "player")
+      if now ~= E.lastPlayer then
+        E.lastPlayer = now
+        local read = type(now) == "table" and E.loadedProfiles[now]
+        if read then
+          E.loadedProfiles[now] = nil
+          if E.watchSoldiers then mark_all() end
+          E.emit("game_loaded", read)
+        end
       end
       if E.watchSoldiers then new_soldiers() end
       local p = rawget(_G, "player")

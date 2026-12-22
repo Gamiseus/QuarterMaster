@@ -55,7 +55,20 @@ do
       return nil
     end
 
-    local function unit(t) return type(t) == "table" and t.faction ~= nil and t or nil end
+    -- A soldier or vehicle. The game's Campaign memorial queues a copy of the shooter for a
+    -- launcher's or gun's hit (CampaignMemorial.launch: id, faction, tag and place, no health):
+    -- the live one with that id, if it is still there.
+    local function unit(t)
+      if type(t) ~= "table" or t.faction == nil then return nil end
+      if t.health == nil and t.id ~= nil then
+        for _, key in ipairs(t.vehicle and { "deployedVehicles" } or { "deployedTroops", "deployedVehicles" }) do
+          for _, u in ipairs(list(key)) do
+            if u.id == t.id and u.faction == t.faction then return u end
+          end
+        end
+      end
+      return t
+    end
 
     function C.newCause(killer, weapon)
       C.seq = C.seq + 1

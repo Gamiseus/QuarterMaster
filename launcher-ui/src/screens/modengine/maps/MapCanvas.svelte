@@ -2,6 +2,7 @@
   import type { MapImage, MapPieceMark, MapPreview } from "../../../lib/bindings";
   import { GROUP_DRAG, PIECE_DRAG, groupColour } from "../../../lib/engine/mapedit";
   import { heightOf, prepare, render, type Loaded } from "../../../lib/engine/mapdraw";
+  import { boxBetween, dragged, gripAt, gripsOf, inShape, reached, shapeFromMark, sizeOf, type Grip, type Shape } from "../../../lib/engine/maparea";
   import { t } from "../../../lib/i18n.svelte";
 
   interface Props {
@@ -31,6 +32,22 @@
     /** The group the editor shows: its pieces outlined, and the box it may go in (the rest
      * dimmed). Its name as the preview's pieces end it ("trees" or "trees:saplings"). */
     focus?: { group: string; box: [number, number, number, number] | null; label: string } | null;
+    /** The map type's entry picked (roads, buildings, objects): what it put down is outlined. */
+    entry?: { list: string; index: number } | null;
+    /** The map type's own areas as the editor holds them, drawn in place of the built ones. */
+    drawn?: { shape: Shape; label: string; obstacle: boolean; margin: number }[] | null;
+    /** The area picked. */
+    area?: number | null;
+    /** An area is being drawn: the next drag is it. */
+    drawing?: boolean;
+    /** The lines between linked placements. */
+    links?: { from: [number, number]; to: [number, number]; i: number }[];
+    ondraw?: (s: Shape) => void;
+    ondrawcancel?: () => void;
+    onpickarea?: (i: number) => void;
+    onshape?: (i: number, s: Shape) => void;
+    /** The focused group's box dragged by its sides. */
+    onfocusbox?: (was: Shape, s: Shape) => void;
     /** Picking pieces and dragging fixed ones (the editor is open). */
     editing?: boolean;
     onpick?: (i: number | null) => void;
@@ -55,6 +72,16 @@
     auras = false,
     selected = null,
     focus = null,
+    entry = null,
+    drawn = null,
+    area = null,
+    drawing = false,
+    links = [],
+    ondraw,
+    ondrawcancel,
+    onpickarea,
+    onshape,
+    onfocusbox,
     editing = false,
     onpick,
     onmovefixed,
@@ -72,6 +99,11 @@
   let raf = 0;
   /** A fixed placement being dragged: its piece and how far. */
   let dragging = $state<{ i: number; dx: number; dy: number } | null>(null);
+  /** A shape being drawn or dragged, before it is set: a new area's, area `i`'s, or the focused
+   * group's box. */
+  let shaping = $state<{ what: "new" | "area" | "focus"; i: number; was: Shape; shape: Shape } | null>(null);
+  /** What a press here would drag, for the pointer's look. */
+  let over = $state<Grip | null>(null);
 
   const prep = $derived(prepare(preview));
   /** The map's height: 720, or a map type's own. */
@@ -88,6 +120,78 @@
   const pieces = $derived(preview.pieces ?? []);
   const roofFade = (img: MapImage) => (fadeRoofs && img.global?.endsWith("_roof") ? 0.35 : 1);
 
+  const CARRIED_NAMES: Record<string, string> = {
+    zone: "modengine.maps_editor.carries_zone",
+    spawns: "modengine.maps_editor.carries_spawns",
+    garrison: "modengine.maps_editor.carries_garrison",
+    objective: "modengine.maps_editor.carries_objective",
+  };
+  /** What each piece starts with the battle, in one label. */
+  const carried = $derived.by(() => {
+    const at = new Map<string, { x: number; y: number; what: string }>();
+    for (const c of preview.carried ?? []) {
+      const k = `${c.x},${c.y}`;
+      const what = t(CARRIED_NAMES[c.key] ?? c.key);
+      const was = at.get(k);
+      at.set(k, { x: c.x, y: c.y, what: was ? `${was.what} · ${what}` : what });
+    }
+    return [...at.values()];
+  });
+  const focusShape = $derived<Shape | null>(focus?.box ? { kind: "box", x0: focus.box[0], y0: focus.box[1], x1: focus.box[2], y1: focus.box[3] } : null);
+
+  function outline(ctx: CanvasRenderingContext2D, s: Shape, by = 0) {
+    ctx.beginPath();
+    if (s.kind === "circle") ctx.arc(s.x, s.y, s.r + by, 0, Math.PI * 2);
+    else ctx.rect(s.x0 - by, s.y0 - by, s.x1 - s.x0 + 2 * by, s.y1 - s.y0 + 2 * by);
+  }
+  /** An area: its edge; one soldiers are taken round hatched, with its margin dashed. */
+  function paintArea(ctx: CanvasRenderingContext2D, s: Shape, colour: string, obstacle: boolean, margin: number) {
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 3 / scale;
+    outline(ctx, s);
+    ctx.stroke();
+    if (!obstacle) return;
+    ctx.save();
+    outline(ctx, s);
+    ctx.clip();
+    ctx.lineWidth = 1.5 / scale;
+    ctx.globalAlpha = 0.6;
+    const [x0, y0, x1, y1] = s.kind === "circle" ? [s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r] : [s.x0, s.y0, s.x1, s.y1];
+    const step = Math.max(12 / scale, (x1 - x0 + y1 - y0) / 400);
+    ctx.beginPath();
+    for (let d = x0 - (y1 - y0); d < x1; d += step) {
+      ctx.moveTo(d, y1);
+      ctx.lineTo(d + (y1 - y0), y0);
+    }
+    ctx.stroke();
+    ctx.restore();
+    if (margin > 0) {
+      ctx.lineWidth = 1.5 / scale;
+      ctx.setLineDash([4 / scale, 4 / scale]);
+      outline(ctx, s, margin);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  /** Words on the map, on a dark ground to be read over anything. */
+  function tag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number) {
+    const w = ctx.measureText(text).width;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
+    ctx.fillRect(x - 3 / scale, y - 12 / scale, w + 6 / scale, 16 / scale);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(text, x, y);
+  }
+  function grips(ctx: CanvasRenderingContext2D, s: Shape) {
+    const k = 4 / scale;
+    ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 1 / scale;
+    for (const g of gripsOf(s)) {
+      ctx.fillRect(g.x - k, g.y - k, 2 * k, 2 * k);
+      ctx.strokeRect(g.x - k, g.y - k, 2 * k, 2 * k);
+    }
+  }
+
   function overlays(ctx: CanvasRenderingContext2D, dpr: number) {
     ctx.setTransform(scale * dpr, 0, 0, scale * dpr, -left * dpr, -top * dpr);
     ctx.globalAlpha = 1;
@@ -101,14 +205,39 @@
       ctx.fillText(t("modengine.maps_view.start_band"), 10, 20 / scale);
       ctx.fillText(t("modengine.maps_view.enemy_band"), preview.end_line - 190, 20 / scale);
     }
-    if (areas && preview.areas.length > 0) {
-      ctx.lineWidth = 3 / scale;
+    if (areas) {
       for (const a of preview.areas) {
-        ctx.strokeStyle = a.kind === "impassable" ? "#ff4040" : a.kind === "water" ? "#40a0ff" : "#ffd040";
+        // The editor's own areas are drawn as it holds them, below.
+        if (drawn && a.index !== null) continue;
+        paintArea(ctx, shapeFromMark(a), a.kind === "impassable" ? "#ff4040" : a.kind === "water" ? "#40a0ff" : "#ffd040", a.obstacle, a.margin);
+      }
+      ctx.font = `${12 / scale}px sans-serif`;
+      for (const c of carried) tag(ctx, c.what, c.x, c.y);
+    }
+    drawn?.forEach((d, i) => {
+      if (!areas && i !== area) return;
+      const s = shaping?.what === "area" && shaping.i === i ? shaping.shape : d.shape;
+      paintArea(ctx, s, i === area ? "#fff" : "#ffd040", d.obstacle, d.margin);
+      ctx.font = `${12 / scale}px sans-serif`;
+      const [x, y] = s.kind === "circle" ? [s.x - s.r * 0.7, s.y - s.r * 0.7] : [s.x0, s.y0];
+      // Its name where it can be read: at its left side on screen.
+      if (d.label) tag(ctx, d.label, Math.max(x, left / scale) + 4 / scale, y + 16 / scale);
+      if (i === area && editing) grips(ctx, s);
+    });
+    if (shaping?.what === "new") paintArea(ctx, shaping.shape, "#fff", false, 0);
+    // From each placement to the one linked to it.
+    if (links.length > 0) {
+      ctx.strokeStyle = "rgba(120, 230, 255, 0.95)";
+      ctx.fillStyle = "rgba(120, 230, 255, 0.95)";
+      ctx.lineWidth = 2 / scale;
+      for (const l of links) {
         ctx.beginPath();
-        if (a.circle) ctx.arc(a.nums[0], a.nums[1], a.nums[2], 0, Math.PI * 2);
-        else ctx.rect(a.nums[0], a.nums[1], a.nums[2] - a.nums[0], a.nums[3] - a.nums[1]);
+        ctx.moveTo(...l.from);
+        ctx.lineTo(...l.to);
         ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(l.to[0], l.to[1], 4 / scale, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
     if (auras) {
@@ -150,7 +279,8 @@
     }
     // The group the editor shows: where it may go, the rest dimmed.
     if (focus?.box) {
-      const [x0, y0, x1, y1] = focus.box;
+      const fs = focusShape as Extract<Shape, { kind: "box" }>;
+      const { x0, y0, x1, y1 } = shaping?.what === "focus" && shaping.shape.kind === "box" ? shaping.shape : fs;
       const W = Math.max(prep.width, x1);
       ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
       ctx.fillRect(0, 0, W, Math.max(0, y0));
@@ -165,16 +295,18 @@
       ctx.fillStyle = "#fff";
       ctx.font = `${12 / scale}px sans-serif`;
       ctx.fillText(focus.label, x0 + 6 / scale, y0 + 16 / scale);
+      if (editing && onfocusbox) grips(ctx, { kind: "box", x0, y0, x1, y1 });
     }
-    if (footprints || selected !== null || dragging || focus) {
+    if (footprints || selected !== null || dragging || focus || entry) {
       pieces.forEach((p, i) => {
         const sel = i === selected;
-        const mine = focus !== null && groupOf(p.group) === focus.group;
+        const e = p.entry ?? null;
+        const mine = (focus !== null && !e && groupOf(p.group) === focus.group) || (e !== null && entry !== null && e.list === entry.list && e.index === entry.index);
         if (!footprints && !sel && !mine && dragging?.i !== i) return;
         const [x0, y0, x1, y1] = p.bx;
         const off = dragging?.i === i ? dragging : null;
         // The group's own name, as the outline colours it.
-        ctx.strokeStyle = sel ? "#fff" : groupColour(p.group.split(":").pop() ?? p.group);
+        ctx.strokeStyle = sel ? "#fff" : groupColour(e ? `${e.list} ${e.index}` : (p.group.split(":").pop() ?? p.group));
         ctx.lineWidth = (sel || mine ? 3 : 2) / scale;
         ctx.setLineDash(p.fixed !== null ? [6 / scale, 4 / scale] : []);
         ctx.strokeRect(x0 + (off?.dx ?? 0), y0 + (off?.dy ?? 0), x1 - x0, y1 - y0);
@@ -217,7 +349,7 @@
 
   // Drawn again when anything it shows changes, once a frame at most.
   $effect(() => {
-    void [preview, prep, version, scale, screens, night, areas, footprints, starts, fadeRoofs, auras, selected, focus, dragging, left, top, viewW, viewH, canvas, strip];
+    void [preview, prep, version, scale, screens, night, areas, footprints, starts, fadeRoofs, auras, selected, focus, entry, drawn, area, links, shaping, dragging, left, top, viewW, viewH, canvas, strip];
     if (!raf) raf = requestAnimationFrame(paint);
   });
   $effect(() => () => cancelAnimationFrame(raf));
@@ -277,17 +409,67 @@
     return best;
   }
 
+  /** What a press at a game pixel takes hold of: a grip of the picked area or the focused
+   * group's box, or the picked area itself. */
+  function holdAt(x: number, y: number): { what: "area" | "focus"; i: number; grip: Grip; was: Shape } | null {
+    if (!editing) return null;
+    const reach = 9 / scale;
+    const a = area !== null ? (drawn?.[area]?.shape ?? null) : null;
+    if (a && area !== null && onshape) {
+      const grip = gripAt(a, x, y, reach) ?? (inShape(a, x, y) ? "move" : null);
+      if (grip) return { what: "area", i: area, grip, was: a };
+    }
+    if (focusShape && onfocusbox) {
+      const grip = gripAt(focusShape, x, y, reach);
+      if (grip) return { what: "focus", i: 0, grip, was: focusShape };
+    }
+    return null;
+  }
+  /** The smallest area under a game pixel. */
+  function areaAt(x: number, y: number): number | null {
+    let best: number | null = null;
+    drawn?.forEach((d, i) => {
+      if (inShape(d.shape, x, y) && (best === null || sizeOf(d.shape) < sizeOf((drawn ?? [])[best].shape))) best = i;
+    });
+    return best;
+  }
+
+  let grip: Grip | null = null;
   let grab: { x: number; y: number; left: number; top: number; gx: number; gy: number; moved: boolean; piece: number | null } | null = null;
   function down(e: PointerEvent) {
     if (!box || e.button !== 0) return;
     const [gx, gy] = at(e);
-    const hit = editing ? pieceAt(gx, gy) : null;
+    const hit = editing && !drawing ? pieceAt(gx, gy) : null;
+    // A hand placement under the pointer is what moves, whatever area it lies in.
+    const hold = drawing || (hit !== null && pieces[hit].fixed !== null) ? null : holdAt(gx, gy);
+    if (drawing && ondraw) {
+      const s = boxBetween(gx, gy, gx, gy, preview.end_line, H);
+      shaping = { what: "new", i: 0, was: s, shape: s };
+    } else if (hold) {
+      grip = hold.grip;
+      shaping = { what: hold.what, i: hold.i, was: hold.was, shape: hold.was };
+    }
     grab = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop, gx, gy, moved: false, piece: hit !== null && pieces[hit].fixed !== null ? hit : null };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
   }
   function move(e: PointerEvent) {
-    if (!grab || !box) return;
+    if (!grab || !box) {
+      if (editing && box) {
+        const [gx, gy] = at(e);
+        over = drawing ? null : (holdAt(gx, gy)?.grip ?? null);
+      }
+      return;
+    }
     if (Math.abs(e.clientX - grab.x) + Math.abs(e.clientY - grab.y) > 4) grab.moved = true;
+    if (shaping) {
+      if (!grab.moved) return;
+      const [gx, gy] = at(e);
+      const L = preview.end_line;
+      const shape =
+        shaping.what === "new" ? boxBetween(grab.gx, grab.gy, gx, gy, L, H) : grip === "r" ? reached(shaping.was, gx, gy) : dragged(shaping.was, grip ?? "move", gx - grab.gx, gy - grab.gy, L, H);
+      shaping = { ...shaping, shape };
+      return;
+    }
     if (grab.piece !== null) {
       const [gx, gy] = at(e);
       dragging = { i: grab.piece, dx: gx - grab.gx, dy: gy - grab.gy };
@@ -300,18 +482,37 @@
     const g = grab;
     grab = null;
     if (!g) return;
+    const s = shaping;
+    shaping = null;
+    if (s?.what === "new") {
+      // A click draws one of a usual size there.
+      const [x, y] = [g.gx, g.gy];
+      ondraw?.(g.moved ? s.shape : boxBetween(x - 200, y - 120, x + 200, y + 120, preview.end_line, H));
+      return;
+    }
+    if (s && g.moved) {
+      if (s.what === "area") onshape?.(s.i, s.shape);
+      else onfocusbox?.(s.was, s.shape);
+      return;
+    }
     if (g.piece !== null && g.moved && dragging) {
       const f = pieces[g.piece].fixed;
       if (f !== null) onmovefixed?.(f, Math.round(dragging.dx), Math.round(dragging.dy));
     } else if (!g.moved && editing) {
       const [gx, gy] = at(e);
-      onpick?.(pieceAt(gx, gy));
+      const p = pieceAt(gx, gy);
+      const a = areas || area !== null ? areaAt(gx, gy) : null;
+      // An area over ground picks the area; a piece smaller than it, the piece.
+      const [x0, y0, x1, y1] = p !== null ? pieces[p].bx : [0, 0, Infinity, 1];
+      if (a !== null && onpickarea && sizeOf((drawn ?? [])[a].shape) < (x1 - x0) * (y1 - y0)) onpickarea(a);
+      else onpick?.(p);
     }
     dragging = null;
   }
   function cancel() {
     grab = null;
     dragging = null;
+    shaping = null;
   }
   function jump(e: MouseEvent) {
     if (!box || !strip) return;
@@ -320,6 +521,14 @@
     box.scrollLeft = ((e.clientX - r.left) / k) * scale - viewW / 2;
     box.scrollTop = ((e.clientY - r.top) / k) * scale - viewH / 2;
   }
+
+  // Drawing an area: the map has the keys (Enter puts one in the middle, Esc leaves it).
+  $effect(() => {
+    if (!drawing) return;
+    // Once the menu it was asked from has given the focus back to its button.
+    const timer = setTimeout(() => box?.focus(), 50);
+    return () => clearTimeout(timer);
+  });
 
   // A new map: back to the start. The same map built again (an edit, another seed): the same place.
   let lastWidth = 0;
@@ -344,6 +553,8 @@
   <div
     class="view"
     class:editing
+    class:drawing
+    style:cursor={over ? (over === "move" ? "move" : over === "r" ? "nesw-resize" : `${over}-resize`) : undefined}
     class:fit={zoom <= 0 && trackH <= viewH}
     bind:this={box}
     bind:clientWidth={viewW}
@@ -373,6 +584,14 @@
       onplace(piece ? { piece } : { group }, x, y);
     }}
     onkeydown={(e) => {
+      if (drawing && box && (e.key === "Escape" || e.key === "Enter")) {
+        e.preventDefault();
+        cancel();
+        const [x, y] = [(box.scrollLeft + viewW / 2) / scale, (box.scrollTop + Math.min(viewH, trackH) / 2) / scale];
+        if (e.key === "Escape") ondrawcancel?.();
+        else ondraw?.(boxBetween(x - 200, y - 120, x + 200, y + 120, preview.end_line, H));
+        return;
+      }
       if (!box || (e.key !== "Home" && e.key !== "End")) return;
       e.preventDefault();
       box.scrollLeft = e.key === "Home" ? 0 : box.scrollWidth;
@@ -384,6 +603,7 @@
     <div class="track" role="img" aria-label={label} style:width={`${fullW}px`} style:height={`${trackH}px`}></div>
   </div>
   <!-- Over the view, not in what it scrolls: so the drawing never changes how far it scrolls. -->
+  {#if drawing}<p class="hint" role="status">{t("modengine.maps_editor.draw_hint")}</p>{/if}
   <canvas class="paint" bind:this={canvas} aria-hidden="true" style:width={`${viewW}px`} style:height={`${Math.min(viewH, trackH)}px`}></canvas>
   </div>
 </div>
@@ -439,6 +659,30 @@
 
   .view.editing {
     cursor: crosshair;
+  }
+
+  /* On the map, not beside it: the map must not change size as a drawing starts. */
+  .hint {
+    position: absolute;
+    top: var(--qm-space-2);
+    left: 50%;
+    z-index: 1;
+    max-width: 90%;
+    margin: 0;
+    padding: var(--qm-space-1) var(--qm-space-3);
+    border: 1px solid var(--qm-accent);
+    border-radius: var(--qm-radius-sm);
+    background: var(--qm-raised);
+    color: var(--qm-text);
+    font-size: var(--qm-text-12);
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  .view.drawing {
+    outline: 2px dashed var(--qm-accent);
+    outline-offset: -2px;
+    cursor: cell;
   }
 
   .track {

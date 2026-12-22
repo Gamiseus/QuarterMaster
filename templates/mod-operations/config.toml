@@ -1,5 +1,5 @@
-# Example Mod: Mod Operations cards and screens.
-# Two cards on the game's Mod Operations screen: one opens a briefing page whose Begin button
+# Example Mod: Operations cards and screens.
+# Two cards under Operations on QuarterMaster's page in the game: one opens a briefing page whose Begin button
 # calls exampleStartOperation, the other a screen that operations.lua draws itself.
 # Change first: the cards' titles and the page's text.
 # Wiki: https://gamiseus.github.io/wiki/settings-keybinds-and-menus/#mod-operations-cards-and-pages

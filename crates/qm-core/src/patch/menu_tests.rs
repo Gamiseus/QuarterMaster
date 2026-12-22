@@ -59,7 +59,8 @@ fn test_compile_menu_configs_generates_valid_lua_table() {
 
 #[test]
 fn test_build_menu_patches_generates_synthetic_patches() {
-    assert!(build_menu_patches(&[]).is_empty());
+    // Without a mod config there is nothing to inject: QuarterMaster's page is in the footer.
+    assert!(build_menu_patches(&[], &[]).is_empty());
 
     let loaded = LoadedModConfig {
         mod_id: "test_mod".into(),
@@ -73,54 +74,73 @@ fn test_build_menu_patches_generates_synthetic_patches() {
             keybinds: Vec::new(),
         },
     };
-    let patches = build_menu_patches(&[loaded]);
-    assert_eq!(
-        patches.len(),
-        10,
-        "Must produce exactly 10 core menu and settings patches"
-    );
+    let about = [AboutMod {
+        id: "test_mod".into(),
+        name: "Test \"Mod\"".into(),
+        version: "1.0.0".into(),
+    }];
+    let patches = build_menu_patches(&[loaded], &about);
     let ids: Vec<&str> = patches.iter().filter_map(|p| p.id()).collect();
-    assert!(ids.contains(&"qm_menu_runtime"));
-    assert!(ids.contains(&"qm_menu_init"));
-    assert!(ids.contains(&"qm_settings_battle_sync"));
-    assert!(ids.contains(&"qm_menu_urb_button"));
-    assert!(ids.contains(&"qm_menu_urb_screens"));
-    assert!(ids.contains(&"qm_settings_profile_new"));
-    assert!(ids.contains(&"qm_settings_profile_update"));
-    assert!(ids.contains(&"qm_menu_draw_button"));
-    assert!(ids.contains(&"qm_menu_draw_screens"));
-    assert!(ids.contains(&"qm_input_hooks"));
+    assert_eq!(
+        ids,
+        [
+            "qm_menu_runtime",
+            "qm_menu_init",
+            "qm_settings_battle_sync",
+            "qm_menu_urb_screens",
+            "qm_settings_profile_new",
+            "qm_settings_profile_update",
+            "qm_input_hooks"
+        ]
+    );
+    let Patch::Pattern(runtime) = &patches[0] else {
+        panic!("a pattern patch")
+    };
+    assert!(runtime.payload.contains(MENU_RUNTIME) && runtime.payload.contains(INPUT_RUNTIME));
+    assert!(
+        crate::QM_RUNTIME_FOOTER_PAYLOAD.contains(QM_PAGE_RUNTIME),
+        "the page runs from the footer, with or without a mod config"
+    );
+    let Patch::Pattern(init) = &patches[1] else {
+        panic!("a pattern patch")
+    };
+    assert!(init.payload.contains(&about_lua(&about)));
+    assert!(about_lua(&about).contains(&format!("version=\"{}\"", crate::QM_VERSION)));
 }
 
+/// The About tab's data is Lua that loads, with each mod's name as written.
 #[test]
-fn test_menu_runtime_button_labels_and_style() {
-    let runtime = MENU_RUNTIME;
+fn about_lists_the_mods_in_lua() {
+    let lua = about_lua(&[
+        AboutMod {
+            id: "a".into(),
+            name: "Mod's \"A\"".into(),
+            version: "2.1.0".into(),
+        },
+        AboutMod {
+            id: "b".into(),
+            name: "B".into(),
+            version: String::new(),
+        },
+    ]);
+    assert!(lua.starts_with("{version=") && lua.contains("mods={{id=\"a\""));
+    assert!(lua.contains("{id=\"b\",name=\"B\",version=\"\"}"));
+}
+
+/// The old main-menu buttons and screens are gone: QuarterMaster's page takes the game's Mods
+/// page, and the old screen numbers open its tabs.
+#[test]
+fn the_old_screens_are_gone() {
+    for gone in [
+        "registerMainMenuButton",
+        "drawMainMenuButton",
+        "registerModModesButtons",
+        "drawModOptions",
+    ] {
+        assert!(!MENU_RUNTIME.contains(gone), "{gone}");
+    }
+    assert!(!INPUT_RUNTIME.contains("drawControlsMenu"));
     assert!(
-        runtime.contains(r#"drawCleanShadowText("Mod Operations""#),
-        "Must use Title Case 'Mod Operations'"
-    );
-    assert!(
-        runtime.contains(r#"drawCleanShadowText("Mod Settings""#),
-        "Must use Title Case 'Mod Settings'"
-    );
-    assert!(
-        runtime.contains(r#"drawCleanShadowText("Keybinds""#),
-        "Must use Title Case 'Keybinds'"
-    );
-    assert!(
-        runtime.contains(r#"drawCleanShadowText("Back""#),
-        "Must use Title Case 'Back'"
-    );
-    assert!(
-        !runtime.contains("MOD SETTINGS >"),
-        "Must not contain all-caps arrow 'MOD SETTINGS >'"
-    );
-    assert!(
-        !runtime.contains("KEYBINDS >"),
-        "Must not contain all-caps arrow 'KEYBINDS >'"
-    );
-    assert!(
-        !runtime.contains("MOD OPERATIONS >"),
-        "Must not contain all-caps arrow 'MOD OPERATIONS >'"
+        QM_PAGE_RUNTIME.contains("[85] = \"operations\", [86] = \"settings\", [87] = \"controls\"")
     );
 }

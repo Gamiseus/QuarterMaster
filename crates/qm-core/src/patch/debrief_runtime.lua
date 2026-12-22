@@ -7,16 +7,18 @@
 -- The lines are asked for once as the screen opens and shown while it stays open, in the
 -- game's outlined white: under the title of the Campaign's won debrief (3 at most), under the
 -- tip of its lost screen (4 at most), between the stats and the rule of Classic's end screen
--- (2 at most, smaller), and on Trench mode's screen after a battle (3 at most). Four hooks in
--- drawFiles.lua call __qm_debrief_draw.
+-- (2 at most, smaller), and on Trench mode's after-action screen, under the summary's button
+-- (3 at most, in that panel's column). Three hooks in drawFiles.lua and one in trenchDebrief.lua
+-- call __qm_debrief_draw.
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Debrief then
     local D = { handlers = {}, MAX = { won = 3, lost = 4, classic = 2, trench = 3 }, WIDTH = 900 }
-    -- Where each screen's lines go: first line's y, line step, font.
+    -- Where each screen's lines go: first line's y, line step, font, and the column's x and
+    -- width (centred, D.WIDTH wide, unless given). Trench mode's screen has no uiFade.
     D.PLACE = {
       won = { 86, 22, "cardFont" }, lost = { 470, 28, "tpFont" },
-      classic = { 640, 17, "nonoFont" }, trench = { 470, 28, "tpFont" },
+      classic = { 640, 17, "nonoFont" }, trench = { 448, 22, "nonoFont", 739, 500, whole = true },
     }
     _G.QM.Debrief = D
     local next_id = 0
@@ -121,15 +123,16 @@ do
       local font = rawget(_G, place[3])
       local old = g.getFont()
       if font then g.setFont(font) end
-      local a = (tonumber(rawget(_G, "uiFade")) or 255) / 255
-      local x = (1280 - D.WIDTH) / 2
+      local a = place.whole and 1 or (tonumber(rawget(_G, "uiFade")) or 255) / 255
+      local width = place[5] or D.WIDTH
+      local x = place[4] or (1280 - D.WIDTH) / 2
       local y, step = place[1], place[2]
       for i, line in ipairs(lines) do
         local ly = y + (i - 1) * step
         for _, o in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
-          g.printf({ { 0, 0, 0, a }, line }, x + o[1], ly + o[2], D.WIDTH, "center")
+          g.printf({ { 0, 0, 0, a }, line }, x + o[1], ly + o[2], width, "center")
         end
-        g.printf({ { 1, 1, 1, a }, line }, x, ly, D.WIDTH, "center")
+        g.printf({ { 1, 1, 1, a }, line }, x, ly, width, "center")
       end
       if old then g.setFont(old) end
     end

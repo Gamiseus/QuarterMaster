@@ -8,9 +8,10 @@
   const defs = root.definitions;
   const mapType = root.properties.map_types.additionalProperties;
   const group = defs.map_group as { properties: { members: { items: Node } } };
-  const typeProps = (mapType.properties ?? {}) as { fixed?: { items?: Node } };
+  const typeProps = (mapType.properties ?? {}) as { fixed?: { items?: Node }; areas?: { items?: Node } };
+  const AREA_FIELDS = fieldsOf(typeProps.areas?.items, defs);
 
-  const TYPE_FIELDS = fieldsOf(mapType, defs).filter((f) => f.key !== "groups" && f.key !== "fixed");
+  const TYPE_FIELDS = fieldsOf(mapType, defs).filter((f) => f.key !== "groups" && f.key !== "fixed" && f.key !== "areas");
   // members, children and near have their own places in the panel.
   const GROUP_FIELDS = fieldsOf(group as Node, defs).filter((f) => !["members", "children", "near"].includes(f.key));
   const MEMBER_FIELDS = fieldsOf(group.properties.members.items, defs);
@@ -30,7 +31,8 @@
   import { t } from "../../../lib/i18n.svelte";
   import { Badge, Button } from "../../../components/ui";
   import type { MapGroupReport, MapPieceMark } from "../../../lib/bindings";
-  import { FIXED_SECTIONS, GROUP_SECTIONS, MEMBER_SECTIONS, TYPE_SECTIONS, getAt, groupTree, kindOf, memberLabel, pathOfPiece, priorityOf, slotKind, type Obj } from "../../../lib/engine/mapedit";
+  import { BOX_KEYS, CIRCLE_KEYS, isCircle } from "../../../lib/engine/maparea";
+  import { AREA_SECTIONS, FIXED_SECTIONS, GROUP_SECTIONS, MEMBER_SECTIONS, TYPE_SECTIONS, getAt, groupTree, kindOf, memberLabel, pathOfPiece, priorityOf, slotKind, summaryOf, type Obj } from "../../../lib/engine/mapedit";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
   import FieldSections from "./FieldSections.svelte";
   import GroupShape from "./GroupShape.svelte";
@@ -55,11 +57,12 @@
   const groupPath = $derived(mapEdits.groupPath);
   const spec = $derived(groupPath ? ((getAt(mapEdits.doc, groupPath) as Obj | undefined) ?? null) : null);
   const name = $derived(groupPath ? String(groupPath[groupPath.length - 1]) : "");
-  const member = $derived(kind === "member" || kind === "fixed" ? getAt(mapEdits.doc, sel) : undefined);
+  const member = $derived(kind === "member" || kind === "fixed" || kind === "area" ? getAt(mapEdits.doc, sel) : undefined);
   /** The picked piece's member (or fixed placement) by what the outline calls it. */
   const pickedName = $derived.by(() => {
     if (!picked) return "";
     const p = pathOfPiece(mapEdits.doc, picked);
+    if (picked.entry) return summaryOf(getAt(mapEdits.doc, [picked.entry.list, picked.entry.index]));
     return p && kindOf(p) !== "group" ? memberLabel(getAt(mapEdits.doc, p), Number(p[p.length - 1])) : picked.member;
   });
 
@@ -89,8 +92,8 @@
 <div class="props">
   {#if picked}
     <div class="picked" role="status">
-      <span class="what">{t("modengine.maps_editor.picked", { name: pickedName, group: picked.group.split(":").slice(2).join(" / ") || t("modengine.maps_editor.fixed_pieces") })}</span>
-      {#if picked.fixed === null}
+      <span class="what">{t("modengine.maps_editor.picked", { name: pickedName, group: picked.entry ? t(ENTRY_TITLE[picked.entry.list] ?? "modengine.maps_editor.entry_objects").toLowerCase() : picked.group.split(":").slice(2).join(" / ") || t("modengine.maps_editor.fixed_pieces") })}</span>
+      {#if picked.fixed === null && !picked.entry}
         <Button size="sm" variant="ghost" title={t("modengine.maps_editor.pin_title")} onclick={() => mapEdits.pin(picked)}>{t("modengine.maps_editor.pin")}</Button>
       {/if}
     </div>
@@ -146,6 +149,16 @@
       <p class="hint">{slot ? t("modengine.maps_editor.what_group_help") : groupNames.length === 0 ? t("modengine.maps_editor.what_no_groups") : t("modengine.maps_editor.what_piece_help")}</p>
     </fieldset>
     <FieldSections fields={slot ? SLOT_FIELDS : FIXED_FIELDS} layout={slot ? FIXED_SECTIONS : [...FIXED_SECTIONS, ...MEMBER_SECTIONS.filter(([id]) => id !== "placed")]} path={sel} {query} />
+  {:else if kind === "area" && member !== null && typeof member === "object" && !Array.isArray(member)}
+    {@const circle = isCircle(member)}
+    <h3>{t("modengine.maps_editor.area_title", { name: typeof member.name === "string" ? member.name : typeof member.kind === "string" ? member.kind : String(Number(sel[1]) + 1) })}</h3>
+    <fieldset class="what">
+      <legend>{t("modengine.maps_editor.area_shape")}</legend>
+      <label><input type="radio" name="area-shape" checked={!circle} onchange={() => circle && mapEdits.turnArea()} />{t("modengine.maps_editor.area_box")}</label>
+      <label><input type="radio" name="area-shape" checked={circle} onchange={() => !circle && mapEdits.turnArea()} />{t("modengine.maps_editor.area_circle")}</label>
+      <p class="hint">{t("modengine.maps_editor.area_help")}</p>
+    </fieldset>
+    <FieldSections fields={AREA_FIELDS.filter((f) => !(circle ? BOX_KEYS : CIRCLE_KEYS).includes(f.key))} layout={AREA_SECTIONS} path={sel} {query} />
   {:else if kind === "entry"}
     {@const list = String(sel[0])}
     <h3>{t(ENTRY_TITLE[list] ?? "modengine.maps_editor.entries_objects")} {Number(sel[1]) + 1}</h3>

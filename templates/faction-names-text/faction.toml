@@ -22,9 +22,9 @@ units = { grunt = { last = ["Hill", "Ward"] } }  # a unit's own: the soldiers a 
 mouseOverRifleSpec = "Rifleman, the backbone of the Example Army"
 
 [intro]
-date = "March 3, 1945"                    # over the landing
+date = "March 3, 1945"                    # on the landing's card
 unit = "1st Platoon, Example Army"        # under the date
-lines = ["Example Army loaded!"]          # on the first screen
+lines = ["Example Army loaded!"]          # under the opening logo
 years = [1945]                            # on the fallen and the memorial, for the game's 1944 and 1945
 
 [ranks]

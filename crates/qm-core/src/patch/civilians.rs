@@ -53,7 +53,7 @@ mod tests {
     /// The drawing hook goes right before the game's animals are drawn, once.
     #[test]
     fn the_civilian_hook_fits_the_games_code() {
-        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;

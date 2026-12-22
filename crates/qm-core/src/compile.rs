@@ -379,7 +379,7 @@ mod tests {
 
     fn compiler() -> Option<LuaCompiler> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        [root.join("../../../game"), root.join("../../game")]
+        [qm_schema::dev_game!(), root.join("../../game")]
             .iter()
             .find_map(|d| LuaCompiler::find(d))
             .and_then(|p| LuaCompiler::load(&p).ok())
@@ -741,8 +741,8 @@ assert(strikes[1] == "101,2,6" and releases == 1, tostring(strikes[1]))
             ),
             ..LaunchConfig::default()
         };
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let sers: Vec<String> = ["decompile/includes/ser.lua"]
+        let root = qm_schema::dev_decompile!();
+        let sers: Vec<String> = ["includes/ser.lua"]
             .iter()
             .filter_map(|rel| std::fs::read_to_string(root.join(rel)).ok())
             .collect();
@@ -888,6 +888,66 @@ return "ok"
             footer = crate::QM_RUNTIME_FOOTER_PAYLOAD
         );
         assert_eq!(c.run_chunk("reassert", &chunk), Ok(Some("ok".into())));
+    }
+
+    /// The game's own wrappers, installed as love.load ends (SessionServices.install): the
+    /// function QuarterMaster wrapped before is wrapped again around the game's, so its part
+    /// runs once and first, and nothing is said about a mod replacing it. And a profile the
+    /// game's save store reads is passed to QM.Events with the table read.
+    #[test]
+    fn the_games_own_wrappers_are_wrapped_quietly() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let chunk = format!(
+            r#"
+package.loaded.qm = {{}}
+love = {{ audio = {{}}, graphics = {{}}, filesystem = {{}} }}
+{prelude}
+local log, said = {{}}, {{}}
+local function note(s) log[#log + 1] = s end
+print = function(s) said[#said + 1] = tostring(s) end
+vehicleUpdate = function() note("game:vehicleUpdate") end
+__qm_wrap("vehicleUpdate", function(orig) return function(...)
+  note("qm") return orig(...)
+end end)
+package.loaded["includes/sessionServices"] = {{ install = function()
+  local v = vehicleUpdate
+  vehicleUpdate = function(...) note("game:mazocore") return v(...) end
+end }}
+love.load = function() package.loaded["includes/sessionServices"].install() end
+local heard = {{}}
+QM = QM or {{}}
+QM.Events = {{ loading = function(f, p) heard[#heard + 1] = {{ f, p }} end }}
+local read = {{}}
+local during
+package.loaded["includes/mazocoreTerrain"] = {{ build = function(p, sector)
+  during = rawget(_G, "__qm_in_mazocore")
+  return "world " .. sector
+end }}
+package.loaded["includes/profileStore"] = {{ load = function(slot)
+  if slot == "saveMNB2.lua" then return read end
+  return nil, "missing"
+end }}
+{footer}
+local got = package.loaded["includes/profileStore"].load("saveMNB2.lua")
+assert(got == read and #heard == 1 and heard[1][1] == "saveMNB2.lua" and heard[1][2] == read)
+local none, why = package.loaded["includes/profileStore"].load("saveMNB3.lua")
+assert(none == nil and why == "missing" and #heard == 1, "nothing read, nothing told")
+assert(package.loaded["includes/mazocoreTerrain"].build({{}}, 7) == "world 7")
+assert(during == true and rawget(_G, "__qm_in_mazocore") == nil, "Mazocore while its terrain builds")
+love.load()
+log = {{}}
+vehicleUpdate()
+assert(table.concat(log, ",") == "qm,game:mazocore,game:vehicleUpdate", table.concat(log, ","))
+for _, s in ipairs(said) do assert(not s:find("was replaced"), s) end
+return "ok"
+"#,
+            prelude = crate::patch::loader::STEAM_SAFETY_PAYLOAD,
+            footer = crate::QM_RUNTIME_FOOTER_PAYLOAD
+        );
+        assert_eq!(c.run_chunk("services", &chunk), Ok(Some("ok".into())));
     }
 
     /// The runtimes' own wrappers (a weapon pool's function, here) go through `__qm_wrap`
@@ -1243,7 +1303,8 @@ return "traced"
     /// Declared save content (Phase E D87): a weapon of a mod that is not loaded becomes the
     /// base weapon its mod.json names (or the K98 when that is no game weapon); a weapon of
     /// a loaded mod stays, and so does one no mod declared while the game has its art; a
-    /// soldier's weapon with no art (the game would stop drawing it) becomes the K98.
+    /// soldier's weapon with no art (the game would stop drawing it) becomes the K98, a game
+    /// weapon with none (scopedG43) and a base with none too.
     #[test]
     fn a_weapon_of_a_mod_that_is_off_becomes_its_declared_base() {
         use crate::handshake::{LaunchConfig, SaveContent};
@@ -1264,7 +1325,11 @@ return "traced"
             save_content: [
                 (
                     "gone_mod".to_string(),
-                    content(&[("example_rifle", "g43"), ("odd_gun", "not_a_weapon")]),
+                    content(&[
+                        ("example_rifle", "g43"),
+                        ("odd_gun", "not_a_weapon"),
+                        ("scoped_gun", "scopedG43"),
+                    ]),
                 ),
                 ("here_mod".to_string(), content(&[("loaded_rifle", "k98")])),
             ]
@@ -1287,10 +1352,12 @@ package.loaded.qm = {{ save_info = [=====[{info}]=====] }}
 weaponCreator = function(t, tag) t.tag = tag; t.rebuilt = true end
 updateProfile = function(p) end
 top_unknown_rifle = {{ type = "image" }}
+top_k98, top_g43 = {{ type = "image" }}, {{ type = "image" }}
 local gun = function(tag) return {{ tag = tag, maxAmmo = 5, magSprite = 1 }} end
 player = {{
   unlock = {{ rifle = {{ "k98", "example_rifle", "loaded_rifle", "unknown_rifle", "odd_gun", "artless_gun" }} }},
-  squad = {{ gun("example_rifle"), gun("loaded_rifle"), gun("unknown_rifle"), gun("odd_gun"), gun("artless_gun") }},
+  squad = {{ gun("example_rifle"), gun("loaded_rifle"), gun("unknown_rifle"), gun("odd_gun"), gun("artless_gun"),
+    gun("scoped_gun"), gun("scopedG43"), gun("g43") }},
 }}
 player.squad[1].primarySwap = "example_rifle"
 player.squad[2].primarySwap = "loaded_rifle"
@@ -1302,6 +1369,9 @@ assert(s[2].tag == "loaded_rifle" and not s[2].rebuilt and s[2].primarySwap == "
 assert(s[3].tag == "unknown_rifle" and not s[3].rebuilt, "a weapon no mod declared, with its art")
 assert(s[4].tag == "k98" and s[4].rebuilt, "a base that is no game weapon falls back to the K98")
 assert(s[5].tag == "k98" and s[5].rebuilt, "a weapon with no art becomes the K98")
+assert(s[6].tag == "k98" and s[6].rebuilt, "a base the game has no art for (scopedG43) falls back to the K98")
+assert(s[7].tag == "k98" and s[7].rebuilt, "a game weapon with no art in a save becomes the K98")
+assert(s[8].tag == "g43" and not s[8].rebuilt, "a game weapon with its art stays")
 -- An unlock is built when it is used, so an artless tag there is left to the game's builder.
 assert(table.concat(player.unlock.rifle, ",") == "k98,g43,loaded_rifle,unknown_rifle,k98,artless_gun", table.concat(player.unlock.rifle, ","))
 assert(player.qmFactionWeaponBases == nil)

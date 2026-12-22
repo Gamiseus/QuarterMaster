@@ -246,6 +246,10 @@ export const AXES: Record<string, "length" | "height" | "half_length" | "half_he
   keep_start_clear: "length",
   x: "length",
   y: "height",
+  from: "length",
+  to: "length",
+  top: "height",
+  bottom: "height",
   "shape.x0": "length",
   "shape.x1": "length",
   "shape.x": "length",
@@ -671,6 +675,8 @@ export interface PieceRef {
   fixed: number | null;
   /** Its box on the map: x0, y0, x1, y1. */
   bx: number[];
+  /** The map type's own entry that put it down, when it is no group's. */
+  entry?: { list: string; index: number } | null;
 }
 
 /** The path of a preview piece's group in the map type, when the map type still has it. */
@@ -694,6 +700,7 @@ export function memberIndexOf(doc: Obj, group: Path, id: string): number {
 
 /** Where a picked piece is edited: its fixed placement, else its member, else its group. */
 export function pathOfPiece(doc: Obj, p: PieceRef): Path | null {
+  if (p.entry) return isObj(getAt(doc, [p.entry.list, p.entry.index])) ? [p.entry.list, p.entry.index] : null;
   if (p.fixed !== null) return isObj(getAt(doc, ["fixed", p.fixed])) ? ["fixed", p.fixed] : null;
   const g = groupPathOf(doc, p.group);
   if (!g) return null;
@@ -704,7 +711,7 @@ export function pathOfPiece(doc: Obj, p: PieceRef): Path | null {
 /** A piece pinned where it fell: its member as a fixed placement at the piece's middle, and its
  * group one fewer (when it has a count). Null for a fixed piece or one whose group is gone. */
 export function pinPiece(doc: Obj, p: PieceRef): { doc: Obj; sel: Path } | null {
-  if (p.fixed !== null) return null;
+  if (p.fixed !== null || p.entry) return null;
   const g = groupPathOf(doc, p.group);
   if (!g) return null;
   const i = memberIndexOf(doc, g, p.member);
@@ -774,8 +781,9 @@ export function setsOf(doc: Obj): string[] {
   return out;
 }
 
-export function kindOf(sel: Path): "type" | "group" | "member" | "fixed" | "entry" {
+export function kindOf(sel: Path): "type" | "group" | "member" | "fixed" | "entry" | "area" {
   if (sel.length === 0) return "type";
+  if (sel[0] === "areas") return "area";
   if (sel[0] === "fixed") return "fixed";
   if (isEntryList(sel[0])) return "entry";
   return sel[sel.length - 2] === "members" ? "member" : "group";
@@ -812,11 +820,18 @@ export const FIXED_SECTIONS: [string, string[]][] = [
   ["placed", ["x", "y", "rotation", "scale"]],
   ["hand", ["chance", "spread", "rotation_jitter", "name", "link", "set"]],
 ];
+/** An area drawn on the map: where, what it is, then what it starts with the battle. */
+export const AREA_SECTIONS: [string, string[]][] = [
+  ["placed", ["name", "from", "to", "top", "bottom", "x", "y", "radius"]],
+  ["area", ["kind", "obstacle", "margin", "effects"]],
+  ["battle", ["zone", "objective", "garrison", "spawns"]],
+  ["where", ["chance", "where"]],
+];
 export const MEMBER_SECTIONS: [string, string[]][] = [
   ["placed", ["x", "y"]],
   ["piece", ["object", "tree", "rock", "image", "prefab", "as", "id", "weight"]],
   ["look", ["size", "scale", "rotation", "layer", "looks", "tile", "blend", "radius", "cover"]],
-  ["battle", ["buffs", "light", "on_destroyed", "destroyed", "state", "garrison", "spawns", "zone", "objective", "spawn_zone", "side"]],
+  ["battle", ["zone", "objective", "garrison", "spawns", "buffs", "light", "on_destroyed", "destroyed", "state", "side"]],
   ["where", ["where", "parents"]],
 ];
 

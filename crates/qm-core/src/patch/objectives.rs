@@ -59,7 +59,7 @@ mod tests {
     /// objective conditions and just before the XP is added.
     #[test]
     fn hook_fits_the_games_code() {
-        let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../decompile");
+        let base = qm_schema::dev_decompile!();
         if !base.join("main.lua").is_file() {
             eprintln!("skipping: decompiled game sources not found");
             return;
