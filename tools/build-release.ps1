@@ -8,6 +8,8 @@
 #   QuarterMaster_<version>_language_<code>.zip  one per language in languages\; launchers and the installer
 #                                           download them from the release and check them against the
 #                                           SHA-256 they were built with, so all come from one build.
+#   built-from.txt                          what the files were built from, as git's hash of the whole tree;
+#                                           not for the release, whose script compares it with the commit
 # Run check.ps1 first: this script only builds.
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -37,6 +39,29 @@ function Invoke-Native {
     Write-Host "[OK] $Name"
 }
 
+# Emptied before anything is built: a file in it is always from this build, and a release started too
+# early finds nothing to upload.
+if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+New-Item -ItemType Directory -Path $dist | Out-Null
+
+# The launcher embeds the English texts, and the loader and qm.exe the packs' checksums.
+Invoke-Native "texts for translators (npm run locales)" (Join-Path $root "launcher-ui") { npm run locales }
+
+if (Test-Path (Join-Path $root ".git")) {
+    # On a copy of git's index, so nothing gets staged.
+    $env:GIT_INDEX_FILE = Join-Path $env:TEMP "qm-built-from-$PID"
+    try {
+        Invoke-Native "what this is built from (built-from.txt)" $root {
+            git read-tree HEAD
+            git -c core.safecrlf=false add -A
+            [System.IO.File]::WriteAllText((Join-Path $dist "built-from.txt"), (git write-tree))
+        }
+    } finally {
+        Remove-Item $env:GIT_INDEX_FILE -ErrorAction SilentlyContinue
+        $env:GIT_INDEX_FILE = $null
+    }
+}
+
 Invoke-Native "loader (qm_winmm.dll)" $root { cargo build --release -p qm-win }
 Invoke-Native "command-line tool (qm.exe)" $root { cargo build --release -p qm-cli }
 # Must run from qm-launcher: enables custom-protocol so the frontend is embedded.
@@ -50,8 +75,6 @@ $setup = Get-ChildItem (Join-Path $release "bundle\nsis") -Filter "QuarterMaster
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $setup) { throw "The installer was not built (target\release\bundle\nsis)." }
 
-if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
-New-Item -ItemType Directory -Path $dist | Out-Null
 Copy-Item $setup.FullName (Join-Path $dist $setup.Name)
 
 $zip = Join-Path $dist "QuarterMaster_$version.zip"

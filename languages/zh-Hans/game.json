@@ -6522,5 +6522,15 @@
  "the Critical Killing Fields": "紧要杀戮场",
  "the Critical Fortress": "紧要要塞",
  "the Critical Bunker": "紧要地堡",
- "the Critical Bastion": "紧要棱堡"
+ "the Critical Bastion": "紧要棱堡",
+ "Too far!!": "太远了！！",
+ "plate stopped it, none left": "防弹板挡住了，已无剩余",
+ "plate stopped it, {1} left": "防弹板挡住了，剩余 {1}",
+ "-{1} XP": "-{1} 经验",
+ "{1} taken": "已夺取{1}",
+ "{1} lost": "{1}已失守",
+ "Back to Settings": "返回设置",
+ "Back to Operations": "返回行动",
+ "Back to Controls": "返回按键",
+ "Back to About": "返回关于"
 }

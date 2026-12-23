@@ -13,7 +13,7 @@
 use crate::patch::faction::{regex_patch_times, LoadedFaction};
 use crate::patch::plan::ModMeta;
 use crate::patch::Patch;
-use qm_schema::faction::vanilla::{HELD_LAUNCHERS_FEATURE, UNIT_ART_FEATURE};
+use qm_schema::faction::vanilla::{HELD_LAUNCHERS_FEATURE, UNIT_ART_FEATURE, WEAPON_POSES_FEATURE};
 
 /// (id, target, pattern, payload, times) for each hook.
 pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
@@ -61,11 +61,18 @@ pub fn held_wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
 /// is drawn through the same hooks, and so are a tank crew's look and a crewman's bail-out).
 pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
     crate::patch::crews::wanted(mods, active)
-        || mods.iter().any(|m| m.features.contains(UNIT_ART_FEATURE))
+        || mods.iter().any(|m| {
+            m.features.contains(UNIT_ART_FEATURE) || m.features.contains(WEAPON_POSES_FEATURE)
+        })
         || active.iter().any(|lf| {
             !lf.faction.unit_art.is_empty()
                 || !lf.faction.class_looks.is_empty()
                 || lf.faction.ordnance.iter().any(|o| o.pose.is_some())
+                || lf
+                    .faction
+                    .weapons
+                    .iter()
+                    .any(|w| w.behaviour.pose.as_ref().is_some_and(|p| p.name.is_some()))
         })
 }
 

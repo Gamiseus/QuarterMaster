@@ -30,6 +30,9 @@
 --     variant and class_look take a hold table too; a variant shares its unit's unless set.
 --     A frame with no hold point is drawn as it is (its launcher drawn in), so a mod only opts
 --     in frame by frame. <frame>_over, from the same look, is drawn over the launcher
+--   A weapon's pose (QM.Weapons: pose = { name = "thrust", attack1 = { ... } }): while a soldier
+--     holds it, the frames named <pose>_<state> are drawn where his look, his variant or his unit
+--     has them, and the weapon is held as the pose says for that state
 --   QM.Art.image(instance, suffix[, soldier]), QM.Art.name(instance, suffix[, soldier])
 --   QM.Art.pick(soldier)        his variant now (once; kept as soldier.qmArt)
 --   QM.Art.deco(deco, instance, suffix)   a deco (a corpse, a wreck) drawn with the
@@ -289,8 +292,55 @@ do
       return _G[A.name(s, "_bailout", true)]
     end
 
+    -- A weapon's pose (QM.Weapons.of): the frame a soldier holding it is drawn with, or nil. The
+    -- game draws attack3 as attack2 and attack4 as attack1, so a pose with those two is whole.
+    A.SAME = { _attack3 = "_attack2", _attack4 = "_attack1" }
+    local function weapon_pose(s)
+      local W = _G.QM.Weapons
+      local b = W and W.of and W.of(s.weapon)
+      return b and b.pose or nil
+    end
+    local function weapon_frame(s, suffix)
+      local pose = weapon_pose(s)
+      if not (pose and pose.name) then return nil end
+      if s.qmArt == nil and (A.units[s.tag] or (s.qmUnit ~= nil and A.units[s.qmUnit])) then A.pick(s) end
+      for _, fr in ipairs({ suffix, A.SAME[suffix] }) do
+        local ps = "_" .. pose.name .. fr
+        for _, src in ipairs({ look(s) or "", s.qmArt or "", s.qmUnit or "", s.tag }) do
+          local img = rawget(_G, src .. ps)
+          if img ~= nil then return img end
+        end
+      end
+      return nil
+    end
+
+    -- The weapon in his hands: the game's draw call goes through here, with his weapon's pose for
+    -- his state where it has one. The game's side image points left of him unturned; both views
+    -- point straight ahead at angle 0 here.
+    function _G.__qm_pose_draw(s, img, x, y, r, sx, sy, ox, oy)
+      local pose = A.weapon_poses and weapon_pose(s)
+      local p = pose and pose[s.state]
+      if not p then return love.graphics.draw(img, x, y, r, sx, sy, ox, oy) end
+      if p.view == "none" then return end
+      local top, side = rawget(_G, "top_" .. s.weapon.tag), rawget(_G, "side_" .. s.weapon.tag)
+      local view = p.view or (img == top and "top" or "side")
+      if view == "top" and top == nil then view = "side" elseif view == "side" and side == nil then view = "top" end
+      local pic = view == "top" and top or side
+      if pic == nil then return end
+      local f = tonumber(s.rotation) or 0
+      local c, sn = math.cos(f), math.sin(f)
+      local kx, ky, turn = 1, 1, 0
+      if view == "side" then kx, ky, turn = 0.7, 0.8, -90 end
+      love.graphics.draw(pic, x - sn * p.forward - c * p.side, y + c * p.forward - sn * p.side,
+        f + math.rad(turn + p.angle), kx * p.scale, ky * p.scale, pic:getWidth() / 2, pic:getHeight() / 2)
+    end
+
     function A.image(s, suffix, soldier)
       if soldier then
+        if A.weapon_poses then
+          local w = weapon_frame(s, suffix)
+          if w ~= nil then return w end
+        end
         local C = _G.QM.Crews
         if s.qmArt == nil and s.qmPose == nil and s.qmUnit == nil and not A.units[s.tag]
           and not A.looks[s.faction] and not (C and C.until_ and C.until_[s]) then

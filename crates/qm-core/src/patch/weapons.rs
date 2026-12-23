@@ -166,8 +166,8 @@ pub const SITES: &[Site] = &[
         id: "qm_weapons_night_sight_ai",
         name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
         target: "includes/ai.lua",
-        pattern: r#"([A-Za-z_][\w.\[\]]*)\.weapon\.tag == "irstg44""#,
-        payload: r#"__qm_wk_night_sight(${1}.weapon)"#,
+        pattern: r#"(mnb2Sniper\(soldier\) or \(|candidate\.hidden == 0 or )soldier\.weapon\.tag == "irstg44""#,
+        payload: r#"${1}__qm_wk_night_sight(soldier.weapon)"#,
         times: 2,
         keys: &["night_sight"],
     },
@@ -183,10 +183,11 @@ pub const SITES: &[Site] = &[
     Site {
         // The game hits deployedTroops[tgt] here, a global left over from other code (the caller keeps
         // its tgt local), so the morale hit went to a stale soldier; `target` is the one shot at.
+        // The whole line goes, whatever a mod that fixes the same has made of it.
         id: "qm_weapons_misses",
         name: "QuarterMaster Weapons: a miss's tracer and its morale hit",
         target: "includes/urb_engine.lua",
-        pattern: r#"elseif\(shooter\.weapon\.class == "atRifle"\) then(\s+)tracerType = "tracerAA"(\s+)moraleHit\(player\.deployedTroops\[tgt\], 1\)"#,
+        pattern: r#"elseif\(shooter\.weapon\.class == "atRifle"\) then(\s+)tracerType = "tracerAA"(\s+)[^\r\n]*moraleHit\([^\r\n]*"#,
         payload: r#"elseif(__qm_wk_tracer(shooter.weapon) ~= "tracer" or __qm_wk_miss_morale(shooter.weapon)) then${1}tracerType = __qm_wk_tracer(shooter.weapon)${2}if(__qm_wk_miss_morale(shooter.weapon)) then moraleHit(target, 1) end"#,
         times: 1,
         keys: &["tracer", "miss_morale"],
@@ -326,6 +327,17 @@ pub const SITES: &[Site] = &[
         payload: r#"${1}aSkill = aSkill + __qm_wk_melee_skill(attacker)${1}dSkill = dSkill + __qm_wk_melee_defense(defender)${1}local obstruction = checkObstruction(attacker)"#,
         times: 1,
         keys: &["melee_skill", "melee_defense"],
+    },
+    // The weapon in a soldier's hands, from above or from the side: the draw call goes through the
+    // pose of what he holds.
+    Site {
+        id: "qm_weapons_pose",
+        name: "QuarterMaster Weapons: how a weapon is held (pose)",
+        target: "includes/drawFiles.lua",
+        pattern: r#"love\.graphics\.draw\( ?_G\["(top|side)_"\.\.soldier\.weapon\.tag\], soldier\.x"#,
+        payload: r#"__qm_pose_draw(soldier, _G["${1}_"..soldier.weapon.tag], soldier.x"#,
+        times: 2,
+        keys: &["pose"],
     },
     Site {
         id: "qm_weapons_vehicle_damage",

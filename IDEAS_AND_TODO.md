@@ -272,7 +272,7 @@ The game draws one image per state, `_G[soldier.tag .. "_" .. soldier.state]`, a
 
 - Sprite sets and clips. Any number of frames, with timing, looping, and a fallback when there's no clip for something.
 - Anchors per frame. Where the hands, muzzle, back and head are.
-- The weapon per frame. Where it sits in his hands, with changes for one weapon or for every weapon held the same way.
+- The weapon per frame. Where it sits in his hands, with changes for one weapon or for every weapon held the same way. A weapon can already bring its own frames and say how it's held in each state (`pose`), this is the rest of it.
 - Weapons' grip and muzzle points. So the flash comes out of the barrel.
 - Packs and launchers on his back, placed by the back anchor.
 - Bodies. Scale, shadow, selection circle, click area, plus the hit chance and cover part.

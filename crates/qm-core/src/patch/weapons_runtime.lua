@@ -45,8 +45,36 @@ do
       fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
       melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
       ranged = "boolean", charge = "boolean", reload_time = "number", muzzle_smoke = "number",
-      volley_stagger = "number", noise = "number",
+      volley_stagger = "number", noise = "number", pose = "pose",
     }
+
+    -- pose: how a soldier with the weapon is drawn. name: his unit's frames of that pose
+    -- (<name>_attack1 ...) in place of its own where it has them; and by the game's state, how the
+    -- weapon is held: view (top, side: its two images; none), angle (degrees from straight
+    -- ahead), forward and side (pixels ahead of him and to his right), scale. A state left out is
+    -- the game's. QM.Art draws them.
+    W.VIEWS = set_of({ "top", "side", "none" })
+    local function pose_of(v, where)
+      if type(v) ~= "table" then warn(where .. ": pose is a table; left out") return nil end
+      local out = {}
+      for k, s in pairs(v) do
+        if k == "name" then
+          if type(s) == "string" and s:match("^%w+$") then out.name = s
+          else warn(where .. ": pose.name is one word of letters and digits; left out") end
+        elseif type(k) == "string" and type(s) == "table" then
+          if s.view ~= nil and not W.VIEWS[s.view] then
+            warn(where .. ": pose." .. k .. ".view is top, side or none; the game's")
+          end
+          out[k] = { view = W.VIEWS[s.view] and s.view or nil, angle = tonumber(s.angle) or 0,
+            forward = tonumber(s.forward) or 0, side = tonumber(s.side) or 0, scale = tonumber(s.scale) or 1 }
+        else
+          warn(where .. ": pose." .. tostring(k) .. " is a table for one of the game's states; left out")
+        end
+      end
+      if next(out) == nil then return nil end
+      if _G.QM.Art then _G.QM.Art.weapon_poses = true end
+      return out
+    end
 
     -- A number, or { min, max }.
     local function is_dice(v)
@@ -115,6 +143,8 @@ do
             local R = _G.QM.Resources
             if R and R.install then R.install() end
           end
+        elseif want == "pose" then
+          out[k] = pose_of(v, where)
         elseif want == "dice table" then
           local t, bad = {}, false
           if type(v) == "table" then

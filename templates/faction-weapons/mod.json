@@ -7,10 +7,11 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, and a weapon swapped in everywhere.",
+  "description": "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, a weapon swapped in everywhere, and what the Standardization condition hands out.",
   "category": "Content",
   "game_version": ">=0.5.3",
   "qm_features": [
-    "item_pools"
+    "item_pools",
+    "standard_issue"
   ]
 }

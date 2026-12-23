@@ -6522,5 +6522,15 @@
  "the Critical Killing Fields": "",
  "the Critical Fortress": "",
  "the Critical Bunker": "",
- "the Critical Bastion": ""
+ "the Critical Bastion": "",
+ "Too far!!": "",
+ "plate stopped it, none left": "",
+ "plate stopped it, {1} left": "",
+ "-{1} XP": "",
+ "{1} taken": "",
+ "{1} lost": "",
+ "Back to Settings": "",
+ "Back to Operations": "",
+ "Back to Controls": "",
+ "Back to About": ""
 }

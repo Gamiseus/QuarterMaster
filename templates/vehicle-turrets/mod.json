@@ -7,12 +7,13 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun on it, a bow machine gun in its hull, and a rocket launcher paired with the Puma's cannon.",
+  "description": "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun on it, a bow machine gun in its hull, a rocket launcher paired with the Puma's cannon, a flamethrower in the Churchill's hull, and the M10's gun fixed in its hull.",
   "category": "Gameplay",
   "game_version": ">=0.5.3",
   "qm_features": [
     "vehicles",
     "vehicle_turrets",
+    "vehicle_guns",
     "ordnance_tables",
     "ordnance_speed",
     "ordnance_scatter"

@@ -684,10 +684,11 @@ function R.load_vehicles(f)
     -- Numbers, deflection and swap: QM.Vehicles sets them as the vehicle spawns.
     local VQ = _G.QM and _G.QM.Vehicles
     if VQ and (v.stats or v.scale or v.deflect or v.deflect_behind or v.swap or v.overlays or v.fires
-      or v.turrets or v.dismounts) then
+      or v.turrets or v.dismounts or v.fixed_gun ~= nil) then
       VQ.set(v.tag, { stats = v.stats, scale = v.scale, deflect = v.deflect,
         deflect_behind = v.deflect_behind, swap = v.swap, overlays = R.overlays(f, v.overlays),
-        fires = v.fires, muzzle = v.muzzle, turrets = R.turrets(f, v.turrets), dismounts = v.dismounts })
+        fires = v.fires, muzzle = v.muzzle, turrets = R.turrets(f, v.turrets), dismounts = v.dismounts,
+        fixed_gun = v.fixed_gun })
     end
     if v.spawner and v.call_signs and #v.call_signs > 0 then
       R.wrap_spawner(v.spawner, v.tag, v.call_signs)
@@ -934,6 +935,37 @@ function R.wrap_spec_click()
   end end)
 end
 
+-- [standard_issue]: the Standardization battle condition. As the battle starts the game asks
+-- nonStandard(weapon) about each Allied soldier's and gives those on its list of foreign guns an M1
+-- or, a gunner, a BAR; the list is the game's own, so it takes a faction's weapons of those tags
+-- too. While the condition holds, a soldier keeps what the faction calls standard (keep, his
+-- class's start weapon, unlocks and issue); any other gun on the list, and the training
+-- Springfield, becomes his class's issue, or the default one.
+function R.wrap_standard_issue(f)
+  local si = f.standard_issue
+  if not si or f.replaces ~= "allied" then return end
+  local keep = {}
+  for _, t in ipairs(si.keep or {}) do keep[t] = true end
+  local by_class = si.classes or {}
+  R.wrap("nonStandard", function(orig) return function(gun, ...)
+    local p = rawget(_G, "player")
+    if type(gun) ~= "table" or type(p) ~= "table" or (tonumber(p.bcModStandard) or 0) <= 0 then return orig(gun, ...) end
+    local training = gun.tag == "springfield"
+    if not training and not orig(gun, ...) then return false end
+    local dude
+    for _, d in ipairs(p.deployedTroops or {}) do if d.weapon == gun then dude = d break end end
+    if not dude or dude.spec == "intel" then return orig(gun, ...) end
+    local cls = (f.classes or {})[dude.spec] or {}
+    local issue = by_class[dude.spec] or si.default
+    if keep[gun.tag] or gun.tag == issue or gun.tag == cls.start_weapon then return false end
+    for _, t in ipairs(cls.unlocks or {}) do if t == gun.tag then return false end end
+    if not issue then return orig(gun, ...) end
+    -- Given here, and called standard, so the game doesn't hand out its own on top.
+    _G.weaponCreator(gun, issue)
+    return false
+  end end)
+end
+
 -- [names] units: the function the game names each of these units with (createGrunt,
 -- createPara). The french unit's is frenchNamer, under names.french.
 R.UNIT_NAMERS = { grunt = "firstNamer", para = "batiseurAirborne" }
@@ -1052,7 +1084,8 @@ function R.load_vehicle_variants(f)
     VQ.variant(vr.of, vr.id, { weight = vr.weight, name = vr.name, images = images,
       debris = #debris > 0 and debris or nil, stats = vr.stats, scale = vr.scale, deflect = vr.deflect,
       deflect_behind = vr.deflect_behind, call_signs = vr.call_signs, overlays = R.overlays(f, vr.overlays),
-      fires = vr.fires, muzzle = vr.muzzle, turrets = R.turrets(f, vr.turrets), dismounts = vr.dismounts })
+      fires = vr.fires, muzzle = vr.muzzle, turrets = R.turrets(f, vr.turrets), dismounts = vr.dismounts,
+      fixed_gun = vr.fixed_gun })
   end
 end
 
@@ -1501,6 +1534,7 @@ function R.apply(data)
       R.try(label .. " ranks", R.load_ranks, f)
       R.try(label .. " intro", R.load_intro, f)
       R.try(label .. " names", R.wrap_names, f)
+      R.try(label .. " standard issue", R.wrap_standard_issue, f)
       R.try(label .. " hooks", R.load_hooks, f)
       R.log(f.name .. " replaces the " .. (side == "allied" and "Allies" or "Germans") .. ": " .. R.summary(f))
     end

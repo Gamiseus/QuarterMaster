@@ -2,8 +2,9 @@
 # Example Mod: buffs held by map objects.
 # Every tree slows and hides the soldiers among them, more where the woods are thicker. The
 # sandbags hold better and one blast in two leaves them standing. An engineer strengthens the
-# cover round him while he is near it, and barbed wire cuts whoever pushes through.
-# mod.json lists "buffs", "buff_auras" and "object_buffs" in qm_features.
+# cover round him while he is near it, and barbed wire cuts whoever pushes through. Near a church
+# the player's soldiers get their morale back.
+# mod.json lists "buffs", "buff_auras", "object_buffs" and "steady_morale" in qm_features.
 # Change first: the objects that hold each buff, and its numbers.
 # Wiki: https://gamiseus.github.io/wiki/buffs-and-perks/#buffs-held-by-map-objects
 
@@ -35,3 +36,9 @@ time = "lasting"
 damage_per_second = 2                   # cuts whoever pushes through
 held_by = { objects = ["barbWire"] }
 aura = { radius = 40, targets = "all" }
+
+[buffs.church_bells]
+time = "lasting"
+morale_per_second = 1                   # up to each soldier's most
+held_by = { objects = ["church"], side = "allied" }
+aura = { radius = 200 }

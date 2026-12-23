@@ -2,7 +2,7 @@ name = "Buffs on map objects"
 page = "Buffs and perks"
 order = 1
 section = "Buffs held by map objects"
-summary = "Buffs held by map objects, without Lua: woods that slow and hide those among the trees, more where they are thicker, sandbags that hold better and shrug off blasts, an engineer who strengthens the cover round him, and barbed wire that cuts."
+summary = "Buffs held by map objects, without Lua: woods that slow and hide those among the trees, more where they are thicker, sandbags that hold better and shrug off blasts, an engineer who strengthens the cover round him, barbed wire that cuts, and a church that gives soldiers their morale back."
 open = "qm.toml"
 aliases = ["object-auras", "object-buffs", "tree-buffs", "terrain-buffs"]
 try_next = ["Make the woods hide only your own side: targets = \"allies\" and held_by side = \"allied\".", "Let haystacks catch fire: a buff with burns = 30 held by objects = [\"hayStack\"].", "Make a wall block sight: sight = 40 on a buff the wall's objects hold."]

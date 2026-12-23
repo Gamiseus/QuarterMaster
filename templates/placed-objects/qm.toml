@@ -3,11 +3,11 @@
 # Every battle starts with a line of log walls at the front (the game's sandbags, drawn
 # with an image of the mod's own), tank traps at the start line and, in the middle of the
 # Campaign, a farm truck on the enemy's side that leaves its own wreck. A battle condition wires the
-# front and leaves an ammo crate that steadies those near it, and a commander ability builds a
-# sandbag wall where the player clicks. The map's own cars, churches and trees get other looks
+# front and leaves an ammo crate that steadies those near it, another sets farms alight, and a
+# commander ability builds a sandbag wall where the player clicks. The map's own cars, churches and trees get other looks
 # ([sprites] variants), one picked for each. The images in props/ are placeholders.
 # mod.json lists "placed_objects" for place and [map], "map_variants" for the variants, and
-# "conditions" and "abilities" for theirs.
+# "conditions", "abilities" and "fire" for theirs.
 # Change first: the objects, their places and the images in props/.
 # Wiki: https://gamiseus.github.io/wiki/map-objects/#objects-on-the-map-map-and-place
 
@@ -43,6 +43,15 @@ text = "Engineers wired the front overnight."
 place = [
   { object = "barbWire", count = 4, at = "front", line = true },
   { object = "ammoCrate", at = "front", aura = { buff = { pin_resist = 20 }, radius = 150 } },
+]
+
+[conditions.scorched_earth]
+title = "SCORCHED EARTH"
+text = "The farms ahead were set alight."
+place = [
+  { object = "ruins", at = "enemy" },
+  { object = "fire", count = 4, at = "enemy", spread = 200, size = 8 },             # until rain puts them out
+  { object = "fire", count = 3, at = "front", spread = 250, size = 4, time = 90 },  # a minute and a half
 ]
 
 [abilities.engineers]

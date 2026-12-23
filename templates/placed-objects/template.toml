@@ -14,3 +14,7 @@ file = "qm.toml"
 section = "Variants: other looks for map objects"
 block = 1
 file = "qm.toml"
+[[examples]]
+section = "Fire: `QM.Fire`"
+block = 1
+file = "qm.toml"

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
   import { Checkbox, Select } from "../../../components/ui";
-  import type { TurretDef, TurretGunDef, VehicleTurret } from "../../../lib/bindings";
+  import type { FlameDef, TurretDef, TurretGunDef, VehicleTurret } from "../../../lib/bindings";
   import { cleanDef, numOf, pairOf, show } from "../../../lib/engine/vehicle";
 
   interface Props {
@@ -37,7 +37,17 @@
     { value: UNSET, label: t("modengine.turret_form.aim_parent") },
     { value: "target", label: t("modengine.turret_form.aim_target") },
   ]);
+  const crewItems = $derived([
+    { value: UNSET, label: t("modengine.turret_form.crew_gunner") },
+    { value: "driver", label: t("modengine.turret_form.crew_driver") },
+    { value: "any", label: t("modengine.turret_form.crew_any") },
+    { value: "none", label: t("modengine.turret_form.crew_none") },
+  ]);
   const aims = $derived(def.aims === "target");
+
+  function setFlame<K extends keyof FlameDef>(key: K, value: FlameDef[K] | null) {
+    setGun("flame", { ...(def.gun?.flame ?? {}), [key]: value });
+  }
 </script>
 
 <div class="form" role="group" aria-label={t("modengine.turret_form.label", { id: def.id })}>
@@ -81,15 +91,27 @@
   <Checkbox label={t("modengine.turret_form.a_gun_on_it")} checked={!!def.gun} onCheckedChange={(c) => set("gun", c ? {} : null)} />
   {#if def.gun}
     {@const g = def.gun}
+    <div class="gun selects">
+      <Select label={t("modengine.turret_form.crew")} items={crewItems} bind:value={() => (g.crew === "gunner" ? UNSET : (g.crew ?? UNSET)), (v) => setGun("crew", v || null)} />
+      <Checkbox label={t("modengine.turret_form.flamethrower")} checked={!!g.flame} onCheckedChange={(c) => setGun("flame", c ? {} : null)} />
+    </div>
     <div class="nums gun">
-      <label class="wide" title={t("modengine.turret_form.the_ordnance_each_shot_leaves")}><span>{t("modengine.turret_form.fires")}</span><input value={g.fires ?? ""} placeholder={t("modengine.turret_form.machine_gun")} onchange={(e) => setGun("fires", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.fires")} /></label>
+      {#if g.flame}
+        {@const f = g.flame}
+        {@render one(t("modengine.turret_form.f_reach"), t("modengine.turret_form.f_reach_help"), f.range, 300, (v) => setFlame("range", v))}
+        {@render one(t("modengine.turret_form.f_cone"), t("modengine.turret_form.f_flame_cone_help"), f.cone, 20, (v) => setFlame("cone", v))}
+        {@render one(t("modengine.turret_form.f_width"), t("modengine.turret_form.f_width_help"), f.width, 15, (v) => setFlame("width", v))}
+        {@render one(t("modengine.turret_form.f_chance"), t("modengine.turret_form.f_chance_help"), f.chance, 35, (v) => setFlame("chance", v))}
+      {:else}
+        <label class="wide" title={t("modengine.turret_form.the_ordnance_each_shot_leaves")}><span>{t("modengine.turret_form.fires")}</span><input value={g.fires ?? ""} placeholder={t("modengine.turret_form.machine_gun")} onchange={(e) => setGun("fires", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.fires")} /></label>
+        {@render one(t("modengine.turret_form.f_cone"), t("modengine.turret_form.f_cone_help"), g.cone, 10, (v) => setGun("cone", v))}
+        {@render one(t("modengine.turret_form.f_damage"), t("modengine.turret_form.f_damage_help"), g.damage, 100, (v) => setGun("damage", v))}
+      {/if}
       {@render pair(t("modengine.turret_form.f_muzzle"), t("modengine.turret_form.f_muzzle_help"), g.muzzle, [0, 0], (v) => setGun("muzzle", v))}
-      {@render one(t("modengine.turret_form.f_cone"), t("modengine.turret_form.f_cone_help"), g.cone, 10, (v) => setGun("cone", v))}
       {@render pair(t("modengine.turret_form.f_burst"), t("modengine.turret_form.f_burst_help"), g.burst, null, (v) => setGun("burst", v ? [Math.max(1, Math.round(v[0])), Math.max(1, Math.round(v[1]))] : null))}
       {@render one(t("modengine.turret_form.f_between"), t("modengine.turret_form.f_between_help"), g.interval, null, (v) => setGun("interval", v))}
       {@render one(t("modengine.turret_form.f_reload"), t("modengine.turret_form.f_reload_help"), g.reload, null, (v) => setGun("reload", v))}
       {@render one(t("modengine.turret_form.f_rounds"), t("modengine.turret_form.f_rounds_help"), g.ammo, null, (v) => setGun("ammo", v === null ? null : Math.max(0, Math.round(v))))}
-      {@render one(t("modengine.turret_form.f_damage"), t("modengine.turret_form.f_damage_help"), g.damage, 100, (v) => setGun("damage", v))}
       <label class="wide" title={t("modengine.turret_form.the_game_sound_it_plays")}><span>{t("modengine.turret_form.sound")}</span><input value={g.sound ?? ""} placeholder={t("modengine.turret_form.the_game_s")} onchange={(e) => setGun("sound", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.sound")} /></label>
     </div>
   {/if}

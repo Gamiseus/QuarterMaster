@@ -338,6 +338,12 @@
           "minimum": -1,
           "type": "number"
         },
+        "morale_per_second": {
+          "description": "QuarterMaster's: morale he gets each second, up to his most; below 0 he loses it. Needs \"steady_morale\" in qm_features.",
+          "maximum": 100,
+          "minimum": -100,
+          "type": "number"
+        },
         "morale_resist": {
           "description": "QuarterMaster's: the share of each morale loss he doesn't take. Needs \"buff_numbers\" in qm_features.",
           "maximum": 1,
@@ -6046,6 +6052,10 @@
         "fires": {
           "$ref": "#/definitions/vehicle_fires"
         },
+        "fixed_gun": {
+          "description": "The main gun fixed in the hull, as the game's StuG has it: the whole vehicle turns to its target. The turret's image is drawn pointing as the hull does. For a vehicle with a main gun in a turret: sherman, stuart, churchill, m10, greyHound, panzer4, panther, tiger, puma. Needs \"vehicle_guns\" in qm_features.",
+          "type": "boolean"
+        },
         "gunner": {
           "$ref": "#/definitions/path"
         },
@@ -6138,6 +6148,12 @@
               "type": "array"
             }
           ]
+        },
+        "gibs": {
+          "description": "Of those still in it when it is destroyed, how many in 100 are blown apart; the rest leave a body (25, as in the game's trucks). Needs \"vehicle_guns\" in qm_features.",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
         },
         "unit": {
           "description": "Their unit. For your side's vehicle: base, grunt, para or french (the soldiers the game makes for its AI, by the vehicle's side). For the enemy's: one of its units (base, officer, volks, ss, fj, feld, luft, jager, vg, crew, frie).",
@@ -6344,7 +6360,7 @@
           },
           "gun": {
             "additionalProperties": false,
-            "description": "A gun on it, fired at its target while the vehicle's gunner is in: an ordnance (fires), else a machine gun rolled as the game rolls its own.",
+            "description": "A gun on it, fired at its target while the vehicle's gunner is in (crew): an ordnance (fires), a flamethrower (flame), else a machine gun rolled as the game rolls its own.",
             "properties": {
               "ammo": {
                 "description": "Rounds it carries (no limit).",
@@ -6367,6 +6383,15 @@
                 "maximum": 180,
                 "type": "number"
               },
+              "crew": {
+                "description": "Whose place has to be manned for it to fire: gunner (the default), driver, any (either), or none, for a vehicle that has no gunner. Needs \"vehicle_guns\" in qm_features.",
+                "enum": [
+                  "gunner",
+                  "driver",
+                  "any",
+                  "none"
+                ]
+              },
               "damage": {
                 "description": "A machine gun's hit on a soldier, in percent of the game's (100).",
                 "exclusiveMinimum": 0,
@@ -6375,6 +6400,41 @@
               "fires": {
                 "description": "An ordnance id (a thrown, rifle or launcher one): each shot leaves as it from the muzzle. This faction's [[ordnance]] id, or \"<mod id>:<id>\" for a mod's.",
                 "type": "string"
+              },
+              "flame": {
+                "additionalProperties": false,
+                "description": "A flamethrower in place of a machine gun: each round is a puff that sets those in it alight, in bursts of [8, 16] unless set; ammo is its fuel. {} takes every number as it is. Needs \"vehicle_guns\" in qm_features.",
+                "properties": {
+                  "chance": {
+                    "description": "The chance in 100 a puff sets a soldier in it alight (35).",
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "cone": {
+                    "description": "Degrees either side of straight ahead (20).",
+                    "maximum": 85,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "friendly": {
+                    "description": "Its own side's soldiers burn too (true).",
+                    "type": "boolean"
+                  },
+                  "range": {
+                    "description": "Pixels it reaches (300, as the game's flamethrower).",
+                    "maximum": 5000,
+                    "minimum": 1,
+                    "type": "number"
+                  },
+                  "width": {
+                    "description": "Pixels either side at the nozzle (15).",
+                    "maximum": 500,
+                    "minimum": 0,
+                    "type": "number"
+                  }
+                },
+                "type": "object"
               },
               "interval": {
                 "description": "Seconds between rounds in a burst (0.12).",
@@ -6517,6 +6577,10 @@
         "fires": {
           "$ref": "#/definitions/vehicle_fires",
           "description": "The variant's own round, in place of its vehicle's; \"\" for the game's gun."
+        },
+        "fixed_gun": {
+          "description": "The main gun fixed in the hull, as the game's StuG has it: the whole vehicle turns to its target. The turret's image is drawn pointing as the hull does. For a vehicle with a main gun in a turret: sherman, stuart, churchill, m10, greyHound, panzer4, panther, tiger, puma. Needs \"vehicle_guns\" in qm_features.",
+          "type": "boolean"
         },
         "gunner": {
           "$ref": "#/definitions/path"
@@ -7074,6 +7138,12 @@
           "description": "The IR StG 44's sight: sees through smoke, spots at night and spots hidden enemies and vehicles. The game's: the IR StG 44. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
+        "noise": {
+          "description": "How far in pixels its shots are heard by soldiers with orders who listen (QM.AI.plan).",
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "number"
+        },
         "pellets": {
           "description": "A shotgun's spread: a miss leaves four tracers and no dirt splash. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
@@ -7084,6 +7154,9 @@
             "$ref": "#/definitions/pool"
           },
           "type": "array"
+        },
+        "pose": {
+          "$ref": "#/definitions/weapon_pose"
         },
         "prone": {
           "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
@@ -7178,6 +7251,37 @@
       },
       "type": "object"
     },
+    "weapon_hold": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "description": "Degrees clockwise from straight ahead (0).",
+          "type": "number"
+        },
+        "forward": {
+          "description": "Pixels ahead of him (0).",
+          "type": "number"
+        },
+        "scale": {
+          "description": "Its size, times the game's for that view (1).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "side": {
+          "description": "Pixels to his right (0).",
+          "type": "number"
+        },
+        "view": {
+          "description": "The weapon's image from above, from the side, or no weapon; the game's for the state unless set.",
+          "enum": [
+            "top",
+            "side",
+            "none"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "weapon_kind": {
       "additionalProperties": false,
       "properties": {
@@ -7266,9 +7370,18 @@
           "description": "The IR StG 44's sight: sees through smoke, spots at night and spots hidden enemies and vehicles. The game's: the IR StG 44. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
         },
+        "noise": {
+          "description": "How far in pixels its shots are heard by soldiers with orders who listen (QM.AI.plan).",
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "number"
+        },
         "pellets": {
           "description": "A shotgun's spread: a miss leaves four tracers and no dirt splash. The game's: the shotgun. Needs \"weapon_kinds\" in qm_features.",
           "type": "boolean"
+        },
+        "pose": {
+          "$ref": "#/definitions/weapon_pose"
         },
         "prone": {
           "description": "true: the soldier lies down to fire it, as with a bipod set up or an AT rifle he readies. false keeps him standing when he readies an AT rifle. Needs \"weapon_prone\" in qm_features.",
@@ -7322,6 +7435,125 @@
         },
         "when_empty": {
           "$ref": "#/definitions/when_empty"
+        }
+      },
+      "type": "object"
+    },
+    "weapon_pose": {
+      "additionalProperties": false,
+      "description": "How a soldier who holds the weapon is drawn. name: frames of his own for it, named <name>_<state> (thrust_attack1.png) in his unit's, variant's or class look's art; one he lacks is his usual frame (attack3 takes the pose's attack2, attack4 its attack1). By the game's state, how the weapon is held; a state left out is the game's. Drawing only: the timing and the damage stay. Needs \"weapon_poses\" in qm_features.",
+      "properties": {
+        "aim": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "analyze": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "attack1": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "attack2": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "attack3": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "attack4": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "brief": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "call": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "fire": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "flare1": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "flare2": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "flare3": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "fragThrow1": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "fragThrow2": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "fragThrow3": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "idle": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "jagerMove": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9]+$",
+          "type": "string"
+        },
+        "observe": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "parry": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "pinCover": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "pinned": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "proneAim": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "proneFire": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload1": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload10": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload2": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload3": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload4": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload5": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload6": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload7": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload8": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "reload9": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "smoking": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "unjam1": {
+          "$ref": "#/definitions/weapon_hold"
+        },
+        "unjam2": {
+          "$ref": "#/definitions/weapon_hold"
         }
       },
       "type": "object"
@@ -7486,7 +7718,8 @@
                 "cooldown",
                 "time",
                 "reveal",
-                "heal"
+                "heal",
+                "soldiers"
               ]
             },
             "type": "object"
@@ -7625,6 +7858,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "fire",
                     "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
@@ -7705,6 +7939,22 @@
                   "description": "How far from the place they are scattered (150 for more than one, else 0).",
                   "minimum": 0,
                   "type": "number"
+                },
+                "spreads": {
+                  "description": "A fire: it spreads as the game's do.",
+                  "type": "boolean"
+                },
+                "time": {
+                  "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features.",
+                  "oneOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "const": "lasting"
+                    }
+                  ]
                 }
               },
               "type": "object"
@@ -7917,7 +8167,7 @@
         },
         "type": "object"
       },
-      "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Map objects hold buffs too (held_by objects, trees, groups), an aura can grow with the holders in reach (scale, max) or reach objects (targets = \"objects\"), and the numbers cover, sight, blast_resist and burns go on objects and damage_per_second takes health each second; these need \"object_buffs\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
+      "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features; morale_per_second -100 to 100, which needs \"steady_morale\"). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Map objects hold buffs too (held_by objects, trees, groups), an aura can grow with the holders in reach (scale, max) or reach objects (targets = \"objects\"), and the numbers cover, sight, blast_resist and burns go on objects and damage_per_second takes health each second; these need \"object_buffs\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
       "type": "object"
     },
     "campaign": {
@@ -8625,6 +8875,7 @@
                           "bigWater",
                           "tomb",
                           "minefield",
+                          "fire",
                           "magdeburgHouse",
                           "sandBags",
                           "barrelWall",
@@ -8705,6 +8956,22 @@
                         "description": "How far from the place they are scattered (150 for more than one, else 0).",
                         "minimum": 0,
                         "type": "number"
+                      },
+                      "spreads": {
+                        "description": "A fire: it spreads as the game's do.",
+                        "type": "boolean"
+                      },
+                      "time": {
+                        "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features.",
+                        "oneOf": [
+                          {
+                            "exclusiveMinimum": 0,
+                            "type": "number"
+                          },
+                          {
+                            "const": "lasting"
+                          }
+                        ]
                       }
                     },
                     "type": "object"
@@ -8927,6 +9194,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "fire",
                     "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
@@ -9007,6 +9275,22 @@
                   "description": "How far from the place they are scattered (150 for more than one, else 0).",
                   "minimum": 0,
                   "type": "number"
+                },
+                "spreads": {
+                  "description": "A fire: it spreads as the game's do.",
+                  "type": "boolean"
+                },
+                "time": {
+                  "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features.",
+                  "oneOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "const": "lasting"
+                    }
+                  ]
                 }
               },
               "type": "object"
@@ -9541,6 +9825,7 @@
                   "bigWater",
                   "tomb",
                   "minefield",
+                  "fire",
                   "magdeburgHouse",
                   "sandBags",
                   "barrelWall",
@@ -9621,6 +9906,22 @@
                 "description": "How far from the place they are scattered (150 for more than one, else 0).",
                 "minimum": 0,
                 "type": "number"
+              },
+              "spreads": {
+                "description": "A fire: it spreads as the game's do.",
+                "type": "boolean"
+              },
+              "time": {
+                "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features.",
+                "oneOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "const": "lasting"
+                  }
+                ]
               },
               "where": {
                 "description": "Where it is put down: modes and not_modes (game modes, any mode), and in the Campaign steps, sectors, not_in.",
@@ -10319,6 +10620,7 @@
                     "bigWater",
                     "tomb",
                     "minefield",
+                    "fire",
                     "magdeburgHouse",
                     "sandBags",
                     "barrelWall",
@@ -10394,6 +10696,22 @@
                   "description": "Its size, as the game's (10: the image's own).",
                   "exclusiveMinimum": 0,
                   "type": "number"
+                },
+                "spreads": {
+                  "description": "A fire: it spreads as the game's do.",
+                  "type": "boolean"
+                },
+                "time": {
+                  "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features.",
+                  "oneOf": [
+                    {
+                      "exclusiveMinimum": 0,
+                      "type": "number"
+                    },
+                    {
+                      "const": "lasting"
+                    }
+                  ]
                 }
               },
               "type": "object"
@@ -11888,6 +12206,12 @@
                   }
                 ]
               },
+              "gibs": {
+                "description": "Of those still in it when it is destroyed, how many in 100 are blown apart; the rest leave a body (25, as in the game's trucks). Needs \"vehicle_guns\" in qm_features.",
+                "maximum": 100,
+                "minimum": 0,
+                "type": "number"
+              },
               "unit": {
                 "description": "Their unit. For an Allied vehicle: base, grunt, para or french (the soldiers the game makes for its AI). For an Axis one: base, officer, volks, ss, fj, feld, luft, jager, vg, crew or frie. For all, either side's.",
                 "type": "string"
@@ -11901,6 +12225,10 @@
           "fires": {
             "description": "An ordnance id (a thrown, rifle or launcher one): the main gun's shots leave as it from the muzzle, at the gun's target, guided or not; the game's hit roll is left to the round. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's; \"\" is the game's gun again. The most specific entry that sets fires wins. Needs \"vehicle_shots\" in qm_features.",
             "type": "string"
+          },
+          "fixed_gun": {
+            "description": "The main gun fixed in the hull, as the game's StuG has it: the whole vehicle turns to its target. The turret's image is drawn pointing as the hull does. For a vehicle with a main gun in a turret: sherman, stuart, churchill, m10, greyHound, panzer4, panther, tiger, puma. Needs \"vehicle_guns\" in qm_features.",
+            "type": "boolean"
           },
           "muzzle": {
             "description": "[x, y] game pixels from the middle of the vehicle's image, right and down as the image lies in its file (its front is the bottom edge): where fires leaves the gun ([0, 0]). It turns with the turret.",
@@ -12156,7 +12484,7 @@
                 },
                 "gun": {
                   "additionalProperties": false,
-                  "description": "A gun on it, fired at its target while the vehicle's gunner is in: an ordnance (fires), else a machine gun rolled as the game rolls its own.",
+                  "description": "A gun on it, fired at its target while the vehicle's gunner is in (crew): an ordnance (fires), a flamethrower (flame), else a machine gun rolled as the game rolls its own.",
                   "properties": {
                     "ammo": {
                       "description": "Rounds it carries (no limit).",
@@ -12179,6 +12507,15 @@
                       "maximum": 180,
                       "type": "number"
                     },
+                    "crew": {
+                      "description": "Whose place has to be manned for it to fire: gunner (the default), driver, any (either), or none, for a vehicle that has no gunner. Needs \"vehicle_guns\" in qm_features.",
+                      "enum": [
+                        "gunner",
+                        "driver",
+                        "any",
+                        "none"
+                      ]
+                    },
                     "damage": {
                       "description": "A machine gun's hit on a soldier, in percent of the game's (100).",
                       "exclusiveMinimum": 0,
@@ -12187,6 +12524,41 @@
                     "fires": {
                       "description": "An ordnance id (a thrown, rifle or launcher one): each shot leaves as it from the muzzle. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's.",
                       "type": "string"
+                    },
+                    "flame": {
+                      "additionalProperties": false,
+                      "description": "A flamethrower in place of a machine gun: each round is a puff that sets those in it alight, in bursts of [8, 16] unless set; ammo is its fuel. {} takes every number as it is. Needs \"vehicle_guns\" in qm_features.",
+                      "properties": {
+                        "chance": {
+                          "description": "The chance in 100 a puff sets a soldier in it alight (35).",
+                          "maximum": 100,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "cone": {
+                          "description": "Degrees either side of straight ahead (20).",
+                          "maximum": 85,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "friendly": {
+                          "description": "Its own side's soldiers burn too (true).",
+                          "type": "boolean"
+                        },
+                        "range": {
+                          "description": "Pixels it reaches (300, as the game's flamethrower).",
+                          "maximum": 5000,
+                          "minimum": 1,
+                          "type": "number"
+                        },
+                        "width": {
+                          "description": "Pixels either side at the nozzle (15).",
+                          "maximum": 500,
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
                     },
                     "interval": {
                       "description": "Seconds between rounds in a burst (0.12).",

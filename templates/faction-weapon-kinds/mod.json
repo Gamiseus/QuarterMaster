@@ -16,6 +16,7 @@
     "weapon_traits",
     "weapon_prone",
     "weapon_melee",
+    "weapon_poses",
     "vehicle_damage",
     "buffs",
     "guided_ordnance",

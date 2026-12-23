@@ -117,6 +117,7 @@ do
       -- (createTombs' tomb1 to 3), a cluster of mines round the spot.
       tomb = { list = "placeables", images = { "tomb1", "tomb2", "tomb3" }, maker = "tomb", destroyed = "tombDestroyed", fixed = true },
       minefield = { list = "mineField", maker = "minefield" },
+      fire = { list = "fire", maker = "fire" },
       magdeburgHouse = { list = "buildings", image = "magdeburgHouse", maker = "magdeburgHouse" },
       -- Built as the game's builders build them.
       car = { list = "placeables", image = "car", size = 9.5, turn = "across", cover = sides(50, 110, 30), destroyed = "car_destroyed", roads = "along" },
@@ -152,7 +153,7 @@ do
       local B = _G.QM.Buffs
       if B and B.objects_changed then B.objects_changed() end
     end
-    M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField" }
+    M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField", "fire" }
 
     -- QuarterMaster's builders, by a catalogue entry's maker: (x, y), as the game's take theirs.
     M.MAKERS = {}
@@ -182,6 +183,14 @@ do
         local my = math.max(20, math.min(h - 20, y + love.math.random(-150, 150)))
         placeMine2(mx, my, kind)
       end
+    end
+
+    -- A fire (QM.Fire): size as the game's createFire takes it, time in seconds (all battle long
+    -- unless set; rain and water put it out), spreads as the game's do.
+    function M.MAKERS.fire(x, y, opts)
+      local F = _G.QM and _G.QM.Fire
+      if type(player.fire) ~= "table" then player.fire = {} end
+      if F then F.start(x, y, { size = opts and opts.size, time = opts and opts.time or "lasting", spreads = opts and opts.spreads }) end
     end
 
     -- One of createMagdeburdHouse's houses (the game lays up to six beside a road), its floor and
@@ -633,7 +642,7 @@ do
         if def.args == "1xy" then ok, err = pcall(fn, 1, x, y)
         elseif def.args == "xyb" then ok, err = pcall(fn, x, y, "b")
         elseif def.args == "x" then ok, err = pcall(fn, x)
-        else ok, err = pcall(fn, x, y) end
+        else ok, err = pcall(fn, x, y, def.maker and opts or nil) end
         if not ok then warn(object .. ": " .. tostring(err)) return nil end
         for _, l in ipairs(M.LISTS) do
           local list = p[l]
@@ -654,7 +663,7 @@ do
           end
         end
         if tonumber(opts.rotation) then e.rotation = math.rad(tonumber(opts.rotation)) end
-        if tonumber(opts.size) and e.size then e.size = tonumber(opts.size) end
+        if tonumber(opts.size) and e.size and def.list ~= "fire" then e.size = tonumber(opts.size) end
         if opts.center then
           local b = floors_box(p, before.groundType, e.cheeseID)
           if b then
@@ -968,7 +977,7 @@ do
       local gap = tonumber(pl.gap) or length_of(def)
       local opts = { image = pl.qmImage or pl.image, image_key = pl.qmImageKey, destroyed = pl.qmDestroyedImage or pl.destroyed,
         destroyed_key = pl.qmDestroyedKey, size = pl.size, rotation = pl.rotation, cover = pl.cover,
-        aura = pl.aura, side = pl.side or ctx.side, id = ctx.id }
+        aura = pl.aura, side = pl.side or ctx.side, id = ctx.id, time = pl.time, spreads = pl.spreads }
       -- A file name that was never loaded is not a game image's name.
       if type(opts.image) == "string" and opts.image:match("%.%a+$") then opts.image = nil end
       if type(opts.destroyed) == "string" and opts.destroyed:match("%.%a+$") then opts.destroyed = nil end

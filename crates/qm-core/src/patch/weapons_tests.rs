@@ -49,6 +49,12 @@ fn hooks_fit_the_games_code() {
         );
         *text = rope.to_string();
     }
+    let draw = &files["includes/drawFiles.lua"];
+    for view in ["top", "side"] {
+        assert!(draw.contains(&format!(
+            r#"__qm_pose_draw(soldier, _G["{view}_"..soldier.weapon.tag], soldier.x, soldier.y, soldier.rotation+angleAdjust"#
+        )));
+    }
     let urb = &files["includes/urb_engine.lua"];
     let ai = &files["includes/ai.lua"];
     for f in [urb, ai] {

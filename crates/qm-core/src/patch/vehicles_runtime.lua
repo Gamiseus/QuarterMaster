@@ -36,11 +36,17 @@
 --     image = <image> | "<image global>", size, offset, pivot, facing, aims = "parent" | "target",
 --     arc = { from, to }, turn_rate, range, targets = "any" | "soldiers" | "vehicles", layer,
 --     when = "always" | "manned" | "unmanned" (its image), gun = { fires = "<ordnance id>", damage, burst = { min, max }, interval, reload, ammo,
---     muzzle = { x, y }, cone, sound = "<sound global>" } }, ... } })
+--     muzzle = { x, y }, cone, sound = "<sound global>", crew = "gunner" | "driver" | "any" | "none",
+--     flame = true | { range, cone, width, chance, friendly } } }, ... } })
 --       turrets that travel with what they sit on, turn to targets and fire (a variant takes
 --       turrets too); each round is sent as the event turret_fired(vehicle, turret_id, target).
 --   QM.Vehicles.turrets(vehicle)   { id, parent, x, y, angle, target, ammo } for each
+--       crew: whose place has to be manned for the gun to fire (the gunner's). flame: a
+--       flamethrower (QM.Fire.spray); ammo is its fuel, one for each puff.
 --   QM.Vehicles.aim(vehicle, turret_id, target | nil)
+--   QM.Vehicles.set(tag, { fixed_gun = true })   a vehicle with a turret fights with its main gun
+--       fixed in the hull: it turns all of itself to its target, as the game's StuG does
+--       (vehicle.turret = 0, bodyGun = 1). Its turret's image is drawn pointing as the hull does.
 --   QM.Vehicles.set(tag, { dismounts = { unit = "grunt", count = 6 | { 4, 8 } } })   soldiers
 --       who ride in it and get out at the front, one at a time as it meets the enemy, as the
 --       game's trucks drop theirs (a variant takes dismounts too). unit: base, grunt, para or
@@ -49,6 +55,8 @@
 --       as the game puts in. The game's own call-ins that fill a truck after it spawns (the
 --       deuce, the FFI car) keep their count. A vehicle that stops for infantry instead (the
 --       game's tanks) never drops them. The game's code asks __qm_dismount as one gets out.
+--       Those still in it when it is destroyed die with it: gibs = n of them in 100 are blown
+--       apart, the rest leave a body (25, as in the game's trucks).
 -- Each new vehicle is sent as the event vehicle_spawned(vehicle) once its numbers are set.
 do
   _G.QM = _G.QM or {}
@@ -150,15 +158,19 @@ do
       rawset(_G, name, make(rawget(_G, name)))
     end
 
+    -- The tag a vehicle came with, for one the game gives another as it goes: a Weasel or a
+    -- Kettenkrad with its crate still on it, a Pak 36 as it fires. It keeps its settings.
+    V.CAME_AS = { weaselBoxed = "weasel", sdkfz2Boxed = "sdkfz2", pak36b = "pak36" }
+
     -- The settings that reach a vehicle, the broadest first: all, its side's, its tag's, its
     -- variant's.
     local function layers(tag, side, variant)
       local out = {}
-      for _, key in ipairs({ "all", side, tag }) do
+      for _, key in ipairs({ "all", side or false, V.CAME_AS[tag] or false, tag }) do
         if key and V.sets[key] then out[#out + 1] = V.sets[key] end
       end
       local vr = variant and V.byVariant[variant]
-      if vr and vr.of == tag then out[#out + 1] = vr end
+      if vr and (vr.of == tag or vr.of == V.CAME_AS[tag]) then out[#out + 1] = vr end
       return out
     end
 
@@ -262,6 +274,7 @@ do
       if keys.fires ~= nil then vr.fires = V.fires_of(keys, id) end
       if keys.turrets ~= nil then vr.turrets = V.turrets_of(keys.turrets, id) end
       if keys.dismounts ~= nil then vr.dismounts = V.dismounts_of(keys.dismounts, id) end
+      if keys.fixed_gun ~= nil then vr.fixed_gun = keys.fixed_gun == true end
       vr.built = false
       V.wrap()
       return true
@@ -365,7 +378,9 @@ do
         local p = _G.player
         local nd = p and type(p.deco) == "table" and #p.deco or 0
         local np = p and type(p.particles) == "table" and #p.particles or 0
+        local riders = V.take_riders(veh)
         local r = { orig(veh, ...) }
+        if riders > 0 then V.kill_riders(veh, riders, (...)) end
         local art = type(veh) == "table" and veh.qmArt
         if p then
           -- The wreck: whichever husk the game left (its own or another vehicle's).
@@ -416,7 +431,7 @@ do
       local copy = { stats = {}, scale = {}, deflect = s.deflect, deflect_behind = s.deflect_behind,
         call_signs = s.call_signs, swap = V.swaps[tag], wreck = V.wrecks[tag] and V.wrecks[tag].name,
         debris = V.debris[tag], overlays = s.overlays, fires = s.fires, turrets = s.turrets,
-        dismounts = s.dismounts }
+        dismounts = s.dismounts, fixed_gun = s.fixed_gun }
       for k, v in pairs(s.stats) do copy.stats[k] = v end
       for k, v in pairs(s.scale) do copy.scale[k] = v end
       return copy
@@ -456,6 +471,7 @@ do
       if t.overlays ~= nil then s.overlays = V.overlays_of(t.overlays, tag) end
       if t.turrets ~= nil then s.turrets = V.turrets_of(t.turrets, tag, mod_id) end
       if t.dismounts ~= nil then s.dismounts = V.dismounts_of(t.dismounts, tag) end
+      if t.fixed_gun ~= nil then s.fixed_gun = t.fixed_gun == true end
       if t.fires ~= nil then
         s.fires = V.fires_of(t, tag, mod_id)
       elseif t.muzzle ~= nil then
@@ -504,12 +520,20 @@ do
         local cs = ls[i].call_signs
         if cs and #cs > 0 then veh.callSign = cs[random(#cs)] break end
       end
+      -- Its main gun fixed in the hull, as the game's StuG has it.
+      local fixed
+      for _, l in ipairs(ls) do if l.fixed_gun ~= nil then fixed = l.fixed_gun end end
+      if fixed and (tonumber(veh.turret) or 0) > 0 and (tonumber(veh.cannonAmmo) or 0) > 0 then
+        veh.turret, veh.bodyGun, veh.turretSpeed, veh.qmFixedGun = 0, 1, 0, true
+        if (tonumber(veh.pivotSpeed) or 0) <= 0 then veh.pivotSpeed = 0.2 end
+        veh.turretCurrentAngle = veh.rotation
+      end
       -- The soldiers riding in it: the most specific layer's. Each seat the game fills with an
       -- unnamed soldier (1) is one of them as he gets out; a soldier of the player's keeps his.
       for i = #ls, 1, -1 do
         local d = ls[i].dismounts
         if d then
-          veh.qmDismount = d.unit
+          veh.qmDismount, veh.qmDismountGibs = d.unit, d.gibs
           if d.count then
             local lo, hi = d.count[1], d.count[2]
             local n = hi > lo and (lo + random(hi - lo + 1) - 1) or lo
@@ -546,7 +570,54 @@ do
         warn(who .. ": dismounts.count is 1 or more, or { min, max } with 0 <= min <= max; the game's count stays")
         count = nil
       end
-      return { unit = d.unit, count = count }
+      local gibs = tonumber(d.gibs)
+      if d.gibs ~= nil and not (gibs and gibs >= 0 and gibs <= 100) then
+        warn(who .. ": dismounts.gibs is a percent from 0 to 100; the game's 25 stays")
+        gibs = nil
+      end
+      return { unit = d.unit, count = count, gibs = gibs }
+    end
+
+    -- Riders still in a vehicle as it is destroyed. The game leaves bodies only from its trucks
+    -- and light cars, as its own soldiers; a vehicle's dismounts die as what they are, from any
+    -- vehicle. Taken out before the game's code runs, so it leaves none for them itself.
+    function V.take_riders(veh)
+      if type(veh) ~= "table" or type(veh.qmDismount) ~= "string" or type(veh.passengers) ~= "table" then return 0 end
+      local n, rest = 0, {}
+      for _, id in ipairs(veh.passengers) do
+        if id == 1 then n = n + 1 else rest[#rest + 1] = id end
+      end
+      if n > 0 then veh.passengers = rest end
+      return n
+    end
+
+    function V.kill_riders(veh, n, at)
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or type(p.deco) ~= "table" or type(at) ~= "table" or type(at.x) ~= "number" then return end
+      local unit = veh.qmDismount
+      local tag = unit ~= "base" and unit or (veh.faction == "axis" and "axis" or "allied")
+      if rawget(_G, tag .. "_dead") == nil then tag = veh.faction == "axis" and "axis" or "allied" end
+      local gib = rawget(_G, "fakeGib")
+      for _ = 1, n do
+        local x, y = at.x + 100 - random(200), at.y + 100 - random(200)
+        if type(gib) == "function" and random(100) <= (tonumber(veh.qmDismountGibs) or 25) then
+          gib(x, y, veh.faction)
+        else
+          local d = { name = tag .. "_dead", x = x, y = y, size = 5.1, rotation = math.rad(random(360)) }
+          p.deco[#p.deco + 1] = d
+          if type(rawget(_G, "__qm_art_deco")) == "function" then
+            pcall(__qm_art_deco, d, { tag = tag, faction = veh.faction }, "_dead")
+          end
+        end
+      end
+    end
+
+    -- The drawing code asks this where it checks for a turret: a gun fixed in the hull keeps its
+    -- turret's image, pointing as the hull does.
+    _G.__qm_fixed_turret = function(veh)
+      if type(veh) ~= "table" or not veh.qmFixedGun then return false end
+      veh.turretCurrentAngle = veh.rotation
+      return true
     end
 
     -- The game's code asks this as a vehicle drops one of its unnamed soldiers: true when the
@@ -841,6 +912,12 @@ do
       for tag in pairs(V.variants) do V.wrap_explo(tag) end
       for tag in pairs(V.wrecks) do V.wrap_explo(tag) end
       for tag in pairs(V.debris) do V.wrap_explo(tag) end
+      for _, vr in pairs(V.byVariant) do if vr.dismounts then V.wrap_explo(vr.of) end end
+      for tag, s in pairs(V.sets) do
+        if s.dismounts and not V.GROUPS[tag] then V.wrap_explo(tag) end
+        if s.dismounts and V.GROUPS[tag] then for t in pairs(V.SPAWN) do V.wrap_explo(t) end end
+      end
+      for after, before in pairs(V.CAME_AS) do if V.exploWrapped[before] then V.wrap_explo(after) end end
       if V.wrap_tick then V.wrap_tick() end
     end
 
@@ -1196,6 +1273,16 @@ do
     local TURRET_AIMS = { parent = true, target = true }
     local TURRET_TARGETS = { any = true, soldiers = true, vehicles = true }
     local TURRET_WHEN = { always = true, manned = true, unmanned = true }
+    local GUN_CREW = { gunner = true, driver = true, any = true, none = true }
+
+    -- A flamethrower's reach, as QM.Fire.spray takes it.
+    local function flame_of(f, label)
+      if f == nil or f == false then return nil end
+      if f ~= true and type(f) ~= "table" then warn(label .. ": gun.flame is true or a table; left out") return nil end
+      f = f == true and {} or f
+      return { range = tonumber(f.range) or 300, cone = tonumber(f.cone) or 20, width = tonumber(f.width) or 15,
+        chance = tonumber(f.chance) or 35, friendly = f.friendly ~= false, flash = false }
+    end
 
     -- A turret's gun as a mod writes it, checked.
     local function gun_of(g, label, mod_id)
@@ -1204,7 +1291,17 @@ do
       local burst = (type(b) == "table" and tonumber(b[1]) and tonumber(b[2]) and b[1] >= 1 and b[1] <= b[2])
         and { b[1], b[2] } or (fires and { 1, 1 } or { 3, 6 })
       local ammo = tonumber(g.ammo)
-      return { fires = fires, mod = mod_id, damage = tonumber(g.damage) or 100, burst = burst,
+      local flame = flame_of(g.flame, label)
+      if flame then
+        fires = nil
+        if type(b) ~= "table" then burst = { 8, 16 } end
+      end
+      local crew = g.crew
+      if crew ~= nil and not GUN_CREW[crew] then
+        warn(label .. ": gun.crew \"" .. tostring(crew) .. "\" is not gunner, driver, any or none; gunner")
+        crew = nil
+      end
+      return { fires = fires, flame = flame, crew = crew or "gunner", mod = mod_id, damage = tonumber(g.damage) or 100, burst = burst,
         interval = tonumber(g.interval) or 0.12, reload = tonumber(g.reload) or (fires and 4 or 1.5),
         ammo = ammo and ammo >= 1 and ammo or nil, muzzle = pair(g.muzzle, "muzzle", label) or { 0, 0 },
         cone = math.rad(tonumber(g.cone) or 10), sound = type(g.sound) == "string" and g.sound or nil }
@@ -1344,6 +1441,8 @@ do
       local rel = wrap_pi(bearing(ts.x, ts.y, u) - ts.rest)
       if c.aims == "target" then
         if c.arc and (rel < c.arc[1] or rel > c.arc[2]) then return false end
+      elseif c.gun and c.gun.flame then
+        return V.bears(ts, c.gun, u)
       elseif math.abs(rel) > (c.gun and c.gun.cone or 0) then
         return false
       end
@@ -1384,13 +1483,19 @@ do
       return best
     end
 
-    -- Whether the vehicle can fire: whole, on the field, its gunner in, not held back.
-    local function can_fire(veh)
+    -- Whether a gun can fire: the vehicle whole, on the field and not held back, and the one who
+    -- fires it in (crew: gunner, driver, any of them, or none).
+    local function can_fire(veh, crew)
       if not alive(veh) or veh.qmGone then return false end
       if (tonumber(veh.noFireTimer) or 0) > 0 then return false end
-      if type(veh.gunner) == "number" and veh.gunner <= 0 then return false end
-      return true
+      local gunner = type(veh.gunner) ~= "number" or veh.gunner > 0
+      local driver = type(veh.driver) ~= "number" or veh.driver > 0
+      if crew == "none" then return true end
+      if crew == "driver" then return driver end
+      if crew == "any" then return gunner or driver end
+      return gunner
     end
+    V.can_fire = can_fire
 
     local function play_sound(veh, name)
       local s = name and rawget(_G, name)
@@ -1493,13 +1598,37 @@ do
       end
     end
 
+    -- Where a turret's rounds leave its gun.
+    function V.muzzle_of(ts, g)
+      local co, si = math.cos(ts.a), math.sin(ts.a)
+      return ts.x + g.muzzle[1] * co - g.muzzle[2] * si, ts.y + g.muzzle[1] * si + g.muzzle[2] * co
+    end
+
+    -- Whether the gun points at u closely enough to fire; a flame has to reach him.
+    function V.bears(ts, g, u)
+      if g.flame then
+        local F = _G.QM and _G.QM.Fire
+        local x, y = V.muzzle_of(ts, g)
+        return F ~= nil and F.reaches(x, y, ts.a, u, g.flame)
+      end
+      return math.abs(wrap_pi(bearing(ts.x, ts.y, u) - ts.a)) <= g.cone
+    end
+
     -- A shot from a turret's gun at u. Returns true when it went.
     function V.turret_shot(veh, c, ts, u)
       local g = c.gun
-      local co, si = math.cos(ts.a), math.sin(ts.a)
-      local x = ts.x + g.muzzle[1] * co - g.muzzle[2] * si
-      local y = ts.y + g.muzzle[1] * si + g.muzzle[2] * co
-      if g.fires then
+      local x, y = V.muzzle_of(ts, g)
+      if g.flame then
+        local F = _G.QM and _G.QM.Fire
+        if not F then return false end
+        F.spray({ x = x, y = y, rotation = ts.a, faction = veh.faction, by = veh }, g.flame)
+        ts.flameUntil = V.ttime + g.interval
+        veh.flagged = 15
+        if V.ttime >= (ts.flameSound or 0) then
+          ts.flameSound = V.ttime + 0.8
+          play_sound(veh, g.sound or ("flamerSound" .. random(3)))
+        end
+      elseif g.fires then
         local G = _G.QM and _G.QM.Ordnance
         local o = G and G.find and G.find(g.fires, g.mod)
         if not o then
@@ -1526,7 +1655,6 @@ do
       local st = state_of(veh)
       V.pose_turrets(veh, list, st)
       local t = V.ttime
-      local fire = can_fire(veh)
       for _, c in ipairs(list) do
         local ts = st.by[c.id]
         -- Its place again: the parent may have turned this frame.
@@ -1551,8 +1679,8 @@ do
         end
         ts.a = ts.rest + (c.aims == "target" and ts.rel or 0)
         local g = c.gun
-        if g and ts.target and fire and t >= (ts.next or 0) and (ts.ammo == nil or ts.ammo > 0)
-          and math.abs(wrap_pi(bearing(ts.x, ts.y, ts.target) - ts.a)) <= g.cone then
+        if g and ts.target and can_fire(veh, g.crew) and t >= (ts.next or 0) and (ts.ammo == nil or ts.ammo > 0)
+          and V.bears(ts, g, ts.target) then
           if (ts.left or 0) <= 0 then ts.left = roll(g.burst) or 1 end
           if V.turret_shot(veh, c, ts, ts.target) then
             ts.left = ts.left - 1
@@ -1563,6 +1691,11 @@ do
           end
         elseif g and not ts.target then
           ts.left = 0
+        end
+        -- The flame moves with its nozzle, so it is shown anew each frame while a puff lasts.
+        if g and g.flame and t < (ts.flameUntil or 0) and _G.QM.Fire then
+          local x, y = V.muzzle_of(ts, g)
+          _G.QM.Fire.flash(x, y, ts.a, dt + 0.01)
         end
       end
     end

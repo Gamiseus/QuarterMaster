@@ -4289,6 +4289,7 @@ fn vehicle_chances_are_in_100() {
             None,
             None,
             None,
+            None,
             &mut diags,
         );
         (t.stats.contains_key(k), diags)
@@ -6994,4 +6995,110 @@ fn vanilla_sounds_match_the_decompile() {
     assert!(vanilla::is_game_sound("contact35") && !vanilla::is_game_sound("contact36"));
     assert!(vanilla::is_game_sound("rainSound") && !vanilla::is_game_sound("rainSound1"));
     assert_eq!(vanilla::near_sounds("Contact").first(), Some(&"contact"));
+}
+
+#[test]
+fn guns_poses_issue_and_steady_morale_are_checked() {
+    let dir = mod_with(&["units/base/idle.png", "units/base/thrust_attack1.png"]);
+    let good = format!(
+        r#"{HEADER}
+[units.base]
+folder = "units/base"
+[buffs.cheer]
+morale_per_second = 2
+[weapon_kinds.spike]
+pose = {{ name = "thrust", attack1 = {{ view = "top", forward = -8 }} }}
+[[weapons]]
+reskin = "m1"
+kind = "spike"
+[standard_issue]
+keep = ["ppsh41"]
+default = "m1"
+classes = {{ gunner = "bar" }}
+[abilities.band]
+name = "Band"
+reinforce = {{ soldiers = [{{ unit = "french", count = 3 }}] }}
+per_rarity = {{ soldiers = 1 }}
+[[vehicles]]
+reskin = "m10"
+fixed_gun = true
+dismounts = {{ unit = "grunt", count = 3, gibs = 100 }}
+turrets = [{{ id = "f", gun = {{ crew = "driver", flame = {{ range = 200 }} }} }}]
+[sprites]
+icone = "units/base/idle.png"
+"#
+    );
+    let r = check_faction(&good, dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    assert!(
+        !warnings(&r)
+            .iter()
+            .any(|w| w.contains("thrust") || w.contains("icone") || w.contains("fixed_gun")),
+        "{:?}",
+        warnings(&r)
+    );
+    let f = r.faction.unwrap();
+    assert!(f.frames["allied"].contains_key("thrust_attack1"));
+    let json = serde_json::to_value(&f).unwrap();
+    assert_eq!(json["weapons"][0]["behaviour"]["pose"]["name"], "thrust");
+    assert_eq!(
+        json["weapons"][0]["behaviour"]["pose"]["attack1"]["forward"],
+        -8.0
+    );
+    assert_eq!(json["standard_issue"]["classes"]["gunner"], "bar");
+    assert_eq!(json["vehicles"][0]["fixed_gun"], true);
+    assert_eq!(json["vehicles"][0]["dismounts"]["gibs"], 100.0);
+
+    let bad = format!(
+        r#"{HEADER}
+[weapon_kinds.spike]
+pose = {{ name = "two words", dead = {{ view = "top" }}, idle = {{ view = "back", scale = 0 }} }}
+[[weapons]]
+reskin = "m1"
+kind = "spike"
+[standard_issue]
+keep = ["nothing"]
+classes = {{ cook = "m1" }}
+[[vehicles]]
+reskin = "jeep"
+fixed_gun = true
+dismounts = {{ unit = "grunt", gibs = 200 }}
+turrets = [{{ id = "f", gun = {{ crew = "cook", flame = {{ cone = 90 }} }} }}]
+"#
+    );
+    let r = check_faction(&bad, dir.path());
+    let (e, w) = (errors(&r), warnings(&r));
+    for want in [
+        "pose.name: \"two words\"",
+        "pose.dead: not a state",
+        "pose.idle.view: \"back\"",
+        "pose.idle.scale: more than 0",
+        "standard_issue.keep[0]: \"nothing\"",
+        "standard_issue.classes.cook: not a class",
+        "dismounts.gibs: a percent",
+        "gun.crew: \"cook\"",
+        "gun.flame.cone: degrees",
+    ] {
+        assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+    }
+    assert!(
+        w.iter().any(|m| m.contains("\"jeep\" has no main gun")),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn a_placed_fire_is_checked() {
+    let list: Vec<PlaceDef> = toml::from_str::<BTreeMap<String, Vec<PlaceDef>>>(
+        "place = [{ object = \"fire\", size = 8, time = \"lasting\" }, { object = \"fire\", time = 20, spreads = true, rotation = 5 }, { object = \"crate\", time = 5 }]",
+    )
+    .unwrap()
+    .remove("place")
+    .unwrap();
+    let mut diags = Vec::new();
+    assert!(check_place("map", &list, PlaceOn::Map, &mut diags));
+    let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(text.len(), 2, "{text:?}");
+    assert!(text[0].contains("place[1]: a fire has no image"));
+    assert!(text[1].contains("place[2]: time and spreads are a fire's"));
 }

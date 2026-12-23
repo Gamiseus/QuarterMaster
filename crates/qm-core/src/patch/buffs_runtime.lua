@@ -20,7 +20,8 @@
 -- object is of the side it was placed for, else the buff's side, else "allied"). An aura's scale adds that share of the numbers
 -- for each further holder in reach, up to max holders; targets = "objects" gives a buff's object
 -- numbers (cover, sight, blast_resist, burns) to the objects in reach. damage_per_second takes
--- that much health each second from whoever has the buff.
+-- that much health each second from whoever has the buff; morale_per_second gives that much
+-- morale (below 0: takes it), up to his most.
 --   QM.Buffs.get(name), QM.Buffs.GAME, QM.Buffs.STATS
 --   QM.Buffs.total(soldier, number)              his buffs' number added up (QuarterMaster's too)
 --   QM.Buffs.plates(soldier) -> left, most       QM.Buffs.refill(soldier) fills them again
@@ -60,6 +61,7 @@ do
       wall_pass_bonus = "qmWallPassBonus", block_front = "qmBlockFront",
       morale_damage = "qmMoraleDamage", ammo_bonus = "qmAmmoBonus",
       max_ammo_bonus = "qmMaxAmmoBonus", damage_per_second = "qmDps",
+      morale_per_second = "qmMps",
     }
     -- Numbers for objects: cover added to an object's cover, sight (blocks sight within this
     -- radius), blast_resist (the chance in 100 a blast leaves it standing), burns (see catch_fire).
@@ -1071,6 +1073,30 @@ do
       end
     end
 
+    -- morale_per_second: morale given or taken each second. What is taken goes as the game takes
+    -- morale (moraleHit: a Ranger at the front keeps his, morale_resist holds); what is given
+    -- goes up to his most. An enemy soldier has momentum in its place, as in moraleHit.
+    local function steady_morale(troops)
+      if not B.used.morale_per_second then return end
+      local hit = rawget(_G, "moraleHit")
+      for _, dude in ipairs(troops) do
+        if type(dude) == "table" and alive(dude) then
+          local n = B.total(dude, "morale_per_second")
+          local key = dude.faction == "axis" and "momentum" or "morale"
+          if n > 0 and type(dude[key]) == "number" then
+            local most = tonumber(dude.maxMorale) or 100
+            if dude[key] < most then dude[key] = math.min(most, dude[key] + n) end
+          elseif n < 0 then
+            if key == "momentum" then
+              if type(dude.momentum) == "number" then dude.momentum = dude.momentum + n end
+            elseif type(hit) == "function" then
+              pcall(hit, dude, -n)
+            end
+          end
+        end
+      end
+    end
+
     -- Every deployed soldier's held buffs and the auras that reach him, put on and off. The
     -- game adds up buffs once a second (buffUpdate), so this runs then, just before.
     function B.hold_all()
@@ -1087,6 +1113,7 @@ do
       end
       B.hold_objects(troops)
       burn_dps(troops)
+      steady_morale(troops)
       if B.used.max_ammo_bonus then
         for _, dude in ipairs(troops) do B.magazine(dude) end
       end

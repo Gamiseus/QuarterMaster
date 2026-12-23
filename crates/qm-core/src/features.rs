@@ -117,6 +117,11 @@ pub const QM_FEATURES: &[&str] = &[
     "tall_maps",
     "camera",
     "language",
+    "fire",
+    "vehicle_guns",
+    "weapon_poses",
+    "standard_issue",
+    "steady_morale",
 ];
 
 /// Mods this QuarterMaster does not load, whatever their version, because the game it is for has

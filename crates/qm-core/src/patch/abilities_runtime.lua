@@ -8,7 +8,7 @@
 -- ordnance called in on a clicked spot, a vehicle sent in, a buff for the whole squad, or Lua.
 --   QM.Abilities.define(id, { name, text, icon = "<image>", weight = 1, cooldown = 1800,
 --     ordnance = "<ordnance id>" | vehicle = "sherman", minutes = 3 | buff = "<buff>", time,
---     sound, announce, per_rarity = { shots, minutes, cooldown, time },
+--     sound, announce, per_rarity = { shots, minutes, cooldown, time, reveal, heal, soldiers },
 --     use = function(slot, rarity) return true end,
 --     reveal = seconds, heal = { amount = "full" | n, radius = 150, at = "click" | place | "all" },
 --     reinforce = { soldiers = { { unit = "base", class = "rifle", count = 4 } }, at = "start" },
@@ -363,13 +363,14 @@ do
 
     -- reinforce: each entry's count of soldiers, from the start line (walking to the front), a
     -- place, or around x, y. Returns how many came.
-    function A.reinforce(r, x, y)
+    -- more: that many more of the first entry (an ability's per_rarity.soldiers).
+    function A.reinforce(r, x, y, more)
       if type(r) ~= "table" or type(r.soldiers) ~= "table" then return 0 end
       local at = r.at or "start"
       local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or nil
       local n = 0
-      for _, e in ipairs(r.soldiers) do
-        for _ = 1, math.max(0, math.floor(tonumber(e.count) or 1)) do
+      for i, e in ipairs(r.soldiers) do
+        for _ = 1, math.max(0, math.floor((tonumber(e.count) or 1) + (i == 1 and tonumber(more) or 0))) do
           local sx, sy, tx
           if at == "click" and x then
             sx, sy = x + random(120) - 60, y + random(120) - 60
@@ -413,7 +414,7 @@ do
         if amount ~= nil and amount ~= "full" then amount = grown(d, "heal", tonumber(amount) or 0, rarity) end
         if A.heal(d.heal, hx, hy, amount) > 0 then did = true end
       end
-      if type(d.reinforce) == "table" and A.reinforce(d.reinforce, x, y) > 0 then did = true end
+      if type(d.reinforce) == "table" and A.reinforce(d.reinforce, x, y, grown(d, "soldiers", 0, rarity)) > 0 then did = true end
       -- A volley: the player's soldiers with a volley weapon (or the weapons listed) fire at once.
       if d.volley then
         local W = _G.QM and _G.QM.Weapons

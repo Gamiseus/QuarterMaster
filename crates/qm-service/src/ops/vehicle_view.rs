@@ -11,7 +11,7 @@ use crate::ops::sprite_lineup::{ShownImage, SpriteItem};
 use crate::ops::vehicle_edit::{written_lists, VehicleEdits};
 use crate::service::Service;
 use qm_schema::faction::{
-    resolve_overlays, resolve_turrets, vanilla, OverlayDef, Side, TurretDef, VehicleTweak,
+    resolve_overlays, resolve_turrets, vanilla, FlameDef, OverlayDef, Side, TurretDef, VehicleTweak,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,6 +53,10 @@ pub struct VehicleGun {
     pub interval: Option<f64>,
     pub reload: Option<f64>,
     pub ammo: Option<u32>,
+    /// Whose place has to be manned for it to fire: gunner, driver, any or none.
+    pub crew: String,
+    /// A flamethrower: what a puff reaches, as the mod sets it.
+    pub flame: Option<FlameDef>,
 }
 
 /// A turret of the mod's, with the keys it takes from its parent filled in.
@@ -192,6 +196,8 @@ fn settle_turrets(
                     interval: g.interval,
                     reload: g.reload,
                     ammo: g.ammo,
+                    crew: g.crew.clone().unwrap_or_else(|| "gunner".into()),
+                    flame: g.flame.clone(),
                 }),
             };
             placed.insert(
@@ -343,6 +349,10 @@ impl Service {
         if driver {
             order.push(("Driver", driver_turns, "driver"));
         }
+        // A gun fixed in the hull: the turret's image, and those in it, turn with the body.
+        let (turrets, overlays, fixed_gun, read_notes) =
+            written_lists(&dir, tag, side.as_str(), var.map(|v| v.id.as_str()));
+        let fixed_gun = game_turret && fixed_gun;
         if game_turret {
             order.push(("Turret", "turret", "always"));
         }
@@ -353,6 +363,12 @@ impl Service {
         if driver && matches!(tag, "greyHound" | "bofor" | "m10") {
             order.push(("Driver", "turret", "driver"));
         }
+        if fixed_gun {
+            for o in &mut order {
+                o.1 = "body";
+            }
+        }
+        let game_turret = game_turret && !fixed_gun;
         let mut parts = Vec::new();
         for (part, turns, when) in order {
             let global = format!("{tag}{part}");
@@ -403,8 +419,6 @@ impl Service {
                 BTreeMap::new()
             }
         };
-        let (turrets, overlays, read_notes) =
-            written_lists(&dir, tag, side.as_str(), var.map(|v| v.id.as_str()));
         notes.extend(read_notes);
         let edits = edits.unwrap_or_default();
         let turrets_from = turrets.list.as_ref().map(|_| turrets.home.words(tag));
@@ -472,6 +486,9 @@ impl Service {
             if o.image.is_none() {
                 notes.push(format!("Overlay {}: no such image in the mod.", o.file));
             }
+        }
+        if fixed_gun {
+            notes.push(format!("The main gun is fixed in the hull (fixed_gun): {tag} turns all of itself to its target."));
         }
         if !game_turret && turret_list.iter().any(|t| t.parent == "turret") {
             notes.push(format!(

@@ -3,8 +3,8 @@
 # New weapons with behaviour the game ties to a weapon's class or tag: an AT rifle that reloads
 # like a rifle, is fired lying down, pierces cover and has its own damage against each vehicle,
 # a quiet SMG, a launcher whose every shot is a rocket, a weapon in place of the Boys rifle loot,
-# a rifle that now and then fires a grenade from rounds of its own, a rifle with a bayonet, and a
-# guided missile.
+# a rifle that now and then fires a grenade from rounds of its own, a rifle with a bayonet that
+# stabs, and a guided missile.
 # The images in weapons/ are placeholders.
 # Change first: the names and the images, then the keys.
 # Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapon-behaviour-weapon_kinds
@@ -88,6 +88,13 @@ fires_ammo = 3                     # three grenades a battle, apart from the mag
 like = "m1"
 melee_damage = [10, 50]            # added to his hand-to-hand damage
 melee_skill = 10                   # and to his attack roll
+
+[weapon_kinds.bayonet.pose]
+name = "thrust"                                # frames of his own, when his unit has them
+attack1 = { view = "top", forward = -8 }       # drawn back as he winds up
+attack2 = { view = "top", forward = 16 }       # the stab
+attack3 = { view = "top", forward = 16 }
+attack4 = { view = "top", forward = -8 }
 
 [[weapons]]
 tag = "example_bayonet_rifle"

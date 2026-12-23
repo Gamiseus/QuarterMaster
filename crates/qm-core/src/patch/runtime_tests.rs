@@ -9168,3 +9168,281 @@ done()
 "#,
     );
 }
+
+/// Fires: one with a time keeps its size, never spreads and burns that long through the game's
+/// own update; one with no time is the game's; a puff of flame lights whoever is in it.
+#[test]
+fn fires() {
+    run(
+        &["events_runtime.lua", "fire_runtime.lua"],
+        r#"
+function randNbr(n) return 1 end
+function inWater(f) return f.wet == true end
+-- The game's update, as far as these checks need it: a second off, growth, a baby, and Classic's
+-- fire gone once it lights someone.
+function fireUpdate()
+  for i = #player.fire, 1, -1 do
+    local f = player.fire[i]
+    f.burnTime = f.burnTime - 1
+    if inWater(f) or f.burnTime <= 0 then table.remove(player.fire, i)
+    else
+      f.size = f.size + 0.1
+      if f.babies < f.size / 10 then f.babies = f.babies + 1 player.fire[#player.fire + 1] = { x = f.x, y = f.y, size = 0.1, burnTime = 9, babies = 9 } end
+      if f.lit then table.remove(player.fire, i) end
+    end
+  end
+end
+player = { fire = {}, deployedTroops = {}, particles = {}, missionTime = 100, gameType = 1, bcModRain = 0 }
+--RUNTIMES--
+local F = QM.Fire
+local f = F.start(10, 20, { size = 8, time = 5 })
+check(#player.fire == 1 and f.size == 0.8 and f.qmUntil == 105, "a fire that burns five seconds")
+for i = 1, 4 do player.missionTime = 100 + i fireUpdate() end
+check(player.fire[1] == f and #player.fire == 1 and f.size == 0.8, "still there at its size, with no others")
+player.missionTime = 105 fireUpdate()
+check(#player.fire == 0, "out after its time")
+local l = F.start(10, 20, { time = "lasting" })
+l.lit = true
+player.missionTime = 5000
+for _ = 1, 50 do fireUpdate() end
+check(player.fire[1] == l and #player.fire == 1, "a lasting one burns on, though it lights someone")
+l.wet = true fireUpdate()
+check(#player.fire == 0, "water puts it out")
+F.start(0, 0, { size = 4 }) F.start(500, 0, { size = 4, time = "lasting", spreads = true })
+fireUpdate()
+check(#player.fire > 2, "the game's own and one that spreads do")
+check(F.out(0, 0, 10) >= 1, "put out by hand")
+check(F.start("x", 2) == nil, "no place, no fire")
+
+local function man(x, y, side) local s = { x = x, y = y, faction = side, health = 100, dead = 0, onFire = 0 } table.insert(player.deployedTroops, s) return s end
+-- Facing 0 is down the map: ahead is y growing.
+local near, wide, far, friend, back = man(0, 100, "axis"), man(90, 100, "axis"), man(0, 400, "axis"), man(10, 150, "allied"), man(0, -50, "axis")
+local lit = F.spray({ x = 0, y = 0, rotation = 0, faction = "allied" }, { range = 300, cone = 20, friendly = false })
+check(#lit == 1 and near.onFire == 1, "the one ahead burns")
+check(wide.onFire == 0 and far.onFire == 0 and back.onFire == 0, "not one beside it, out of reach or behind")
+check(friend.onFire == 0, "friendly = false spares its own")
+F.spray({ x = 0, y = 0, rotation = 0, faction = "allied" }, { range = 300, cone = 20 })
+check(friend.onFire == 1, "without it they burn too")
+F.spray({ x = 0, y = 0, rotation = -math.pi / 2, faction = "allied" }, { range = 300, cone = 60 })
+check(wide.onFire == 1, "turned towards him")
+done()
+"#,
+    );
+}
+
+/// fixed_gun: the game's hull gun in place of the turret, the turret's image pointing with the
+/// hull; crew: whose place a gun needs manned; flame: puffs at who is in reach, its fuel; riders
+/// die as their unit; a vehicle keeps its settings when the game changes its tag.
+#[test]
+fn vehicle_guns() {
+    run(
+        &[
+            "events_runtime.lua",
+            "data_runtime.lua",
+            "vehicles_runtime.lua",
+            "fire_runtime.lua",
+        ],
+        r#"
+local roll = 50
+function randNbr(n) return math.min(n, roll) end
+love = { timer = { getTime = function() return 0 end }, graphics = {} }
+player = { deployedVehicles = {}, deployedTroops = {}, particles = {}, topParticles = {}, deco = {}, fire = {}, gameType = 0 }
+function standarize() end
+function delayUpdate() end
+grunt_dead, allied_dead = {}, {}
+local gibs = 0
+function fakeGib() gibs = gibs + 1 end
+local left
+function m10Explo(veh) left = #veh.passengers end
+--RUNTIMES--
+local V = QM.Vehicles
+local function new(tag, more)
+  local v = { tag = tag, faction = "allied", x = 500, y = 300, rotation = 0, turret = 1, bodyGun = 0, cannonAmmo = 90, turretSpeed = 1,
+    pivotSpeed = 0.6, turretCurrentAngle = 2, secondTurret = 0, gunner = 1, driver = 1, health = 100, dead = 0,
+    skill = 200, noFireTimer = 0, passengers = {} }
+  for k, x in pairs(more or {}) do v[k] = x end
+  player.deployedVehicles = { v }
+  standarize(v)
+  return v
+end
+V.set("m10", { fixed_gun = true, dismounts = { unit = "grunt", count = 4, gibs = 25 } })
+local v = new("m10", { rotation = 0.5 })
+check(v.turret == 0 and v.bodyGun == 1 and v.turretSpeed == 0, "the gun is the hull's")
+v.rotation = 1
+check(__qm_fixed_turret(v) and v.turretCurrentAngle == 1, "its turret is drawn as the hull points")
+check(not __qm_fixed_turret(new("sherman")) and new("sherman").turret == 1, "another vehicle keeps its turret")
+V.set("jeep", { fixed_gun = true })
+check(new("jeep", { cannonAmmo = 0 }).turret == 1, "one with no main gun keeps its turret")
+
+-- Riders: the game's code finds none of them; roll 50 of 100 leaves a body at 25, gibs at 100.
+v = new("m10", { passengers = { 7 } })
+check(#v.passengers == 5, "four and the player's own")
+m10Explo(v, { x = 300, y = 300 })
+check(left == 1 and #player.deco == 4 and player.deco[1].name == "grunt_dead" and gibs == 0, "four bodies of their unit")
+V.set("m10", { dismounts = { unit = "base", count = 2, gibs = 100 } })
+m10Explo(new("m10"), { x = 300, y = 300 })
+check(gibs == 2 and #player.deco == 4, "gibs = 100: blown apart")
+check(V.dismounts_of({ unit = "grunt", gibs = 200 }, "x").gibs == nil, "a percent")
+
+-- crew.
+local foe = { x = 500, y = 500, faction = "axis", health = 100, dead = 0, onFire = 0 }
+player.deployedTroops = { foe }
+local shots = 0
+QM.Events.on("turret_fired", function() shots = shots + 1 end)
+local function fires(crew, gunner, driver)
+  V.set("weasel", { turrets = { { id = "mg", gun = { crew = crew, reload = 0.1 } } } })
+  local w = new("weasel", { gunner = gunner, driver = driver, turret = 0, secondTurret = 0 })
+  shots = 0
+  for _ = 1, 10 do V.tick(0.1) end
+  return shots > 0
+end
+check(fires(nil, 1, 0) and not fires(nil, 0, 1), "the gunner's unless set")
+check(fires("driver", 0, 1) and not fires("driver", 1, 0), "the driver's")
+check(fires("any", 0, 1) and fires("any", 1, 0) and not fires("any", 0, 0), "either's")
+check(fires("none", 0, 0), "nobody's")
+check(fires("cook", 1, 0) and not fires("cook", 0, 1), "a wrong word: the gunner's")
+
+-- The game gives a Weasel with its crate another tag.
+V.set("weasel", { turrets = { { id = "mg", gun = {} } }, deflect = 40 })
+local b = new("weasel")
+b.tag = "weaselBoxed"
+check(#V.turrets(b) == 1 and V.deflect(b) == 40, "it keeps its settings")
+
+-- flame.
+V.set("sherman", { turrets = { { id = "f", offset = { 0, 70 }, targets = "soldiers",
+  gun = { flame = { range = 200, cone = 20, width = 10, chance = 100 }, ammo = 5, burst = { 1, 1 }, reload = 0.1, damage = 5 } } } })
+local s = new("sherman", { turret = 0, secondTurret = 0 })
+foe.y = 700
+for _ = 1, 10 do V.tick(0.1) end
+check(foe.onFire == 0 and V.turrets(s)[1].ammo == 5, "out of reach: it saves its fuel")
+foe.y = 500
+V.tick(0.1)
+check(foe.onFire == 1 and V.turrets(s)[1].ammo == 4, "in reach: he burns")
+for _ = 1, 20 do V.tick(0.1) end
+check(V.turrets(s)[1].ammo == 0, "until its fuel is out")
+foe.onFire, foe.x, foe.y = 0, 650, 400
+s = new("sherman", { turret = 0, secondTurret = 0 })
+for _ = 1, 5 do V.tick(0.1) end
+check(foe.onFire == 0, "it points ahead, so one beside it is safe")
+done()
+"#,
+    );
+}
+
+/// A weapon's pose: its frames before the soldier's own, attack3 and attack4 falling back on
+/// attack2 and attack1, and the weapon drawn ahead of him by its view, angle and scale.
+#[test]
+fn weapon_poses() {
+    run(
+        &[
+            "events_runtime.lua",
+            "weapons_runtime.lua",
+            "art_runtime.lua",
+        ],
+        r#"
+function randNbr(n) return 1 end
+local function image(n) return { n = n, getWidth = function() return 40 end, getHeight = function() return 20 end } end
+local got
+love = { graphics = { draw = function(...) got = { ... } end } }
+for _, n in ipairs({ "allied_idle", "allied_attack1", "allied_attack2", "allied_attack3", "allied_attack4", "allied_thrust_attack1", "allied_thrust_attack2", "top_pike", "side_pike", "side_stick", "top_m1", "side_m1" }) do _G[n] = image(n) end
+player = {}
+--RUNTIMES--
+local W, A = QM.Weapons, QM.Art
+local s = { tag = "allied", faction = "allied", spec = "rifle", weapon = { tag = "pike" }, state = "attack2", rotation = 0, x = 100, y = 100 }
+__qm_pose_draw(s, side_pike, 1, 2, 3, 4, 5, 6, 7)
+check(got[1] == side_pike and got[2] == 1 and got[8] == 7, "no pose: the game's own draw")
+W.set("pike", { pose = { name = "thrust", attack2 = { view = "top", forward = 16, side = 4 }, attack1 = { view = "side", angle = 10, scale = 2 }, idle = { view = "none" }, parry = { view = "upside" }, bad = 3 } })
+local b = W.get("pike").pose
+check(b.bad == nil and b.parry and b.parry.view == nil, "wrong entries are left out")
+for frame, want in pairs({ _attack1 = "allied_thrust_attack1", _attack2 = "allied_thrust_attack2", _attack3 = "allied_thrust_attack2", _attack4 = "allied_thrust_attack1", _idle = "allied_idle" }) do
+  check(__qm_art(s, frame, true).n == want, frame .. ": " .. want)
+end
+check(__qm_art({ tag = "allied", faction = "allied", weapon = { tag = "m1" } }, "_attack1", true).n == "allied_attack1", "another weapon: his own")
+__qm_pose_draw(s, side_pike, 100, 100, 9, 1, 1, 0, 0)
+check(got[1] == top_pike and got[2] == 96 and got[3] == 116 and got[4] == 0 and got[7] == 20, "ahead of him and to his right, from above")
+s.state = "attack1"
+__qm_pose_draw(s, side_pike, 100, 100, 9, 1, 1, 0, 0)
+check(got[1] == side_pike and math.abs(got[4] - math.rad(-80)) < 1e-9 and math.abs(got[5] - 1.4) < 1e-9, "from the side, turned and larger")
+s.state, got = "idle", nil
+__qm_pose_draw(s, top_pike, 100, 100, 9, 1, 1, 0, 0)
+check(got == nil, "none: not drawn")
+W.set("stick", { pose = { attack2 = { view = "top" } } })
+s.weapon, s.state = { tag = "stick" }, "attack2"
+__qm_pose_draw(s, side_stick, 100, 100, 9, 1, 1, 0, 0)
+check(got[1] == side_stick, "no image from above: the other one")
+check(__qm_art(s, "_attack2", true).n == "allied_attack2", "a pose with no name changes no frame")
+done()
+"#,
+    );
+}
+
+/// morale_per_second: given up to his most, taken as the game takes morale; the enemy's momentum.
+#[test]
+fn steady_morale() {
+    run(
+        &["events_runtime.lua", "buffs_runtime.lua"],
+        r#"
+function randNbr(n) return n end
+function buffUpdate() end
+function moraleHit(d, n) if d.ranger ~= 1 then d.morale = d.morale - n end end
+player = { deployedTroops = {} }
+--RUNTIMES--
+local B = QM.Buffs
+local function man(side, more)
+  local s = { faction = side, x = 0, y = 0, health = 100, dead = 0, morale = 50, maxMorale = 60, momentum = 50, buff = {} }
+  for k, v in pairs(more or {}) do s[k] = v end
+  player.deployedTroops[#player.deployedTroops + 1] = s
+  return s
+end
+B.define("t:up", { time = "lasting", morale_per_second = 4 })
+B.define("t:down", { time = "lasting", morale_per_second = -4 })
+local up, down, ranger, foe, none = man("allied"), man("allied"), man("allied", { ranger = 1 }), man("axis"), man("allied")
+B.give(up, "t:up") B.give(down, "t:down") B.give(ranger, "t:down") B.give(foe, "t:down")
+B.hold_all()
+check(up.morale == 54 and down.morale == 46, "given and taken")
+check(ranger.morale == 50, "one the game takes none from keeps his")
+check(foe.momentum == 46 and foe.morale == 50, "an enemy's is his momentum")
+check(none.morale == 50, "without the buff, nothing")
+for _ = 1, 5 do B.hold_all() end
+check(up.morale == 60, "no more than his most")
+up.morale = 75 B.hold_all()
+check(up.morale == 75, "more than that from elsewhere is left")
+done()
+"#,
+    );
+}
+
+/// [standard_issue]: under Standardization a soldier keeps what the faction calls standard and
+/// his class's own; the rest becomes his class's issue; without the condition the game decides.
+#[test]
+fn standard_issue() {
+    run(
+        &["events_runtime.lua", "faction_runtime.lua"],
+        r#"
+love = {}
+local foreign = { mp40 = true, svt40 = true, ppsh41 = true, mg42 = true, g43 = true }
+function nonStandard(g) return foreign[g.tag] == true end
+function weaponCreator(w, t) w.tag = t end
+player = { bcModStandard = 1, deployedTroops = {} }
+--RUNTIMES--
+local R = __qm_factions_runtime
+R.wrap_standard_issue({ replaces = "allied", classes = { rifle = { start_weapon = "svt40", unlocks = { "m1", "g43", "bar" } }, gunner = { unlocks = { "dp", "dt", "mg42" } } },
+  standard_issue = { keep = { "ppsh41" }, default = "svt40", classes = { medic = "m3" } } })
+local function with(spec, tag)
+  local d = { spec = spec, weapon = { tag = tag } }
+  player.deployedTroops = { d }
+  local non = nonStandard(d.weapon)
+  return d.weapon.tag .. (non and "!" or "")
+end
+check(with("rifle", "g43") == "g43" and with("gunner", "mg42") == "mg42", "what the class unlocks")
+check(with("medic", "ppsh41") == "ppsh41", "what anyone keeps")
+check(with("light", "mp40") == "svt40" and with("medic", "mp40") == "m3" and with("rifle", "mg42") == "svt40", "the class's issue, or the default")
+check(with("medic", "springfield") == "m3", "the training rifle too")
+check(with("light", "tommy") == "tommy", "a gun the game leaves stays")
+check(with("intel", "mp40") == "mp40!", "intel: the game's own rule")
+player.bcModStandard = 0
+check(with("light", "mp40") == "mp40!", "no condition: the game's answer")
+done()
+"#,
+    );
+}

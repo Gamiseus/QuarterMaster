@@ -5,7 +5,8 @@
 // translations of launcher texts that are gone are dropped. Run after adding or
 // changing keys, or after changing a message in the Rust crates or the Lua runtimes:
 //   npm run locales
-// tests/unit/locales.test.ts fails while either file is out of date.
+// tools/build-release.ps1 runs it too. A file that is right already is left alone, so nothing is built
+// again for it. tests/unit/locales.test.ts fails while either file is out of date.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hashKey, qmMessages } from "./qm-messages.mjs";
@@ -30,6 +31,13 @@ export function example(en) {
   return JSON.stringify(out, null, 2) + "\n";
 }
 
+/** Writes a file unless it holds `text` already, whatever its line endings. */
+function write(path, text) {
+  if (existsSync(path) && readFileSync(path, "utf8").replaceAll("\r\n", "\n") === text) return;
+  writeFileSync(path, text);
+  console.log(`changed: ${path}`);
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const en = JSON.parse(readFileSync(dir + "en.json", "utf8"));
   for (const key of Object.keys(en)) if (key.startsWith("qm.")) delete en[key];
@@ -48,12 +56,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const gone = Object.keys(lang).filter((k) => en[k] === undefined);
     for (const k of gone) delete lang[k];
     if (gone.length) {
-      writeFileSync(file, JSON.stringify(lang, null, 1) + "\n");
+      write(file, JSON.stringify(lang, null, 1) + "\n");
       console.log(`${code}: dropped ${gone.length} translations of launcher texts that are gone`);
     }
   }
-  writeFileSync(dir + "en.json", sortedEnglish(en));
-  writeFileSync(`${packs}example/launcher.json`, example(en));
-  writeFileSync(`${packs}example/game.json`, JSON.stringify(game, null, 1) + "\n");
-  console.log(`en.json sorted, the example pack written: ${Object.keys(en).length} launcher texts, ${Object.keys(game).length} game texts`);
+  write(dir + "en.json", sortedEnglish(en));
+  write(`${packs}example/launcher.json`, example(en));
+  write(`${packs}example/game.json`, JSON.stringify(game, null, 1) + "\n");
+  console.log(`en.json and the example pack are up to date: ${Object.keys(en).length} launcher texts, ${Object.keys(game).length} game texts`);
 }

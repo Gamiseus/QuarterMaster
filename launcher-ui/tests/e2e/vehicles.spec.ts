@@ -168,6 +168,27 @@ test("a turret edited in the view shows at once, saves to its file, and asks bef
   await expect(turrets).toContainText("range 900");
 });
 
+test("a turret's gun made a flamethrower the driver fires: its keys in place of a machine gun's", async ({ page }) => {
+  await page.setViewportSize({ width: 2000, height: 1088 });
+  await openVehicles(page);
+  const region = page.getByRole("region", { name: "Vehicle" });
+  await region.getByRole("list", { name: "Turrets" }).getByRole("button", { name: /^bow_mg/ }).click();
+  const form = region.getByRole("group", { name: "Turret bow_mg", exact: true });
+  await expect(form.getByRole("textbox", { name: "Fires" })).toBeVisible();
+  await form.getByRole("checkbox", { name: "Flamethrower" }).click();
+  await expect(form.getByRole("textbox", { name: "Fires" })).toHaveCount(0);
+  await form.getByRole("spinbutton", { name: "Reach" }).fill("250");
+  await form.getByRole("spinbutton", { name: "Reach" }).press("Tab");
+  await form.getByRole("combobox", { name: "Fired by" }).click();
+  await page.getByRole("option", { name: "the driver" }).click();
+  await region.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(region.getByRole("status").filter({ hasText: "Saved the turrets" })).toBeVisible();
+  await region.getByRole("button", { name: "Reload" }).click();
+  await expect(form.getByRole("spinbutton", { name: "Reach" })).toHaveValue("250");
+  await expect(form.getByRole("combobox", { name: "Fired by" })).toContainText("the driver");
+  await form.screenshot({ path: "test-results/turret-flame.png" });
+});
+
 test("in action the turrets run on: the guns fire and count their rounds, and Pause holds the clock", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openVehicles(page);

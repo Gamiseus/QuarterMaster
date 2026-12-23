@@ -219,6 +219,8 @@ local function why(c, ts, m)
   local rel = wrap_pi(atan2(ts.y - m.y, ts.x - m.x) + math.pi / 2 - ts.rest)
   if c.aims == "target" then
     if c.arc and (rel < c.arc[1] or rel > c.arc[2]) then return "arc" end
+  elseif c.gun and c.gun.flame then
+    if not V.bears(ts, c.gun, m) then return "cone" end
   elseif math.abs(rel) > (c.gun and c.gun.cone or 0) then
     return "cone"
   end
@@ -230,7 +232,7 @@ for _, c in ipairs(list) do
   if c.aims == "target" or c.gun then
     if m and ts.target ~= m then
       out[#out + 1] = "R " .. index[c.id] .. " " .. why(c, ts, m)
-    elseif ts.target and c.gun and veh.gunner <= 0 then
+    elseif ts.target and c.gun and not V.can_fire(veh, c.gun.crew) then
       out[#out + 1] = "R " .. index[c.id] .. " gunner"
     end
   end

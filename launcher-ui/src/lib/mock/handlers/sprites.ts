@@ -419,7 +419,7 @@ function settleTurrets(defs: TurretDef[], image: (f: string) => SpriteItem | nul
         targets: t.targets ?? p.targets,
         layer: t.layer ?? p.layer,
         when: t.when ?? "always",
-        gun: t.gun ? { fires: t.gun.fires ?? null, muzzle: t.gun.muzzle ?? [0, 0], cone: t.gun.cone ?? 10, burst: t.gun.burst ?? null, interval: t.gun.interval ?? null, reload: t.gun.reload ?? null, ammo: t.gun.ammo ?? null } : null,
+        gun: t.gun ? { fires: t.gun.fires ?? null, muzzle: t.gun.muzzle ?? [0, 0], cone: t.gun.cone ?? 10, burst: t.gun.burst ?? null, interval: t.gun.interval ?? null, reload: t.gun.reload ?? null, ammo: t.gun.ammo ?? null, crew: t.gun.crew ?? "gunner", flame: t.gun.flame ?? null } : null,
       };
       up[v.id] = { range: v.range, targets: v.targets, layer: v.layer };
       out.push(v);
@@ -556,9 +556,11 @@ function turretsRun(folder: string, tag: string, req: TurretRunRequest): TurretR
       }
       if (!code) frame.targets[t.id] = i;
       const off = t.aims === "target" ? rel - turned[t.id] : 0;
+      const crew = t.gun?.crew ?? "gunner";
+      const manned = crew === "none" || (crew !== "driver" && req.gunner) || (crew !== "gunner" && req.driver);
       if (t.gun) {
         const g = (carry.guns[t.id] ??= { left: 0, next: 0, ammo: t.gun.ammo });
-        if (!code && req.gunner && Math.abs(off) <= t.gun.cone && carry.time >= g.next && (g.ammo === null || g.ammo > 0)) {
+        if (!code && manned && Math.abs(off) <= t.gun.cone && carry.time >= g.next && (g.ammo === null || g.ammo > 0)) {
           frame.fired.push(t.id);
           if (g.ammo !== null) g.ammo -= 1;
           g.next = carry.time + 0.2;
@@ -574,7 +576,7 @@ function turretsRun(folder: string, tag: string, req: TurretRunRequest): TurretR
           none: "It holds another target.",
         };
         if (code) why[t.id] = words[code];
-        else if (t.gun && !req.gunner) why[t.id] = "Its gun holds its fire: the gunner is out.";
+        else if (t.gun && !manned) why[t.id] = crew === "any" ? "Its gun holds its fire: nobody is in." : `Its gun holds its fire: the ${crew} is out.`;
       }
     }
     frames.push(frame);

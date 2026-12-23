@@ -59,6 +59,7 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             launchers: BTreeMap::new(),
             weapons: Vec::new(),
             spawn_swap: BTreeMap::new(),
+            standard_issue: None,
             pools: BTreeMap::new(),
             classes: BTreeMap::new(),
             names: None,

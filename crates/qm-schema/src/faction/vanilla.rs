@@ -294,7 +294,9 @@ pub fn game_ability(name: &str) -> Option<u32> {
 }
 
 /// What an ability's numbers grow by for each rarity tier above the first.
-pub const ABILITY_PER_RARITY: &[&str] = &["shots", "minutes", "cooldown", "time", "reveal", "heal"];
+pub const ABILITY_PER_RARITY: &[&str] = &[
+    "shots", "minutes", "cooldown", "time", "reveal", "heal", "soldiers",
+];
 
 /// The game's 74 battle conditions in order (condition 1 is violence_of_action), by the names
 /// a mod uses for them (their titles in lower case).
@@ -807,6 +809,7 @@ pub const BUFF_STATS: &[&str] = &[
 /// him stopped. `morale_damage`: the morale his shots take, more (or less) by this share.
 /// `ammo_bonus`: added to his penetration against cover on the ground, as the game's special
 /// ammo adds 10. `max_ammo_bonus`: his magazine, larger (or smaller) by this share.
+/// `morale_per_second`: morale given each second up to his most, or taken.
 pub const QM_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
     ("plates", 0.0, 20.0, true),
     ("morale_resist", 0.0, 1.0, false),
@@ -816,6 +819,7 @@ pub const QM_BUFF_STATS: &[(&str, f64, f64, bool)] = &[
     ("morale_damage", -1.0, 2.0, false),
     ("ammo_bonus", -100.0, 100.0, false),
     ("max_ammo_bonus", -1.0, 3.0, false),
+    ("morale_per_second", -100.0, 100.0, false),
 ];
 
 /// Numbers a buff gives the objects that hold it or that its aura reaches, and damage over
@@ -872,6 +876,75 @@ pub const TALL_MAPS_FEATURE: &str = "tall_maps";
 /// The feature name a mod lists for `QM.Camera`: zoom, and an interface that keeps its place
 /// whatever the camera does (3.1.0).
 pub const CAMERA_FEATURE: &str = "camera";
+
+/// The feature name a mod lists for `QM.Fire` and the map object `fire` (3.1.0).
+pub const FIRE_FEATURE: &str = "fire";
+
+/// The feature name a mod lists for a vehicle's `fixed_gun`, a turret gun's `flame` and `crew`,
+/// and `gibs` on `dismounts` (3.1.0).
+pub const VEHICLE_GUNS_FEATURE: &str = "vehicle_guns";
+
+/// The feature name a mod lists for a weapon's `pose` (3.1.0).
+pub const WEAPON_POSES_FEATURE: &str = "weapon_poses";
+
+/// The feature name a mod lists for a faction's `[standard_issue]` (3.1.0).
+pub const STANDARD_ISSUE_FEATURE: &str = "standard_issue";
+
+/// The feature name a mod lists for a buff's `morale_per_second` (3.1.0).
+pub const STEADY_MORALE_FEATURE: &str = "steady_morale";
+
+/// The vehicles with a main gun in a turret, which `fixed_gun` can fix in the hull.
+pub const TURRET_GUN_VEHICLES: &[&str] = &[
+    "sherman",
+    "stuart",
+    "churchill",
+    "m10",
+    "greyHound",
+    "panzer4",
+    "panther",
+    "tiger",
+    "puma",
+];
+
+/// The soldier's states a weapon's `pose` can change: the ones the game draws his weapon in.
+pub const POSE_STATES: &[&str] = &[
+    "idle",
+    "aim",
+    "fire",
+    "proneAim",
+    "proneFire",
+    "pinned",
+    "pinCover",
+    "reload1",
+    "reload2",
+    "reload3",
+    "reload4",
+    "reload5",
+    "reload6",
+    "reload7",
+    "reload8",
+    "reload9",
+    "reload10",
+    "unjam1",
+    "unjam2",
+    "attack1",
+    "attack2",
+    "attack3",
+    "attack4",
+    "parry",
+    "fragThrow1",
+    "fragThrow2",
+    "fragThrow3",
+    "flare1",
+    "flare2",
+    "flare3",
+    "call",
+    "observe",
+    "smoking",
+    "analyze",
+    "brief",
+    "jagerMove",
+];
 
 /// The feature name a mod lists to use `QM_BUFF_STATS`.
 pub const BUFF_NUMBERS_FEATURE: &str = "buff_numbers";
@@ -1321,6 +1394,7 @@ pub const GAME_OBJECTS: &[GameObject] = &[
         Some("tombDestroyed"),
     ),
     obj("minefield", "mineField", &[], None, false, None),
+    obj("fire", "fire", &[], None, false, None),
     obj(
         "magdeburgHouse",
         "buildings",
@@ -2300,7 +2374,8 @@ fn image_set() -> &'static std::collections::HashSet<&'static str> {
 
 /// Whether the game has an image of this global name.
 pub fn is_image(name: &str) -> bool {
-    image_set().contains(name)
+    // The window icon, which the game keeps under a name but never draws.
+    image_set().contains(name) || name == "icone"
 }
 
 /// The game's images nearest a name it doesn't have, at most five: the same name in other

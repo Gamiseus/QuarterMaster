@@ -100,8 +100,8 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
     (
         "qm_campaign_beach_enemies",
         "includes/urb_engine.lua",
-        r#"if\(player\.gainz == 1\) then(\s*)spawnAxisTroops\(randNbr\(9800\)\+3000"#,
-        r#"if(__qm_beach()) then${1}spawnAxisTroops(randNbr(9800)+3000"#,
+        r#"if\(player\.gainz == 1\) then(\s*)spawnAxisTroops\(randNbr\(9800"#,
+        r#"if(__qm_beach()) then${1}spawnAxisTroops(randNbr(9800"#,
         2,
     ),
     (
@@ -142,8 +142,8 @@ pub const SNOW_SITES: &[(&str, &str, &str, &str, usize)] = &[
     (
         "qm_snow_falls",
         "includes/ai.lua",
-        r#"if\(\(player\.gainz > 186 and player\.gainz < 216\) or checkBc\(12\)\) then"#,
-        r#"if((player.gainz > 186 and player.gainz < 216) or checkBc(12) or (__qm_snowing and __qm_snowing())) then"#,
+        r#"or checkBc\(12\)\) then"#,
+        r#"or checkBc(12) or (__qm_snowing and __qm_snowing())) then"#,
         1,
     ),
     (
@@ -392,6 +392,26 @@ mod tests {
         assert!(draw.contains(
             "if __qm_opening then __qm_opening() end\r\n  if landingTime then\r\n    Landing.briefing("
         ));
+    }
+
+    /// A mod may have changed the numbers on the lines these hooks go to: they still find them.
+    #[test]
+    fn hooks_find_lines_a_mod_has_edited() {
+        for (id, sites, line) in [
+            (
+                "qm_campaign_beach_enemies",
+                SITES,
+                "if(player.gainz == 1) then \n      spawnAxisTroops(randNbr(9800 + extra)+3000, randNbr(720), \"\")",
+            ),
+            (
+                "qm_snow_falls",
+                SNOW_SITES,
+                "if((player.gainz > 184 and player.gainz < 216) or checkBc(12)) then",
+            ),
+        ] {
+            let (_, _, pattern, _, _) = sites.iter().find(|s| s.0 == id).unwrap();
+            assert!(regex::Regex::new(pattern).unwrap().is_match(line), "{id}");
+        }
     }
 
     #[test]

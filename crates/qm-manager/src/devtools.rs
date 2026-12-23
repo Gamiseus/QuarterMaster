@@ -2818,6 +2818,8 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     let qm_numbers: Vec<&str> = qm_schema::faction::vanilla::QM_BUFF_STATS
         .iter()
         .map(|(n, ..)| *n)
+        // 3.1.0's, with a feature of its own below.
+        .filter(|n| *n != "morale_per_second")
         .collect();
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
         fs::read_to_string(mod_dir.join(f))
@@ -3227,6 +3229,81 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             .iter()
             .any(|k| v.get(*k).is_some_and(has))
     });
+    // 3.1.0's keys, wherever qm.toml or faction.toml holds them.
+    let both = [qm_toml.as_ref(), faction.as_ref()];
+    let has = |keys: &[&str]| both.iter().flatten().any(|v| toml_has_key(v, keys));
+    let guns = both.iter().flatten().any(|v| {
+        fn gun(v: &toml::Value) -> bool {
+            match v {
+                toml::Value::Table(t) => t.iter().any(|(k, x)| {
+                    k == "fixed_gun"
+                        || (k == "gun" && (x.get("crew").is_some() || x.get("flame").is_some()))
+                        || (k == "dismounts" && x.get("gibs").is_some())
+                        || gun(x)
+                }),
+                toml::Value::Array(a) => a.iter().any(gun),
+                _ => false,
+            }
+        }
+        gun(v)
+    });
+    let fires = both.iter().flatten().any(|v| {
+        fn fire(v: &toml::Value) -> bool {
+            match v {
+                toml::Value::Table(t) => {
+                    t.get("object").and_then(|o| o.as_str()) == Some("fire") || t.values().any(fire)
+                }
+                toml::Value::Array(a) => a.iter().any(fire),
+                _ => false,
+            }
+        }
+        fire(v)
+    });
+    let weapon_pose = faction.as_ref().is_some_and(|f| {
+        let holds = |t: &toml::Value| t.get("pose").is_some();
+        f.get("weapons")
+            .and_then(|w| w.as_array())
+            .is_some_and(|a| a.iter().any(holds))
+            || f.get("weapon_kinds")
+                .and_then(|w| w.as_table())
+                .is_some_and(|t| t.values().any(holds))
+    });
+    use qm_schema::faction::vanilla as van;
+    for (used, feature, what) in [
+        (
+            guns || uses("fixed_gun"),
+            van::VEHICLE_GUNS_FEATURE,
+            "a vehicle's fixed_gun, a turret gun's crew or flame, or a dismounts' gibs",
+        ),
+        (
+            fires || uses("QM.Fire"),
+            van::FIRE_FEATURE,
+            "a fire on the map or QM.Fire",
+        ),
+        (
+            weapon_pose || (uses("QM.Weapons") && (uses("pose =") || uses("pose="))),
+            van::WEAPON_POSES_FEATURE,
+            "a weapon's pose",
+        ),
+        (
+            faction
+                .as_ref()
+                .is_some_and(|f| f.get("standard_issue").is_some()),
+            van::STANDARD_ISSUE_FEATURE,
+            "[standard_issue]",
+        ),
+        (
+            has(&["morale_per_second"]) || uses("morale_per_second"),
+            van::STEADY_MORALE_FEATURE,
+            "a buff's morale_per_second",
+        ),
+    ] {
+        if used && !listed(feature) {
+            out.push(ManifestDiagnostic::warning(format!(
+                "The mod uses {what}. Add \"{feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.1.0 does not have it, and the hooks it needs come only for a mod that lists it."
+            )));
+        }
+    }
     let has_noise = |t: &toml::Value| t.get("noise").is_some();
     let loud = faction.as_ref().is_some_and(|f| {
         sides(f).iter().any(|h| {
@@ -5152,6 +5229,42 @@ ordnance = [{ id = \"mortar\", at = \"squad\" }]
         assert!(lua_feature_diagnostics(m.path(), &with)
             .iter()
             .all(|x| !x.message.contains("condition_call_ins")));
+    }
+
+    /// 3.1.0's keys ask for their features, in qm.toml, faction.toml and Lua.
+    #[test]
+    fn newest_features_lint() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n[vehicles.m10]\nfixed_gun = true\n[buffs.cheer]\nmorale_per_second = 1\n[map]\nplace = [{ object = \"fire\", at = \"front\" }]\n",
+        )
+        .unwrap();
+        fs::write(
+            m.path().join("faction.toml"),
+            "[weapon_kinds.spike.pose]\nname = \"thrust\"\n[standard_issue]\ndefault = \"m1\"\n",
+        )
+        .unwrap();
+        let features = [
+            "vehicle_guns",
+            "fire",
+            "steady_morale",
+            "weapon_poses",
+            "standard_issue",
+        ];
+        let d = lua_feature_diagnostics(m.path(), &[]);
+        for f in features {
+            let want = format!("Add \"{f}\"");
+            assert_eq!(
+                d.iter().filter(|x| x.message.contains(&want)).count(),
+                1,
+                "{f}"
+            );
+        }
+        let d = lua_feature_diagnostics(m.path(), &features.map(String::from));
+        assert!(!d.iter().any(|x| features
+            .iter()
+            .any(|f| x.message.contains(&format!("\"{f}\"")))));
     }
 
     #[test]

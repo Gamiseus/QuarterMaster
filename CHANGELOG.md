@@ -21,6 +21,15 @@ Versions are `Major.Minor.Patch`.
 - spawn zones and garrisons: `orders` takes `patrol` or a patrol in full, and `side = "allied"` brings soldiers of the player's side. Zones: `retake` sends soldiers to win a lost one back (`zone_retake`)
 - sight and tracks (feature `ai_orders`): `QM.AI.sight` gives soldiers a cone ahead of them in place of the game's all-round sight, until a fight, a wound or a shot near by rouses them. `QM.AI.tracks` has soldiers leave prints, and a patrol with `track` follows them. Both are `orders` keys of spawn zones and garrisons too. A weapon's `noise` says how far its shots are heard
 - `QM.Damage` (feature `damage_hook`): every wound the game is about to give a soldier passes a mod's function, with who did it and how, and can be lessened, stopped or made worse; `deal` wounds one the same way. A buff's `damage_per_second` goes through it
+- vehicles (feature `vehicle_guns`): `fixed_gun = true` fixes the main gun in the hull, so the whole vehicle turns to its target as the StuG does; a turret's gun takes `flame`, a flamethrower, and `crew`, whose place has to be manned for it to fire (`driver`, `any`, `none`), so a vehicle without a gunner can have one
+- riders from `dismounts` still in a vehicle as it is destroyed die with it, as soldiers of their unit; `gibs` says how many are blown apart. Before, they were gone without a trace, or left the game's own soldiers
+- fire (feature `fire`): `{ object = "fire" }` puts one on the map, burning for its `time` or until rain puts it out, and `QM.Fire` starts fires, puts them out and sprays flame
+- buffs (feature `steady_morale`): `morale_per_second` gives or takes morale while the buff is held, through an aura too
+- weapons (feature `weapon_poses`): `pose` gives a weapon frames of its own and says how it is held in each of a soldier's states, such as a bayonet's stab in place of the rifle butt
+- factions (feature `standard_issue`): `[standard_issue]` says which guns the Standardization battle condition leaves and what it hands out to each class
+- abilities: `per_rarity = { soldiers = 1 }` sends more soldiers with `reinforce` at each tier
+- `assets/ui/mnb.png` changes the game window's icon, and `icone` under a faction's `[sprites]` does the same
+- a Weasel or Kettenkrad with its crate still on it, and a Pak 36 as it fires, keep the overlays, turrets and glancing blows a mod gave them
 - the M7 Priest (`priest`, ability 35) is one of the game's abilities for `[abilities]`, `QM.Abilities` and battle conditions. With a mod that used `[abilities]` it was never offered
 - `spawn_swap` and a faction's own numbers reach the rifles of German snipers the game arms by its new way
 - Campaign maps: `snow = false` no longer changes the ground at steps 68 to 84, which 1.0 draws green
@@ -32,6 +41,7 @@ Versions are `Major.Minor.Patch`.
 - `QM.Obstacles.configure`: `lookahead` also takes `{ share, min, max }`, a share of the way a soldier has left, so long walks turn off early
 - `QM.Obstacles`: an entry's `side` keeps it to one side's soldiers; `ignore(soldier, who)` lets one soldier through all of them or one owner's; `crossing` takes a soldier
 - placed objects' auras cost far less on maps with many objects
+- `[campaign]` maps and `snow`, and a weapon's `tracer`, `miss_morale` and `night_sight`, keep working beside a mod that changes the same lines of the game, as a mod of bug fixes does. Before, QuarterMaster's part was left out with a line in the log
 - the Mods page's About tab names QuarterMaster's version and the mods running, also when no mod has settings, keybinds or operations
 - launcher: a file another program holds for a moment (a virus scanner) is written once it lets go. Before, a profile could lose a run from its history
 - templates: the example weapons are drawn at the size of the game's own, so they fit a soldier's hands

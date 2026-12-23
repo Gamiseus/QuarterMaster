@@ -2,7 +2,7 @@ name = "Faction weapons"
 page = "Faction vehicles and weapons"
 order = 4
 section = "Weapons: `[[weapons]]`"
-summary = "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, and a weapon swapped in everywhere."
+summary = "A game weapon reskinned with new art, sound and stats, a new weapon based on another, weapon and loot pools, a weapon swapped in everywhere, and what the Standardization condition hands out."
 open = "faction.toml"
 try_next = ["Swap the placeholders in weapons/ for your art and sound.", "Give the new weapon to a class (template faction-classes).", "Give a weapon another's behaviour with [weapon_kinds] (template faction-weapon-kinds)."]
 [[examples]]
@@ -24,4 +24,8 @@ file = "faction.toml"
 [[examples]]
 section = "Pools: `[pools]`"
 block = 2
+file = "faction.toml"
+[[examples]]
+section = "Standard issue: `[standard_issue]`"
+block = 1
 file = "faction.toml"

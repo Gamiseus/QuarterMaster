@@ -3,10 +3,12 @@
 # The Sherman gets a commander's cupola on its turret that turns on its own to targets ahead
 # and to the sides, a machine gun on the cupola that goes where the cupola points, the commander
 # in the cupola while the tank's gunner is in, and a bow machine gun in the hull with no picture. The Puma gets a rocket launcher beside its cannon
-# that points where the cannon points and fires the mod's rocket.
+# that points where the cannon points and fires the mod's rocket. The Churchill gets a flamethrower in
+# its hull, and the M10's gun is fixed in its hull, so the whole vehicle turns to aim.
 # The images in vehicles/ and ordnance/ are placeholders, drawn as the game draws vehicles:
 # seen from above, the front at the bottom (a round's nose up).
-# mod.json lists "vehicles" for [vehicles], "vehicle_turrets" for turrets, and
+# mod.json lists "vehicles" for [vehicles], "vehicle_turrets" for turrets, "vehicle_guns" for the
+# flamethrower, its crew and the fixed gun, and
 # "ordnance_tables", "ordnance_speed" and "ordnance_scatter" for the rocket.
 # Change first: where each turret sits (offset) and how far it turns (arc).
 # Wiki: https://gamiseus.github.io/wiki/vehicle-turrets-overlays-and-guns/#turrets-on-a-vehicle
@@ -41,3 +43,13 @@ turrets = [
 turrets = [
   { id = "launcher", parent = "turret", file = "vehicles/puma/launcher.png", offset = [22, 10], pivot = [0, -10], range = 1500, gun = { fires = "example_rocket", muzzle = [0, 24], reload = 8, ammo = 6 } },
 ]
+
+# A flamethrower in the Churchill's hull, straight ahead, worked by the driver. ammo is its fuel.
+[vehicles.churchill]
+turrets = [
+  { id = "flamer", offset = [0, 75], targets = "soldiers", gun = { crew = "driver", ammo = 250, flame = { range = 250 } } },
+]
+
+# The M10's gun fixed in its hull: the whole vehicle turns to its target.
+[vehicles.m10]
+fixed_gun = true

@@ -894,6 +894,7 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
     if not orig_newImage then return false end
     local ok_img, img = pcall(orig_newImage, fd)
     if not ok_img or not img then return false end
+    if cat_l == "ui" and stem_l == "mnb" then _G.__qm_window_icon(full_path) end
     -- A game file the game has not loaded yet (the battle's ground, loaded when a battle
     -- starts): the replacement takes that file's size, and keeps it when the game loads it.
     local later = nil
@@ -1268,11 +1269,26 @@ _G.__qm_register_pool = function(name, list)
   return true
 end
 
+-- The game's window icon (ui/mnb.png, main.lua's icone) is read once, as the game starts: a file
+-- in its place is put on the window here.
+_G.__qm_window_icon = function(full_path)
+  local f = io.open(tostring(full_path), "rb")
+  if not f then return false end
+  local bytes = f:read("*a")
+  f:close()
+  local ok, err = pcall(function()
+    love.window.setIcon(love.image.newImageData(love.filesystem.newFileData(bytes, "icon.png")))
+  end)
+  if not ok then print("[QM] [WARN] the window icon " .. tostring(full_path) .. " can't be used: " .. tostring(err)) end
+  return ok
+end
+
 -- For the faction runtime, called before it sets the file global `name` to `new_value`: the
 -- game file `name` was loaded from now resolves to `full_path`, so a later load of the
 -- game's own path (a map reload) gives the faction's file too, and the faction is noted as
 -- the winner of that file. `fallback_slot` names the slot of a global the game does not have.
 _G.__qm_asset_override = function(name, new_value, full_path, source, fallback_slot)
+  if name == "icone" then _G.__qm_window_icon(full_path) end
   local old = rawget(_G, name)
   if old == nil and __qm_pool_key_map[name] then old = __qm_pool_key_map[name][1] end
   local info = old and __qm_obj_info[old] or nil
@@ -1832,6 +1848,8 @@ end
     "\n",
     include_str!("damage_runtime.lua"),
     "\n",
+    include_str!("fire_runtime.lua"),
+    "\n",
     include_str!("camera_runtime.lua"),
     "\n",
     include_str!("resources_runtime.lua"),
@@ -1858,6 +1876,9 @@ const fn newlines(s: &str) -> usize {
 
 /// QM.Vehicles as the game runs it: the Mod Engine's Vehicles view steps its turrets with it.
 pub const VEHICLES_RUNTIME: &str = include_str!("vehicles_runtime.lua");
+
+/// QM.Fire, which a turret's flamethrower asks what it reaches.
+pub const FIRE_RUNTIME: &str = include_str!("fire_runtime.lua");
 
 /// The runtimes a battle map is built and drawn with, in `STEAM_SAFETY_PAYLOAD`'s order: the
 /// Mod Engine's map preview runs them over the game's own Lua.
@@ -2020,6 +2041,10 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     (
         "damage_runtime.lua",
         newlines(include_str!("damage_runtime.lua")),
+    ),
+    (
+        "fire_runtime.lua",
+        newlines(include_str!("fire_runtime.lua")),
     ),
     (
         "camera_runtime.lua",

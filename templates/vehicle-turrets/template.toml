@@ -2,11 +2,19 @@ name = "Vehicle turrets"
 page = "Vehicle turrets, overlays and guns"
 order = 1
 section = "Turrets on a vehicle"
-summary = "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun and its commander on it, a bow machine gun in its hull, and a rocket launcher paired with the Puma's cannon."
+summary = "Turrets on the game's vehicles without Lua: a commander's cupola on the Sherman's turret that turns to its own targets with a machine gun and its commander on it, a bow machine gun in its hull, a rocket launcher paired with the Puma's cannon, a flamethrower in the Churchill's hull, and the M10's gun fixed in its hull."
 open = "qm.toml"
-aliases = ["vehicle-turrets", "turrets", "subturrets", "cupola", "pintle"]
+aliases = ["vehicle-turrets", "turrets", "subturrets", "cupola", "pintle", "flamethrower", "fixed-gun"]
 try_next = ["Draw the images in vehicles/ from above, the front at the bottom as the game's turret images are.", "Put a second gun on the cupola: another turret with parent = \"cupola\".", "Give the Puma's launcher a turret of its own: aims = \"target\" and an arc.", "Give a gun a sound of the mod's own: put the file in assets/sounds/ and its name in sound."]
 [[examples]]
 section = "Turrets on a vehicle"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A flamethrower: `flame`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A gun fixed in the hull: `fixed_gun`"
 block = 1
 file = "qm.toml"

@@ -1161,7 +1161,9 @@ fn place_schema(on: &str) -> serde_json::Value {
         "aura": { "type": "object", "additionalProperties": false, "required": ["buff"], "properties": { "buff": { "type": ["string", "object"] }, "radius": { "type": "number", "exclusiveMinimum": 0 }, "targets": { "enum": ["allies", "enemies", "all"] } }, "description": "A buff held by the soldiers near it while it stands: { buff, radius (150), targets (allies) }." },
         "size": { "type": "number", "exclusiveMinimum": 0, "description": "Its size, as the game's (10: the image's own)." },
         "rotation": { "type": "number", "description": "Degrees." },
-        "side": { "enum": ["allied", "axis"], "description": "Whose it is, for its aura (allied)." }
+        "side": { "enum": ["allied", "axis"], "description": "Whose it is, for its aura (allied)." },
+        "time": { "oneOf": [ { "type": "number", "exclusiveMinimum": 0 }, { "const": "lasting" } ], "description": "A fire: seconds it burns, or \"lasting\" (the default): until rain or water puts it out. Needs \"fire\" in qm_features." },
+        "spreads": { "type": "boolean", "description": "A fire: it spreads as the game's do." }
     });
     if on == "map" {
         if let Some(p) = props.as_object_mut() {
@@ -1175,6 +1177,26 @@ fn place_schema(on: &str) -> serde_json::Value {
         "type": "array",
         "description": "Objects put on the map. Needs \"placed_objects\" in qm_features.",
         "items": { "type": "object", "additionalProperties": false, "properties": props }
+    })
+}
+
+/// A turret's `gun` in `[vehicles]`.
+fn turret_gun_schema() -> serde_json::Value {
+    serde_json::json!({ "type": "object", "additionalProperties": false, "description": "A gun on it, fired at its target while the vehicle's gunner is in (crew): an ordnance (fires), a flamethrower (flame), else a machine gun rolled as the game rolls its own.", "properties": { "fires": { "type": "string", "description": "An ordnance id (a thrown, rifle or launcher one): each shot leaves as it from the muzzle. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's." }, "damage": { "type": "number", "exclusiveMinimum": 0, "description": "A machine gun's hit on a soldier, in percent of the game's (100)." }, "burst": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[min, max] rounds a burst ([3, 6]; with fires [1, 1])." }, "interval": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between rounds in a burst (0.12)." }, "reload": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between bursts (1.5; with fires 4)." }, "ammo": { "type": "integer", "minimum": 1, "description": "Rounds it carries (no limit)." }, "muzzle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from its pivot, as offset: where the rounds leave ([0, 0])." }, "cone": { "type": "number", "exclusiveMinimum": 0, "maximum": 180, "description": "Degrees its target must be within of where it points for it to fire (10)." }, "sound": { "type": "string", "description": "A game sound's name, or a new sound of the mod by its name: what each round sounds like (the game's machine-gun sounds)." }, "crew": { "enum": ["gunner", "driver", "any", "none"], "description": "Whose place has to be manned for it to fire: gunner (the default), driver, any (either), or none, for a vehicle that has no gunner. Needs \"vehicle_guns\" in qm_features." }, "flame": { "type": "object", "additionalProperties": false, "description": "A flamethrower in place of a machine gun: each round is a puff that sets those in it alight, in bursts of [8, 16] unless set; ammo is its fuel. {} takes every number as it is. Needs \"vehicle_guns\" in qm_features.", "properties": { "range": { "type": "number", "minimum": 1, "maximum": 5000, "description": "Pixels it reaches (300, as the game's flamethrower)." }, "cone": { "type": "number", "minimum": 0, "maximum": 85, "description": "Degrees either side of straight ahead (20)." }, "width": { "type": "number", "minimum": 0, "maximum": 500, "description": "Pixels either side at the nozzle (15)." }, "chance": { "type": "number", "minimum": 0, "maximum": 100, "description": "The chance in 100 a puff sets a soldier in it alight (35)." }, "friendly": { "type": "boolean", "description": "Its own side's soldiers burn too (true)." } } } } })
+}
+
+/// A vehicle's `dismounts` in `[vehicles]`.
+fn dismounts_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "required": ["unit"],
+        "additionalProperties": false,
+        "description": "Soldiers who ride in the vehicle and get out at the front, one at a time as it meets the enemy, as the game's trucks drop theirs. A vehicle that stops for infantry instead never drops them: the enemy's Panzer IV, StuG and Tiger, and its Sd.Kfz. 222, flak tank and Kubelwagen while their gun is manned.",
+        "properties": {
+            "unit": { "type": "string", "description": "Their unit. For an Allied vehicle: base, grunt, para or french (the soldiers the game makes for its AI). For an Axis one: base, officer, volks, ss, fj, feld, luft, jager, vg, crew or frie. For all, either side's." },
+            "count": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }], "description": "How many ride in it as it comes: a number, or [min, max] drawn each time. Unset: as many as the game puts in it (none in a vehicle the game sends empty). The game's own call-ins that fill a truck after it comes keep their count." },
+            "gibs": { "type": "number", "minimum": 0, "maximum": 100, "description": "Of those still in it when it is destroyed, how many in 100 are blown apart; the rest leave a body (25, as in the game's trucks). Needs \"vehicle_guns\" in qm_features." }
+        }
     })
 }
 
@@ -1506,7 +1528,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
             },
             "buffs": {
                 "type": "object",
-                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Map objects hold buffs too (held_by objects, trees, groups), an aura can grow with the holders in reach (scale, max) or reach objects (targets = \"objects\"), and the numbers cover, sight, blast_resist and burns go on objects and damage_per_second takes health each second; these need \"object_buffs\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
+                "description": "Named soldier modifiers for any mod: a game buff to start from (like), time (seconds or \"lasting\"), the name shown when it runs out (name), stack, and the game's buff numbers (pin_resist, damage_resist, penetration, soft_skin_bonus, burst_bonus, detect_bonus, damage_bonus, incineration, bulk_bonus, heal_bonus, hawk_eye, head_shot, flamer, observing, stealth, reaction_bonus, skill_bonus, move_bonus, extinguish_bonus) and QuarterMaster's (plates 0 to 20, hits stopped before damage; morale_resist, bleed_resist and block_front 0 to 1; wall_pass_bonus and ammo_bonus -100 to 100; morale_damage -1 to 2; max_ammo_bonus -1 to 3, which need \"buff_numbers\" in qm_features; morale_per_second -100 to 100, which needs \"steady_morale\"). held_by (classes, units, ranks, vehicles, side) holds a buff on whoever matches; aura (radius, targets, self) gives it to those around its holder; both need \"buff_auras\" in qm_features. Map objects hold buffs too (held_by objects, trees, groups), an aura can grow with the holders in reach (scale, max) or reach objects (targets = \"objects\"), and the numbers cover, sight, blast_resist and burns go on objects and damage_per_second takes health each second; these need \"object_buffs\" in qm_features. Lua gives them with QM.Buffs.give, under \"<mod id>:<name>\" or the plain name. Needs \"buffs\" in qm_features. See the modding wiki's Buffs and perks page: https://gamiseus.github.io/wiki/buffs-and-perks/",
                 "additionalProperties": {
                     "type": "object",
                     "properties": {
@@ -1580,7 +1602,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "place": place_schema("ability"),
                         "per_rarity": {
                             "type": "object",
-                            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time", "reveal", "heal"] },
+                            "propertyNames": { "enum": ["shots", "minutes", "cooldown", "time", "reveal", "heal", "soldiers"] },
                             "additionalProperties": { "type": "number" }
                         },
                         "cost": { "$ref": "#/definitions/cost", "description": "What using it costs, from the commander's resources (scope = \"commander\"): { <resource> = amount }. Short, it is refused. Needs \"resources\" in qm_features." }
@@ -1654,6 +1676,7 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                         "deflect": { "type": "number", "minimum": 0, "maximum": 100 },
                         "deflect_behind": { "type": "number", "minimum": 0, "maximum": 100 },
                         "swap": { "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }] },
+                        "fixed_gun": { "type": "boolean", "description": "The main gun fixed in the hull, as the game's StuG has it: the whole vehicle turns to its target. The turret's image is drawn pointing as the hull does. For a vehicle with a main gun in a turret: sherman, stuart, churchill, m10, greyHound, panzer4, panther, tiger, puma. Needs \"vehicle_guns\" in qm_features." },
                         "wreck": { "type": "string", "description": "An image file in the mod, such as vehicles/m20/wreck.png: the wreck this vehicle leaves, shown in the box of the game's wreck for it. One vehicle's tag, not all, allied or axis. Needs \"vehicle_wrecks\" in qm_features." },
                         "overlays": {
                             "type": "array",
@@ -1702,20 +1725,11 @@ fn qm_toml_schema_long_form() -> serde_json::Value {
                                     "targets": { "enum": ["any", "soldiers", "vehicles"], "description": "What it takes as a target: its parent turret's unless set (any on the body or the game's turret)." },
                                     "layer": { "enum": ["above_body", "above_turret", "top"], "description": "Where it is drawn: its parent's layer unless set (over the body for one on the body, over the turret for one on the game's turret). A parent is drawn before what sits on it." },
                                     "when": { "enum": ["always", "manned", "unmanned"], "description": "When its image shows: always (the default), manned or unmanned (while the vehicle's gunner is in, or out), such as a crewman in a hatch. Its gun fires only while the gunner is in either way." },
-                                    "gun": { "type": "object", "additionalProperties": false, "description": "A gun on it, fired at its target while the vehicle's gunner is in: an ordnance (fires), else a machine gun rolled as the game rolls its own.", "properties": { "fires": { "type": "string", "description": "An ordnance id (a thrown, rifle or launcher one): each shot leaves as it from the muzzle. An id of this qm.toml's [[ordnance]], or \"<mod id>:<id>\" for another mod's." }, "damage": { "type": "number", "exclusiveMinimum": 0, "description": "A machine gun's hit on a soldier, in percent of the game's (100)." }, "burst": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "[min, max] rounds a burst ([3, 6]; with fires [1, 1])." }, "interval": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between rounds in a burst (0.12)." }, "reload": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between bursts (1.5; with fires 4)." }, "ammo": { "type": "integer", "minimum": 1, "description": "Rounds it carries (no limit)." }, "muzzle": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "[x, y] game pixels from its pivot, as offset: where the rounds leave ([0, 0])." }, "cone": { "type": "number", "exclusiveMinimum": 0, "maximum": 180, "description": "Degrees its target must be within of where it points for it to fire (10)." }, "sound": { "type": "string", "description": "A game sound's name, or a new sound of the mod by its name: what each round sounds like (the game's machine-gun sounds)." } } }
+                                    "gun": turret_gun_schema()
                                 }
                             }
                         },
-                        "dismounts": {
-                            "type": "object",
-                            "required": ["unit"],
-                            "additionalProperties": false,
-                            "description": "Soldiers who ride in the vehicle and get out at the front, one at a time as it meets the enemy, as the game's trucks drop theirs. A vehicle that stops for infantry instead never drops them: the enemy's Panzer IV, StuG and Tiger, and its Sd.Kfz. 222, flak tank and Kubelwagen while their gun is manned.",
-                            "properties": {
-                                "unit": { "type": "string", "description": "Their unit. For an Allied vehicle: base, grunt, para or french (the soldiers the game makes for its AI). For an Axis one: base, officer, volks, ss, fj, feld, luft, jager, vg, crew or frie. For all, either side's." },
-                                "count": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }], "description": "How many ride in it as it comes: a number, or [min, max] drawn each time. Unset: as many as the game puts in it (none in a vehicle the game sends empty). The game's own call-ins that fill a truck after it comes keep their count." }
-                            }
-                        },
+                        "dismounts": dismounts_schema(),
                         "call_signs": { "type": "array", "items": { "type": "string" } }
                     }
                 }

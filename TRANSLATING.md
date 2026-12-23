@@ -77,6 +77,8 @@ In the launcher, **Settings > Appearance > Language > Add from a file** takes yo
 
 ## Sending it
 
+When you change a pack that is out already, raise `version` in its `language.json`: players who have it get the new one only then.
+
 Open a pull request on GitHub that adds your folder to `languages/`. If you don't use GitHub, open an issue and attach the zip.
 
 Once your pack is in, players can pick the language from the next QuarterMaster release on. It is downloaded when they do.

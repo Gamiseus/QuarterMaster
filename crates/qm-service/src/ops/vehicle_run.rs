@@ -174,6 +174,8 @@ fn runtime_turret(t: &VehicleTurret) -> Value {
             "interval": g.interval,
             "reload": g.reload,
             "ammo": g.ammo,
+            "crew": g.crew,
+            "flame": g.flame,
         })),
     })
 }
@@ -193,7 +195,11 @@ fn why_text(code: &str, t: &VehicleTurret) -> String {
             "It points with its parent, and its target is outside its gun's cone ({} degrees either side).",
             t.gun.as_ref().map_or(0.0, |g| g.cone)
         ),
-        "gunner" => "Its gun holds its fire: the gunner is out.".into(),
+        "gunner" => match t.gun.as_ref().map_or("gunner", |g| g.crew.as_str()) {
+            "driver" => "Its gun holds its fire: the driver is out.".into(),
+            "any" => "Its gun holds its fire: nobody is in.".into(),
+            _ => "Its gun holds its fire: the gunner is out.".into(),
+        },
         _ => "It holds another target.".into(),
     }
 }
@@ -335,6 +341,8 @@ impl Service {
         chunk.push('\n');
         chunk.push_str(head);
         chunk.push_str(qm_core::patch::loader::VEHICLES_RUNTIME);
+        chunk.push('\n');
+        chunk.push_str(qm_core::patch::loader::FIRE_RUNTIME);
         chunk.push('\n');
         chunk.push_str(tail);
         let text = lua

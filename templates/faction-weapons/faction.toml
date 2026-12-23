@@ -44,3 +44,9 @@ only = ["loot_medPack", "loot_ration", "loot_ammo"]   # the whole list, in place
 
 [spawn_swap]
 tommy = "example_smg"
+
+# The Standardization battle condition: who keeps what, and what is handed out for the rest.
+[standard_issue]
+keep = ["ppsh41"]                          # anyone may keep these
+default = "m1"                             # handed to a class not named below
+classes = { gunner = "bar", scout = "m3" } # and to these

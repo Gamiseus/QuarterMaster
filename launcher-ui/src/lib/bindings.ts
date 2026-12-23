@@ -3154,6 +3154,30 @@ unreadable_fixes: number; journal: JournalView[];
  */
 migrated: boolean; migration_error: string | null }
 /**
+ * A turret gun's `flame`: what one puff reaches.
+ */
+export type FlameDef = { 
+/**
+ * Pixels it reaches (300, as the game's flamethrower).
+ */
+range?: number | null; 
+/**
+ * Degrees either side of straight ahead (20).
+ */
+cone?: number | null; 
+/**
+ * Pixels either side at the nozzle (15).
+ */
+width?: number | null; 
+/**
+ * The chance in 100 a puff sets a soldier in it alight (35).
+ */
+chance?: number | null; 
+/**
+ * Its own side's soldiers burn too (true).
+ */
+friendly?: boolean | null }
+/**
  * The game's own file in a slot.
  */
 export type GameFile = { path: string; width?: number | null; height?: number | null }
@@ -6204,7 +6228,15 @@ cone?: number | null;
 /**
  * A game sound's name (a mod's new sound is one); the game's machine-gun sounds unless set.
  */
-sound?: string | null }
+sound?: string | null; 
+/**
+ * Whose place has to be manned for it to fire: gunner (the default), driver, any or none.
+ */
+crew?: string | null; 
+/**
+ * A flamethrower in place of a machine gun.
+ */
+flame?: FlameDef | null }
 /**
  * A target marker, in game pixels from the vehicle's middle.
  */
@@ -6398,7 +6430,15 @@ cone: number;
 /**
  * As the mod sets them; unset, the runtime's defaults.
  */
-burst: [number, number] | null; interval: number | null; reload: number | null; ammo: number | null }
+burst: [number, number] | null; interval: number | null; reload: number | null; ammo: number | null; 
+/**
+ * Whose place has to be manned for it to fire: gunner, driver, any or none.
+ */
+crew: string; 
+/**
+ * A flamethrower: what a puff reaches, as the mod sets it.
+ */
+flame: FlameDef | null }
 /**
  * An overlay of the mod's.
  */

@@ -226,13 +226,13 @@ fn read_doc(dir: &Path, file: &str) -> QmResult<Option<(DocumentMut, bool, bool)
 }
 
 /// A vehicle's turret and overlay lists as the mod wrote them, each with where it is saved,
-/// and what could not be read.
+/// whether its main gun is fixed in the hull, and what could not be read.
 pub(crate) fn written_lists(
     dir: &Path,
     tag: &str,
     side: &str,
     variant: Option<&str>,
-) -> (Written<TurretDef>, Written<OverlayDef>, Vec<String>) {
+) -> (Written<TurretDef>, Written<OverlayDef>, bool, Vec<String>) {
     let mut notes = Vec::new();
     let qm = read_doc(dir, "qm.toml").unwrap_or_else(|e| {
         notes.push(e.message);
@@ -309,7 +309,12 @@ pub(crate) fn written_lists(
     }
     let turrets = pick(&places, "turrets", tag, &fallback, &mut notes);
     let overlays = pick(&places, "overlays", tag, &fallback, &mut notes);
-    (turrets, overlays, notes)
+    let fixed_gun = places
+        .iter()
+        .filter_map(|(_, t)| t.as_ref()?.get("fixed_gun")?.as_bool())
+        .next()
+        .unwrap_or(false);
+    (turrets, overlays, fixed_gun, notes)
 }
 
 // ---- Writing ----
@@ -378,6 +383,8 @@ const ORDER: &[&str] = &[
     "muzzle",
     "cone",
     "sound",
+    "crew",
+    "flame",
 ];
 
 fn ordered(t: &toml::Table) -> Vec<(&String, &toml::Value)> {
@@ -619,7 +626,7 @@ impl Service {
         let side = vanilla::vehicle_side(tag)
             .ok_or_else(|| invalid(format!("'{tag}' is not a game vehicle.")))?;
         let dir = self.engine_project_dir(folder)?;
-        let (turrets, overlays, _) = written_lists(&dir, tag, side.as_str(), variant.as_deref());
+        let (turrets, overlays, _, _) = written_lists(&dir, tag, side.as_str(), variant.as_deref());
         let mut warnings = Vec::new();
         let mut errors = Vec::new();
         let mut diags = Vec::new();

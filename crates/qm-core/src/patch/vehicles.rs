@@ -9,6 +9,7 @@
 use crate::patch::faction::{regex_patch_times, LoadedFaction};
 use crate::patch::plan::ModMeta;
 use crate::patch::Patch;
+use qm_schema::faction::vanilla::VEHICLE_GUNS_FEATURE as GUNS_FEATURE;
 
 /// The feature name a mod lists to get the hook.
 pub const FEATURE: &str = "vehicles";
@@ -75,6 +76,16 @@ pub const VARIANT_SITE: (&str, &str, &str, &str, usize) = (
     r#"_G\[soldier\.tag\.\.("(?:Body|Driver|Turret|Gunner|SecondTurretGunner|SecondTurret|Module)"(?:\.\.soldier\.(?:secondTurret|module))?)\]"#,
     r#"__qm_art(soldier, ${1})"#,
     31,
+);
+
+/// (id, target, pattern, payload, times): a vehicle whose gun is fixed in the hull (`fixed_gun`)
+/// has no turret for the game's code; its turret's image is still drawn, pointing as the hull does.
+pub const FIXED_GUN_SITE: (&str, &str, &str, &str, usize) = (
+    "qm_vehicles_fixed_gun",
+    "includes/drawFiles.lua",
+    r"if\(soldier\.turret > 0\) then",
+    "if(soldier.turret > 0 or __qm_fixed_turret(soldier)) then",
+    1,
 );
 
 /// The feature name for overlays: the drawing hooks, and the shot hook for `when = "firing"`.
@@ -281,6 +292,30 @@ pub fn build_vehicle_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<
             times,
         ));
     }
+    // fixed_gun: a mod that lists `vehicle_guns`, or a faction vehicle or variant that has it.
+    if mods.iter().any(|m| m.features.contains(GUNS_FEATURE))
+        || active.iter().any(|lf| {
+            lf.faction
+                .vehicles
+                .iter()
+                .any(|v| v.tweak.fixed_gun == Some(true))
+                || lf
+                    .faction
+                    .vehicle_variants
+                    .iter()
+                    .any(|v| v.tweak.fixed_gun == Some(true))
+        })
+    {
+        let (id, target, pattern, payload, times) = FIXED_GUN_SITE;
+        out.push(regex_patch_times(
+            id,
+            "QuarterMaster Vehicles: a gun fixed in the hull",
+            target,
+            pattern,
+            payload,
+            times,
+        ));
+    }
     if variants {
         let (id, target, pattern, payload, times) = VARIANT_SITE;
         out.push(regex_patch_times(
@@ -325,6 +360,32 @@ pub const LABEL_SITE: (&str, &str, &str, &str, usize) = (
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// The fixed gun's hook fits the one place the game draws a turret, for a mod that lists
+    /// `vehicle_guns` only.
+    #[test]
+    fn fixed_gun_hook_fits_the_games_code() {
+        let base = qm_schema::dev_decompile!();
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        let meta = ModMeta {
+            id: "example_mod".into(),
+            features: [GUNS_FEATURE.to_string()].into_iter().collect(),
+            ..ModMeta::default()
+        };
+        let patches = build_vehicle_patches(&[meta], &[]);
+        let [Patch::Regex(p)] = patches.as_slice() else {
+            panic!("one regex patch")
+        };
+        let target = FIXED_GUN_SITE.1;
+        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
+        let mut rope = crop::Rope::from(text.as_str());
+        let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
+        assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
+        assert!(build_vehicle_patches(&[ModMeta::default()], &[]).is_empty());
+    }
 
     /// The hook matches the game's code once.
     #[test]
