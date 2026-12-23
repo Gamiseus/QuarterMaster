@@ -2,6 +2,13 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.1.1
+
+- installer: **Uninstall** in setup opens the uninstaller in the language picked at its start. Before, it took the language of the setup before
+- uninstaller: in Chinese, the box for deleting mods and settings no longer sits behind the folder's name
+- a mod that wraps `love.mousepressed`, `love.keypressed` or another input callback no longer ends in a stack overflow at the first click or key. It happened beside any mod with options or keybinds
+- Esc leaves the game's menu pages again while a mod with options or keybinds is on. It reached the game as Space
+
 ## 3.1.0
 
 - the game in other languages: **Settings > Appearance > Language** now sets the launcher and the game, in every profile. Simplified Chinese is the first, made from PigKing's translation. What a language lacks shows in English

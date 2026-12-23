@@ -396,6 +396,7 @@ function input.registerAction(def)
     description = def.description,
     onTrigger = pending or def.onTrigger or def.on_trigger,
     vanillaKey = def.vanillaKey,
+    gameKeys = def.gameKeys,
     overrideConflict = false,
   }
 
@@ -583,6 +584,8 @@ local function initVanillaActions()
     secondary = "escape",
     type = "trigger",
     vanillaKey = "space",
+    -- The game has this one for it too, and Esc also leaves its menu pages.
+    gameKeys = { escape = true },
     description = "Toggles tactical pause or menu screens",
   })
   input.registerAction({
@@ -912,7 +915,7 @@ function input.handleKeyPressed(key)
       local m1 = act.primaryKey and input.matchesInput(act.primaryKey, key, isCtrl, isShift, isAlt)
       local m2 = act.secondaryKey and input.matchesInput(act.secondaryKey, key, isCtrl, isShift, isAlt)
       if m1 or m2 then
-        translatedKey = fwdKey
+        translatedKey = act.gameKeys and act.gameKeys[key] and key or fwdKey
         break
       end
     end
@@ -1082,45 +1085,31 @@ function input.handleTextInput(t)
   if input.origTextInput then return input.origTextInput(t) end
 end
 
+-- Put in more than once: some of the callbacks are defined after this file has run, and a mod may
+-- replace or wrap one at the end of main.lua. A wrapper still calls the link put in before it, so
+-- that link only passes on to what it stood in front of; the newest one does the work.
+local links = {}
+local function hook(owner, name, orig, handler)
+  local now = owner[name]
+  if links[orig] and links[orig].call == now then return end
+  if links[orig] then links[orig].passes_to = input[orig] or false end
+  local link = {}
+  link.call = function(...)
+    if link.passes_to == nil then return input[handler](...) end
+    if link.passes_to then return link.passes_to(...) end
+  end
+  links[orig], input[orig], owner[name] = link, now, link.call
+end
+
 function input.installHooks()
-  if love and love.keyboard then
-    if love.keyboard.isDown ~= input.handleIsDown then
-      input.origIsDown = love.keyboard.isDown
-      love.keyboard.isDown = input.handleIsDown
-    end
-  end
-
-  if love then
-    if love.keypressed ~= input.handleKeyPressed then
-      input.origKeyPressed = love.keypressed
-      love.keypressed = input.handleKeyPressed
-    end
-
-    if love.textinput ~= input.handleTextInput then
-      input.origTextInput = love.textinput
-      love.textinput = input.handleTextInput
-    end
-
-    if love.keyreleased ~= input.handleKeyReleased then
-      input.origKeyReleased = love.keyreleased
-      love.keyreleased = input.handleKeyReleased
-    end
-
-    if love.mousepressed ~= input.handleMousePressed then
-      input.origMousePressed = love.mousepressed
-      love.mousepressed = input.handleMousePressed
-    end
-
-    if love.mousereleased ~= input.handleMouseReleased then
-      input.origMouseReleased = love.mousereleased
-      love.mousereleased = input.handleMouseReleased
-    end
-
-    if love.wheelmoved ~= input.handleWheelMoved then
-      input.origWheelMoved = love.wheelmoved
-      love.wheelmoved = input.handleWheelMoved
-    end
-  end
+  if not love then return end
+  if love.keyboard then hook(love.keyboard, "isDown", "origIsDown", "handleIsDown") end
+  hook(love, "keypressed", "origKeyPressed", "handleKeyPressed")
+  hook(love, "textinput", "origTextInput", "handleTextInput")
+  hook(love, "keyreleased", "origKeyReleased", "handleKeyReleased")
+  hook(love, "mousepressed", "origMousePressed", "handleMousePressed")
+  hook(love, "mousereleased", "origMouseReleased", "handleMouseReleased")
+  hook(love, "wheelmoved", "origWheelMoved", "handleWheelMoved")
 end
 
 -- ============================================================================

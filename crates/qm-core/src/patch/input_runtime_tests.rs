@@ -63,27 +63,27 @@ fn test_input_runtime_lua_embedded_and_valid() {
 
     // LÖVE Engine Input Shim & Mouse Support
     assert!(
-        runtime.contains("love.keyboard.isDown ="),
+        runtime.contains("\"isDown\", \"orig"),
         "Must wrap love.keyboard.isDown"
     );
     assert!(
-        runtime.contains("love.keypressed ="),
+        runtime.contains("\"keypressed\", \"orig"),
         "Must wrap love.keypressed"
     );
     assert!(
-        runtime.contains("love.keyreleased ="),
+        runtime.contains("\"keyreleased\", \"orig"),
         "Must wrap love.keyreleased"
     );
     assert!(
-        runtime.contains("love.mousepressed ="),
+        runtime.contains("\"mousepressed\", \"orig"),
         "Must wrap love.mousepressed"
     );
     assert!(
-        runtime.contains("love.mousereleased ="),
+        runtime.contains("\"mousereleased\", \"orig"),
         "Must wrap love.mousereleased"
     );
     assert!(
-        runtime.contains("love.wheelmoved ="),
+        runtime.contains("\"wheelmoved\", \"orig"),
         "Must wrap love.wheelmoved"
     );
     assert!(
@@ -152,10 +152,10 @@ fn test_input_runtime_lua_embedded_and_valid() {
     );
 }
 
-/// `QM.Input.onTrigger` before the action is registered, run by a real Lua interpreter with the
-/// game's input stubbed.
+/// `QM.Input.onTrigger` before the action is registered, and callbacks a mod wraps between two
+/// installs of the hooks, run by a real Lua interpreter with the game's input stubbed.
 #[test]
-fn on_trigger_before_the_action_is_registered() {
+fn on_trigger_and_wrapped_callbacks() {
     let Some(lua) = ["luajit", "lua5.1", "lua"]
         .into_iter()
         .find(|exe| std::process::Command::new(exe).arg("-v").output().is_ok())
