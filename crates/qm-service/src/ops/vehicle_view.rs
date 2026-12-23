@@ -225,6 +225,36 @@ fn settle_turrets(
     out
 }
 
+/// The mod's body and turret pictures shown at two scales: a turret drawn on a larger canvas, for
+/// its barrel, shrinks with it. A turret at half the body's resolution or less, or twice and more,
+/// is taken as meant.
+fn scale_note(parts: &[VehiclePart]) -> Option<String> {
+    let of = |name: &str| {
+        let s = &parts.iter().find(|p| p.part == name)?.shown;
+        let (w, h) = (f64::from(s.image.width), f64::from(s.image.height));
+        (s.from != "game" && w > 0.0 && h > 0.0).then_some((s, w, h, s.place.width / w))
+    };
+    let (body, bw, bh, body_scale) = of("Body")?;
+    let (turret, w, h, scale) = of("Turret")?;
+    let ratio = scale / body_scale;
+    if (ratio - 1.0).abs() < 0.03 || !(0.6..=1.6).contains(&ratio) {
+        return None;
+    }
+    let one = |n: f64| (n * 10.0).round() / 10.0;
+    let (dw, dh) = (w * body_scale, h * body_scale);
+    Some(format!(
+        "The turret's picture is drawn at {}% of its pixels and the body's at {}%, so they are not to one scale. A picture is fitted to the game's box for it, whatever the size of its file: the turret's is {w} x {h}, the body's {bw} x {bh}. Draw both on canvases of one size, or put {} = {{ offset = [{}, {}], draw_size = [{}, {}] }} under [sprites] in {}.",
+        (scale * 100.0).round(),
+        (body_scale * 100.0).round(),
+        turret.global,
+        one((turret.box_width - dw) / 2.0),
+        one((turret.box_height - dh) / 2.0),
+        one(dw),
+        one(dh),
+        if turret.from == "assets" && body.from == "assets" { "qm.toml" } else { "faction.toml" },
+    ))
+}
+
 fn overlay_of(o: &OverlayDef, image: &dyn Fn(&str) -> Option<SpriteItem>) -> VehicleOverlay {
     VehicleOverlay {
         image: image(&o.file),
@@ -372,19 +402,11 @@ impl Service {
         let mut parts = Vec::new();
         for (part, turns, when) in order {
             let global = format!("{tag}{part}");
-            // A variant's own picture for the part, in the box of the game's.
+            // A variant's own picture for the part, in the box and the place of the vehicle's own
+            // (vehicles_runtime.lua, fit).
             let own = var.and_then(|v| v.parts.get(part)).and_then(|f| image(f));
             let shown = match (own, self.shown_image(&map, &global)) {
                 (Some(item), Some(mut s)) => {
-                    s.place = crate::ops::sprite_lineup::SpritePlace {
-                        x: 0.0,
-                        y: 0.0,
-                        width: s.box_width,
-                        height: s.box_height,
-                        rotate: 0.0,
-                        flip_x: false,
-                        flip_y: false,
-                    };
                     s.image = item;
                     s.from = "variant".into();
                     Some(s)
@@ -404,6 +426,7 @@ impl Service {
                 ));
             }
         }
+        notes.extend(scale_note(&parts));
         if tag == "halfTrack" {
             notes.push("The half-track's second gun (halfTrackSecondTurret, when the game gives it one) is not shown here.".into());
         }

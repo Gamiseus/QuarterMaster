@@ -15,5 +15,5 @@ file main.lua
   record gcore:main_lua:14 applied 1
   record g_dumper:main_lua:3 applied 1
   record gmenu:main_lua:4 applied 1
-  prepared_sha256 8a4b376e51813a28dd6ebfb3d4c19717f335f163d33d7683834a4e1944333e27
-  stack 26449 after gmenu:main_lua:4 g_dumper:main_lua:3 gcore:main_lua:13
+  prepared_sha256 0a1b1d7cc37e318da0b6866811d5b698304b1d35cd73fb1a14ba7656dc54d9c9
+  stack 26467 after gmenu:main_lua:4 g_dumper:main_lua:3 gcore:main_lua:13

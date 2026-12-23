@@ -394,6 +394,9 @@ pub struct Inputs<'a> {
     pub recent_log: &'a [String],
     /// The ids of the mods the run loaded.
     pub active_mods: &'a [String],
+    /// The frames (by index) of mods that only run the game's own love.update, love.draw or
+    /// input inside theirs: on the stack of every failure, whatever caused it.
+    pub loop_wraps: &'a [usize],
     /// A mod's name for the texts, by id.
     pub mod_name: &'a dyn Fn(&str) -> String,
 }
@@ -469,7 +472,13 @@ pub fn findings(inp: &Inputs) -> Vec<CrashFinding> {
         .get(crash_at)
         .filter(|f| f.owner == "quartermaster")
     {
-        let caller = inp.frames.iter().skip(crash_at + 1).find(|f| owned(f));
+        let caller = inp
+            .frames
+            .iter()
+            .enumerate()
+            .skip(crash_at + 1)
+            .find(|(i, f)| owned(f) && !inp.loop_wraps.contains(i))
+            .map(|(_, f)| f);
         let text = match caller {
             Some(c) => format!(
                 "QuarterMaster's own code failed ({}), called from {} ({}).",
@@ -493,7 +502,13 @@ pub fn findings(inp: &Inputs) -> Vec<CrashFinding> {
     }
 
     // A mod's code further up the stack.
-    if let Some(f) = inp.frames.iter().skip(crash_at + 1).find(|f| owned(f)) {
+    if let Some((_, f)) = inp
+        .frames
+        .iter()
+        .enumerate()
+        .skip(crash_at + 1)
+        .find(|(i, f)| owned(f) && !inp.loop_wraps.contains(i))
+    {
         out.push(frame_finding(
             f,
             "medium",
@@ -861,6 +876,7 @@ mod tests {
             hits,
             recent_log: log,
             active_mods: mods,
+            loop_wraps: &[],
             mod_name: &|id: &str| id.to_string(),
         }
     }
@@ -917,6 +933,18 @@ mod tests {
             (f[0].kind.as_str(), f[0].confidence.as_str()),
             ("mod_frame", "high")
         );
+
+        // A mod that only wraps love.update is passed over for the one that made the call.
+        let frames = [
+            frame("game", None, true),
+            frame("mod", Some("wrapper"), false),
+            frame("mod", Some("example_mod"), false),
+        ];
+        let mut inp = inputs(&frames, &[], &[], &[], &[]);
+        inp.loop_wraps = &[1];
+        assert_eq!(findings(&inp)[0].mod_id.as_deref(), Some("example_mod"));
+        inp.loop_wraps = &[1, 2];
+        assert!(findings(&inp).is_empty());
 
         let frames = [frame("quartermaster", None, true)];
         let f = findings(&inputs(&frames, &[], &[], &[], &[]));

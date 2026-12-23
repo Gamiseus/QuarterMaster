@@ -313,6 +313,12 @@
   const arcText = (t: VehicleTurret) => (t.aims !== "target" ? tl("modengine.vehicles_view.arc_parent") : t.arc ? tl("modengine.vehicles_view.arc_range", { from: fmt(t.arc[0]), to: fmt(t.arc[1]) }) : tl("modengine.zone_card.all_round").toLowerCase());
   const whereText = (p: VehiclePart) =>
     p.shown.from === "game" ? tl("modengine.vehicles_view.from_game") : p.shown.from === "variant" ? tl("modengine.vehicles_view.from_variant") : p.shown.from === "faction" ? "faction.toml" : "assets";
+  /** The file's size and how much of it shows, for a picture of the mod's not shown pixel for pixel. */
+  const fileScale = (p: VehiclePart) => {
+    const s = p.shown;
+    const n = Math.round((100 * s.place.width) / s.image.width);
+    return s.from === "game" || !s.image.width || n === 100 ? "" : ", " + tl("modengine.vehicles_view.file_scale", { w: s.image.width, h: s.image.height, n });
+  };
   const placed = (p: VehiclePart) => {
     const s = p.shown;
     const whole = s.place.x === 0 && s.place.y === 0 && s.place.width === s.box_width && s.place.height === s.box_height && s.place.rotate === 0 && !s.place.flip_x && !s.place.flip_y;
@@ -913,7 +919,7 @@
         <ul class="plain small" aria-label={tl("modengine.vehicles_view.images")}>
           {#each view.parts as p, i (i)}
             <li>
-              <strong>{p.part}</strong>: {p.shown.from === "game" ? p.shown.global : p.shown.image.sprite.path} ({whereText(p)}), {tl("modengine.vehicles_view.box", { w: fmt(p.shown.box_width), h: fmt(p.shown.box_height) })}{placed(p)}{p.when !== "always" ? "; " + (p.when === "passengers" ? tl("modengine.vehicles_view.while_passengers") : tl("modengine.vehicles_view.while_in", { who: p.when })) : ""}
+              <strong>{p.part}</strong>: {p.shown.from === "game" ? p.shown.global : p.shown.image.sprite.path} ({whereText(p)}), {tl("modengine.vehicles_view.box", { w: fmt(p.shown.box_width), h: fmt(p.shown.box_height) })}{placed(p)}{fileScale(p)}{p.when !== "always" ? "; " + (p.when === "passengers" ? tl("modengine.vehicles_view.while_passengers") : tl("modengine.vehicles_view.while_in", { who: p.when })) : ""}
             </li>
           {/each}
         </ul>

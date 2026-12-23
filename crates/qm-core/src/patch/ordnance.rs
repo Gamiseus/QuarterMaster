@@ -71,12 +71,13 @@ pub const HOOKS: [(&str, &str, &str, &str, &str, bool, usize); 11] = [
         1,
     ),
     (
-        // A rifle grenade lands (where it was aimed, or on a wall): the game's two branches.
+        // A rifle grenade lands (where it was aimed, or on a wall): the game's two branches. The
+        // game's updateParticle returns true for one that is over.
         "qm_ordnance_rifle_blast",
         "QuarterMaster Ordnance: a rifle grenade's impact",
         "includes/particlesSystem.lua",
         r#"elseif(ticle.typez == "rifleGrenade") then"#,
-        "elseif(ticle.typez == \"rifleGrenade\" and ticle.qmOrdnance and QM and QM.Ordnance and QM.Ordnance.blast and QM.Ordnance.blast(ticle, ticle.x, ticle.y)) then\n  table.remove(player.particles, i)",
+        "elseif(ticle.typez == \"rifleGrenade\" and ticle.qmOrdnance and QM and QM.Ordnance and QM.Ordnance.blast and QM.Ordnance.blast(ticle, ticle.x, ticle.y)) then\n  return true",
         false,
         2,
     ),

@@ -282,6 +282,47 @@ fn a_faction_vehicle_and_its_variants_are_put_together() {
     assert_eq!(late.turrets[0].id, "late_mg");
     assert_eq!(late.turrets[0].arc, Some([-45.0, 45.0]));
 
+    // A place the faction gives the turret, the game's or the vehicle's own, is the variant's
+    // turret's too, as in the game. Its larger canvas is said, with the line that evens it out.
+    let faction = FACTION.replace(
+        "id = \"late\"\n",
+        "id = \"late\"\nturret = \"v/late_turret.png\"\n",
+    );
+    write("v/late_turret.png", &png(350, 350));
+    write("faction.toml", faction.as_bytes());
+    let view = || {
+        svc.engine_vehicle_view("Tanks", "sherman", Some("late".into()), None)
+            .unwrap()
+    };
+    let note = |v: &qm_service::ops::vehicle_view::VehicleView| {
+        v.notes.iter().find(|n| n.contains("one scale")).cloned()
+    };
+    assert_eq!(view().parts[1].shown.from, "variant");
+    let said = note(&view()).unwrap();
+    let line = "shermanTurret = { offset = [-20.8, -20.8], draw_size = [291.7, 291.7] }";
+    assert!(
+        said.contains("at 71% of its pixels and the body's at 83%") && said.contains(line),
+        "{said}"
+    );
+    write(
+        "faction.toml",
+        faction
+            .replace(
+                "\n[[faction]]\n",
+                &format!("\n[sprites]\n{line}\n\n[[faction]]\n"),
+            )
+            .as_bytes(),
+    );
+    let v = view();
+    let turret = &v.parts[1].shown;
+    assert_eq!(
+        (turret.place.x, turret.place.width, turret.box_width),
+        (-20.8, 291.7, 250.0),
+        "{:?}",
+        v.notes
+    );
+    assert_eq!(note(&v), None);
+
     let none = svc
         .engine_vehicle_view("Tanks", "sherman", Some("nope".into()), None)
         .unwrap();

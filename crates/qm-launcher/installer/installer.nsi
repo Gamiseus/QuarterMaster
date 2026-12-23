@@ -380,6 +380,9 @@ Function PageLeaveReinstall
       ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
       ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
       StrCpy $R1 "$R1 _?=$4" ; append uninstall directory
+      ; QM: the uninstaller opens in the language saved here. Setup itself saves it only once it
+      ; installs, so without this the uninstaller took the pick of the setup before.
+      WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
       ExecWait '$R1' $0
     ${EndIf}
 
@@ -564,11 +567,20 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
     StrCpy $3 "${__NSD_CheckBox_EXSTYLE}"
     IntOp $4 0 * $2
   ${EndIf}
-  IntOp $5 100 * $2
+  ; QM: 8 px (at 96 DPI) under the folder's box (control 1000), which sits lower in a language with
+  ; a larger font; Tauri's fixed 100 px put the checkbox behind it in Chinese.
+  GetDlgItem $8 $1 1000
+  System::Call '*(i, i, i, i) p .r9'
+  System::Call 'user32::GetWindowRect(p r8, p r9)'
+  System::Call 'user32::MapWindowPoints(p 0, p r1, p r9, i 2)'
+  System::Call '*$9(i, i, i, i .r5)'
+  System::Free $9
+  IntOp $8 8 * $2
+  IntOp $8 $8 / 96
+  IntOp $5 $5 + $8
   IntOp $6 400 * $2
   IntOp $7 25 * $2
   IntOp $4 $4 / 96
-  IntOp $5 $5 / 96
   IntOp $6 $6 / 96
   IntOp $7 $7 / 96
   System::Call 'user32::CreateWindowEx(i r3, w "${__NSD_CheckBox_CLASS}", w "$(deleteAppData)", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'

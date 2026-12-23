@@ -6,6 +6,18 @@ Versions are `Major.Minor.Patch`.
 
 - **Settings > Game window > Sharp picture**: the game drawn at the window's own resolution instead of 1280 by 720 enlarged, off until you turn it on. Text gets sharper, images drawn smaller than their file keep their detail, and the battle shows as much of the map as before. The game and its mods still draw for 1280 by 720, and nothing in them changes. With it on, the window size picked in Settings holds, and full screen keeps the monitor's own mode
 
+## 3.1.1
+
+- installer: **Uninstall** in setup opens the uninstaller in the language picked at its start. Before, it took the language of the setup before
+- uninstaller: in Chinese, the box for deleting mods and settings no longer sits behind the folder's name
+- a mod that wraps `love.mousepressed`, `love.keypressed` or another input callback no longer ends in a stack overflow at the first click or key. It happened beside any mod with options or keybinds
+- Esc leaves the game's menu pages again while a mod with options or keybinds is on. It reached the game as Space
+- ordnance: a rifle or launcher round with one of the game's grenade effects (`explosion = "molotov"`, `"smoke"`) no longer crashes the game while the map has no decal, such as a crater or a wreck. Nor does a grenade that hits a wall then
+- ordnance: a rifle or launcher round is gone once it goes off. In Mud and Blood 1.0 it rolled on for some seconds, and the newest particle went in its place
+- crash reports no longer suspect a mod for only wrapping `love.update` or `love.draw`, which puts it in every crash
+- `QM.Draw`: a drawing that fails halfway no longer leaves its canvas on, which stopped the game even where the error itself was caught
+- the Vehicles view shows a variant's images where a `[sprites]` rule places them, as the game does. It says when body and turret are not to one scale and gives the line that evens them out
+
 ## 3.1.0
 
 - the game in other languages: **Settings > Appearance > Language** now sets the launcher and the game, in every profile. Simplified Chinese is the first, made from PigKing's translation. What a language lacks shows in English

@@ -1109,6 +1109,19 @@ do
     -- registered ordnance and skills need, each once.
     function G.install()
       G.ready = true
+      if not G.scalesInstalled and next(G.byId) ~= nil then
+        G.scalesInstalled = true
+        -- The game's grenade effects (molotovBlast, smokeBlast) and a grenade on a wall set their
+        -- loudness by the last decal on the map, and with none on it they stop the game. Then the
+        -- sound is as loud as in the middle of the screen.
+        for _, name in ipairs({ "exploScale", "stepScale" }) do
+          if type(rawget(_G, name)) == "function" then
+            wrap_game(name, function(game) return function(at, ...)
+              return game(at or { x = player.screenx + 640, y = player.screeny + 360 }, ...)
+            end end)
+          end
+        end
+      end
       if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop") or hasKind("lands")) then
         G.queueInstalled = true
         if type(delayUpdate) == "function" then
