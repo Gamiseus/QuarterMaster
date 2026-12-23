@@ -1474,6 +1474,53 @@ fn a_crash_report_lists_each_mods_runtime_content() {
     assert!(report.runtime_content.is_empty());
 }
 
+/// A mod that wraps love.update is on the stack of every failure in it, and is no suspect for
+/// one of the game's own; one that made the failing call itself is.
+#[test]
+fn a_mod_that_only_wraps_the_games_loop_is_no_suspect() {
+    let r = rig();
+    let modb = r.mods.join("ModB");
+    std::fs::create_dir_all(&modb).unwrap();
+    std::fs::write(modb.join("w.lua"), "return {}\n").unwrap();
+    std::fs::write(
+        modb.join("qm.toml"),
+        "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\nid = \"modb_w\"\nsource = \"w.lua\"\nbefore = \"main.lua\"\nname = \"w\"\n",
+    )
+    .unwrap();
+    r.qm.reload().unwrap();
+    let game = "function helper()\n  boom()\nend\nfunction love.update(dt)\n  helper()\nend\n";
+    let (code, text) = r.load("@main.lua", game);
+    assert_eq!(code, 0);
+    let text = text.unwrap();
+    let line = |s: &str| text.lines().position(|l| l.trim() == s).unwrap() + 1;
+    let (boom, call) = (line("boom()"), line("helper()"));
+    let msg = "includes/other.lua:9: attempt to index local 'dude' (a nil value)";
+    let wrapper = "F\t0\tLua\t@[qm w \"w.lua\"]\t3\tupdate\n";
+    let trace = "stack traceback:\n\tincludes/other.lua:9: in function 'f'\n\t[qm w \"w.lua\"]:3: in function 'update'";
+    let suspect = |frame: String| {
+        let ev = format!("F\t1\tLua\t@includes/other.lua\t9\tf\n{frame}{wrapper}");
+        r.qm.build_crash_report("lua_runtime", msg, trace, Some(&ev))
+            .suspected_mod_id
+    };
+    assert_eq!(
+        suspect(format!("F\t0\tLua\t@main.lua\t{call}\toriginalUpdate\n")),
+        None
+    );
+    assert_eq!(
+        suspect(format!(
+            "F\t0\tLua\t@main.lua\t{call}\toriginalUpdate\n{wrapper}"
+        )),
+        None,
+        "nor is a second one round it"
+    );
+    assert_eq!(
+        suspect(format!("F\t0\tLua\t@main.lua\t{boom}\thelper\n")).as_deref(),
+        Some("modb"),
+        "it called one of the game's functions itself"
+    );
+    assert_eq!(suspect(String::new()).as_deref(), Some("modb"));
+}
+
 /// A crash in a mod's module or in a file in a mod's folder (a faction's hooks.lua): the place
 /// is the one the message names, not a caller's line further down the traceback; the lines
 /// are read from the module or the file, and the frame names the mod.

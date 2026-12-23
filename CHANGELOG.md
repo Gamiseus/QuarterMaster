@@ -8,6 +8,11 @@ Versions are `Major.Minor.Patch`.
 - uninstaller: in Chinese, the box for deleting mods and settings no longer sits behind the folder's name
 - a mod that wraps `love.mousepressed`, `love.keypressed` or another input callback no longer ends in a stack overflow at the first click or key. It happened beside any mod with options or keybinds
 - Esc leaves the game's menu pages again while a mod with options or keybinds is on. It reached the game as Space
+- ordnance: a rifle or launcher round with one of the game's grenade effects (`explosion = "molotov"`, `"smoke"`) no longer crashes the game while the map has no decal, such as a crater or a wreck. Nor does a grenade that hits a wall then
+- ordnance: a rifle or launcher round is gone once it goes off. In Mud and Blood 1.0 it rolled on for some seconds, and the newest particle went in its place
+- crash reports no longer suspect a mod for only wrapping `love.update` or `love.draw`, which puts it in every crash
+- `QM.Draw`: a drawing that fails halfway no longer leaves its canvas on, which stopped the game even where the error itself was caught
+- the Vehicles view shows a variant's images where a `[sprites]` rule places them, as the game does. It says when body and turret are not to one scale and gives the line that evens them out
 
 ## 3.1.0
 

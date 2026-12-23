@@ -6018,7 +6018,8 @@
       "additionalProperties": false,
       "properties": {
         "body": {
-          "$ref": "#/definitions/path"
+          "$ref": "#/definitions/path",
+          "description": "Its hull, seen from above, the front at the bottom. Fitted to the box of the game's image for it, whatever the size of the file."
         },
         "call_signs": {
           "$ref": "#/definitions/name_list",
@@ -6111,7 +6112,8 @@
           "$ref": "#/definitions/vehicle_swap"
         },
         "turret": {
-          "$ref": "#/definitions/path"
+          "$ref": "#/definitions/path",
+          "description": "Its turret, fitted to the box of the game's image for it as the body is: draw it on a canvas of the body's size, its pivot in the middle, or the two are not to one scale (a [sprites] draw_size and offset for <tag>Turret evens it out)."
         },
         "turrets": {
           "$ref": "#/definitions/vehicle_turrets"
@@ -6545,7 +6547,8 @@
       "additionalProperties": false,
       "properties": {
         "body": {
-          "$ref": "#/definitions/path"
+          "$ref": "#/definitions/path",
+          "description": "Its hull, seen from above, the front at the bottom. Fitted to the box of the game's image for it, whatever the size of the file."
         },
         "call_signs": {
           "$ref": "#/definitions/name_list"
@@ -6638,7 +6641,8 @@
           "type": "object"
         },
         "turret": {
-          "$ref": "#/definitions/path"
+          "$ref": "#/definitions/path",
+          "description": "Its turret, fitted to the box of the game's image for it as the body is: draw it on a canvas of the body's size, its pivot in the middle, or the two are not to one scale (a [sprites] draw_size and offset for <tag>Turret evens it out)."
         },
         "turrets": {
           "$ref": "#/definitions/vehicle_turrets",

@@ -1829,6 +1829,7 @@
   "modengine.vehicles_view.drawn_later_among_its_layer": "",
   "modengine.vehicles_view.driver_in": "",
   "modengine.vehicles_view.edited_there": "",
+  "modengine.vehicles_view.file_scale": "",
   "modengine.vehicles_view.fired": {
     "one": "",
     "other": ""
@@ -3227,6 +3228,7 @@
   "qm.17b2c6d5": "",
   "qm.17b99d1e": "",
   "qm.17e714e5": "",
+  "qm.17f9efa0": "",
   "qm.17f9f9b5": "",
   "qm.181bcbb7": "",
   "qm.1841e346": "",
@@ -5473,6 +5475,7 @@
   "qm.c6c6ce87": "",
   "qm.c6d12900": "",
   "qm.c6d6a479": "",
+  "qm.c6d6b20b": "",
   "qm.c6dbbf58": "",
   "qm.c6dcf2d4": "",
   "qm.c6e6662f": "",
@@ -6137,6 +6140,7 @@
   "qm.f9f224a8": "",
   "qm.f9fcdee8": "",
   "qm.fa023f1c": "",
+  "qm.fa2021d1": "",
   "qm.fa252f82": "",
   "qm.fa429778": "",
   "qm.fa569fe3": "",

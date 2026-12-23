@@ -29,7 +29,8 @@ neg1 = snd("neg1")
 limonka = { getWidth = function() return 40 end, getHeight = function() return 30 end }
 whiteCircle = { getWidth = function() return 46 end, getHeight = function() return 46 end }
 function randNbr(n) return 1 end
-function stepScale() return 1 end
+function stepScale(at) return at.x >= 0 and 1 end
+function exploScale(at) return at.x >= 0 and 1 end
 function distanceCheck(x1, y1, x2, y2) return math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) end
 function hasPerk() return false end
 function convertedId(id) return id end
@@ -79,6 +80,9 @@ eq(G.register({ id = "bad" }), nil, "a grenade needs a sprite")
 
 -- The skill: the light infantry's second skill arms it; other skills stay the game's.
 G.install()
+-- The game's effects set their loudness by the last decal, and there may be none.
+eq(exploScale(player.deco and player.deco[0]), 1, "no decal on the map: a loudness all the same")
+eq(stepScale(nil), 1, "and for a grenade on a wall")
 specID = 1
 skillClick(2)
 eq(mousePrompt, g.prompt, "the skill arms the grenade")

@@ -8946,6 +8946,19 @@ check(#seen == 1 and not D.taken("decals", "example_broken") and D.taken("decals
 local ok, err = pcall(__qm_layer, "decals", function() error("the game's loop") end)
 check(not ok and tostring(err):find("the game's loop") and D.taken("decals", "example_baker"), "an error in the game's loop is not the taker's")
 check(player.deco == mine, "and the list is back")
+-- What failed halfway, onto a canvas of its own: the screen and the stack are put back.
+do
+  local g, canvas, depth = love.graphics, "screen", 2
+  g.getCanvas, g.setCanvas = function() return canvas end, function(c) canvas = c end
+  g.getStackDepth, g.pop = function() return depth end, function() depth = depth - 1 end
+  g.setShader, g.setScissor, g.setBlendMode = function() end, function() end, function() end
+  local function halfway() canvas, depth = "baked", depth + 2 error("halfway") end
+  check(not pcall(__qm_layer, "decals", halfway) and canvas == "screen" and depth == 2, "an error in the loop leaves no canvas on")
+  D.take("decals", halfway, "example_broken")
+  __qm_layer("decals", loop)
+  check(canvas == "screen" and depth == 2 and not D.taken("decals", "example_broken"), "nor does a taker's")
+  g.getCanvas, g.setCanvas, g.getStackDepth, g.pop = nil, nil, nil, nil
+end
 D.release("decals")
 check(D.taken("decals") == nil, "released")
 -- Registered decals on QuarterMaster's list, drawn after the game's.

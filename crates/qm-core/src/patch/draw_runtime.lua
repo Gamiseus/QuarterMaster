@@ -155,6 +155,8 @@ do
       local t = chain and chain[i or 1]
       if not t then return draw(list) end
       local inner, passed
+      local g = love.graphics
+      local depth, canvas = g.getStackDepth and g.getStackDepth(), g.getCanvas and g.getCanvas()
       local function guarded(f, ...)
         local ok, err = pcall(f, ...)
         if not ok then inner = { err } error(err, 0) end
@@ -167,6 +169,9 @@ do
       end
       local ok, err = pcall(t.fn, list, function(sub) return guarded(draw, sub or list) end, layer, pass)
       if ok then return end
+      -- What stopped halfway may have left its canvas on, and the game can't show a frame then.
+      if depth then while g.getStackDepth() > depth do g.pop() end end
+      if g.setCanvas then g.setCanvas(canvas) g.setShader() g.setScissor() g.setBlendMode("alpha") end
       if inner then error(inner[1], 0) end
       warn(layer .. ": " .. tostring(t.owner) .. "'s drawing failed and is dropped: " .. tostring(err))
       if not passed then pass(list) end

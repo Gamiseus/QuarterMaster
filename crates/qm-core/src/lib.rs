@@ -1793,12 +1793,13 @@ impl QuarterMaster {
             )
         });
 
-        // Also check if `[qm mod_name "source.lua"]:line` appeared in traceback
+        // Also check if `[qm mod_name "source.lua"]:line` is where it failed. The traceback is
+        // asked only without evidence: with it, the findings below weigh the frames.
         if suspected_mod_id.is_none() {
             let mod_chunk_re = Regex::new(r#"\[qm\s+([^\s"]+)\s+"([^"]+)"\]:(\d+)"#).ok();
             if let Some(cap) = mod_chunk_re.as_ref().and_then(|re| {
                 re.captures(error_message)
-                    .or_else(|| re.captures(traceback))
+                    .or_else(|| ev.is_none().then(|| re.captures(traceback)).flatten())
             }) {
                 let group = |i: usize| cap.get(i).map_or("", |m| m.as_str());
                 // The chunk names the module, not its mod: look the mod up (§6.2).
@@ -1889,7 +1890,9 @@ impl QuarterMaster {
         };
         let mut active: Vec<String> = self.launch_config.active_mods.keys().cloned().collect();
         active.sort();
+        let loop_wraps = self.loop_wraps(&frames);
         let findings = crash::findings(&crash::Inputs {
+            loop_wraps: &loop_wraps,
             message: error_message,
             line_owner,
             frames: &frames,
@@ -1901,10 +1904,9 @@ impl QuarterMaster {
         });
         // No patch on the line: the strongest finding that names a mod is the suspect.
         if suspected_mod_id.is_none() {
-            if let Some(f) = findings
-                .iter()
-                .find(|f| f.mod_id.is_some() && f.confidence != "low")
-            {
+            if let Some(f) = findings.iter().find(|f| {
+                f.confidence != "low" && f.mod_id.as_deref().is_some_and(|m| m != "quartermaster")
+            }) {
                 suspected_mod_id = f.mod_id.clone();
                 suspected_patch_id = f.patch_id.clone();
                 suspected_patch_name = f.patch_name.clone();
@@ -2172,6 +2174,31 @@ impl QuarterMaster {
     pub fn loaded_line(&self, file: &str, line: usize) -> Option<String> {
         let text = self.source_text(file)?;
         text.lines().nth(line.checked_sub(1)?).map(str::to_string)
+    }
+
+    /// The mods' frames that called the game's own `love.<callback>` (main.lua), or another mod's
+    /// that does, so only wrap it.
+    fn loop_wraps(&self, frames: &[CrashFrame]) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut in_loop = false;
+        for (i, f) in frames.iter().enumerate() {
+            match f.owner.as_str() {
+                "quartermaster" | "c" => {}
+                "mod" if in_loop => out.push(i),
+                _ => in_loop = f.file == prepare::MAIN_LUA && self.in_love_callback(f),
+            }
+        }
+        out
+    }
+
+    /// Whether a frame's line is in one of the game's `function love.<callback>`.
+    fn in_love_callback(&self, f: &CrashFrame) -> bool {
+        let text = self.source_text(&f.file).unwrap_or_default();
+        text.lines()
+            .take(f.line.unwrap_or(0))
+            .filter(|l| l.starts_with("function ") || l.starts_with("local function "))
+            .last()
+            .is_some_and(|l| l.starts_with("function love."))
     }
 
     /// The text of a chunk the game runs, by the name Lua gives it: a game file QuarterMaster

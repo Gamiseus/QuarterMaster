@@ -887,9 +887,13 @@ impl Service {
             Some((item, SpriteTarget::Qm)) => (item.clone(), SpriteTarget::Qm, "assets"),
             None => (self.game_image_of(global)?, SpriteTarget::Qm, "game"),
         };
+        // A faction's rule places the image whoever's it is.
         let rule = match target {
             SpriteTarget::Faction => map.faction_rules.get(global),
-            SpriteTarget::Qm => map.qm_rules.get(global),
+            SpriteTarget::Qm => map
+                .faction_rules
+                .get(global)
+                .or_else(|| map.qm_rules.get(global)),
         };
         let u = self.sprite_use(images, global, target, rule, (item.width, item.height));
         Some(ShownImage {
