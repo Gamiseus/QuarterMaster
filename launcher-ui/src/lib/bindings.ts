@@ -5752,8 +5752,7 @@ note: string | null }
  */
 export type StructureProfile = { key: string; 
 /**
- * A building's floors' cover while standing, and fortified; one value is written when
- * they are the same.
+ * A building's floors' cover while standing, and fortified (at least 75 unless given).
  */
 floor_standing: number | null; floor_fortified: number | null; zones: StructureZone[] }
 export type StructureSaveRequest = { key: string; 
@@ -6541,17 +6540,19 @@ export type WatchSuggestion = { name: string; checks: string[] }
  */
 export type WikiExample = { section: string; block: number; file: string }
 /**
- * Overrides for the game's `conf.lua` window values. `None`: the game's own value.
+ * What the launcher sets of the game's window. `None`: the game's own value. Full screen and the
+ * window's frame are the game's own options, which it applies over anything set here.
  */
-export type WindowSettings = { vsync?: boolean | null; resizable?: boolean | null; width?: number | null; height?: number | null; borderless?: boolean | null; 
+export type WindowSettings = { vsync?: boolean | null; 
+/**
+ * This and the size count only with `sharp`: without it the game draws 1280 by 720 in the
+ * corner of a larger window.
+ */
+resizable?: boolean | null; width?: number | null; height?: number | null; 
 /**
  * 1-based monitor number.
  */
-display?: number | null; fullscreen?: boolean | null; 
-/**
- * "desktop" | "exclusive".
- */
-fullscreen_type?: string | null; 
+display?: number | null; 
 /**
  * Draw at the window's own resolution instead of 1280 by 720 (`SHARP_WINDOW_LUA`).
  */

@@ -122,6 +122,7 @@ pub const QM_FEATURES: &[&str] = &[
     "weapon_poses",
     "standard_issue",
     "steady_morale",
+    "ui",
 ];
 
 /// Mods this QuarterMaster does not load, whatever their version, because the game it is for has

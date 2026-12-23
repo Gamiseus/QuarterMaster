@@ -109,28 +109,24 @@ pub enum ModsSource {
     Workspace,
 }
 
-/// Overrides for the game's `conf.lua` window values. `None`: the game's own value.
+/// What the launcher sets of the game's window. `None`: the game's own value. Full screen and the
+/// window's frame are the game's own options, which it applies over anything set here.
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WindowSettings {
     #[serde(default)]
     pub vsync: Option<bool>,
+    /// This and the size count only with `sharp`: without it the game draws 1280 by 720 in the
+    /// corner of a larger window.
     #[serde(default)]
     pub resizable: Option<bool>,
     #[serde(default)]
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
-    #[serde(default)]
-    pub borderless: Option<bool>,
     /// 1-based monitor number.
     #[serde(default)]
     pub display: Option<u32>,
-    #[serde(default)]
-    pub fullscreen: Option<bool>,
-    /// "desktop" | "exclusive".
-    #[serde(default)]
-    pub fullscreen_type: Option<String>,
     /// Draw at the window's own resolution instead of 1280 by 720 (`SHARP_WINDOW_LUA`).
     #[serde(default)]
     pub sharp: Option<bool>,
@@ -138,10 +134,21 @@ pub struct WindowSettings {
 
 /// Put at the top of the game's `main.lua` when `WindowSettings::sharp` is on.
 pub const SHARP_WINDOW_LUA: &str = include_str!("sharp_window.lua");
+/// Put there when it is off, for the VSync and monitor picked.
+pub const WINDOW_MODE_LUA: &str = include_str!("window_mode.lua");
+
+#[cfg(test)]
+#[path = "sharp_window_tests.rs"]
+mod sharp_window_tests;
 
 impl WindowSettings {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether any of it changes the game.
+    pub fn counts(&self) -> bool {
+        self.is_sharp() || self.vsync.is_some() || self.display.is_some()
     }
 
     pub fn is_sharp(&self) -> bool {
@@ -159,33 +166,22 @@ impl WindowSettings {
         let mut set = |key: &str, value: String| {
             out.push_str(&format!("    t.window.{key} = {value}\n"));
         };
-        if let Some(v) = self.width {
+        let sharp = self.is_sharp();
+        if let Some(v) = self.width.filter(|_| sharp) {
             set("width", v.to_string());
             set(
                 "minwidth",
                 format!("math.min(t.window.minwidth or {v}, {v})"),
             );
         }
-        if let Some(v) = self.height {
+        if let Some(v) = self.height.filter(|_| sharp) {
             set("height", v.to_string());
             set(
                 "minheight",
                 format!("math.min(t.window.minheight or {v}, {v})"),
             );
         }
-        if let Some(v) = self.fullscreen {
-            set("fullscreen", v.to_string());
-        }
-        if self.is_sharp() {
-            // Exclusive would put the monitor itself at 1280 by 720.
-            set("fullscreentype", format!("{:?}", "desktop"));
-        } else if let Some(v) = &self.fullscreen_type {
-            set("fullscreentype", format!("{v:?}"));
-        }
-        if let Some(v) = self.borderless {
-            set("borderless", v.to_string());
-        }
-        if let Some(v) = self.resizable {
+        if let Some(v) = self.resizable.filter(|_| sharp) {
             set("resizable", v.to_string());
         }
         if let Some(v) = self.vsync {

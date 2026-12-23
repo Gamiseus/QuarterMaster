@@ -4,7 +4,7 @@
   import { Button, FieldRow, Panel, Select, StencilHeading, TextField } from "../../components/ui";
   import { call, errorText } from "../../lib/api";
   import { commands, type WindowSettings } from "../../lib/bindings";
-  import { EMPTY_WINDOW, parseWindowNumber, sameWindow, windowIsEmpty } from "../../lib/settings/window";
+  import { EMPTY_WINDOW, parseWindowNumber, sameWindow, windowCounts, windowIsEmpty } from "../../lib/settings/window";
   import { app } from "../../lib/stores/app.svelte";
   import { game } from "../../lib/stores/game.svelte";
   import { installs } from "../../lib/stores/installs.svelte";
@@ -19,19 +19,11 @@
     { value: "on" as Tri, label: t("common.on") },
     { value: "off" as Tri, label: t("common.off") },
   ];
-  const TYPES = $derived([
-    { value: "", label: t("settings.game_window_card.game_default") },
-    { value: "desktop", label: t("settings.game_window_card.desktop") },
-    { value: "exclusive", label: t("settings.game_window_card.exclusive") },
-  ]);
 
   const saved = $derived(app.settings?.window ?? EMPTY_WINDOW);
   let width = $state("");
   let height = $state("");
   let display = $state("");
-  let fullscreen = $state<Tri>("");
-  let fullscreenType = $state("");
-  let borderless = $state<Tri>("");
   let resizable = $state<Tri>("");
   let vsync = $state<Tri>("");
   let sharp = $state<Tri>("");
@@ -41,9 +33,6 @@
     width = w.width ? String(w.width) : "";
     height = w.height ? String(w.height) : "";
     display = w.display ? String(w.display) : "";
-    fullscreen = tri(w.fullscreen);
-    fullscreenType = w.fullscreen_type ?? "";
-    borderless = tri(w.borderless);
     resizable = tri(w.resizable);
     vsync = tri(w.vsync);
     sharp = tri(w.sharp);
@@ -59,13 +48,12 @@
     width: parseWindowNumber(width),
     height: parseWindowNumber(height),
     display: parseWindowNumber(display),
-    fullscreen: bool(fullscreen),
-    fullscreen_type: fullscreenType === "" ? null : fullscreenType,
-    borderless: bool(borderless),
     resizable: bool(resizable),
     vsync: bool(vsync),
     sharp: bool(sharp),
   });
+  /** Without it the game draws 1280 by 720 in the corner of a larger window. */
+  const sized = $derived(sharp === "on");
   const changed = $derived(!sameWindow(draft, saved));
   const blocked = $derived(
     !app.startupDone ? t("common.after_startup") : game.isBusy ? t("settings.game_window_card.close_game") : installs.blockReason(),
@@ -78,9 +66,9 @@
       const settings = await call(commands.windowSettingsSet(next), { expect: ["invalid_input"] });
       app.setSettings(settings);
       toasts.info(
-        windowIsEmpty(next)
-          ? t("settings.game_window_card.reset_done")
-          : t("settings.game_window_card.saved"),
+        windowCounts(next)
+          ? t("settings.game_window_card.saved")
+          : t("settings.game_window_card.reset_done"),
       );
     } catch (e) {
       toasts.error(t("settings.game_window_card.not_saved"), errorText(e));
@@ -95,28 +83,20 @@
   <p class="qm-muted note">
     {t("settings.game_window_card.left_on_game_default_a")}
   </p>
+  <p class="qm-muted note">{t("settings.game_window_card.games_own_options")}</p>
   <div class="settings-fields">
-    <FieldRow label={t("settings.game_window_card.window_size")} help={t("settings.game_window_card.size_help")}>
-      <span class="size">
-        <TextField class="number" label={t("settings.game_window_card.window_width")} hideLabel type="number" min="320" max="16384" placeholder="1280" bind:value={width} />
-        <span aria-hidden="true">x</span>
-        <TextField class="number" label={t("settings.game_window_card.window_height")} hideLabel type="number" min="320" max="16384" placeholder="720" bind:value={height} />
-      </span>
-    </FieldRow>
     <FieldRow label={t("settings.game_window_card.sharp")} help={t("settings.game_window_card.sharp_help")}>
       <Select label={t("settings.game_window_card.sharp")} hideLabel class="control-select" items={choices(false)} bind:value={sharp} />
     </FieldRow>
-    <FieldRow label={t("settings.game_window_card.fullscreen")}>
-      <Select label={t("settings.game_window_card.fullscreen")} hideLabel class="control-select" items={choices(false)} bind:value={fullscreen} />
-    </FieldRow>
-    <FieldRow label={t("settings.game_window_card.fullscreen_type")} help={t("settings.game_window_card.type_help")}>
-      <Select label={t("settings.game_window_card.fullscreen_type")} hideLabel class="control-select" items={TYPES} bind:value={fullscreenType} />
-    </FieldRow>
-    <FieldRow label={t("settings.game_window_card.borderless_window")} help={t("settings.game_window_card.borderless_help")}>
-      <Select label={t("settings.game_window_card.borderless_window")} hideLabel class="control-select" items={choices(true)} bind:value={borderless} />
+    <FieldRow label={t("settings.game_window_card.window_size")} help={t("settings.game_window_card.size_help")}>
+      <span class="size">
+        <TextField class="number" label={t("settings.game_window_card.window_width")} hideLabel type="number" min="320" max="16384" placeholder="1280" disabled={!sized} bind:value={width} />
+        <span aria-hidden="true">x</span>
+        <TextField class="number" label={t("settings.game_window_card.window_height")} hideLabel type="number" min="320" max="16384" placeholder="720" disabled={!sized} bind:value={height} />
+      </span>
     </FieldRow>
     <FieldRow label={t("settings.game_window_card.resizable_window")} help={t("settings.game_window_card.resizable_help")}>
-      <Select label={t("settings.game_window_card.resizable_window")} hideLabel class="control-select" items={choices(false)} bind:value={resizable} />
+      <Select label={t("settings.game_window_card.resizable_window")} hideLabel class="control-select" items={choices(false)} disabled={!sized} bind:value={resizable} />
     </FieldRow>
     <FieldRow label={t("settings.game_window_card.vsync")} help={t("settings.game_window_card.vsync_help")}>
       <Select label={t("settings.game_window_card.vsync")} hideLabel class="control-select" items={choices(true)} bind:value={vsync} />

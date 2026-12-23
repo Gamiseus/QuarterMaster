@@ -44,12 +44,15 @@ test("game window values are applied and can go back to the game's", async ({ pa
   await openSettings(page);
   const apply = page.getByRole("button", { name: "Apply", exact: true });
   await expect(apply).toBeDisabled();
+  // The size needs Sharp picture.
+  await expect(page.getByRole("spinbutton", { name: "Window width" })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: /^Resizable window/ })).toBeDisabled();
+  await page.getByRole("combobox", { name: /^Sharp picture/ }).click();
+  await page.getByRole("option", { name: "On", exact: true }).click();
   await page.getByRole("spinbutton", { name: "Window width" }).fill("1920");
   await page.getByRole("spinbutton", { name: "Window height" }).fill("1080");
   await page.getByRole("combobox", { name: /^VSync/ }).click();
   await page.getByRole("option", { name: "Off" }).click();
-  await page.getByRole("combobox", { name: /^Sharp picture/ }).click();
-  await page.getByRole("option", { name: "On", exact: true }).click();
   await apply.click();
   await expect(page.getByText("Saved. The Game window settings mod is on in this profile.")).toBeVisible();
   await expect(apply).toBeDisabled();

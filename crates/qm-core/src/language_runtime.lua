@@ -366,8 +366,8 @@ font_files = nil
 local newFont0, made = lg.newFont, {}
 local function complete(font, size)
   if #files == 0 or not font then return font end
-  -- A font made with more pixels (a sharp window) needs the pack's with as many, or their letters
-  -- come out smaller than its own.
+  -- A font made with more pixels (Sharp picture) needs the pack's with as many, or their letters are
+  -- blurred beside its own.
   local dpi = font.getDPIScale and font:getDPIScale() or 1
   local key = size .. "@" .. dpi
   if not made[key] then

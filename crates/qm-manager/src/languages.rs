@@ -390,8 +390,12 @@ pub struct PackCheck {
     /// The texts of the example pack this one lacks, and how many the example has.
     pub game_missing: Vec<String>,
     pub game_total: usize,
-    pub launcher_missing: usize,
+    /// Launcher texts still in English, as (key, English).
+    pub launcher_missing: Vec<(String, String)>,
     pub launcher_total: usize,
+    /// The same for QuarterMaster's own messages, the `qm.` keys.
+    pub messages_missing: usize,
+    pub messages_total: usize,
 }
 
 /// Checks the pack at `source`, a zip or a folder, and compares it with the example pack.
@@ -404,30 +408,32 @@ pub fn check_pack(source: &Path) -> Result<PackCheck, String> {
         only_folder(temp.path())
     };
     let pack = Pack::load(&root)?;
-    let filled = |text: Option<String>| -> std::collections::BTreeSet<String> {
-        let json = text.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        let Some(serde_json::Value::Object(map)) = json else {
-            return Default::default();
-        };
-        map.into_iter()
-            .filter(|(_, v)| !v.as_str().is_some_and(str::is_empty))
-            .map(|(k, _)| k)
-            .collect()
-    };
-    let keys = |name: &str| -> Vec<String> {
-        example_text(name)
-            .and_then(|t| {
-                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).ok()
-            })
-            .map(|m| m.into_iter().map(|(k, _)| k).collect())
+    let map = |text: Option<String>| -> serde_json::Map<String, serde_json::Value> {
+        text.and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default()
     };
     let has: std::collections::BTreeSet<&str> = pack.game.iter().map(|e| e.en.as_str()).collect();
-    let launcher = filled(fs::read_to_string(root.join("launcher.json")).ok());
-    let (game, texts) = (keys("game.json"), keys("launcher.json"));
+    let game: Vec<String> = map(example_text("game.json"))
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    let english = map(example_text("launcher.json"));
+    let launcher = map(fs::read_to_string(root.join("launcher.json")).ok());
+    let blank = |v: &serde_json::Value| match v {
+        serde_json::Value::Object(forms) => forms.values().all(|f| f.as_str() == Some("")),
+        v => v.as_str() == Some(""),
+    };
+    // A copy of the example starts as English: what was not touched is not translated.
+    let translated = |k: &String| {
+        launcher
+            .get(k)
+            .is_some_and(|v| !blank(v) && english.get(k) != Some(v))
+    };
+    let (messages, texts): (Vec<_>, Vec<_>) =
+        english.iter().partition(|(k, _)| k.starts_with("qm."));
     Ok(PackCheck {
         game_texts: pack.game.len(),
-        launcher_texts: launcher.len(),
+        launcher_texts: launcher.keys().filter(|k| translated(k)).count(),
         fonts: pack.fonts.len(),
         game_total: game.len(),
         game_missing: game
@@ -435,7 +441,16 @@ pub fn check_pack(source: &Path) -> Result<PackCheck, String> {
             .filter(|k| !has.contains(k.as_str()))
             .collect(),
         launcher_total: texts.len(),
-        launcher_missing: texts.iter().filter(|k| !launcher.contains(*k)).count(),
+        launcher_missing: texts
+            .into_iter()
+            .filter(|(k, _)| !translated(k))
+            .map(|(k, v)| {
+                let text = v.as_str().or_else(|| v["other"].as_str());
+                (k.clone(), text.unwrap_or_default().to_string())
+            })
+            .collect(),
+        messages_total: messages.len(),
+        messages_missing: messages.iter().filter(|(k, _)| !translated(k)).count(),
         meta: pack.meta,
         left_out: pack.left_out,
     })
@@ -771,7 +786,8 @@ mod tests {
                 ("game.json", r#"{"Options":"Optionen","{1#} x":"nichts"}"#),
                 (
                     "launcher.json",
-                    r#"{"common.cancel":"Abbrechen","common.close":""}"#,
+                    r#"{"common.cancel":"Abbrechen","common.close":"","common.clone":"Clone",
+                        "app.synced":{"one":"","other":""}}"#,
                 ),
             ],
         );
@@ -781,7 +797,20 @@ mod tests {
             (1, 1, 1)
         );
         assert!(c.game_total > 1000 && c.game_missing.len() == c.game_total - 1);
-        assert_eq!(c.launcher_missing, c.launcher_total - 1);
+        // Left out, blank and still the English of the example: none is translated.
+        assert_eq!(c.launcher_missing.len(), c.launcher_total - 1);
+        for (key, english) in [
+            ("common.close", "Close"),
+            ("common.clone", "Clone"),
+            ("app.synced", "Synced {count} workspace mods."),
+        ] {
+            assert!(
+                c.launcher_missing
+                    .contains(&(key.to_string(), english.to_string())),
+                "{key}"
+            );
+        }
+        assert!(c.messages_total > 1000 && c.messages_missing == c.messages_total);
     }
 
     #[test]

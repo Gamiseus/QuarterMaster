@@ -8,7 +8,12 @@ A pack holds texts and fonts, nothing that runs. Steam achievements stay on whil
 
 1. Copy the folder `languages/example` and name the copy after your language's code.
 2. Fill in `language.json`: the code, the language's name in the language itself (`Deutsch`), its name in English, a version and who made it.
-3. Fill in the texts of `game.json` and `launcher.json`. Every text of both is there with an empty translation. For `launcher.json`, the English is in `launcher-ui/src/locales/en.json` under the same keys.
+3. Translate `launcher.json` and `game.json`. Both files of the example hold every text in English:
+
+   - `launcher.json` has a key on the left, which says where the text is used, and the English on the right. Write your translation over the English: `"common.cancel": "Cancel"` becomes `"common.cancel": "Abbrechen"`.
+   - `game.json` has the English on the left. Write your translation between the empty quotes on the right.
+
+Keep `languages/example` as it is: it is your reference once the English in your copy is gone. Translation programs that work on JSON files take its `launcher.json` as the source and yours as the target.
 
 | File | Holds |
 | --- | --- |
@@ -73,7 +78,7 @@ Arabic and Hebrew don't work in the game: it can't write from right to left.
 
 In the launcher, **Settings > Appearance > Language > Add from a file** takes your pack as a `.zip` and switches to it. Adding it again replaces it.
 
-`qm language check <folder or zip>` checks a pack as the launcher and the game do. It names each text that can't be used and why, and counts what is still in English. `qm.exe` comes with QuarterMaster.
+`qm language check <folder or zip>` checks a pack as the launcher and the game do. It names each text that can't be used and why, counts what is still in English and lists the first 20 of each file, with the English. A text that is the same in your language, such as `GitHub`, is counted too; leave it. `qm.exe` comes with QuarterMaster.
 
 ## Sending it
 

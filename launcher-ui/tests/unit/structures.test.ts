@@ -151,6 +151,17 @@ describe("cover", () => {
     expect(n[0] * 200 + n[1] * 20).toBeCloseTo(0);
   });
 
+  it("gives at least 75 once fortified, unless the profile has a value for it", () => {
+    const f = floors[0];
+    expect(floorCover(profile([], { floor_standing: 20 }), f, "fortified")).toBe(75);
+    expect(floorCover(profile([], { floor_standing: 90 }), f, "fortified")).toBe(90);
+    const cover = (z: StructureZone) => coverAt(profile([z]), [], "fortified", [0, 0], [0, -200], 0).cover;
+    expect(cover(box)).toBe(75);
+    expect(cover({ ...box, cover: 85 })).toBe(85);
+    expect(cover({ ...box, when: ["fortified"] })).toBe(40);
+    expect(coverAt(profile([box]), [], "standing", [0, 0], [0, -200], 0).cover).toBe(40);
+  });
+
   it("has a profile's floor cover over the game's, and 75 fortified", () => {
     const f = floors[0];
     expect(floorCover(profile([]), f, "standing")).toBe(50);

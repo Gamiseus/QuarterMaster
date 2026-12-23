@@ -893,6 +893,9 @@ pub const STANDARD_ISSUE_FEATURE: &str = "standard_issue";
 /// The feature name a mod lists for a buff's `morale_per_second` (3.1.0).
 pub const STEADY_MORALE_FEATURE: &str = "steady_morale";
 
+/// The feature name a mod lists for the menus mods share, `QM.UI` (3.2.0).
+pub const UI_FEATURE: &str = "ui";
+
 /// The vehicles with a main gun in a turret, which `fixed_gun` can fix in the hull.
 pub const TURRET_GUN_VEHICLES: &[&str] = &[
     "sherman",

@@ -8,7 +8,7 @@ use crate::jobs::{JobId, JobKind};
 use crate::ops::mods::is_plain_id;
 use crate::service::Service;
 use qm_manager::profiles::VANILLA_ID;
-use qm_manager::storage::{ModsSource, WindowSettings, SHARP_WINDOW_LUA};
+use qm_manager::storage::{ModsSource, WindowSettings, SHARP_WINDOW_LUA, WINDOW_MODE_LUA};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -158,7 +158,7 @@ impl Service {
     }
 
     /// Stores the game window settings and writes them into the launcher's own mod, which is
-    /// turned on in the active profile. With every value left to the game the mod is removed.
+    /// turned on in the active profile. When none of the values changes the game the mod is removed.
     pub fn window_settings_set(&self, window: WindowSettings) -> QmResult<SettingsView> {
         validate_window(&window)?;
         self.ensure_not_running()?;
@@ -170,42 +170,66 @@ impl Service {
         self.notify(Scope::Settings);
 
         let installed = paths.library_dir.join(WINDOW_MOD_ID).is_dir();
-        if window.is_empty() {
+        if !window.counts() {
             if installed {
                 self.mod_uninstall(WINDOW_MOD_ID)?;
             }
             return Ok(self.settings_view(&s));
         }
+        self.write_window_mod(&window)?;
+        // First use: on in the active profile. Later the user's own choice stands.
+        if !installed {
+            let _edit = self.lock_profile_edit();
+            if let Ok(mut p) = self.active_profile() {
+                if p.id != VANILLA_ID && !p.enabled_mods.iter().any(|m| m == WINDOW_MOD_ID) {
+                    p.enabled_mods.push(WINDOW_MOD_ID.to_string());
+                    self.commit_active_profile(p)?;
+                }
+            }
+        }
+        self.after_mod_import(&[WINDOW_MOD_ID.to_string()])?;
+        Ok(self.settings_view(&s))
+    }
+
+    /// The mod in the library is a copy from when the settings were applied: after an update of
+    /// QuarterMaster that writes it otherwise it is written again, or removed when none of the
+    /// values changes the game. A mod the user removed stays removed.
+    pub(crate) fn window_mod_catch_up(&self) {
+        let paths = self.paths();
+        let window = paths.load_settings().window;
+        let dir = paths
+            .library_dir
+            .join(WINDOW_MOD_ID)
+            .join(WINDOW_MOD_VERSION);
+        let current = window_mod_files(&window)
+            .iter()
+            .filter(|(name, _)| *name != "mod.json") // the library writes its own form of it
+            .all(|(name, text)| std::fs::read_to_string(dir.join(name)).is_ok_and(|t| t == *text));
+        if !dir.is_dir() || (window.counts() && current) {
+            return;
+        }
+        let done = if window.counts() {
+            self.write_window_mod(&window)
+                .and_then(|()| self.after_mod_import(&[WINDOW_MOD_ID.to_string()]))
+        } else {
+            self.mod_uninstall(WINDOW_MOD_ID)
+        };
+        if let Err(e) = done {
+            log::error!(
+                "the game window settings mod was not renewed: {}",
+                e.message
+            );
+        }
+    }
+
+    /// Writes the window settings mod into the library, over the one that is there.
+    fn write_window_mod(&self, window: &WindowSettings) -> QmResult<()> {
+        let paths = self.paths();
         let stage = paths.cache_dir.join("window-mod").join(WINDOW_MOD_ID);
         // A leftover stage is only clutter in the cache folder.
         drop(std::fs::remove_dir_all(&stage));
         std::fs::create_dir_all(&stage).or_kind(ErrorKind::Io)?;
-        let manifest = serde_json::json!({
-            "schema_version": 1,
-            "id": WINDOW_MOD_ID,
-            "name": "Game window settings",
-            "version": WINDOW_MOD_VERSION,
-            "authors": ["QuarterMaster"],
-            "description": "The window size, fullscreen, vsync and monitor picked in the launcher's Settings. Written by the launcher: change the values there.",
-            "category": "Launcher",
-            "load_priority": 900,
-        });
-        let mut toml = format!(
-            "[manifest]\nversion = \"{WINDOW_MOD_VERSION}\"\npriority = 900\n\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:conf\"\nname = \"Window values\"\ntarget = \"conf.lua\"\nposition = \"append\"\nsources = [\"window.lua\"]\n"
-        );
-        let mut files = vec![("window.lua", window.conf_lua())];
-        if window.is_sharp() {
-            toml.push_str(&format!(
-                "\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:sharp\"\nname = \"Sharp picture\"\ntarget = \"main.lua\"\nposition = \"prepend\"\nsources = [\"sharp_window.lua\"]\n"
-            ));
-            files.push(("sharp_window.lua", SHARP_WINDOW_LUA.to_string()));
-        }
-        files.push((
-            "mod.json",
-            serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-        ));
-        files.push(("qm.toml", toml));
-        for (name, text) in files {
+        for (name, text) in window_mod_files(window) {
             std::fs::write(stage.join(name), text).or_kind(ErrorKind::Io)?;
         }
         {
@@ -222,18 +246,7 @@ impl Service {
         }
         // A leftover stage is only clutter in the cache folder.
         drop(std::fs::remove_dir_all(&stage));
-        // First use: on in the active profile. Later the user's own choice stands.
-        if !installed {
-            let _edit = self.lock_profile_edit();
-            if let Ok(mut p) = self.active_profile() {
-                if p.id != VANILLA_ID && !p.enabled_mods.iter().any(|m| m == WINDOW_MOD_ID) {
-                    p.enabled_mods.push(WINDOW_MOD_ID.to_string());
-                    self.commit_active_profile(p)?;
-                }
-            }
-        }
-        self.after_mod_import(&[WINDOW_MOD_ID.to_string()])?;
-        Ok(self.settings_view(&s))
+        Ok(())
     }
 
     /// Stores which set of mods and profiles to use. It takes effect when the launcher
@@ -592,6 +605,47 @@ impl Service {
     }
 }
 
+/// The files of the window settings mod for these values.
+fn window_mod_files(window: &WindowSettings) -> Vec<(&'static str, String)> {
+    let manifest = serde_json::json!({
+        "schema_version": 1,
+        "id": WINDOW_MOD_ID,
+        "name": "Game window settings",
+        "version": WINDOW_MOD_VERSION,
+        "authors": ["QuarterMaster"],
+        "description": "The game window's settings picked in the launcher's Settings. Written by the launcher: change the values there.",
+        "category": "Launcher",
+        "load_priority": 900,
+    });
+    let (id, name, file, script) = if window.is_sharp() {
+        (
+            "sharp",
+            "Sharp picture",
+            "sharp_window.lua",
+            SHARP_WINDOW_LUA,
+        )
+    } else {
+        (
+            "mode",
+            "VSync and monitor",
+            "window_mode.lua",
+            WINDOW_MODE_LUA,
+        )
+    };
+    let toml = format!(
+        "[manifest]\nversion = \"{WINDOW_MOD_VERSION}\"\npriority = 900\n\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:conf\"\nname = \"Window values\"\ntarget = \"conf.lua\"\nposition = \"append\"\nsources = [\"window.lua\"]\n\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:{id}\"\nname = \"{name}\"\ntarget = \"main.lua\"\nposition = \"prepend\"\nsources = [\"{file}\"]\n"
+    );
+    vec![
+        ("window.lua", window.conf_lua()),
+        (file, script.to_string()),
+        (
+            "mod.json",
+            serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+        ),
+        ("qm.toml", toml),
+    ]
+}
+
 fn validate_window(w: &WindowSettings) -> QmResult<()> {
     for (label, v) in [("width", w.width), ("height", w.height)] {
         if v.is_some_and(|v| !WINDOW_SIZE.contains(&v)) {
@@ -602,13 +656,6 @@ fn validate_window(w: &WindowSettings) -> QmResult<()> {
     }
     if w.display.is_some_and(|d| !(1..=16).contains(&d)) {
         return Err(invalid("The monitor number must be 1 to 16.".to_string()));
-    }
-    if let Some(t) = &w.fullscreen_type {
-        if t != "desktop" && t != "exclusive" {
-            return Err(invalid(format!(
-                "The fullscreen type must be desktop or exclusive (got {t:?})."
-            )));
-        }
     }
     Ok(())
 }

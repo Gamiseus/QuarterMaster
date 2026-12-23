@@ -6,7 +6,7 @@
     "description": "A profile for the structure drawn with this image: a building's base name (church), a map object's image (sandBags, ruins1, church_destroyed), a file of the mod (\"art/hut.png\") or another mod's (\"other_mod:art/hut.png\").",
     "properties": {
       "floor_cover": {
-        "description": "A building's floors' cover, 0 to 100: one value, or { standing, fortified }.",
+        "description": "A building's floors' cover, 0 to 100: one value, or { standing, fortified }. Fortified, at least 75 unless a value is given for it.",
         "oneOf": [
           {
             "type": "number"
@@ -52,7 +52,7 @@
               "type": "array"
             },
             "cover": {
-              "description": "Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it.",
+              "description": "Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Once the structure is fortified, a zone that also holds while it stands gives at least 75, as the game does. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it.",
               "type": "number"
             },
             "facing": {
@@ -127,7 +127,7 @@
               "type": "number"
             },
             "when": {
-              "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set.",
+              "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set. For cover of its own once fortified, give a zone for standing and one for fortified.",
               "oneOf": [
                 {
                   "enum": [

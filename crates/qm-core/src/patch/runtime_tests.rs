@@ -8323,6 +8323,59 @@ check(fl.cover == 70, "floor_cover fortified: " .. tostring(fl.cover))
 local covers = {}
 for _, z in ipairs(S.at(825, 525)) do covers[#covers + 1] = z.cover end
 check(#covers == 1 and covers[1] == 90, "the fortified zone: " .. table.concat(covers, ","))
+-- A floor the profile has at 75 already, with nothing said of a fortified one: the game's 75 then,
+-- not the floor's own cover from before.
+do
+  local keep = player
+  player = { gameState = 1, placeables = {}, deco = {}, rocks = {}, groundType = { floor(21, 900, 400, 200, 200), floor(23, 2900, 400, 200, 200) },
+    buildings = { { name = "barn", x = 1000, y = 500, rotation = 0, cheeseID = 21, fortified = 0 },
+      { name = "barn", x = 3000, y = 500, rotation = 0, cheeseID = 23, fortified = 0 } } }
+  S.define("barn", { floor_cover = { standing = 75 } })
+  S.rebuild()
+  fortify(1000, 500)
+  S.rebuild()
+  check(player.groundType[1].cover == 75, "standing = 75 and fortified: " .. player.groundType[1].cover)
+  S.strip(player.groundType)
+  check(player.groundType[2].cover == 50, "the other barn's floor is still its own: " .. player.groundType[2].cover)
+  -- Fortified, at once and with no sight line asked about in between: at least the game's 75, but
+  -- as written for a value or a zone of the fortified building's own.
+  local box = { -90, -90, 90, 90 }
+  local function cover(profile)
+    player.groundType, player.buildings[1].fortified = { floor(21, 900, 400, 200, 200) }, 0
+    S.define("barn", profile)
+    S.rebuild()
+    local before = player.groundType[1].cover
+    fortify(1000, 500)
+    return before .. " " .. player.groundType[1].cover
+  end
+  for _, c in ipairs({
+    { "one value", { floor_cover = 40 }, "40 75" }, { "one over 75", { floor_cover = 90 }, "90 90" },
+    { "one for each", { floor_cover = { standing = 40, fortified = 60 } }, "40 60" },
+    { "a fortified one alone", { floor_cover = { fortified = 80 } }, "50 80" },
+    { "a zone", { zones = { { box = box, cover = 40 } } }, "40 75" }, { "a zone over 75", { zones = { { box = box, cover = 85 } } }, "85 85" },
+    { "a zone for each", { zones = { { box = box, cover = 40, when = "standing" }, { box = box, cover = 60, when = "fortified" } } }, "40 60" },
+  }) do local got = cover(c[2]) check(got == c[3], c[1] .. ": " .. got) end
+  check(S.zones({ key = "barn" })[1].state == "fortified", "the zone's state")
+  -- A ruin the game fortifies gets another name.
+  player.deco[1] = { name = "ruins1", x = 5000, y = 500, size = 10, rotation = 0 }
+  S.rebuild()
+  local n = #S.zones({ key = "ruins1" })
+  player.deco[1].name = "fortified_ruins1"
+  S.rebuild()
+  local z = S.zones({ key = "ruins1" })
+  check(n > 0 and #z == n and z[1].state == "fortified", "a fortified ruin keeps its zones: " .. n .. ", " .. #z)
+  -- A cover-only profile follows the map when a man is shot at.
+  S.define("barn", { floor_cover = 40 })
+  S.rebuild()
+  player.buildings[1].fortified, player.groundType = 0, { floor(21, 900, 400, 200, 200) }
+  S.checked = -1e9
+  player.buildings[#player.buildings + 1] = { name = "barn", x = 9000, y = 500, rotation = 0, cheeseID = 24, fortified = 0 }
+  savedByCover({ x = 1000, y = 500 }, { x = 0, y = 500, penetration = 0 })
+  check(player.groundType[#player.groundType].cover == 40, "matched again at a shot: " .. player.groundType[#player.groundType].cover)
+  S.define("barn", nil)
+  player = keep
+  S.rebuild()
+end
 
 -- Destroyed: the wreck takes the destroyed zones.
 destruction(1000, 500, 50)
@@ -9455,6 +9508,89 @@ check(with("light", "tommy") == "tommy", "a gun the game leaves stays")
 check(with("intel", "mp40") == "mp40!", "intel: the game's own rule")
 player.bcModStandard = 0
 check(with("light", "mp40") == "mp40!", "no condition: the game's answer")
+done()
+"#,
+    );
+}
+
+/// The game's menus shared by mods: the last in the load order draws a page, one that passes or
+/// fails leaves it to the next and then to the game, and a click finds only what was drawn.
+#[test]
+fn ui_pages() {
+    run(
+        &["ui_runtime.lua"],
+        r#"
+unpack = unpack or table.unpack
+local depth, mx, my = 0, 0, 0
+local font = { getWidth = function(_, s) return #s * 10 end, getHeight = function() return 20 end, getWrap = function(_, s) return 0, { s } end }
+love = { mouse = { getPosition = function() return mx, my end, getX = function() return mx end },
+  graphics = setmetatable({ push = function() depth = depth + 1 end, pop = function() depth = depth - 1 end,
+    getStackDepth = function() return depth end }, { __index = function() return function() end end }) }
+local said = {}
+QM = { Log = { warn = function(_, text) said[#said + 1] = text end } }
+package.loaded["qm"] = { about = "return { mods = { { id = 'early' }, { id = 'late' } } }" }
+package.loaded["includes/trenchUI"] = { font = function() return font end, panel = function() end, button = function() end }
+Button = { new = function(x, y, w, h, id) return { X = x, Y = y, width = w, height = h, label = id } end }
+buttons, menuPage, player = {}, 2, { gameState = 1 }
+local drawn, got = {}, {}
+MemorialView = { reading = function() return false end, open = function() end }
+MainMenu = { active = function() return false end, buttons = function() end }
+function drawState1() drawn[#drawn + 1] = "game" end
+function buttonUpdateMenu() buttons = { { label = "games_own" } } end
+love.mousepressed = function(x, y) got[#got + 1] = "press " .. x end
+love.mousereleased = function(x, y) got[#got + 1] = "release " .. x end
+love.keypressed = function(k) got[#got + 1] = k end
+--RUNTIMES--
+local U = QM.UI
+local before = drawState1
+U.start()
+check(drawState1 == before and not U.installed, "nothing registered, nothing wrapped")
+local function frame() drawn = {} drawState1() buttonUpdateMenu(0) return table.concat(drawn, " ") end
+local function click(x, y) mx, my, got = x, y, {} love.mousepressed(x, y, 1) love.mousereleased(x, y, 1) end
+
+local ran = 0
+U.replace("late", "career", function(below) drawn[#drawn + 1] = "late" below() U.hit(0, 0, 50, 50, { run = function() ran = ran + 1 end }) end)
+check(U.installed and U.screen() == "career", "wrapped with the first one")
+check(frame() == "late game", "below is the game's")
+check(#buttons == 2 and buttons[1].label == "games_own", "its buttons and the game's")
+U.replace("early", { "career", "squad" }, function() drawn[#drawn + 1] = "early" U.hit(100, 0, 50, 50, { id = "menu_back" }) end)
+check(U.drawn_by("career") == "late", "the load order counts, not when it was registered")
+check(frame() == "late early", "below is the next mod's")
+check(#buttons == 2 and buttons[1].label == "menu_back", "their buttons only")
+click(10, 10)
+check(ran == 1 and #got == 0, "a click runs, and the game sees none of it")
+click(300, 300)
+check(ran == 1 and got[1] == "press 300" and got[2] == "release 300", "elsewhere the game does")
+love.mousepressed(10, 10, 1) love.mousereleased(300, 300, 1)
+check(ran == 1, "let go beside it, nothing")
+
+menuPage = 3
+check(frame() == "early", "another page")
+click(10, 10)
+check(ran == 1, "a button of a page that is gone is gone")
+U.replace("late", "squad", function() return false end)
+check(frame() == "early" and #said == 0, "one that passes")
+U.replace("late", "squad", function() U.hit(0, 0, 9, 9, { id = "bad" }) love.graphics.push() error("made to fail") end, { key = function() return true end })
+check(frame() == "early" and #said == 1 and depth == 0, "one that fails is left out, its graphics state too")
+check(buttons[1].label == "menu_back" and #buttons == 1, "and its buttons")
+got = {} love.keypressed("k")
+check(got[1] == "k", "and its keys")
+frame()
+check(#said == 1, "said once")
+U.replace("late", "squad", function() end, { key = function(k) return k == "k" end, press = function(x, y) return x + 1, y end })
+frame() got = {} love.keypressed("k") love.keypressed("j")
+check(#got == 1 and got[1] == "j", "a key it takes")
+love.mousepressed(5, 5, 1)
+check(got[2] == "press 6", "a press told to the game elsewhere")
+
+U.over("early", "*", function(page) drawn[#drawn + 1] = "over " .. page end)
+menuPage = 12
+check(frame() == "game over credits", "on top of the game's page")
+check(not U.draw_part("letter", 1), "no part")
+U.part("early", "letter", function(s) drawn[#drawn + 1] = "paper" return s == 1 end)
+check(U.draw_part("letter", 1) and not U.draw_part("letter", 2), "a part, unless it passes")
+player.gameState = 0
+check(U.screen() == nil and frame() == "game", "a battle has no page")
 done()
 "#,
     );

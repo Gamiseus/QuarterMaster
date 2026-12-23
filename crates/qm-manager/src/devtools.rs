@@ -3199,6 +3199,12 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod has a map taller than the game's 720. The generator fills all of it, but a battle stays in the top 720 unless a mod moves the camera and the fighting down, or \"{tall}\" in \"qm_features\" has QuarterMaster do it (3.1.0)."
         )));
     }
+    let ui = qm_schema::faction::vanilla::UI_FEATURE;
+    if uses("QM.UI") && !listed(ui) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua uses QM.UI. Add \"{ui}\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.2.0 has no QM.UI."
+        )));
+    }
     let camera = qm_schema::faction::vanilla::CAMERA_FEATURE;
     if uses("QM.Camera") && !listed(camera) {
         out.push(ManifestDiagnostic::warning(format!(

@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_WINDOW, parseWindowNumber, sameWindow, windowIsEmpty } from "../../src/lib/settings/window";
+import { EMPTY_WINDOW, parseWindowNumber, sameWindow, windowCounts, windowIsEmpty } from "../../src/lib/settings/window";
 
 describe("game window settings", () => {
   it("an untouched form is the game's own values", () => {
     expect(windowIsEmpty(EMPTY_WINDOW)).toBe(true);
     expect(windowIsEmpty({ ...EMPTY_WINDOW, vsync: false })).toBe(false);
+  });
+
+  it("size and resizable change the game only with Sharp picture", () => {
+    expect(windowCounts({ ...EMPTY_WINDOW, width: 1920, resizable: true })).toBe(false);
+    expect(windowCounts({ ...EMPTY_WINDOW, width: 1920, sharp: true })).toBe(true);
+    expect(windowCounts({ ...EMPTY_WINDOW, vsync: false })).toBe(true);
+    expect(windowCounts({ ...EMPTY_WINDOW, display: 2 })).toBe(true);
   });
 
   it("values compare by field, whatever order they come in", () => {

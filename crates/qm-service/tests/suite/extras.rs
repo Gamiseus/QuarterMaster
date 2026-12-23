@@ -342,98 +342,115 @@ fn window_settings_become_a_mod_on_conf_lua() {
         svc.window_settings_set(bad).unwrap_err().kind,
         ErrorKind::InvalidInput
     );
-    let bad = WindowSettings {
-        fullscreen_type: Some("windowed".into()),
-        ..Default::default()
+    let dir = fx.paths.library_dir.join(WINDOW_MOD_ID).join("1.0.0");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let idle = || assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
+    let active = fx.paths.load_settings().active_profile_id;
+    let enabled = || {
+        svc.profile_get(&active)
+            .unwrap()
+            .enabled_mods
+            .contains(&WINDOW_MOD_ID.to_string())
     };
-    assert_eq!(
-        svc.window_settings_set(bad).unwrap_err().kind,
-        ErrorKind::InvalidInput
-    );
+    // The patch engine takes both patches: on conf.lua and on main.lua.
+    let applies = || {
+        svc.warm_vanilla();
+        idle();
+        support::idle(&svc);
+        let Loadable::Ready(sim) = svc.simulation_get() else {
+            panic!("no simulation");
+        };
+        for file in ["conf.lua", "main.lua"] {
+            assert!(sim.files.contains(&file.to_string()), "{:?}", sim.files);
+        }
+        assert_eq!(sim.applied_patches, sim.total_patches);
+        assert!(sim.total_patches >= 2);
+    };
 
-    let w = WindowSettings {
+    // Without Sharp picture VSync and the monitor count, and the size does not.
+    let mut w = WindowSettings {
         width: Some(1920),
         height: Some(1080),
+        resizable: Some(true),
         vsync: Some(false),
-        fullscreen: Some(true),
-        fullscreen_type: Some("desktop".into()),
+        display: Some(2),
         ..Default::default()
     };
     let view = svc.window_settings_set(w.clone()).unwrap();
     assert_eq!(view.window, w);
-    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
-    let dir = fx.paths.library_dir.join(WINDOW_MOD_ID).join("1.0.0");
-    let lua = std::fs::read_to_string(dir.join("window.lua")).unwrap();
+    idle();
+    let lua = read("window.lua");
+    assert!(
+        lua.contains("t.window.vsync = 0") && lua.contains("t.window.display = 2"),
+        "{lua}"
+    );
+    assert!(
+        !lua.contains("width") && !lua.contains("resizable"),
+        "{lua}"
+    );
+    assert_eq!(
+        read("window_mode.lua"),
+        qm_manager::storage::WINDOW_MODE_LUA
+    );
+    assert!(enabled());
+    assert!(mods(&svc).iter().any(|m| m.id == WINDOW_MOD_ID));
+    applies();
+
+    w.sharp = Some(true);
+    svc.window_settings_set(w).unwrap();
+    idle();
+    let lua = read("window.lua");
     for line in [
         "t.window.width = 1920",
         "t.window.height = 1080",
+        "t.window.resizable = true",
         "t.window.vsync = 0",
-        "t.window.fullscreen = true",
-        "t.window.fullscreentype = \"desktop\"",
     ] {
         assert!(lua.contains(line), "{line}\n{lua}");
     }
-    assert!(!lua.contains("borderless"));
-    let active = fx.paths.load_settings().active_profile_id;
-    assert!(svc
-        .profile_get(&active)
-        .unwrap()
-        .enabled_mods
-        .contains(&WINDOW_MOD_ID.to_string()));
-    assert!(mods(&svc).iter().any(|m| m.id == WINDOW_MOD_ID));
-    // The patch engine takes it: the mod's patch on conf.lua applies.
-    svc.warm_vanilla();
-    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
-    support::idle(&svc);
-    let Loadable::Ready(sim) = svc.simulation_get() else {
-        panic!("no simulation");
-    };
-    assert!(
-        sim.files.contains(&"conf.lua".to_string()),
-        "{:?}",
-        sim.files
-    );
-    assert_eq!(sim.applied_patches, sim.total_patches);
-    assert!(sim.total_patches >= 1);
-    assert!(!dir.join("sharp_window.lua").exists());
+    assert!(!dir.join("window_mode.lua").exists());
+    applies();
 
-    // Sharp picture: its code goes on top of main.lua, and full screen is the monitor's own mode.
-    let w = WindowSettings {
-        fullscreen_type: Some("exclusive".into()),
-        sharp: Some(true),
-        ..Default::default()
+    // At a start the mod stays as it is; one an older QuarterMaster wrote is written again.
+    let restart = || {
+        drop(svc.start());
+        idle();
     };
-    svc.window_settings_set(w).unwrap();
-    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
-    let lua = std::fs::read_to_string(dir.join("window.lua")).unwrap();
-    assert!(
-        lua.contains("t.window.fullscreentype = \"desktop\""),
-        "{lua}"
-    );
-    let toml = std::fs::read_to_string(dir.join("qm.toml")).unwrap();
-    assert!(toml.contains("target = \"main.lua\""), "{toml}");
+    std::fs::write(dir.join("untouched"), "").unwrap();
+    restart();
+    assert!(dir.join("untouched").exists());
+    std::fs::write(dir.join("sharp_window.lua"), "-- the last version's\n").unwrap();
+    restart();
+    assert!(!dir.join("untouched").exists());
     assert_eq!(
-        std::fs::read_to_string(dir.join("sharp_window.lua")).unwrap(),
+        read("sharp_window.lua"),
         qm_manager::storage::SHARP_WINDOW_LUA
     );
-    svc.warm_vanilla();
-    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
-    support::idle(&svc);
-    let Loadable::Ready(sim) = svc.simulation_get() else {
-        panic!("no simulation");
-    };
-    assert_eq!(sim.applied_patches, sim.total_patches);
-    assert!(sim.total_patches >= 2);
+    assert!(enabled());
 
-    // Every value back to the game's: the mod goes.
+    // Settings of an older one with nothing left that changes the game: the mod goes.
+    let mut s = fx.paths.load_settings();
+    s.window = serde_json::from_str(
+        r#"{ "width": 1920, "fullscreen": true, "fullscreen_type": "desktop", "borderless": false }"#,
+    )
+    .unwrap();
+    fx.paths.save_settings(&s).unwrap();
+    restart();
+    assert!(!fx.paths.library_dir.join(WINDOW_MOD_ID).exists());
+    assert!(!enabled());
+
+    // Every value back to the game's.
+    let vsync = WindowSettings {
+        vsync: Some(true),
+        ..Default::default()
+    };
+    svc.window_settings_set(vsync).unwrap();
+    idle();
+    assert!(dir.is_dir() && enabled());
     let view = svc.window_settings_set(WindowSettings::default()).unwrap();
     assert!(view.window.is_empty());
     assert!(!fx.paths.library_dir.join(WINDOW_MOD_ID).exists());
-    assert!(!svc
-        .profile_get(&active)
-        .unwrap()
-        .enabled_mods
-        .contains(&WINDOW_MOD_ID.to_string()));
+    assert!(!enabled());
 }
 
 #[test]

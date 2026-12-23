@@ -118,7 +118,24 @@ describe("saves store", () => {
     vi.mocked(commands.savesList).mockImplementation(() => ok(slots));
     await saves.loadDetail("default");
     saves.handle({ type: "invalidated", scope: "saves" });
-    expect(saves.detail.size).toBe(0);
+    await vi.waitFor(() => expect(saves.detail.size).toBe(0));
+  });
+
+  it("keeps a deleted slot's dossier until the list is without the slot", async () => {
+    vi.mocked(commands.saveDetail).mockImplementation(() => ok(summary()));
+    const answers: ((v: unknown) => void)[] = [];
+    vi.mocked(commands.savesList).mockImplementation(() => new Promise((r) => answers.push(r)) as never);
+    saves.selected = "ironman";
+    await saves.loadDetail("ironman");
+    // A delete invalidates twice; the first answer is out of date and is dropped.
+    saves.handle({ type: "invalidated", scope: "saves" });
+    saves.handle({ type: "invalidated", scope: "saves" });
+    answers[0]({ status: "ok", data: slots });
+    await new Promise((r) => setTimeout(r));
+    expect(saves.detail.has("ironman")).toBe(true);
+    answers[1]({ status: "ok", data: [slots[0]] });
+    await vi.waitFor(() => expect(saves.detail.size).toBe(0));
+    expect(saves.current).toBe("default");
   });
 
   it("clone_selects_returned_id", async () => {

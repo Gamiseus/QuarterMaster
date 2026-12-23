@@ -5,7 +5,7 @@
   import { Badge, Button, Callout, ConfirmDialog, Dialog, EmptyState, Select } from "../../../components/ui";
   import type { SpriteItem, StructureZone } from "../../../lib/bindings";
   import { ZOOMS } from "../../../lib/engine/sprites";
-  import { LEGEND, clone, colourOf, coverAt, coverBeside, fmt, placedZone, round, sight, zoneLabel, type State } from "../../../lib/engine/structures";
+  import { LEGEND, clone, colourOf, coverAt, coverBeside, fmt, fortifiedFloor, placedZone, round, sight, zoneLabel, type State } from "../../../lib/engine/structures";
   import { engine, isDirty } from "../../../lib/stores/engine.svelte";
   import type { Ground } from "../../../lib/stores/sprites.svelte";
   import { sprites } from "../../../lib/stores/sprites.svelte";
@@ -313,7 +313,7 @@
             <p class="qm-muted small">{t("modengine.structures_view.the_cover_of_the_building")}</p>
             <div class="nums">
               <label><span>{t("modengine.structures_view.standing")}</span><input type="number" min="0" max="100" step="1" value={profile.floor_standing === null ? "" : fmt(profile.floor_standing)} placeholder={t("modengine.structures_view.games")} onchange={(e) => setFloor("floor_standing", e.currentTarget)} aria-label={t("modengine.structures_view.floor_cover_standing")} /></label>
-              <label><span>{t("modengine.structures_view.fortified")}</span><input type="number" min="0" max="100" step="1" value={profile.floor_fortified === null ? "" : fmt(profile.floor_fortified)} placeholder="75" onchange={(e) => setFloor("floor_fortified", e.currentTarget)} aria-label={t("modengine.structures_view.floor_cover_fortified")} /></label>
+              <label><span>{t("modengine.structures_view.fortified")}</span><input type="number" min="0" max="100" step="1" value={profile.floor_fortified === null ? "" : fmt(profile.floor_fortified)} placeholder={fmt(fortifiedFloor(profile))} onchange={(e) => setFloor("floor_fortified", e.currentTarget)} aria-label={t("modengine.structures_view.floor_cover_fortified")} /></label>
             </div>
           </section>
         {/if}

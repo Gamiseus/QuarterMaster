@@ -11,7 +11,9 @@
 --   cover  (a zone with cover, or floor_cover): the game's own cover areas (player.groundType),
 --          at the front of the list in zone order, tagged qmStructure. Cover is ground a
 --          soldier stands on, so a zone that blocks movement gives none, and a cover zone
---          always lets sight and movement pass.
+--          always lets sight and movement pass. The game raises all of a building's cover to 75
+--          as it is fortified, so what a profile gives while standing is at least that then;
+--          a fortified value or zone of its own counts as written.
 --   roll   (a zone with cover, facing or resist): savedByCover leaves out an area for a soldier
 --          outside its zone's true shape (the game's areas are upright boxes), turns a facing
 --          area off for a shooter on the wrong side, and lowers the shooter's penetration by
@@ -62,6 +64,7 @@ do
     -- let through: a window over a wall lets sight through it there.
     S.GAPS = { window = true, door = true, opening = true, closed_door = true }
     S.LISTS = { "buildings", "placeables", "deco", "rocks" }
+    S.FORTIFIED = 75
 
     local function num(v) return type(v) == "number" and v == v and v end
     local function pt(p) return type(p) == "table" and num(p[1]) and num(p[2]) and { p[1], p[2] } or nil end
@@ -133,9 +136,12 @@ do
     local function prepare(key, p)
       local out = { zones = {}, raw = p }
       if type(p.floor_cover) == "number" then
-        out.floor = { standing = p.floor_cover, fortified = p.floor_cover }
+        out.floor = { standing = p.floor_cover }
       elseif type(p.floor_cover) == "table" then
         out.floor = { standing = num(p.floor_cover.standing), fortified = num(p.floor_cover.fortified) }
+      end
+      if out.floor and out.floor.standing and not out.floor.fortified then
+        out.floor.fortified = math.max(out.floor.standing, S.FORTIFIED)
       end
       for i, z in ipairs(type(p.zones) == "table" and p.zones or {}) do
         local o = prepare_zone(z, tostring(key) .. " zones[" .. i .. "]")
@@ -151,7 +157,8 @@ do
     local function needs()
       local n = { sight = false, floors = false, cover = false, roll = false }
       for _, p in pairs(S.profiles) do
-        if p.floor then n.cover = true end
+        -- The roll keeps the areas up to date too, so a floor's cover alone needs it.
+        if p.floor then n.cover, n.roll = true, true end
         for _, z in ipairs(p.zones) do
           if not z.sight then n.sight = true end
           if z.kind == "window" or z.kind == "door" or z.kind == "opening" or not z.sight then n.floors = true end
@@ -242,6 +249,9 @@ do
       local name = o.name
       if type(name) ~= "string" then return nil end
       if S.profiles[name] then return S.profiles[name], name, fort end
+      -- The game gives a ruin another name as it is fortified (fortified_ruins1).
+      local ruin = name:match("^fortified_(.+)$")
+      if ruin and S.profiles[ruin] then return S.profiles[ruin], ruin, "fortified" end
       if list == "deco" or list == "placeables" then
         local was = name:match("^(.+)_destroyed$")
         if was and S.profiles[was] then return S.profiles[was], was, "destroyed" end
@@ -308,6 +318,7 @@ do
       local w = { key = key, object = o, list = list, state = state, index = z.index, name = z.name,
         kind = z.kind, sight = z.sight, move = z.move, cover = z.cover, resist = z.resist,
         facing = z.facing, shape = z.shape, ox = num(o.x) or 0, oy = num(o.y) or 0 }
+      if state == "fortified" and z.states.standing and w.cover > 0 then w.cover = math.max(w.cover, S.FORTIFIED) end
       if z.shape == "circle" then
         w.cx, w.cy = point(z.c[1], z.c[2])
         w.r = z.r * sc
@@ -683,6 +694,7 @@ do
         if not (S.need.roll and type(dude) == "table" and type(shooter) == "table" and type(p) == "table" and type(p.groundType) == "table") then
           return orig(dude, shooter, ...)
         end
+        S.refresh()
         local off, resist = {}, 0
         local dx, dy = num(dude.x) or 0, num(dude.y) or 0
         for _, g in ipairs(p.groundType) do
@@ -745,10 +757,27 @@ do
       end
     end
 
+    -- The game raises a building's floors to 75. One a profile had at 75 already looks untouched
+    -- to strip, so what it goes back to is raised too.
+    local function fortify_wrap(orig)
+      return function(...)
+        local r = pack(orig(...))
+        local p, raised = rawget(_G, "player"), {}
+        for _, b in ipairs(type(p) == "table" and p.buildings or {}) do
+          if b.fortified == 1 and b.cheeseID ~= nil then raised[b.cheeseID] = true end
+        end
+        for _, g in ipairs(type(p) == "table" and p.groundType or {}) do
+          if g.qmFloorCover ~= nil and raised[g.cheeseID] then g.qmFloorCover = S.FORTIFIED end
+        end
+        S.rebuild()
+        return unpack(r, 1, r.n)
+      end
+    end
+
     -- Installs what the profiles need (and never more); safe to call again.
     function S.install()
       if next(S.profiles) == nil then return end
-      once("fortify", marks_dirty)
+      once("fortify", fortify_wrap)
       once("destruction", marks_dirty)
       once("deleteRelatedCover", marks_dirty)
       if S.need.sight then

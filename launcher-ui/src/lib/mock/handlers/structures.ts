@@ -62,7 +62,7 @@ function profileText(p: StructureProfile): string {
   const ff = p.floor_fortified;
   if (fs !== null || ff !== null || p.zones.length === 0) {
     const head = [`[${quoted(p.key)}]`];
-    if (fs !== null && ff !== null && fs === ff) head.push(`floor_cover = ${n(fs)}`);
+    if (fs !== null && ff === null) head.push(`floor_cover = ${n(fs)}`);
     else if (fs !== null || ff !== null) head.push(`floor_cover = { ${[fs !== null ? `standing = ${n(fs)}` : "", ff !== null ? `fortified = ${n(ff)}` : ""].filter(Boolean).join(", ")} }`);
     parts.push(head.join("\n"));
   }

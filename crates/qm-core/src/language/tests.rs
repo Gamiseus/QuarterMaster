@@ -288,10 +288,10 @@ F.__index = {
   getWrap = function(self, t, w) return w, { t } end,
   setFallbacks = function(self, ...) self.extra = { ... } end,
 }
-local function font(a, size) return setmetatable({ from = a, size = size }, F) end
+local function font(a, size, dpi) return setmetatable({ from = a, size = size, dpi = dpi }, F) end
 local current = font("default", 12)
 love = { filesystem = { newFileData = function(bytes, name) return { bytes = bytes, name = name } end }, graphics = {
-  newFont = function(a, b) return font(a, b or a) end,
+  newFont = function(a, b, hinting, dpi) return font(a, b or a, dpi) end,
   getFont = function() return current end,
   setFont = function(f) current = f end,
   print = function(t, ...) drawn[#drawn + 1] = t end,
@@ -560,6 +560,20 @@ eq(f.from, "fonts/impact.ttf") eq(f.size, 20) eq(#f.extra, 1) eq(f.extra[1].size
 eq(g.newFont(14).extra[1].size, 14)
 eq(g.getFont().extra[1].size, 12) -- the one LOVE starts with
 eq(g.newFont("fonts/impact.ttf", 20).extra[1], f.extra[1]) -- made once a size
+"#,
+    );
+}
+
+/// With Sharp picture the game's fonts have more pixels to a letter, and the pack's need as many.
+#[test]
+fn the_packs_letters_have_as_many_pixels_as_the_fonts() {
+    run(
+        &[("SQUAD", "TRUPP")],
+        r#"
+getmetatable(g.getFont()).__index.getDPIScale = function(self) return self.dpi or 1 end
+local sharp = g.newFont("fonts/impact.ttf", 20, "normal", 1.5)
+eq(sharp.dpi, 1.5) eq(sharp.extra[1].dpi, 1.5) eq(sharp.extra[1].size, 20)
+eq(g.newFont("fonts/impact.ttf", 20).extra[1].dpi, 1) -- not the ones of the sharp font
 "#,
     );
 }

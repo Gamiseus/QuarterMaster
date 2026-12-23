@@ -1,0 +1,17 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A word on the game's main menu and a page of its own in place of the credits, beside any other mod that changes the menus.",
+  "category": "UI",
+  "game_version": ">=1.0",
+  "qm_features": [
+    "short_patches",
+    "ui"
+  ]
+}

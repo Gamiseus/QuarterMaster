@@ -149,7 +149,8 @@ impl ZoneDef {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StructureDef {
-    /// A building's floors' cover: one value, or `{ standing, fortified }`.
+    /// A building's floors' cover: one value, or `{ standing, fortified }`; fortified, at least
+    /// 75 unless given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor_cover: Option<FloorCover>,
     /// Its zones; the first that holds a soldier decides the soldier's cover.
@@ -463,10 +464,10 @@ pub fn structures_schema() -> serde_json::Value {
             "poly": { "type": "array", "items": point, "minItems": 3, "description": "A polygon: three or more [x, y] points." },
             "sight": { "type": "boolean", "description": "true: sight passes; false: it is blocked. Wins over the kind; not for a cover zone, which sight always passes." },
             "move": { "type": "boolean", "description": "true: soldiers can pass; false: they can't. Wins over the kind; not for a cover zone, which soldiers always walk. QuarterMaster only reports it; a mod that moves soldiers enforces it." },
-            "cover": num("Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it."),
+            "cover": num("Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Once the structure is fortified, a zone that also holds while it stands gives at least 75, as the game does. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it."),
             "facing": { "type": "string", "enum": ZONE_FACINGS, "description": "Which shooters the cover holds against: all (the default), out or in (from the structure's middle), left or right of a line (from its first point to its second)." },
             "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in."),
-            "when": { "oneOf": [states.clone(), { "type": "array", "items": states }], "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set." }
+            "when": { "oneOf": [states.clone(), { "type": "array", "items": states }], "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set. For cover of its own once fortified, give a zone for standing and one for fortified." }
         }
     });
     let profile = serde_json::json!({
@@ -479,7 +480,7 @@ pub fn structures_schema() -> serde_json::Value {
                     { "type": "number" },
                     { "type": "object", "additionalProperties": false, "properties": { "standing": num("Standing."), "fortified": num("Fortified.") } }
                 ],
-                "description": "A building's floors' cover, 0 to 100: one value, or { standing, fortified }."
+                "description": "A building's floors' cover, 0 to 100: one value, or { standing, fortified }. Fortified, at least 75 unless a value is given for it."
             },
             "zones": { "type": "array", "items": zone, "description": "The structure's parts; the first that holds a soldier decides the soldier's cover." }
         }

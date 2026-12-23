@@ -656,16 +656,58 @@ fn back_up_unreadable(p_file: &Path, why: &str) -> String {
 const SAVE_FILES: &[&str] = &[
     "saveMNB3.lua",
     "saveMNB2.lua",
+    "saveMazocore.lua",
     "saveMNBclassic.lua",
     "backUp.lua",
+    // The game loads whichever of a save and these copies has the highest revision
+    // (profileStore.lua), so one left behind by another slot replaces the slot's own save.
+    "saveMNB3.lua.pending",
+    "saveMNB3.lua.bak",
+    "saveMNB3.lua.bak2",
+    "saveMNB2.lua.pending",
+    "saveMNB2.lua.bak",
+    "saveMNB2.lua.bak2",
+    "saveMazocore.lua.pending",
+    "saveMazocore.lua.bak",
+    "saveMazocore.lua.bak2",
     // The copy QuarterMaster keeps of each save before the game overwrites it (save_guard.lua).
     "saveMNB3.lua.prev",
     "saveMNB2.lua.prev",
+    "saveMazocore.lua.prev",
     "saveMNBclassic.lua.prev",
     "mod_settings.lua",
     "saveModSettings.lua",
     "save_meta.json",
 ];
+
+/// The files of `SAVE_FILES` with a save in them.
+const MAIN_SAVES: &[&str] = &[
+    "saveMNB3.lua",
+    "saveMNB2.lua",
+    "saveMazocore.lua",
+    "saveMNBclassic.lua",
+];
+
+/// Whether `fname` is a save or a copy of one, and not settings.
+fn is_game_save(fname: &str) -> bool {
+    fname == "backUp.lua" || MAIN_SAVES.iter().any(|m| fname.starts_with(m))
+}
+
+/// Removes the slot's saves that the live folder no longer has (the game's Reset Classic
+/// deletes its save), so they do not come back. A live folder without any save changes nothing.
+fn drop_saves_gone_from_live(live_dir: &Path, slot_active: &Path) -> Result<(), String> {
+    if !MAIN_SAVES.iter().any(|f| live_dir.join(f).is_file()) {
+        return Ok(());
+    }
+    for fname in SAVE_FILES.iter().filter(|f| is_game_save(f)) {
+        let kept = slot_active.join(fname);
+        if kept.is_file() && !live_dir.join(fname).exists() {
+            fs::remove_file(&kept)
+                .map_err(|e| format!("Failed to remove {}: {e}", kept.display()))?;
+        }
+    }
+    Ok(())
+}
 
 impl QuarterMasterPaths {
     /// The profiles on disk. Notices about unreadable files wait for `take_profile_notices`.
@@ -1260,9 +1302,7 @@ impl QuarterMasterPaths {
                 // A slot that lost its saves but kept backups gets its newest backup back (into
                 // the slot only: the game may be running on the live folder).
                 let active = dir.join("active");
-                let has_save = ["saveMNB3.lua", "saveMNB2.lua", "saveMNBclassic.lua"]
-                    .iter()
-                    .any(|f| active.join(f).is_file());
+                let has_save = MAIN_SAVES.iter().any(|f| active.join(f).is_file());
                 if let (false, Some(newest)) = (has_save, sp.backups.first()) {
                     let snap = dir.join("backups").join(&newest.id);
                     for fname in SAVE_FILES {
@@ -1635,6 +1675,9 @@ impl QuarterMasterPaths {
                         }
                     }
                 }
+                if let Err(e) = drop_saves_gone_from_live(live_dir, &active_dir) {
+                    failed.push(e);
+                }
             }
         }
         if strict && !failed.is_empty() {
@@ -1663,7 +1706,11 @@ impl QuarterMasterPaths {
         };
 
         let mut total_size = 0u64;
-        for fname in SAVE_FILES {
+        // The game's older copies stay out: they triple a backup, and a restore clears them.
+        for fname in SAVE_FILES
+            .iter()
+            .filter(|f| !f.ends_with(".bak") && !f.ends_with(".bak2"))
+        {
             let src = active_dir.join(fname);
             if src.is_file() {
                 if let Ok(meta) = src.metadata() {
@@ -1730,6 +1777,8 @@ impl QuarterMasterPaths {
                 .map(drop)
                 .map_err(|e| format!("Failed to restore {}: {e}", to.display()))
         };
+        // Backups made before 3.2.0 have no Mazocore save: without one the slot's own stays.
+        let has_mazocore = snap_dir.join("saveMazocore.lua").is_file();
         for fname in SAVE_FILES {
             let src = snap_dir.join(fname);
             if src.is_file() {
@@ -1737,7 +1786,7 @@ impl QuarterMasterPaths {
                 if let Some(live) = live_dir {
                     put(&src, &live.join(fname))?;
                 }
-            } else if fname.starts_with("saveMNB") || fname.starts_with("backUp") {
+            } else if is_game_save(fname) && (has_mazocore || !fname.starts_with("saveMazocore")) {
                 // A save the backup does not have was made after it (or is a copy of one
                 // that was): the slot goes back to what the backup holds. Settings files
                 // the backup lacks stay.
@@ -1825,6 +1874,9 @@ impl QuarterMasterPaths {
             .save_dir_path
             .as_ref()
             .filter(|_| settings.active_save_profile_id == src_save_id);
+        if let Some(live) = live_dir {
+            drop_saves_gone_from_live(live, &src_active)?;
+        }
         for fname in SAVE_FILES {
             let src = live_dir
                 .map(|d| d.join(fname))
@@ -2433,6 +2485,8 @@ impl QuarterMasterPaths {
                 })?;
             }
         }
+
+        drop_saves_gone_from_live(live_dir, &from_active_dir)?;
 
         if backup_current && from_save_id != to_save_id {
             self.create_save_backup_strict(from_save_id, "Auto-backup before profile switch")?;

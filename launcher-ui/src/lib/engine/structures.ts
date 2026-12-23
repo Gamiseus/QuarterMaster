@@ -384,12 +384,24 @@ export function rollChance(cover: number, penetration: number): number {
   return Math.min(100, Math.max(0, Math.ceil(v) - 1)) / 100;
 }
 
+/** What the game raises a building's cover to as it is fortified. */
+const FORTIFIED = 75;
+
+/** The floors' cover once fortified, when the profile gives none for it. */
+export const fortifiedFloor = (p: StructureProfile): number => Math.max(FORTIFIED, p.floor_standing ?? 0);
+
 /** The floor cover a profile gives a building in `state`, or the game's. */
 export function floorCover(p: StructureProfile, f: StructureFloor, state: State): number {
   if (state === "standing" && p.floor_standing !== null) return p.floor_standing;
-  // The game raises a fortified building's floors to 75.
-  if (state === "fortified") return p.floor_fortified ?? 75;
+  if (state === "fortified") return p.floor_fortified ?? fortifiedFloor(p);
   return f.cover;
+}
+
+/** A zone's cover in `state`: one that holds while standing too gives at least the game's 75 once
+ * fortified; one for fortified alone, what it says. */
+export function zoneCover(z: StructureZone, state: State): number {
+  const c = z.cover ?? 0;
+  return c > 0 && state === "fortified" && holdsIn(z, "standing") ? Math.max(c, FORTIFIED) : c;
 }
 
 /** The cover a soldier at `at` gets against a shooter at `from`, as the game picks it: the
@@ -411,7 +423,7 @@ export function coverAt(p: StructureProfile, floors: StructureFloor[], state: St
     }
     const resist = z.resist ?? 0;
     const pen = resist > 0 ? Math.max(Math.min(penetration, 0), penetration - resist) : penetration;
-    const cover = z.cover ?? 0;
+    const cover = zoneCover(z, state);
     return { zone: i, floor: null, cover, resist, penetration: pen, chance: rollChance(cover, pen), facingAway };
   }
   if (state !== "destroyed") {

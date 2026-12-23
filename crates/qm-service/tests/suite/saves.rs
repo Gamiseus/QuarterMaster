@@ -639,3 +639,108 @@ fn restore_removes_a_save_file_the_backup_does_not_have() {
         "classic = true\n"
     );
 }
+
+fn write_all(dir: &std::path::Path, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+}
+
+fn read(dir: &std::path::Path, name: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// The game loads the copy with the highest revision, so a switch may leave none of the old
+/// slot's behind, and Mazocore's run belongs to its slot like the other saves.
+#[test]
+fn a_switch_moves_mazocore_and_every_copy_the_game_keeps() {
+    let c = ctx(false);
+    c.svc.saves_list();
+    let live = c.fx.save_dir.clone();
+    let mut names = Vec::new();
+    for save in ["saveMNB3.lua", "saveMNB2.lua", "saveMazocore.lua"] {
+        for copy in ["", ".pending", ".bak", ".bak2", ".prev"] {
+            names.push(format!("{save}{copy}"));
+        }
+    }
+    for n in &names {
+        std::fs::write(live.join(n), format!("first {n}")).unwrap();
+    }
+    let second = c.fx.paths.saves_dir.join("second").join("active");
+    write_all(&second, &[("saveMNB3.lua", "second")]);
+
+    c.svc.save_activate("second").unwrap();
+    assert_eq!(read(&live, "saveMNB3.lua").as_deref(), Some("second"));
+    for n in names.iter().filter(|n| *n != "saveMNB3.lua") {
+        assert!(
+            !live.join(n).exists(),
+            "{n} of the other slot is still there"
+        );
+    }
+
+    c.svc.save_activate("default").unwrap();
+    for n in &names {
+        assert_eq!(read(&live, n), Some(format!("first {n}")));
+    }
+}
+
+/// Reset Classic deletes its save in the game: the slot's copy must not bring it back, also
+/// when the same slot is loaded again. A live folder without any save takes nothing away.
+#[test]
+fn a_save_the_game_deleted_stays_deleted() {
+    let c = ctx(false);
+    c.svc.saves_list();
+    let live = c.fx.save_dir.clone();
+    let slot = c.fx.paths.saves_dir.join("default").join("active");
+    write_all(&live, &[("saveMNB3.lua", "campaign")]);
+    write_all(
+        &slot,
+        &[("saveMNB2.lua", "classic"), ("saveMNB2.lua.bak", "classic")],
+    );
+    c.fx.paths.activate_save_profile("default").unwrap();
+    assert_eq!(read(&live, "saveMNB3.lua").as_deref(), Some("campaign"));
+    assert!(!live.join("saveMNB2.lua").exists() && !live.join("saveMNB2.lua.bak").exists());
+
+    std::fs::remove_file(live.join("saveMNB3.lua")).unwrap();
+    c.fx.paths.activate_save_profile("default").unwrap();
+    assert_eq!(read(&live, "saveMNB3.lua").as_deref(), Some("campaign"));
+}
+
+/// The game's newer copies would win over a restored save. A backup from before QuarterMaster
+/// kept Mazocore's save leaves the slot's run alone.
+#[test]
+fn a_restore_clears_the_games_newer_copies() {
+    let c = ctx(false);
+    c.svc.saves_list();
+    let live = c.fx.save_dir.clone();
+    write_all(
+        &live,
+        &[("saveMNB3.lua", "old"), ("saveMNB3.lua.bak", "older")],
+    );
+    let without_run = c.svc.save_backup("default", "campaign only").unwrap();
+    assert!(!without_run.path.join("saveMNB3.lua.bak").exists());
+    write_all(&live, &[("saveMazocore.lua", "run 1")]);
+    let with_run = c.svc.save_backup("default", "with a run").unwrap();
+    write_all(
+        &live,
+        &[
+            ("saveMNB3.lua", "new"),
+            ("saveMNB3.lua.bak", "newer than old"),
+            ("saveMNB3.lua.pending", "newer than old"),
+            ("saveMazocore.lua", "run 2"),
+            ("saveMazocore.lua.bak", "run 2"),
+        ],
+    );
+
+    c.svc.save_restore("default", &without_run.id).unwrap();
+    assert_eq!(read(&live, "saveMNB3.lua").as_deref(), Some("old"));
+    assert!(!live.join("saveMNB3.lua.bak").exists());
+    assert!(!live.join("saveMNB3.lua.pending").exists());
+    assert_eq!(read(&live, "saveMazocore.lua").as_deref(), Some("run 2"));
+    assert!(live.join("saveMazocore.lua.bak").exists());
+
+    c.svc.save_restore("default", &with_run.id).unwrap();
+    assert_eq!(read(&live, "saveMazocore.lua").as_deref(), Some("run 1"));
+    assert!(!live.join("saveMazocore.lua.bak").exists());
+}

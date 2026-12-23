@@ -157,10 +157,17 @@ class SavesStore {
 
   handle(e: QmEvent): void {
     if (e.type !== "invalidated" || e.scope !== "saves") return;
-    // Any save write can change any dossier; the screen reloads the one it shows.
+    // Any save write can change any dossier; the screen reloads the one it shows. The list comes
+    // first: a deleted slot still in it would be asked for its dossier.
     this.#detailSeq.clear();
-    this.detail.clear();
-    this.load().catch(() => {});
+    const seq = this.#seq + 1;
+    this.load()
+      .catch(() => {})
+      .finally(() => {
+        if (seq !== this.#seq) return;
+        this.#detailSeq.clear();
+        this.detail.clear();
+      });
   }
 
   /** Test-only: forget everything. */

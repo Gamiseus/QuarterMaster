@@ -1,8 +1,9 @@
 // Sorts src/locales/en.json by key and writes the example pack for translators to copy
-// (TRANSLATING.md), ../languages/example: launcher.json with en.json's keys and game.json with the
-// texts any pack has, every text empty. The `qm.*` keys, QuarterMaster's own messages
-// (scripts/qm-messages.mjs), are made again from the Rust and Lua sources each run, and a pack's
-// translations of launcher texts that are gone are dropped. Run after adding or
+// (TRANSLATING.md), ../languages/example: launcher.json with en.json's texts, to be written over, and
+// game.json with the texts any pack has (its keys are the English), empty. The `qm.*` keys,
+// QuarterMaster's own messages (scripts/qm-messages.mjs), are made again from the Rust and Lua sources
+// each run. A pack loses its translations of launcher texts that are gone, and the English it still
+// had from the example where that changed. Run after adding or
 // changing keys, or after changing a message in the Rust crates or the Lua runtimes:
 //   npm run locales
 // tools/build-release.ps1 runs it too. A file that is right already is left alone, so nothing is built
@@ -18,16 +19,6 @@ const packs = fileURLToPath(new URL("../../languages/", import.meta.url));
 export function sortedEnglish(en) {
   const out = {};
   for (const key of Object.keys(en).sort()) out[key] = en[key];
-  return JSON.stringify(out, null, 2) + "\n";
-}
-
-/** The example file: every key of en.json, every text empty (a plural message keeps its forms). */
-export function example(en) {
-  const out = {};
-  for (const key of Object.keys(en).sort()) {
-    const v = en[key];
-    out[key] = typeof v === "string" ? "" : Object.fromEntries(Object.keys(v).map((f) => [f, ""]));
-  }
   return JSON.stringify(out, null, 2) + "\n";
 }
 
@@ -47,21 +38,24 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     en[key] = text;
   }
   const game = {};
+  // The English as it was at the last run.
+  const before = JSON.parse(readFileSync(`${packs}example/launcher.json`, "utf8"));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   for (const code of readdirSync(packs)) {
     if (code === "example") continue;
     for (const key of Object.keys(JSON.parse(readFileSync(`${packs}${code}/game.json`, "utf8")))) game[key] = "";
     const file = `${packs}${code}/launcher.json`;
     if (!existsSync(file)) continue;
     const lang = JSON.parse(readFileSync(file, "utf8"));
-    const gone = Object.keys(lang).filter((k) => en[k] === undefined);
+    const gone = Object.keys(lang).filter((k) => en[k] === undefined || (same(lang[k], before[k]) && !same(en[k], before[k])));
     for (const k of gone) delete lang[k];
     if (gone.length) {
       write(file, JSON.stringify(lang, null, 1) + "\n");
-      console.log(`${code}: dropped ${gone.length} translations of launcher texts that are gone`);
+      console.log(`${code}: dropped ${gone.length} launcher texts that are gone or were old English`);
     }
   }
   write(dir + "en.json", sortedEnglish(en));
-  write(`${packs}example/launcher.json`, example(en));
+  write(`${packs}example/launcher.json`, sortedEnglish(en));
   write(`${packs}example/game.json`, JSON.stringify(game, null, 1) + "\n");
   console.log(`en.json and the example pack are up to date: ${Object.keys(en).length} launcher texts, ${Object.keys(game).length} game texts`);
 }

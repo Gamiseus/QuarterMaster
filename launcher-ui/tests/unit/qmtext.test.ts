@@ -6,8 +6,8 @@ const key = (text: string) => Object.entries(en as Record<string, unknown>).find
 
 describe("QuarterMaster's messages", () => {
   it("are matched to their template, values in order", () => {
-    const found = matchTemplate("The fullscreen type must be desktop or exclusive (got windowed).");
-    expect(found).toEqual({ key: key("The fullscreen type must be desktop or exclusive (got {1})."), values: ["windowed"] });
+    const found = matchTemplate("The window width must be between 320 and 16384.");
+    expect(found).toEqual({ key: key("The window {1} must be between 320 and 16384."), values: ["width"] });
     expect(matchTemplate("Nothing QuarterMaster ever writes")).toBeNull();
   });
 
@@ -19,8 +19,8 @@ describe("QuarterMaster's messages", () => {
   });
 
   it("stay as they are in English", () => {
-    expect(qm("The fullscreen type must be desktop or exclusive (got windowed).")).toBe(
-      "The fullscreen type must be desktop or exclusive (got windowed).",
+    expect(qm("The window width must be between 320 and 16384.")).toBe(
+      "The window width must be between 320 and 16384.",
     );
     expect(qm(null)).toBeNull();
     expect(qm(undefined)).toBeUndefined();
@@ -30,12 +30,12 @@ describe("QuarterMaster's messages", () => {
     history.replaceState(null, "", "?lang=xx");
     await i18n.boot();
     expect(i18n.locale).toBe("xx");
-    const one = qm("The fullscreen type must be desktop or exclusive (got windowed).");
-    expect(one).toMatch(/^\[Thé .*\(göt windowed\)\.~+\]$/u);
+    const one = qm("The window width must be between 320 and 16384.");
+    expect(one).toMatch(/^\[Thé .* width .*16384\.~+\]$/u);
     // A value that is itself a message is translated too.
     const inner = "army.stats.rgCapable must be 0 or 1.";
     expect(qm(inner)).toMatch(/^\[army\..*~+\]$/);
-    const full = "The fullscreen type must be desktop or exclusive (got windowed).";
+    const full = "The window width must be between 320 and 16384.";
     expect(qm(`example_mod: settings.toml: ${full}`)).toBe(`example_mod: settings.toml: ${qm(full)}`);
     expect(qm(`${inner}\nNothing QuarterMaster ever writes`)).toBe(`${qm(inner)}\nNothing QuarterMaster ever writes`);
     expect(qm("Nothing QuarterMaster ever writes")).toBe("Nothing QuarterMaster ever writes");

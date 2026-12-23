@@ -6,15 +6,17 @@ export const EMPTY_WINDOW: WindowSettings = {
   resizable: null,
   width: null,
   height: null,
-  borderless: null,
   display: null,
-  fullscreen: null,
-  fullscreen_type: null,
   sharp: null,
 };
 
 export function windowIsEmpty(w: WindowSettings): boolean {
   return Object.values(w).every((v) => v === null || v === undefined);
+}
+
+/** Whether any of it changes the game: size and resizable need Sharp picture (`WindowSettings::counts`). */
+export function windowCounts(w: WindowSettings): boolean {
+  return w.sharp === true || (w.vsync ?? null) !== null || (w.display ?? null) !== null;
 }
 
 /** A whole positive number from a text field; null for an empty or unusable one. */

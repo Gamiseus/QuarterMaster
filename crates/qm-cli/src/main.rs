@@ -1215,15 +1215,35 @@ fn cmd_language(args: &[String]) -> Result<(), String> {
         report.fonts
     );
     println!(
-        "Still in English: {} of the {} game texts and {} of the {} launcher texts in the example pack.",
+        "Missing or the same as in English: {} of the {} game texts, {} of the {} launcher texts and {} of the {} messages (qm. keys, optional).",
         report.game_missing.len(),
         report.game_total,
-        report.launcher_missing,
-        report.launcher_total
+        report.launcher_missing.len(),
+        report.launcher_total,
+        report.messages_missing,
+        report.messages_total
     );
-    for text in report.game_missing.iter().take(20) {
-        println!("  - {}", text.replace('\n', "\\n"));
-    }
+    let list = |file: &str, lines: Vec<String>| {
+        if lines.is_empty() {
+            return;
+        }
+        println!("{file}:");
+        for l in lines.iter().take(20) {
+            println!("  - {}", l.replace('\n', "\\n"));
+        }
+        if lines.len() > 20 {
+            println!("  and {} more", lines.len() - 20);
+        }
+    };
+    list("game.json", report.game_missing);
+    list(
+        "launcher.json",
+        report
+            .launcher_missing
+            .iter()
+            .map(|(key, english)| format!("{key}: {english}"))
+            .collect(),
+    );
     if report.left_out.is_empty() {
         println!("[OK] Every text of the pack can be used.");
         return Ok(());

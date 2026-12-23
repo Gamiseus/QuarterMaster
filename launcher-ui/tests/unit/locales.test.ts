@@ -36,12 +36,7 @@ describe("locale files", () => {
   it("en.json is sorted and the example pack matches it (run npm run locales)", () => {
     const keys = Object.keys(en);
     expect(keys).toEqual([...keys].sort());
-    const example: Record<string, Message> = {};
-    for (const k of keys) {
-      const v = en[k];
-      example[k] = typeof v === "string" ? "" : Object.fromEntries(Object.keys(v).map((f) => [f, ""]));
-    }
-    expect(read(join(PACKS, "example", "launcher.json"))).toEqual(example);
+    expect(read(join(PACKS, "example", "launcher.json"))).toEqual(en);
   });
 
   it("English texts are filled in, and plural messages have an other form", () => {

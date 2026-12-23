@@ -9,7 +9,7 @@ do
   local W, H = 1280, 720
   local g, m, win = love.graphics, love.mouse, love.window
   local newCanvas, setCanvas, getCanvas = g.newCanvas, g.setCanvas, g.getCanvas
-  local clear, present, newFont = g.clear, g.present, g.newFont
+  local clear, present, reset, newFont = g.clear, g.present, g.reset, g.newFont
   local real_size, real_scale = g.getDimensions, g.getDPIScale
   local real_pixels = g.getPixelDimensions
   local getMode, setMode, updateMode = win.getMode, win.setMode, win.updateMode
@@ -17,9 +17,15 @@ do
 
   local on, frame = true, false
   local k, left, top = 1, 0, 0  -- the window's pixels per unit, and the bars
-  local sharp = 1               -- the canvas's pixels per unit: k, never under 1
+  local sharp = 1               -- the canvas's pixels per unit: k or a little over, never under 1
   local canvas, target
-  local ww, wh, start = getMode() -- the window's size out of full screen
+  -- What was picked, from conf.lua: getMode gives the monitor's size in full screen, and calls no
+  -- window without a frame resizable.
+  local _, _, start = getMode()
+  local picked = { window = {}, modules = {} }
+  pcall(love.conf, picked)
+  picked = picked.window
+  local ww, wh = picked.width or W, picked.height or H -- the window's size out of full screen
 
   -- Fonts are made once, so for the largest the picture gets: the whole monitor.
   local dw, dh = win.getDesktopDimensions(start.display or 1)
@@ -30,7 +36,9 @@ do
     if w < 1 or h < 1 then return end
     k = math.min(w / W, h / H)
     left, top = math.floor((w - W * k) / 2), math.floor((h - H * k) / 2)
-    local s = math.max(1, k)
+    -- In steps of 1/32: Mazocore's ground is drawn in strips 32 wide, each cut to whole pixels, and
+    -- between them black lines would show.
+    local s = math.max(1, math.ceil(k * 32 - 0.01) / 32)
     if canvas and s == sharp then return end
     if canvas then
       if frame then setCanvas() end
@@ -72,12 +80,26 @@ do
     end
     return c
   end
+  g.reset = function()
+    reset()
+    if on and frame then setCanvas(target) end
+  end
+  -- A clear in love.load starts a frame nobody shows, and LÖVE stops the game when it reads input
+  -- with a canvas active.
+  local pump = love.event.pump
+  love.event.pump = function()
+    if frame then
+      frame = false
+      setCanvas()
+    end
+    return pump()
+  end
   g.present = function()
     if frame then
       frame = false
       setCanvas()
       g.push("all")
-      g.reset()
+      reset()
       clear(0, 0, 0, 1)
       g.setBlendMode("alpha", "premultiplied")
       g.draw(canvas, left, top, 0, k, k)
@@ -87,13 +109,16 @@ do
   end
 
   -- What the game draws for, not the window.
-  g.getDimensions = function() if on then return W, H end return real_size() end
-  g.getWidth = function() return (g.getDimensions()) end
-  g.getHeight = function() return (select(2, g.getDimensions())) end
+  -- None of these goes through another by its name in love: a mod may have made one from the other.
+  local function size() if on then return W, H end return real_size() end
+  local function pixels() if on then return canvas:getPixelDimensions() end return real_pixels() end
+  g.getDimensions = size
+  g.getWidth = function() return (size()) end
+  g.getHeight = function() return (select(2, size())) end
   g.getDPIScale = function() return on and sharp or real_scale() end
-  g.getPixelDimensions = function() if on then return W * sharp, H * sharp end return real_pixels() end
-  g.getPixelWidth = function() return (g.getPixelDimensions()) end
-  g.getPixelHeight = function() return (select(2, g.getPixelDimensions())) end
+  g.getPixelDimensions = pixels
+  g.getPixelWidth = function() return (pixels()) end
+  g.getPixelHeight = function() return (select(2, pixels())) end
 
   -- A canvas for the whole screen gets the screen's pixels. Any other stays as it was asked for:
   -- its pixels may be read back.
@@ -108,15 +133,22 @@ do
     return newCanvas(w, h, set, ...)
   end
 
-  -- The same size on the page, with more pixels. An image font (no size) is left alone.
-  g.newFont = function(a, b, c, d, ...)
+  -- The same size on the page, with more pixels. A font of images (.fnt) has no size and is left
+  -- alone.
+  local function sharpFont(a, b, c, d, ...)
     if a == nil then a = 12 end
     if type(a) == "number" then return newFont(a, b or "normal", c or text) end
-    if b == nil or type(b) == "number" then return newFont(a, b or 12, c or "normal", d or text, ...) end
+    if type(b) == "number" then return newFont(a, b, c or "normal", d or text, ...) end
+    if b == nil then
+      local ok, font = pcall(newFont, a, 12, "normal", text)
+      if ok then return font end
+      return newFont(a)
+    end
     return newFont(a, b, c, d, ...)
   end
+  g.newFont = sharpFont
   g.setNewFont = function(...)
-    local font = g.newFont(...)
+    local font = sharpFont(...)
     g.setFont(font)
     return font
   end
@@ -132,7 +164,7 @@ do
     if w == W and h == H and on then
       local f = {}
       for key, v in pairs(flags or {}) do f[key] = v end
-      f.resizable, f.vsync, f.display = start.resizable, start.vsync, f.display or start.display
+      f.resizable, f.vsync, f.display = picked.resizable, start.vsync, f.display or start.display
       f.minwidth, f.minheight = start.minwidth, start.minheight
       if f.fullscreen then f.fullscreentype = "desktop" end
       if frame then setCanvas() end
@@ -147,7 +179,12 @@ do
     return setMode(w, h, flags, ...)
   end
   win.updateMode = function(w, h, flags, ...)
-    if on and w == W and h == H then return win.setMode(w, h, flags, ...) end
+    if on and w == W and h == H then
+      -- What it isn't told, it leaves as it is.
+      local _, _, f = getMode()
+      for key, v in pairs(flags or {}) do f[key] = v end
+      return win.setMode(w, h, f, ...)
+    end
     if on then
       if frame then setCanvas() end
       on, frame = false, false
@@ -169,13 +206,17 @@ do
     if not on then return x, y end
     return (x - left) / k, (y - top) / k
   end
-  m.getPosition = function() return to_game(getPosition()) end
-  m.getX = function() return (m.getPosition()) end
-  m.getY = function() return (select(2, m.getPosition())) end
-  m.setPosition = function(x, y)
+  local function pointer() return to_game(getPosition()) end
+  local function point(x, y)
     if on then x, y = x * k + left, y * k + top end
     return setPosition(x, y)
   end
+  m.getPosition = pointer
+  m.getX = function() return (pointer()) end
+  m.getY = function() return (select(2, pointer())) end
+  m.setPosition = point
+  m.setX = function(x) return point(x, (select(2, pointer()))) end
+  m.setY = function(y) return point((pointer()), y) end
   local events = love.handlers
   for _, name in ipairs({ "mousepressed", "mousereleased" }) do
     local handler = events[name]

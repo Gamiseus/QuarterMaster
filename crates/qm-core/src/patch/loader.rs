@@ -1856,6 +1856,8 @@ end
     "\n",
     include_str!("debrief_runtime.lua"),
     "\n",
+    include_str!("ui_runtime.lua"),
+    "\n",
     include_str!("save_guard.lua"),
     "\n",
     include_str!("diag_install.lua")
@@ -2058,6 +2060,7 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         "debrief_runtime.lua",
         newlines(include_str!("debrief_runtime.lua")),
     ),
+    ("ui_runtime.lua", newlines(include_str!("ui_runtime.lua"))),
     ("save_guard.lua", newlines(include_str!("save_guard.lua"))),
     (
         "diag_install.lua",

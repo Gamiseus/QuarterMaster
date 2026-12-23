@@ -67,8 +67,7 @@ pub struct StructureZone {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct StructureProfile {
     pub key: String,
-    /// A building's floors' cover while standing, and fortified; one value is written when
-    /// they are the same.
+    /// A building's floors' cover while standing, and fortified (at least 75 unless given).
     pub floor_standing: Option<f64>,
     pub floor_fortified: Option<f64>,
     pub zones: Vec<StructureZone>,
@@ -532,7 +531,7 @@ fn read_file(dir: &Path) -> QmResult<Option<(String, bool, bool)>> {
 /// The view's form of a profile, its zones numbered by their place in the file.
 pub fn profile_of(key: &str, def: &StructureDef) -> StructureProfile {
     let (floor_standing, floor_fortified) = match &def.floor_cover {
-        Some(FloorCover::Value(v)) => (Some(*v), Some(*v)),
+        Some(FloorCover::Value(v)) => (Some(*v), None),
         Some(FloorCover::PerState {
             standing,
             fortified,
@@ -589,7 +588,7 @@ fn zone_of(z: &ZoneDef, origin: Option<u32>) -> StructureZone {
 pub fn def_of(p: &StructureProfile) -> QmResult<StructureDef> {
     let floor_cover = match (p.floor_standing, p.floor_fortified) {
         (None, None) => None,
-        (Some(a), Some(b)) if a == b => Some(FloorCover::Value(a)),
+        (Some(a), None) => Some(FloorCover::Value(a)),
         (standing, fortified) => Some(FloorCover::PerState {
             standing,
             fortified,
@@ -851,7 +850,19 @@ fn write_profile(
         None => {
             profile.remove("floor_cover");
         }
-        Some(FloorCover::Value(v)) => set_kept(profile, "floor_cover", num(*v)),
+        // `{ standing = 40 }` says the same as 40, and stays as the author wrote it.
+        Some(FloorCover::Value(v)) => match profile
+            .get_mut("floor_cover")
+            .and_then(Item::as_inline_table_mut)
+            .filter(|t| t.len() == 1 && t.contains_key("standing"))
+        {
+            Some(t) => {
+                if t.get("standing").is_none_or(|old| !same(old, &num(*v))) {
+                    t.insert("standing", num(*v));
+                }
+            }
+            None => set_kept(profile, "floor_cover", num(*v)),
+        },
         Some(FloorCover::PerState {
             standing,
             fortified,
@@ -1109,6 +1120,27 @@ mod tests {
     fn an_unchanged_profile_writes_the_same_file() {
         let (out, _) = round(FILE, "church", |_| {});
         assert_eq!(out, FILE);
+    }
+
+    /// One value is the standing cover: fortified is a value of its own, and what the author
+    /// wrote as a table stays one.
+    #[test]
+    fn floor_cover_reads_and_writes_as_the_game_takes_it() {
+        let (out, _) = round(FILE, "church", |p| {
+            assert_eq!((p.floor_standing, p.floor_fortified), (Some(50.0), None));
+            p.floor_fortified = Some(50.0);
+        });
+        assert!(
+            out.contains("floor_cover = { standing = 50, fortified = 50 } # all round"),
+            "{out}"
+        );
+        let table = FILE.replace("floor_cover = 50", "floor_cover = { standing = 50 }");
+        assert_eq!(round(&table, "church", |_| {}).0, table);
+        let (out, _) = round(&table, "church", |p| p.floor_standing = Some(60.0));
+        assert!(
+            out.contains("floor_cover = { standing = 60 } # all round"),
+            "{out}"
+        );
     }
 
     #[test]

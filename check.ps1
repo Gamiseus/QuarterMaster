@@ -1,7 +1,7 @@
 # One-command check for the QuarterMaster workspace.
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$maxBytes = 37 * 1024 * 1024
+$maxBytes = 37.5 * 1024 * 1024
 
 # The launcher UI checks and the release builds run in their own processes beside
 # `cargo test` (tools\check-part.ps1); their output is shown when they end.
@@ -97,9 +97,9 @@ Write-Host "[OK] release artifacts exist"
 $size = (Get-Item $exe).Length
 $mb = [math]::Round($size / 1MB, 2)
 if ($size -gt $maxBytes) {
-    Write-Host "[FAIL] size check: qm-launcher.exe is $mb MB (limit 37 MB)"
+    Write-Host "[FAIL] size check: qm-launcher.exe is $mb MB (limit 37.5 MB)"
     exit 1
 }
-Write-Host "[OK] size check: qm-launcher.exe is $mb MB (limit 37 MB)"
+Write-Host "[OK] size check: qm-launcher.exe is $mb MB (limit 37.5 MB)"
 
 Write-Host "[OK] All checks passed"

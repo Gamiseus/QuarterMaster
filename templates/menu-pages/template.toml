@@ -1,0 +1,11 @@
+name = "The game's menu pages"
+page = "Settings, keybinds and menus"
+order = 4
+section = "The game's menu pages: `QM.UI`"
+summary = "Draws on the main menu and in place of the credits, so that several mods can change the menus at once."
+open = "menus.lua"
+try_next = ["Change \"credits\" to another page's name, such as \"career\".", "Call below() first to keep the page and only add to it."]
+[[examples]]
+section = "The game's menu pages: `QM.UI`"
+block = 1
+file = "menus.lua"

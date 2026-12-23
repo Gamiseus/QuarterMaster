@@ -61,7 +61,8 @@ pub const QM_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub static RUNTIME: OnceLock<QuarterMaster> = OnceLock::new();
 
 /// The code QuarterMaster adds at the end of main.lua: crash attribution, the save stamp, its
-/// wrappers put back after love.load, and its page in the game's menus (`patch/qm_page_runtime.lua`).
+/// wrappers put back after love.load, its page in the game's menus (`patch/qm_page_runtime.lua`),
+/// and the pages mods draw (`patch/ui_runtime.lua`).
 pub const QM_RUNTIME_FOOTER_PAYLOAD: &str = concat!(
     r#"
 -- Quartermaster: Crash Attribution, Save Fingerprinting & Hot-Reload Hooks
@@ -450,7 +451,7 @@ end
 "#,
     "(function()\n",
     include_str!("patch/qm_page_runtime.lua"),
-    "\nend)()\n"
+    "\nend)()\nif QM.UI and QM.UI.start then QM.UI.start() end\n"
 );
 
 /// Printed (to the game console and log) by the first chunk after mods were turned off.

@@ -124,6 +124,7 @@ const QM_API: { label: string; info: string }[] = [
   { label: "QM.settings", info: "Each mod's options by mod id: QM.settings.<mod_id>.<option_id>." },
   { label: "QM.Menu", info: "Operations cards, mod pages, and options built at run time." },
   { label: "QM.Page", info: "QuarterMaster's page in the game's menus: open it on a tab." },
+  { label: "QM.UI", info: "The game's menu pages, shared by mods: QM.UI.replace(mod, page, function(below, ...) end, { press, release, wheel, key }), over(mod, page | \"*\", draw), part(mod, name, draw), draw_part(name, ...), theme(mod, { colors, panel, button, link, frame, tip, dress, pages }), screen(), drawn_by(page). Helpers: frame, panel, button, link, text, paragraph, row, bar, picture, tip, ask, behind, hit. Needs ui in qm_features." },
   { label: "QM.Input", info: "Keybind actions: register, read and rebind." },
   { label: "QM.Sprites", info: "The size an image is shown at." },
   { label: "QM.Sounds", info: "Sound lines (qm.toml, sounds.toml and a faction's [sound_lines] and [voices]): QM.Sounds.line(id, { files = { { path, weight } }, replaces = { \"contact\", \"rainSound\" }, except = { \"contact3\" } }), replace(name, id) (another game sound plays line id), play(line id or game sound, volume) (returns the copy playing), find(name) ({ set, count, slot }), catalogue() (the game's sounds as loaded), lines (by id). A mod's lines are \"<mod id>:<key>\"." },

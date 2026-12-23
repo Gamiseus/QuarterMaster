@@ -1,0 +1,19 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: loads menus.lua, which draws in the game's menus.
+
+[manifest]
+version = "1.0.0"
+
+[[module]]
+id = "example_mod:menus_module"
+source = "menus.lua"
+name = "includes/example_mod_menus"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[pattern]]
+id = "example_mod:menus_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_menus"'
