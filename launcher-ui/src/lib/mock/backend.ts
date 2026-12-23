@@ -15,7 +15,7 @@ import { handlers as install } from "./handlers/install";
 import { handlers as mods } from "./handlers/mods";
 import { handlers as profiles } from "./handlers/profiles";
 import { handlers as savesHandlers } from "./handlers/saves";
-import { handlers as settingsHandlers } from "./handlers/settings";
+import { handlers as settingsHandlers, settleLanguage } from "./handlers/settings";
 import { handlers as setupHandlers } from "./handlers/setup";
 import { handlers as updates } from "./handlers/updates";
 import { addCompatScenario, COMPAT_MOD, seedExportClash } from "./compat";
@@ -44,6 +44,7 @@ function applyInit(): void {
   const fromUrl = new URLSearchParams(window.location.search).get("mockInit");
   const init: MockInit = window.__qmMockInit ?? (fromUrl ? (JSON.parse(fromUrl) as MockInit) : {});
   state.init = { ...init, dialog: init.dialog ? [...init.dialog] : undefined };
+  settleLanguage();
   if (init.noWorkspace) settings.workspace_mods_dir = null;
   if (init.firstRun) {
     settings.first_run_completed = false;
@@ -89,9 +90,10 @@ export function installMockBackend(): void {
   applyInit();
   mockWindows("main");
   // Round-trip through JSON like real IPC, so callers never share fixture objects.
+  const copy = (result: unknown): unknown => (result === undefined ? null : JSON.parse(JSON.stringify(result)));
   mockIPC((cmd, args) => {
     const result = handle(cmd, args as Record<string, unknown> | undefined);
-    return result === undefined ? null : JSON.parse(JSON.stringify(result));
+    return result instanceof Promise ? result.then(copy) : copy(result);
   });
   window.__qmMockEmit = emitMock;
   window.__qmMockLog = log;

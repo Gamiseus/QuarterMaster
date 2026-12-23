@@ -891,6 +891,24 @@ impl PatchTable {
                     .save_info_lua(&|id| self.mods.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
             })
             .unwrap_or_default();
+        // QuarterMaster's About tab.
+        let about: Vec<crate::patch::menu::AboutMod> = self
+            .mods
+            .iter()
+            .map(|m| crate::patch::menu::AboutMod {
+                id: m.id.clone(),
+                name: m.name.clone().unwrap_or_else(|| m.id.clone()),
+                version: m.version.clone().unwrap_or_default(),
+            })
+            .collect();
+        let about = crate::patch::menu::about_lua(&about);
+        // What the mods list, for runtimes that stay out of the way until one asks.
+        let listed: std::collections::BTreeSet<&str> = self
+            .mods
+            .iter()
+            .flat_map(|m| m.features.iter().map(String::as_str))
+            .collect();
+        let features = format!(",{},", listed.into_iter().collect::<Vec<_>>().join(","));
 
         let create_meta_table = || {
             LuaTable::new()
@@ -925,7 +943,9 @@ impl PatchTable {
                 )
                 .add_var("record_clean_exit", record_clean_exit as LuaFunc)
                 .add_var("record_asset_winners", record_asset_winners as LuaFunc)
+                .add_var("features", features.clone())
                 .add_var("save_info", save_info.clone())
+                .add_var("about", about.clone())
                 .add_var("diagnostics", diagnostics.clone())
                 .add_var("record_diagnostics", record_diagnostics as LuaFunc)
         };

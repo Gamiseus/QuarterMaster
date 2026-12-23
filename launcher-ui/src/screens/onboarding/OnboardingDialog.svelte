@@ -4,17 +4,19 @@
   import { untrack } from "svelte";
   import { Button, Dialog, RadioGroup, Skeleton } from "../../components/ui";
   import type { DetectedPaths, LaunchMethod } from "../../lib/bindings";
-  import { nextStep, pathsPatch, prevStep, type OnboardingStep, type PathKey } from "../../lib/settings/form";
+  import { formatBytes } from "../../lib/saves/format";
+  import { nextStep, ONBOARDING_STEPS, pathsPatch, prevStep, type OnboardingStep, type PathKey } from "../../lib/settings/form";
   import { app } from "../../lib/stores/app.svelte";
+  import { languages } from "../../lib/stores/languages.svelte";
   import { setup } from "../../lib/stores/setup.svelte";
   import PathField from "../settings/PathField.svelte";
 
   const STEP_TITLES: Record<OnboardingStep, () => string> = {
+    language: () => t("settings.appearance_card.language"),
     game: () => t("onboarding.onboarding_dialog.step_game"),
     workspace: () => t("onboarding.onboarding_dialog.step_workspace"),
     launch: () => t("onboarding.onboarding_dialog.step_launch"),
   };
-  const STEP_NUMBER: Record<OnboardingStep, number> = { game: 1, workspace: 2, launch: 3 };
   const GAME_FIELDS: { key: Exclude<PathKey, "workspace_mods_dir">; label: string; kind: "exe" | "dir" }[] = $derived([
     { key: "game_exe_path", label: t("common.game_exe"), kind: "exe" },
     { key: "save_dir_path", label: t("common.save_folder"), kind: "dir" },
@@ -24,7 +26,22 @@
     { value: "direct_exe", label: t("common.launch_direct"), description: t("onboarding.onboarding_dialog.direct_text") },
   ]);
 
-  let step = $state<OnboardingStep>("game");
+  let step = $state<OnboardingStep>("language");
+  /** The installer asked for the language, and its pack is here: no need to ask again. */
+  let languageAsked = $state(false);
+  /** The languages are known, so the first step is. */
+  let ready = $state(false);
+  const steps = $derived(languageAsked ? ONBOARDING_STEPS.slice(1) : ONBOARDING_STEPS);
+  let language = $state("en");
+  /** English and every pack, each in its own name. */
+  const languageItems = $derived([
+    { value: "en", label: "English" },
+    ...languages.list.map((l) => ({
+      value: l.code,
+      label: l.name,
+      description: l.installed ? undefined : t("onboarding.onboarding_dialog.language_download", { size: formatBytes(l.download) }),
+    })),
+  ]);
   let found = $state<DetectedPaths | null>(null);
   let draft = $state<Record<PathKey, string | null>>({ game_exe_path: null, save_dir_path: null, workspace_mods_dir: null });
   /** The folder QuarterMaster suggests for the workspace, beside the program. */
@@ -39,6 +56,32 @@
   const shown = $derived(
     app.startupDone && app.settings?.first_run_completed === false && !dismissed && setup.legacyChecked && setup.legacy === null,
   );
+
+  async function askLanguage() {
+    await languages.load().catch(() => {});
+    const s = app.settings;
+    // Without another language to pick there is nothing to ask.
+    languageAsked = languages.list.length === 0 || (!!s?.language && !s.language_missing);
+    if (languageAsked) step = "game";
+    else language = s?.language_missing ?? s?.language_used ?? "en";
+    ready = true;
+  }
+
+  /** Next: on the language step, the language comes first, so the rest is in it. */
+  async function next() {
+    if (step === "language") {
+      busy = true;
+      try {
+        await languages.pick(language);
+      } catch {
+        // call() said why; English, or trying again, goes on from here.
+        return;
+      } finally {
+        busy = false;
+      }
+    }
+    step = nextStep(step);
+  }
 
   async function detect() {
     const s = app.settings;
@@ -66,7 +109,10 @@
   $effect(() => {
     if (shown && !started) {
       started = true;
-      untrack(() => void detect());
+      untrack(() => {
+        void askLanguage();
+        void detect();
+      });
     }
   });
 
@@ -97,9 +143,18 @@
   explicitClose
 >
   <div class="steps">
-    <p class="qm-muted count">{t("onboarding.onboarding_dialog.step_of", { step: STEP_NUMBER[step], total: 3 })}</p>
+    {#if !ready}
+      <Skeleton lines={5} />
+    {:else}
+    <p class="qm-muted count">{t("onboarding.onboarding_dialog.step_of", { step: steps.indexOf(step) + 1, total: steps.length })}</p>
     <h3 class="step-title">{STEP_TITLES[step]()}</h3>
-    {#if step === "game"}
+    {#if step === "language"}
+      <p class="qm-muted intro">{t("onboarding.onboarding_dialog.language_intro")}</p>
+      <RadioGroup label={t("settings.appearance_card.language")} hideLabel items={languageItems} bind:value={language} />
+      {#if languages.downloading}
+        <p class="qm-muted intro" role="status">{t("languages.downloading", { name: languages.downloading })}</p>
+      {/if}
+    {:else if step === "game"}
       {#if !found}
         <div aria-busy="true" aria-label={t("onboarding.onboarding_dialog.looking_for_the_game")}><Skeleton lines={5} /></div>
       {:else}
@@ -147,17 +202,18 @@
       </p>
       <RadioGroup label={t("onboarding.onboarding_dialog.default_launch_method")} items={METHODS} bind:value={method} />
     {/if}
+    {/if}
   </div>
   {#snippet footer()}
     <Button variant="ghost" class="later" disabled={busy} onclick={later}>{t("onboarding.onboarding_dialog.set_up_later")}</Button>
-    {#if step !== "game"}
+    {#if step !== steps[0]}
       <Button disabled={busy} onclick={() => (step = prevStep(step))}>{t("common.back")}</Button>
     {/if}
     <!-- One button for Next and Finish, so focus stays on it when the last step opens. -->
     <Button
       variant="primary"
-      disabled={busy || !found}
-      onclick={() => (step === "launch" ? void finish() : (step = nextStep(step)))}
+      disabled={busy || !ready || (step !== "language" && !found)}
+      onclick={() => (step === "launch" ? void finish() : void next())}
     >
       {step === "launch" ? t("common.finish") : t("common.next")}
     </Button>

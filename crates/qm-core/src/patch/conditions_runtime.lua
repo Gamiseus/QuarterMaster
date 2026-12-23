@@ -179,7 +179,7 @@ do
       wp_barrage = "artillery", airburst = "artillery", land_mattress = "artillery", howitzer = "artillery",
       supply_drop = "supply", spotter_plane = "spotter",
       sherman = "armour", greyhound = "armour", anti_tank_support = "armour", m10 = "armour",
-      meat_grinder = "armour", ht105 = "armour", churchill = "armour",
+      meat_grinder = "armour", ht105 = "armour", priest = "armour", churchill = "armour",
     }
     C.REFUSED = {
       artillery = "Artillery cancelled due to battle conditions!!",
@@ -720,11 +720,13 @@ do
 
     -- Where a condition's loot lies and its ordnance lands. by: whose it is ("allied", the
     -- default, or "axis"); squad is around a soldier of the other side, the one fired on.
-    -- The battle map is 720 high; y stays 50..700, the band the game scatters its own props in.
+    -- On the game's map y stays 50..700, the band it scatters its own props in; on a taller
+    -- one it is near the squad.
     function C.place(at, by)
       local p = _G.player or {}
       local finish = tonumber(p.endLine) or 3000
       local y = 50 + random(650)
+      if type(__qm_h) == "function" and __qm_h() > 720 then y = __qm_y(720) end
       if at == "squad" then
         local side = (by == "axis") and "allied" or "axis"
         local list = {}

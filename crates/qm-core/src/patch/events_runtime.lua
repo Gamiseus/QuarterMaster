@@ -8,6 +8,8 @@
 -- Built-in events, found by watching the game once a frame:
 --   battle_start, battle_end    a battle (or mission) begins, and ends back in the menus
 --   wave_start(wave)            a new wave in a wave mode (classic and the like)
+--   world_moved(amount)         Mazocore moved its world back: every x is amount less than a frame
+--                               ago (the game moves its own lists; a mod's own positions are its)
 --   game_saved(file)            the game wrote a save file (saveMNB3.lua, saveMNB2.lua, ...)
 --   game_loaded(file)           the game read a save file into play
 --   soldier_spawned(soldier, kind)  a soldier of either side is new in player.deployedTroops, once
@@ -248,6 +250,11 @@ do
         end
       end
       if state == 0 then
+        -- Mazocore's world (includes/worldOrigin.lua): its offset grows by what each x lost.
+        local offset = type(p.mazocore) == "table" and tonumber(p.mazocore.offset) or nil
+        local was = E.world
+        E.world = offset and { p, offset } or nil
+        if was and offset and was[1] == p and offset > was[2] then E.emit("world_moved", offset - was[2]) end
         run_timers()
         local wave = tonumber(p.currentWave)
         if wave and E.lastWave and wave > E.lastWave then

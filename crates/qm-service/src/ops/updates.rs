@@ -27,7 +27,7 @@ const LAUNCHER_OWNER: &str = "Gamiseus";
 const LAUNCHER_REPO: &str = "QuarterMaster";
 /// The launcher's entry in the stored check results (mods are keyed by their update key).
 const LAUNCHER_CACHE_KEY: &str = "launcher";
-const SELF_UPDATE_AGENT: &str = "QuarterMaster-Launcher/1.0 (Self-Update)";
+pub(crate) const SELF_UPDATE_AGENT: &str = "QuarterMaster-Launcher/1.0 (Self-Update)";
 const MSG_LAUNCHER_SIGNATURE: &str =
     "The download could not be confirmed as an official QuarterMaster release. It was not installed.";
 /// `<zip>.sig` is 128 hex characters and a newline.
@@ -276,12 +276,7 @@ impl Service {
                 )
             })?;
         let version = info.latest_version.clone();
-        let base = self.net().github_base.trim_end_matches('/').to_string();
-        let url = format!(
-            "{base}/{LAUNCHER_OWNER}/{LAUNCHER_REPO}/releases/download/{}/QuarterMaster_{}.zip",
-            github::encode_segment(&info.release_tag),
-            github::encode_segment(&version)
-        );
+        let url = self.own_release_url(&info.release_tag, &format!("QuarterMaster_{version}.zip"));
         self.check_download(&url)?;
         let svc = self.clone();
         Ok(self
@@ -488,6 +483,16 @@ impl Service {
             self.notify(Scope::Updates);
         }
         Ok(None)
+    }
+
+    /// A file of one of QuarterMaster's own releases.
+    pub(crate) fn own_release_url(&self, tag: &str, file: &str) -> String {
+        let base = self.net().github_base.trim_end_matches('/');
+        format!(
+            "{base}/{LAUNCHER_OWNER}/{LAUNCHER_REPO}/releases/download/{}/{}",
+            github::encode_segment(tag),
+            github::encode_segment(file)
+        )
     }
 
     /// `InvalidInput` (before any job starts) unless the policy allows downloading `url`.

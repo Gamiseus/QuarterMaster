@@ -75,7 +75,7 @@ class AppStore {
     this.settings = settings;
     if (settings) {
       applyAppearance(settings);
-      void i18n.apply(settings.language);
+      void i18n.apply(settings.language_used);
     }
   }
 

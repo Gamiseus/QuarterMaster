@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod bindings;
+mod installer;
 mod logging;
 mod navigation;
 mod startup;

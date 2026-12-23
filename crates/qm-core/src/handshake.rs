@@ -60,6 +60,11 @@ pub struct LaunchConfig {
     /// Set only for a diagnostic test run (D89, D91). A broken value means no diagnostics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Lenient<Diagnostics>>,
+    /// The game's language: the pack staged in `Mods/qm/language/` (`crate::language`). With
+    /// `vanilla_mode` it asks for the game with that language and nothing else; the DLL decides
+    /// whether Steam achievements stay on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// The data behind a save's `_qm_meta` stamp (D85).
@@ -765,10 +770,26 @@ fn replace_file(path: &Path, data: &[u8], sync: bool) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("Failed to write {}: {e}", tmp.display()));
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("Failed to replace {}: {e}", path.display())
-    })
+    // Another program (a virus scanner, an indexer) may hold the file for a moment.
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if is_held(&e) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("Failed to replace {}: {e}", path.display()));
+            }
+        }
+    }
+}
+
+/// Access denied, or Windows' sharing violation.
+fn is_held(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)
 }
 
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -1053,6 +1074,9 @@ pub struct PatchReport {
     /// Warnings past the kept ones, counted only.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub runtime_warnings_dropped: usize,
+    /// The game's language, when it isn't English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<crate::language::LanguageReport>,
 }
 
 /// A warning QuarterMaster's Lua code logged while the game ran (`QM.Log.warn`).
@@ -1365,6 +1389,27 @@ mod tests {
         let qm = dir.join("qm");
         std::fs::create_dir_all(&qm).unwrap();
         qm.join(name)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_is_still_written() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("log.json");
+        std::fs::write(&path, b"old").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        write_file_atomic(&path, b"new").unwrap();
+        letting_go.join().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
     }
 
     #[test]

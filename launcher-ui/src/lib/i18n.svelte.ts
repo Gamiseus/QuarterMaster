@@ -1,11 +1,13 @@
 /**
  * The launcher's text in the player's language. English (`src/locales/en.json`) is built in and
- * fills any key a language lacks or leaves empty. Other languages are one JSON file each in
- * `src/locales/`, loaded when picked. How to add one: TRANSLATING.md at the repository root.
+ * fills any key a language lacks or leaves empty. The other languages are packs, for the launcher
+ * and the game (`languages/` at the repository root, or added from a file); the service gives their
+ * texts. How to make one: TRANSLATING.md at the repository root.
  *
  * `t("key", { name })` reads the current language, so markup that calls it follows a language change.
  * Text that leaves the machine (issue reports, copied logs) uses `tEn`, which is always English.
  */
+import { commands } from "./bindings";
 import en from "../locales/en.json";
 
 /** A message: plain text, or one text per plural form ("one", "other", ...) for messages with a count. */
@@ -22,44 +24,8 @@ const STORE_KEY = "qm.lang";
 const CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,4}){0,2}$/;
 const DEV = import.meta.env.DEV || import.meta.env.VITE_MOCK === "1";
 
-// Every language file but English (built in) and the example (an empty copy for translators).
-const files = import.meta.glob<{ default: Messages }>(["../locales/*.json", "!../locales/en.json", "!../locales/example.json"]);
-const loaders: Record<string, () => Promise<{ default: Messages }>> = {};
-for (const [path, load] of Object.entries(files)) {
-  const code = path.slice(path.lastIndexOf("/") + 1, -".json".length);
-  if (CODE.test(code)) loaders[code] = load;
-}
-
 export function isLanguageCode(code: string): boolean {
   return CODE.test(code);
-}
-
-/** The shipped languages, English first, each with its name in its own language. */
-export function languages(): { code: string; name: string }[] {
-  const codes = ["en", ...Object.keys(loaders).sort()];
-  return codes.map((code) => ({ code, name: nativeName(code) }));
-}
-
-function nativeName(code: string): string {
-  try {
-    const name = new Intl.DisplayNames([code], { type: "language" }).of(code) ?? code;
-    return name.charAt(0).toLocaleUpperCase(code) + name.slice(1);
-  } catch {
-    return code;
-  }
-}
-
-/** The shipped language nearest to the wanted ones (exact, then same language, then a regional form), else English. */
-export function pickLanguage(wanted: readonly string[], shipped: readonly string[] = languages().map((l) => l.code)): string {
-  const lower = new Map(shipped.map((c) => [c.toLowerCase(), c]));
-  for (const w of wanted) {
-    const exact = lower.get(w.toLowerCase());
-    if (exact) return exact;
-    const base = w.toLowerCase().split("-")[0];
-    const same = lower.get(base) ?? shipped.find((c) => c.toLowerCase().split("-")[0] === base);
-    if (same) return same;
-  }
-  return "en";
 }
 
 class I18n {
@@ -68,6 +34,8 @@ class I18n {
   #messages = $state<Messages>(ENGLISH);
   #forced = false;
   #seq = 0;
+  /** The texts of a language, once asked for. */
+  #packs = new Map<string, Messages>();
 
   /** Before the first screen: the language used last time (no flash of English), or `?lang=` in dev and mock builds. */
   async boot(): Promise<void> {
@@ -86,24 +54,44 @@ class I18n {
     if (last && CODE.test(last)) await this.#set(last);
   }
 
-  /** Applies the language setting: a code, or "" to follow Windows. */
-  async apply(setting: string): Promise<void> {
+  /** Shows the language in use (`SettingsView.language_used`): a code, or "en". */
+  async apply(code: string): Promise<void> {
     if (this.#forced) return;
-    const wanted = setting ? [setting] : [...(navigator.languages ?? [navigator.language])];
-    await this.#set(pickLanguage(wanted));
+    await this.#set(code);
+  }
+
+  /** The packs changed: the texts are asked for again. */
+  forget(): void {
+    this.#packs.clear();
+  }
+
+  /** A language's texts; none when it has no pack or the pack has no launcher texts. */
+  async #load(code: string): Promise<Messages> {
+    const known = this.#packs.get(code);
+    if (known) return known;
+    let texts: Messages = {};
+    try {
+      const r = await commands.languageTexts(code);
+      if (r.status === "ok" && r.data) texts = JSON.parse(r.data) as Messages;
+    } catch {
+      return {};
+    }
+    this.#packs.set(code, texts);
+    return texts;
   }
 
   async #set(code: string): Promise<void> {
     const seq = ++this.#seq;
     let messages = ENGLISH;
     if (code === PSEUDO && DEV) messages = pseudo(ENGLISH);
-    else if (loaders[code]) {
-      try {
-        messages = (await loaders[code]()).default;
-      } catch {
+    else {
+      messages = code !== "en" && CODE.test(code) ? await this.#load(code) : {};
+      // A pack can be for the game only: the launcher is English then.
+      if (Object.keys(messages).length === 0) {
         code = "en";
+        messages = ENGLISH;
       }
-    } else code = "en";
+    }
     if (seq !== this.#seq) return;
     this.#messages = messages;
     this.locale = code;

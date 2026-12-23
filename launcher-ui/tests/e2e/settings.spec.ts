@@ -33,17 +33,22 @@ test("the workspace can be synced and cleared but not auto-detected", async ({ p
   await expect(ws.getByRole("button", { name: "Sync now" })).toBeDisabled();
 });
 
-test("first run walks through the three steps", async ({ page }) => {
+test("first run walks through the steps", async ({ page }) => {
   await page.addInitScript(() => (window.__qmMockInit = { firstRun: true }));
   await page.goto("/");
   const dialog = page.getByRole("dialog", { name: "Welcome to QuarterMaster" });
   await expect(dialog).toBeVisible();
+  // The language comes first, and stands on Windows' own when there is a pack, else on English.
+  await expect(dialog.getByText("Step 1 of 4")).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: "English" })).toBeChecked();
+  await expect(dialog.getByRole("radio", { name: /简体中文/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Next" }).click();
   await expect(dialog.getByText("The game and your saves")).toBeVisible();
   // A click beside the dialog or Escape must not end the setup.
   await page.mouse.click(20, 400);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  expect(await page.evaluate(() => window.__qmMockLog!.settingsPatches.length)).toBe(0);
+  expect(await page.evaluate(() => window.__qmMockLog!.settingsPatches)).toEqual([{ onboarding: false, language: "en" }]);
   await expect(dialog.getByText("C:\\Games\\Mud and Blood\\mnb.exe")).toBeVisible();
   await dialog.getByRole("button", { name: "Next" }).click();
   // The workspace step explains the folder and suggests one beside the program.
@@ -64,6 +69,45 @@ test("first run walks through the three steps", async ({ page }) => {
   await page.evaluate(() => window.__qmMockEmit!({ type: "invalidated", scope: "settings" }));
   await page.waitForTimeout(300);
   await expect(dialog).toBeHidden();
+});
+
+test("first run downloads the language and goes on in it", async ({ page }) => {
+  await page.addInitScript(() => (window.__qmMockInit = { firstRun: true, windowsChinese: true }));
+  await page.goto("/");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /简体中文/ })).toBeChecked();
+  await expect(dialog.getByText("Download, 1.6 MB")).toBeVisible();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Downloading 简体中文...");
+  await expect(dialog.getByText("游戏和存档")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
+  // Back to the language: English again, without a download.
+  await dialog.getByRole("button", { name: "返回" }).click();
+  await dialog.getByRole("radio", { name: "English" }).click();
+  await dialog.getByRole("button", { name: "下一步" }).click();
+  await expect(dialog.getByText("The game and your saves")).toBeVisible();
+});
+
+test("first run offline says so and goes on in English", async ({ page }) => {
+  await page.addInitScript(() => (window.__qmMockInit = { firstRun: true, windowsChinese: true, offline: true }));
+  await page.goto("/");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("The language could not be downloaded. Check your internet connection and try again.")).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /简体中文/ })).toBeChecked();
+  await dialog.getByRole("radio", { name: "English" }).click();
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByText("The game and your saves")).toBeVisible();
+});
+
+test("a language is offered to those who were never asked", async ({ page }) => {
+  await page.addInitScript(() => (window.__qmMockInit = { windowsChinese: true }));
+  await page.goto("/");
+  // The buttons leave the message its width: it reads in one or two lines.
+  const message = page.getByText("QuarterMaster and the game can be in 简体中文.");
+  expect((await message.boundingBox())!.height).toBeLessThan(50);
+  await page.getByRole("button", { name: "Download 简体中文 (1.6 MB)" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
 });
 
 test("appearance_persists_and_applies_before_mount", async ({ page }) => {

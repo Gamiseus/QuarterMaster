@@ -21,6 +21,7 @@
   let repairOpen = $state(false);
   let restoreOpen = $state(false);
   let clearOpen = $state(false);
+  let moveOpen = $state(false);
   let causeOpen = $state(false);
   /** The crashed run the dialog looks into; kept while a test run becomes the last run. */
   let causeRun = $state<RunEntry | null>(null);
@@ -40,6 +41,7 @@
   const canRepair = $derived(report !== null && app.startupDone && canRepairDll(report, game.isBusy));
   const canRestore = $derived(report !== null && app.startupDone && canRestoreClean(report, game.isBusy));
   const files = $derived(report?.overwrite_files ?? []);
+  const saveFiles = $derived(report?.save_overrides ?? []);
 
   function findCause() {
     causeRun = report?.last_run ?? null;
@@ -58,7 +60,7 @@
   }
 </script>
 
-{#snippet fileList(label: string)}
+{#snippet fileList(label: string, files: string[])}
   <ul class="files" aria-label={label}>
     {#each files.slice(0, SHOWN_FILES) as file (file)}<li>{file}</li>{/each}
     {#if files.length > SHOWN_FILES}
@@ -82,9 +84,12 @@
               <span>{qm(row.detail)}</span>
               {#if row.action === "clear_overwrite"}
                 {#if files.length > 0}
-                  <Inset>{@render fileList(t("diagnostics.health_card.overwrite_files"))}</Inset>
+                  <Inset>{@render fileList(t("diagnostics.health_card.overwrite_files"), files)}</Inset>
                 {/if}
                 <Button size="sm" disabled={!canChange} onclick={() => (clearOpen = true)}>{t("diagnostics.health_card.clear_overwrite_folder")}</Button>
+              {:else if row.action === "move_save_files"}
+                <Inset>{@render fileList(t("health.save_folder"), saveFiles)}</Inset>
+                <Button size="sm" disabled={!canChange} onclick={() => (moveOpen = true)}>{t("diagnostics.health_card.move_save_files")}</Button>
               {:else if row.action === "acknowledge_update"}
                 <Button size="sm" disabled={!app.startupDone || acknowledging} onclick={acknowledge}>{t("diagnostics.health_card.mark_as_checked")}</Button>
               {:else if row.action === "find_cause"}
@@ -133,7 +138,16 @@
   confirmLabel={t("common.clear")}
   onconfirm={() => diagnostics.clearOverwrite()}
 >
-  <Inset>{@render fileList(t("diagnostics.health_card.files_to_delete"))}</Inset>
+  <Inset>{@render fileList(t("diagnostics.health_card.files_to_delete"), files)}</Inset>
+</ConfirmDialog>
+<ConfirmDialog
+  bind:open={moveOpen}
+  title={t("diagnostics.health_card.move_save_files_title")}
+  body={t("diagnostics.health_card.move_save_files_body")}
+  confirmLabel={t("diagnostics.health_card.move_save_files")}
+  onconfirm={() => diagnostics.moveSaveFiles()}
+>
+  <Inset>{@render fileList(t("health.save_folder"), saveFiles)}</Inset>
 </ConfirmDialog>
 
 <style>

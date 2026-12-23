@@ -1470,18 +1470,8 @@ fn layer_patches_with(
         ));
     }
 
-    // Menu framework: QuarterMaster's page in the game's menus, the mods' configs, and the
-    // mods loaded for its About tab.
-    let about: Vec<crate::patch::menu::AboutMod> = raw
-        .mods
-        .iter()
-        .map(|m| crate::patch::menu::AboutMod {
-            id: m.id.clone(),
-            name: m.name.clone().unwrap_or_else(|| m.id.clone()),
-            version: m.version.clone().unwrap_or_default(),
-        })
-        .collect();
-    for p in crate::patch::menu::build_menu_patches(&raw.configs, &about) {
+    // Menu framework: the mods' configs, for QuarterMaster's page in the game's menus.
+    for p in crate::patch::menu::build_menu_patches(&raw.configs) {
         out.push((
             p,
             crate::patch::menu::MENU_PATCH_PRIORITY,
@@ -1626,6 +1616,26 @@ fn layer_patches_with(
             p,
             crate::patch::faction::FACTION_PATCH_PRIORITY,
             PathBuf::from("qm/darkness"),
+            HashMap::new(),
+        ));
+    }
+
+    // The camera: the screen and the map kept apart, and maps taller than the screen.
+    for p in crate::patch::camera::build_camera_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/camera"),
+            HashMap::new(),
+        ));
+    }
+
+    // Damage: the places the game wounds a soldier ask QM.Damage.
+    for p in crate::patch::damage::build_damage_patches(&raw.mods) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/damage"),
             HashMap::new(),
         ));
     }

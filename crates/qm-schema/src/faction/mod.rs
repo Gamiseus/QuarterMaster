@@ -1155,6 +1155,9 @@ pub struct WeaponDef {
     pub reload_time: Option<f64>,
     pub muzzle_smoke: Option<f64>,
     pub volley_stagger: Option<f64>,
+    /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f64>,
 }
 
 impl WeaponDef {
@@ -1166,6 +1169,7 @@ impl WeaponDef {
             reload_time: self.reload_time,
             muzzle_smoke: self.muzzle_smoke,
             volley_stagger: self.volley_stagger,
+            noise: self.noise,
             ammo: self.ammo,
             when_empty: self.when_empty,
             casing: self.casing,
@@ -1234,6 +1238,9 @@ pub struct WeaponKindDef {
     pub reload_time: Option<f64>,
     pub muzzle_smoke: Option<f64>,
     pub volley_stagger: Option<f64>,
+    /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f64>,
 }
 
 impl WeaponKindDef {
@@ -1245,6 +1252,7 @@ impl WeaponKindDef {
             reload_time: self.reload_time,
             muzzle_smoke: self.muzzle_smoke,
             volley_stagger: self.volley_stagger,
+            noise: self.noise,
             ammo: self.ammo,
             when_empty: self.when_empty,
             casing: self.casing,
@@ -1409,6 +1417,9 @@ pub struct WeaponBehaviour {
     /// Seconds a volley's shots are spread over (a volley ability fires every such weapon at once).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volley_stagger: Option<f64>,
+    /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<f64>,
 }
 
 /// A buff a weapon, skill or class names: a buff's name, or a table defining one right there.
@@ -3243,7 +3254,7 @@ pub const MOST_REINFORCEMENTS: i64 = 40;
 /// An ability, checked.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ResolvedAbility {
-    /// A game ability's number (1 to 34); none for a new one.
+    /// A game ability's number (1 to 35); none for a new one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3670,6 +3681,7 @@ impl WeaponBehaviour {
             reload_time: over.reload_time.or(self.reload_time),
             muzzle_smoke: over.muzzle_smoke.or(self.muzzle_smoke),
             volley_stagger: over.volley_stagger.or(self.volley_stagger),
+            noise: over.noise.or(self.noise),
         }
     }
 
@@ -9275,6 +9287,11 @@ impl<'a> Checker<'a> {
     /// The era keys: the ones `own` sets in range; on the whole behaviour `b` (a kind's and the
     /// weapon's own), charge only for a hand-to-hand weapon. Nothing when `own` sets none.
     fn check_era_keys(&mut self, label: &str, own: &WeaponBehaviour, b: &WeaponBehaviour) {
+        if own.noise.is_some_and(|v| !(0.0..=20000.0).contains(&v)) {
+            self.error(format!(
+                "{label}.noise: how far its shots are heard, 0 to 20000 pixels."
+            ));
+        }
         if own.ranged.is_none()
             && own.charge.is_none()
             && own.reload_time.is_none()

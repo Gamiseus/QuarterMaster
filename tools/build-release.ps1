@@ -5,6 +5,9 @@
 #                                           Only with the maintainer's release key: without it everything
 #                                           else is built, unsigned (fine for a fork or a local test).
 #   QuarterMaster_<version>.zip.sha256      for people checking the download by hand
+#   QuarterMaster_<version>_language_<code>.zip  one per language in languages\; launchers and the installer
+#                                           download them from the release and check them against the
+#                                           SHA-256 they were built with, so all come from one build.
 # Run check.ps1 first: this script only builds.
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -56,6 +59,7 @@ Compress-Archive -Path $exe, $dll, $cli, $portable -DestinationPath $zip -Compre
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 # No BOM and no path: the launcher reads the first word.
 [System.IO.File]::WriteAllText("$zip.sha256", "$hash  QuarterMaster_$version.zip`n")
+Invoke-Native "language packs" $root { & $cli language pack (Join-Path $root "languages") $dist }
 if ($signed) {
     Invoke-Native "signature (.zip.sig)" $root { cargo run -q --release -p qm-release-sign -- sign $zip --key $key }
 }

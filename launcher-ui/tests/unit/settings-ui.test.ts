@@ -23,6 +23,7 @@ function applyPatch(p: SettingsPatch): SettingsView {
 vi.mock("../../src/lib/bindings", () => ({
   commands: {
     settingsUpdate: vi.fn((p: SettingsPatch) => ok(applyPatch(p))),
+    languagesList: vi.fn(() => ok([])),
     onboardingComplete: vi.fn((p: SettingsPatch) => ok({ ...applyPatch(p), first_run_completed: true })),
     pathsAutoDetect: vi.fn(() =>
       ok({

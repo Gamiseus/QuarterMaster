@@ -37,6 +37,7 @@ pub mod features;
 pub use features::QM_FEATURES;
 pub mod guard;
 pub mod handshake;
+pub mod language;
 pub mod lenient;
 pub mod log;
 pub mod lua_scan;
@@ -1155,6 +1156,8 @@ pub struct QuarterMaster {
     degraded_notice_shown: AtomicBool,
     /// The load errors were printed at the first main.lua load.
     load_errors_shown: AtomicBool,
+    /// The game's language, checked and ready for the runtime.
+    language: Option<language::Ready>,
 }
 
 pub type QM = QuarterMaster;
@@ -1371,6 +1374,8 @@ impl QuarterMaster {
             launch_config,
             launch_config_error,
             effective_dump_all,
+            debug || dev || effective_dump_all,
+            &language::save_dirs(),
             loadbuffer,
         );
         let qm = QuarterMaster { debug, dev, ..qm };
@@ -1390,12 +1395,20 @@ impl QuarterMaster {
     /// The init steps after the logger: loads the mods (none when `launch_config_error` is
     /// set, D65), writes the first report and builds the runtime. Also returns the panic
     /// caught while loading, if any (D34).
+    ///
+    /// Vanilla mode with a language (`language.rs`) loads no mods either. Every file of the game
+    /// then loads as it is, Steam's functions included, unless `achievement_blockers` finds
+    /// something (`developer` and `save_dirs` are for it): then the game gets QuarterMaster's
+    /// safety edits, as with mods.
+    #[allow(clippy::too_many_arguments)]
     fn start_runtime(
         mod_dir: PathBuf,
         cli_vanilla: bool,
         launch_config: LaunchConfig,
         launch_config_error: Option<String>,
         dump_all: bool,
+        developer: bool,
+        save_dirs: &[PathBuf],
         loadbuffer: &'static LoadBuffer,
     ) -> (Self, Option<String>) {
         // A broken launch-config.json is never read as vanilla: it runs without mods and
@@ -1414,6 +1427,47 @@ impl QuarterMaster {
             launch_config_error,
         );
         loaded.report.run_id = launch_config.run_id.clone();
+        let mut achievements_off = Vec::new();
+        let mut language = None;
+        if let Some(code) = &launch_config.language {
+            let mods: Vec<(String, PathBuf)> = loaded
+                .table
+                .mods
+                .iter()
+                .map(|m| (m.id.clone(), m.base.clone()))
+                .collect();
+            let checked = guard::guarded(|| language::ready(&mod_dir, code, &mods));
+            let (ready, mut report) = checked.unwrap_or_else(|e| {
+                (
+                    None,
+                    language::LanguageReport {
+                        code: code.clone(),
+                        error: Some(e),
+                        ..Default::default()
+                    },
+                )
+            });
+            if is_vanilla && ready.is_some() {
+                achievements_off = language::achievement_blockers(&mod_dir, save_dirs, developer);
+                report.achievements_off = achievements_off.clone();
+            }
+            match &report.error {
+                Some(e) => error!("The game stays in English: {e}"),
+                None => info!(
+                    "Language: {} ({}), {} texts",
+                    report.name, code, report.entries
+                ),
+            }
+            for l in &report.left_out {
+                warn!("Language: left out {l}");
+            }
+            for w in &achievements_off {
+                warn!("Steam achievements are off for this run: {w}");
+            }
+            loaded.report.language = Some(report);
+            language = ready;
+        }
+        let is_vanilla = is_vanilla && achievements_off.is_empty();
         let _ = loaded.report.save_to_mod_dir(&mod_dir);
         let runtime = match loaded.prepared {
             Some(prep) => Runtime::with_prepared(loaded.table, prep),
@@ -1434,6 +1488,7 @@ impl QuarterMaster {
             degraded: AtomicBool::new(loaded.panic.is_some()),
             degraded_notice_shown: AtomicBool::new(false),
             load_errors_shown: AtomicBool::new(false),
+            language,
         };
         (qm, loaded.panic)
     }
@@ -2364,8 +2419,41 @@ impl QuarterMaster {
         out
     }
 
+    /// Runs the language runtime, just before main.lua loads. An error leaves the game in
+    /// English. The pack goes in as arguments; the only code is QuarterMaster's own.
+    unsafe fn run_language(&self, state: *mut LuaState) {
+        let Some(ready) = &self.language else {
+            return;
+        };
+        let top = sys::lua_gettop(state);
+        let code = language::LANGUAGE_RUNTIME;
+        let mut rc = (self.loadbuffer)(
+            state,
+            code.as_ptr(),
+            code.len(),
+            c"=[qm language]".as_ptr() as _,
+            std::ptr::null(),
+        );
+        if rc == 0 {
+            let bytes = |b: &[u8]| sys::lua_pushlstring(state, b.as_ptr().cast(), b.len());
+            bytes(&ready.packed);
+            sys::lua_pushboolean(state, c_int::from(!self.is_vanilla));
+            for font in &ready.fonts {
+                bytes(font);
+            }
+            let args = 2 + c_int::try_from(ready.fonts.len()).unwrap_or(0);
+            rc = sys::lua_pcall(state, args, 0, 0) as u32;
+        }
+        if rc != 0 {
+            let why = state.to_string(-1);
+            error!("The language could not be set up, so the game is in English: {why}");
+        }
+        sys::lua_settop(state, top);
+    }
+
     /// The Lua side of the main.lua load: the print override and the `qm` module.
     unsafe fn inject_builtins(&self, state: *mut LuaState, patch_table: &PatchTable) {
+        self.run_language(state);
         let closure: LuaFunc = sys::override_print;
         state.push(closure);
         sys::lua_setfield(state, sys::LUA_GLOBALSINDEX, c"print".as_ptr());
@@ -2410,6 +2498,14 @@ impl QuarterMaster {
         mode_ptr: *const u8,
     ) -> u32 {
         if self.is_vanilla {
+            // Only with a language: without one the DLL does not even start (`DllMain`). The text
+            // runtime runs before main.lua, and every file loads exactly as the game has it.
+            let name = unsafe { CStr::from_ptr(name_ptr as _) }
+                .to_str()
+                .unwrap_or_default();
+            if prepare::chunk_file(name).is_root(prepare::MAIN_LUA) {
+                unsafe { self.run_language(state) };
+            }
             return (self.loadbuffer)(state, buf_ptr, size, name_ptr, mode_ptr);
         }
 

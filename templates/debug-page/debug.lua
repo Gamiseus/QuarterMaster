@@ -5,7 +5,7 @@ _G.ExampleMod = ExampleMod
 function ExampleMod.report()
   local qm = require "qm"
   if qm.debug then
-    print("[ExampleMod] squad size is " .. tostring(#player.deployedTroops))
+    print("[ExampleMod] squad size is " .. tostring(squadSize()))
   end
 end
 

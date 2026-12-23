@@ -22,7 +22,7 @@ pub const WIKI_URL: &str = "https://gamiseus.github.io/wiki/";
 /// `<!-- group: ... -->` lines) and its label, the text of its `# ` heading without the `(file)`
 /// at the end. A template names its page by label; the catalog groups templates by the page's
 /// group, and the site names the page's folder after its label ([`wiki_anchor`]).
-pub const WIKI_PAGES: [(&str, &str); 41] = [
+pub const WIKI_PAGES: [(&str, &str); 42] = [
     ("Getting started", "What a mod is"),
     ("Getting started", "Replacing art and sound"),
     ("Getting started", "Game data"),
@@ -48,6 +48,7 @@ pub const WIKI_PAGES: [(&str, &str); 41] = [
     ("The battle map", "Map types"),
     ("The battle map", "Map objects"),
     ("The battle map", "Structures"),
+    ("The battle map", "Camera and taller maps"),
     ("The battle map", "Obstacles"),
     ("The battle map", "Zones and spawns"),
     ("The battle map", "Particles and decals"),

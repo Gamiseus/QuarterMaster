@@ -49,6 +49,8 @@ do
       if type(rawget(_G, "randNbr")) == "function" then return randNbr(n) end
       return math.random(1, n)
     end
+    -- A random height for one who comes in: near the squad on a taller map (tall_runtime.lua).
+    local function height() return type(__qm_y) == "function" and type(rawget(_G, "randNbr")) == "function" and __qm_y(720) or random(720) end
 
     local function game_player()
       local p = rawget(_G, "player")
@@ -119,7 +121,7 @@ do
       local tag = M.UNITS[unit]
       if not tag then warn("there is no enemy unit " .. tostring(unit)) return nil end
       x = tonumber(x) or 12000
-      y = tonumber(y) or random(720)
+      y = tonumber(y) or height()
       local before = #p.deployedTroops
       local crew = rawget(_G, "createAxisCrew")
       local ok, err
@@ -170,8 +172,8 @@ do
     -- water on the first step.
     local function field_spot()
       local p = game_player()
-      if p and tonumber(p.gainz) == 1 then return random(9800) + 3000, random(720) end
-      return random(10800) + 2000, random(720)
+      if p and tonumber(p.gainz) == 1 then return random(9800) + 3000, height() end
+      return random(10800) + 2000, height()
     end
 
     -- An entry's soldiers and vehicles: up to its counts less those of it still alive when top
@@ -189,6 +191,8 @@ do
         end
         return n
       end
+      -- The player's side (side = "allied"): the game's own Allied soldiers, led by the AI.
+      local allied = e.side == "allied" and _G.QM.Abilities and _G.QM.Abilities.make_soldier or nil
       for j, u in ipairs(type(e.units) == "table" and e.units or {}) do
         local key = e.id .. ":u" .. j
         local n = draw(u.count)
@@ -196,7 +200,11 @@ do
         n = math.min(n, most - #soldiers)
         for _ = 1, n do
           local x, y = spot()
-          local d = M.soldier(u.unit, x, y, u.class, u.weapon)
+          local d
+          if allied then
+            d = allied(u.unit, u.class, x, y)
+            if d and u.weapon and type(rawget(_G, "weaponCreator")) == "function" then weaponCreator(d.weapon, u.weapon) end
+          else d = M.soldier(u.unit, x, y, u.class, u.weapon) end
           if d then
             d.qmWave = key
             soldiers[#soldiers + 1] = d
@@ -229,13 +237,13 @@ do
       e.id = e.id or "lua"
       local spot
       if tonumber(x) then
-        spot = function() return x + random(120) - 60, tonumber(y) and (y + random(120) - 60) or random(720) end
+        spot = function() return x + random(120) - 60, tonumber(y) and (y + random(120) - 60) or height() end
       elseif campaign() then
         spot = field_spot
       else
         local p = game_player()
         local wx = wave_x(((p and tonumber(p.currentWave)) or 0) + 1)
-        spot = function() return wx, random(720) end
+        spot = function() return wx, height() end
       end
       return spawn_entry(e, spot, false, tonumber(x) ~= nil)
     end
@@ -310,7 +318,7 @@ do
       if not r[1] then error(r[2], 0) end
       for _, e in ipairs(picked) do
         local x = wave_x(wave)
-        local ok, err = pcall(spawn_entry, e, function() return x, random(720) end)
+        local ok, err = pcall(spawn_entry, e, function() return x, height() end)
         if not ok then warn(tostring(e.id) .. ": " .. tostring(err)) end
       end
       return (table.unpack or unpack)(r, 2)

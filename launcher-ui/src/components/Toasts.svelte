@@ -1,7 +1,7 @@
 <script lang="ts">
   import { qm, t } from "../lib/i18n.svelte";
   import { jobs } from "../lib/stores/jobs.svelte";
-  import { toasts, type Toast } from "../lib/stores/toasts.svelte";
+  import { toasts, type Toast, type ToastAction } from "../lib/stores/toasts.svelte";
   import { IconClose } from "./icons";
   import { Badge, Button, IconButton, ProgressBar } from "./ui";
 
@@ -33,23 +33,31 @@
   });
 </script>
 
+{#snippet buttons(toast: Toast, actions: ToastAction[])}
+  {#each actions as action, i (i)}
+    <Button
+      size="sm"
+      onclick={() => {
+        toasts.dismiss(toast.id);
+        action.run();
+      }}>{action.label}</Button
+    >
+  {/each}
+{/snippet}
+
 <div class="toasts" popover={topLayer ? "manual" : undefined} bind:this={list} aria-live="polite">
   {#each toasts.items as toast (toast.id)}
+    {@const actions = [...(toast.action ? [toast.action] : []), ...(toast.actions ?? [])]}
     <div class="toast" class:error={toast.tone === "error"} role={toast.tone === "error" ? "alert" : "status"}>
       <div class="row">
         <Badge tone={TONE[toast.tone]}>{BADGE[toast.tone]}</Badge>
         <p class="message">{qm(toast.message)}</p>
-        {#each [...(toast.action ? [toast.action] : []), ...(toast.actions ?? [])] as action, i (i)}
-          <Button
-            size="sm"
-            onclick={() => {
-              toasts.dismiss(toast.id);
-              action.run();
-            }}>{action.label}</Button
-          >
-        {/each}
+        {#if actions.length === 1}{@render buttons(toast, actions)}{/if}
         <IconButton icon={IconClose} label={t("common.dismiss")} onclick={() => toasts.dismiss(toast.id)} />
       </div>
+      {#if actions.length > 1}
+        <div class="choices">{@render buttons(toast, actions)}</div>
+      {/if}
       {#if toast.tone === "progress"}
         {@const job = jobOf(toast)}
         <ProgressBar class="progress" value={job?.progress ?? 0} label={qm(toast.message)} />
@@ -115,6 +123,15 @@
 
   .row > :global(:is(button, .badge)) {
     flex: none;
+  }
+
+  /* Several buttons get a line of their own, so the message keeps its width. */
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--qm-space-2);
+    margin-top: var(--qm-space-2);
   }
 
   .toasts :global(.progress) {

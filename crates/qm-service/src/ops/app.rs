@@ -289,21 +289,9 @@ fn apply(s: &mut LauncherSettings, p: SettingsPatch) {
     }
 }
 
-/// Empty (follow Windows), or a language code: 2 or 3 lower-case letters, then up to two
-/// subtags of 2 to 4 letters or digits (`de`, `pt-BR`, `zh-Hans`). The same rule as the UI's.
+/// Empty (follow Windows), or a language code (`de`, `pt-BR`, `zh-Hans`). The same rule as the UI's.
 fn valid_language(code: &str) -> bool {
-    if code.is_empty() {
-        return true;
-    }
-    let mut parts = code.split('-');
-    let first = parts.next().unwrap_or("");
-    let rest: Vec<&str> = parts.collect();
-    (2..=3).contains(&first.len())
-        && first.bytes().all(|b| b.is_ascii_lowercase())
-        && rest.len() <= 2
-        && rest
-            .iter()
-            .all(|p| (2..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+    code.is_empty() || qm_core::language::is_language_code(code)
 }
 
 fn invalid(msg: String) -> QmError {

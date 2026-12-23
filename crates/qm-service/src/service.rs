@@ -45,6 +45,8 @@ pub(crate) struct Inner {
     /// Held from reading the active profile to committing it (`lock_profile_edit`), so two
     /// edits at once never drop one another. Taken before `profile_write`, after `install`.
     pub profile_edit: Mutex<()>,
+    /// Held while a language pack is downloaded and put in place.
+    pub languages: Mutex<()>,
     /// One simulation preview at a time; a newer request supersedes a waiting one.
     pub preview: Mutex<()>,
     pub preview_seq: std::sync::atomic::AtomicU64,
@@ -160,6 +162,7 @@ impl Service {
                 ribbon_cache: Mutex::new(None),
                 profile_write: Mutex::new(0),
                 profile_edit: Mutex::new(()),
+                languages: Mutex::new(()),
                 preview: Mutex::new(()),
                 preview_seq: std::sync::atomic::AtomicU64::new(0),
                 restage_after_run: Mutex::new(None),
@@ -206,6 +209,13 @@ impl Service {
     }
 
     /// Block until the install lock is free; held while an install job changes the library.
+    pub(crate) fn lock_languages(&self) -> MutexGuard<'_, ()> {
+        self.inner
+            .languages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn lock_install(&self) -> MutexGuard<'_, ()> {
         self.inner.install.lock().unwrap_or_else(|e| e.into_inner())
     }

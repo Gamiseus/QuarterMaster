@@ -29,6 +29,54 @@ async settingsUpdate(patch: SettingsPatch) : Promise<Result<SettingsView, QmErro
     else return { status: "error", error: e  as any };
 }
 },
+async languagesList() : Promise<Result<LanguageInfo[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("languages_list") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async languageTexts(code: string) : Promise<Result<string | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("language_texts", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async languageAdd(path: string) : Promise<Result<LanguageAdded, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("language_add", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async languageInstall(code: string) : Promise<Result<LanguageInfo, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("language_install", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async languageRemove(code: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("language_remove", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async saveOverridesMove() : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_overrides_move") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async pathsAutoDetect() : Promise<Result<DetectedPaths, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("paths_auto_detect") };
@@ -3247,12 +3295,20 @@ runtime_warnings?: RuntimeWarning[];
 /**
  * Warnings past the kept ones, counted only.
  */
-runtime_warnings_dropped?: number }
+runtime_warnings_dropped?: number; 
+/**
+ * The game's language, when it isn't English.
+ */
+language?: LanguageReport | null }
 export type HealthReport = { dll_present: boolean; is_game_dir_modded: boolean; source_dll_ready: boolean; dll_sha256: string | null; source_dll_sha256: string | null; dll_matches_build: boolean; 
 /**
  * The game folder `winmm.dll` hash is a known QuarterMaster build (`false` when absent).
  */
 dll_is_known: boolean; game_running_pid: number | null; game_update_detected: GameUpdateDetected | null; overwrite_files: string[]; steam_cloud_warning: string | null; 
+/**
+ * Files in the save folder that the game loads in place of its own, with or without mods.
+ */
+save_overrides: string[]; 
 /**
  * `None` when `patch-report.json` is missing or unreadable.
  */
@@ -3462,6 +3518,58 @@ export type JournalView = { index: number; at: string;
  */
 op: string; label: string; removed: number; added: number }
 export type KeybindDef = { id: string; name: string; category?: string; default: string; secondary?: string | null; modifiers?: string[]; tab?: string | null; description?: string | null; on_trigger?: string | null }
+/**
+ * A language pack that was added from a file.
+ */
+export type LanguageAdded = { language: LanguageInfo; 
+/**
+ * Texts of the pack that can't be used, and why: for its translator.
+ */
+left_out: string[] }
+/**
+ * A language the player can pick.
+ */
+export type LanguageInfo = { code: string; 
+/**
+ * In the language itself.
+ */
+name: string; english_name: string; version: string; authors: string[]; 
+/**
+ * The pack's own line for the player.
+ */
+note: string; 
+/**
+ * On this computer. One that isn't has to be downloaded before it can be used.
+ */
+installed: boolean; 
+/**
+ * The size of its download in bytes; 0 when the release has none (added from a file only).
+ */
+download: number; 
+/**
+ * The download is newer than the pack installed.
+ */
+update: boolean }
+/**
+ * How the language went, in patch-report.json.
+ */
+export type LanguageReport = { code: string; name?: string; 
+/**
+ * The texts the pack and the mods gave.
+ */
+entries?: number; 
+/**
+ * Why the game stayed in English.
+ */
+error?: string | null; 
+/**
+ * Without mods: why Steam achievements were off. Empty when they were on.
+ */
+achievements_off: string[]; 
+/**
+ * Entries that were left out (the first ones, then a count).
+ */
+left_out: string[] }
 export type LaunchMethod = "steam_url" | "direct_exe" | "vanilla"
 /**
  * `Default` clears the profile's launch method override.
@@ -4413,7 +4521,11 @@ runtime_warnings?: RuntimeWarning[];
 /**
  * Warnings past the kept ones, counted only.
  */
-runtime_warnings_dropped?: number }
+runtime_warnings_dropped?: number; 
+/**
+ * The game's language, when it isn't English.
+ */
+language?: LanguageReport | null }
 /**
  * The text of a patch for drift diffs (D41). Kept in profile.json only, never in
  * load-order.json.
@@ -5131,9 +5243,17 @@ export type SettingsView = { game_exe_path: string | null; save_dir_path: string
  */
 keep_old_mod_versions: boolean; color_vision: string; high_contrast: boolean; text_scale: number; 
 /**
- * The launcher's language code; empty follows Windows.
+ * The language picked for the launcher and the game; empty follows Windows.
  */
 language: string; 
+/**
+ * The language that gives: a code with a language pack, else "en".
+ */
+language_used: string; 
+/**
+ * The language picked, or Windows' own, when its pack still has to be downloaded.
+ */
+language_missing: string | null; 
 /**
  * Mod id -> the colour (1 to 8) picked for it.
  */

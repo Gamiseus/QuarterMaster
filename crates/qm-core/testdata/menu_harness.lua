@@ -33,11 +33,15 @@ menuPage = 1
 
 -- The game's menu parts and its Mods page, as 1.0 has them.
 local UI = { ink = {}, olive = {}, edge = {}, cream = {}, muted = {}, brass = {}, red = {}, rust = {} }
-for _, f in ipairs({ "text", "line", "rect", "frame", "fade", "panel", "hint", "color", "backdrop", "rivet" }) do UI[f] = noop end
+local texts = {}   -- the text drawn
+for _, f in ipairs({ "line", "rect", "frame", "fade", "panel", "hint", "color", "backdrop", "rivet" }) do UI[f] = noop end
+UI.text = function(s) texts[#texts + 1] = tostring(s) end
 UI.font = function() return font end
 UI.inside = function() return false end
 UI.button = function() return false end
 package.preload["includes/trenchUI"] = function() return UI end
+local aboutText = "return { version = '3.0.0', mods = { { id = 'a', name = 'Mod A', version = '1.0.0' } } }"
+package.preload["qm"] = function() return { about = aboutText } end
 local headers = 0
 package.preload["includes/menuChrome"] = function()
   return { header = function() headers = headers + 1 end, back = noop }
@@ -413,8 +417,12 @@ menu_controlsButton()
 eq(P.tab, "controls", "the old Keybinds button opens Controls")
 
 -- About: QuarterMaster, the mods, and the game's own guide, whose Back comes here.
-menu.about = { version = "3.0.0", mods = { { id = "a", name = "A", version = "1.0.0" } } }
 P.open("about")
+texts = {}
+Mods.buttons()
+Mods.draw()
+local all = table.concat(texts, "\n")
+check(all:find("3.0.0", 1, true) and all:find("Mod A", 1, true), "About shows the version and the mods' names")
 local before = guideOpened
 click("qmm-guide")
 check(P.guide and guideOpened == before + 1, "the guide is the game's page")
@@ -451,9 +459,8 @@ QM = nil
 Mods = { page = 28, actions = {}, open = function() menuPage = 28 end, buttons = noop, draw = noop,
   activate = noop, backAction = function() return "menu_closeMods" end }
 package.loaded["includes/modsMenu"] = Mods
-package.preload["qm"] = function()
-  return { save_info = "return { stamp = { mods = { ['" .. ("long_mod_id_"):rep(12) .. "'] = '1.0.0' } } }" }
-end
+package.loaded["qm"] = nil
+aboutText = "return { version = '3.0.1', mods = { { id = 'b', name = '" .. ("Long name "):rep(12) .. "', version = '1.0.0' } } }"
 drawState1 = function() return "game" end
 dofile(dir .. "/qm_page_runtime.lua")
 P = QM.Page
@@ -476,6 +483,11 @@ local function opens(what, open)
   end
 end
 opens("the Mods button", function() Mods.open() end)
+texts = {}
+Mods.buttons()
+Mods.draw()
+all = table.concat(texts, "\n")
+check(all:find("3.0.1", 1, true) and all:find("Long name", 1, true), "without a mod config too: the version and the names")
 for _, t in ipairs({ "settings", "operations", "controls", "pages", "about" }) do
   opens("QM.Page.open " .. t, function() P.open(t) end)
 end

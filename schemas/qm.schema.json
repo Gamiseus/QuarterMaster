@@ -1629,21 +1629,172 @@
           "description": "They stay where they are, still fighting (true); false leaves them to the game's own AI.",
           "type": "boolean"
         },
+        "orders": {
+          "description": "hold (stay where they came in, fighting), attack (go to the nearest enemy), patrol (walk between spots of their own area together), or a table with a patrol in full. Left out, the game's own AI has them.",
+          "oneOf": [
+            {
+              "enum": [
+                "hold",
+                "attack",
+                "patrol"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "calm": {
+                  "description": "Seconds without an enemy before they go on with the patrol (6).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "contact": {
+                  "description": "On meeting an enemy: engage (the game's own AI has them until it is over, the default), hold (they stand and fight), fall_back (they make room first) or ignore.",
+                  "enum": [
+                    "engage",
+                    "hold",
+                    "fall_back",
+                    "ignore"
+                  ]
+                },
+                "hear": {
+                  "description": "They go and look at the enemy's shots and explosions within this many pixels (unset: they don't).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "loop": {
+                  "description": "round (from the last spot on to the first, the default) or back (there and back).",
+                  "enum": [
+                    "round",
+                    "back"
+                  ]
+                },
+                "morale": {
+                  "description": "The same for one whose morale falls below this.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "patrol": {
+                  "description": "The spots they walk between: each [x, y] in pixels along and down the map, or how many spots of their own area (4).",
+                  "oneOf": [
+                    {
+                      "maximum": 12,
+                      "minimum": 2,
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "pause": {
+                  "description": "Seconds they stop at each spot (3).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "retreat": {
+                  "description": "A soldier with less health than this, in 100, goes back to where he came in and stays (unset: he doesn't).",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "sight": {
+                  "description": "They see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "maximum": 360,
+                      "minimum": 10,
+                      "type": "number"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "alert": {
+                          "description": "Seconds they look all round after a fight, a wound or a shot near by (8).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "angle": {
+                          "description": "How wide they see, in degrees (110).",
+                          "maximum": 360,
+                          "minimum": 10,
+                          "type": "number"
+                        },
+                        "hear": {
+                          "description": "How near a shot has to be for that, in pixels (500).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "near": {
+                          "description": "Pixels within which they notice anyone, behind them too (60).",
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "track": {
+                  "description": "They follow the enemy's prints they come on (QM.AI.tracks makes them): true (within 60 pixels) or how near.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
         "radius": {
           "description": "On a piece: they stand within this many pixels of it (150). An area uses its own shape.",
           "exclusiveMinimum": 0,
           "type": "number"
         },
+        "side": {
+          "description": "Whose soldiers they are: axis (the enemy's, the default) or allied (the player's side, led by the AI, with that side's units and classes).",
+          "enum": [
+            "axis",
+            "allied"
+          ]
+        },
         "units": {
-          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "description": "The soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
           "items": {
             "additionalProperties": false,
             "properties": {
               "class": {
-                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "description": "For the enemy gunner or sniper, with the game's weapon for it unless weapon is set; with side = \"allied\" any class.",
                 "enum": [
+                  "rifle",
+                  "light",
                   "gunner",
-                  "sniper"
+                  "medic",
+                  "comms",
+                  "officer",
+                  "engy",
+                  "scout",
+                  "sniper",
+                  "commando",
+                  "sapper",
+                  "intel"
                 ]
               },
               "count": {
@@ -1665,7 +1816,7 @@
                 ]
               },
               "unit": {
-                "description": "One of the enemy's units.",
+                "description": "One of the enemy's units, or with side = \"allied\" of the player's side.",
                 "enum": [
                   "base",
                   "officer",
@@ -1677,7 +1828,11 @@
                   "jager",
                   "vg",
                   "crew",
-                  "frie"
+                  "frie",
+                  "sarge",
+                  "para",
+                  "french",
+                  "grunt"
                 ]
               },
               "weapon": {
@@ -1693,7 +1848,7 @@
           "type": "array"
         },
         "vehicles": {
-          "description": "The enemy's vehicles: each a tag and how many.",
+          "description": "The vehicles: each a tag and how many.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -1716,7 +1871,7 @@
                 ]
               },
               "tag": {
-                "description": "An enemy vehicle's tag, such as panzer.",
+                "description": "A vehicle's tag of their side, such as panzer.",
                 "type": "string"
               }
             },
@@ -3645,10 +3800,137 @@
           "type": "boolean"
         },
         "orders": {
-          "description": "hold (stay where they came in, fighting) or attack (go to the nearest soldier of the squad). Left out, the game's own AI has them.",
-          "enum": [
-            "hold",
-            "attack"
+          "description": "hold (stay where they came in, fighting), attack (go to the nearest enemy), patrol (walk between spots of their own area together), or a table with a patrol in full. Left out, the game's own AI has them.",
+          "oneOf": [
+            {
+              "enum": [
+                "hold",
+                "attack",
+                "patrol"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "calm": {
+                  "description": "Seconds without an enemy before they go on with the patrol (6).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "contact": {
+                  "description": "On meeting an enemy: engage (the game's own AI has them until it is over, the default), hold (they stand and fight), fall_back (they make room first) or ignore.",
+                  "enum": [
+                    "engage",
+                    "hold",
+                    "fall_back",
+                    "ignore"
+                  ]
+                },
+                "hear": {
+                  "description": "They go and look at the enemy's shots and explosions within this many pixels (unset: they don't).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "loop": {
+                  "description": "round (from the last spot on to the first, the default) or back (there and back).",
+                  "enum": [
+                    "round",
+                    "back"
+                  ]
+                },
+                "morale": {
+                  "description": "The same for one whose morale falls below this.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "patrol": {
+                  "description": "The spots they walk between: each [x, y] in pixels along and down the map, or how many spots of their own area (4).",
+                  "oneOf": [
+                    {
+                      "maximum": 12,
+                      "minimum": 2,
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "pause": {
+                  "description": "Seconds they stop at each spot (3).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "retreat": {
+                  "description": "A soldier with less health than this, in 100, goes back to where he came in and stays (unset: he doesn't).",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "sight": {
+                  "description": "They see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "maximum": 360,
+                      "minimum": 10,
+                      "type": "number"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "alert": {
+                          "description": "Seconds they look all round after a fight, a wound or a shot near by (8).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "angle": {
+                          "description": "How wide they see, in degrees (110).",
+                          "maximum": 360,
+                          "minimum": 10,
+                          "type": "number"
+                        },
+                        "hear": {
+                          "description": "How near a shot has to be for that, in pixels (500).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "near": {
+                          "description": "Pixels within which they notice anyone, behind them too (60).",
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "track": {
+                  "description": "They follow the enemy's prints they come on (QM.AI.tracks makes them): true (within 60 pixels) or how near.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            }
           ]
         },
         "radius": {
@@ -3656,21 +3938,38 @@
           "exclusiveMinimum": 0,
           "type": "number"
         },
+        "side": {
+          "description": "Whose soldiers they are: axis (the enemy's, the default) or allied (the player's side, led by the AI, with that side's units and classes).",
+          "enum": [
+            "axis",
+            "allied"
+          ]
+        },
         "total": {
           "description": "The most it sends in a battle (no limit).",
           "minimum": 1,
           "type": "integer"
         },
         "units": {
-          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "description": "The soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
           "items": {
             "additionalProperties": false,
             "properties": {
               "class": {
-                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "description": "For the enemy gunner or sniper, with the game's weapon for it unless weapon is set; with side = \"allied\" any class.",
                 "enum": [
+                  "rifle",
+                  "light",
                   "gunner",
-                  "sniper"
+                  "medic",
+                  "comms",
+                  "officer",
+                  "engy",
+                  "scout",
+                  "sniper",
+                  "commando",
+                  "sapper",
+                  "intel"
                 ]
               },
               "count": {
@@ -3692,7 +3991,7 @@
                 ]
               },
               "unit": {
-                "description": "One of the enemy's units.",
+                "description": "One of the enemy's units, or with side = \"allied\" of the player's side.",
                 "enum": [
                   "base",
                   "officer",
@@ -3704,7 +4003,11 @@
                   "jager",
                   "vg",
                   "crew",
-                  "frie"
+                  "frie",
+                  "sarge",
+                  "para",
+                  "french",
+                  "grunt"
                 ]
               },
               "weapon": {
@@ -3724,7 +4027,7 @@
           "type": "boolean"
         },
         "vehicles": {
-          "description": "The enemy's vehicles: each a tag and how many.",
+          "description": "The vehicles: each a tag and how many.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -3747,7 +4050,7 @@
                 ]
               },
               "tag": {
-                "description": "An enemy vehicle's tag, such as panzer.",
+                "description": "A vehicle's tag of their side, such as panzer.",
                 "type": "string"
               }
             },
@@ -3759,7 +4062,7 @@
           "type": "array"
         },
         "zone": {
-          "description": "Only while the enemy holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
+          "description": "Only while their side holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
           "type": "string"
         }
       },
@@ -3831,6 +4134,39 @@
           "description": "On a piece: its ground is within this many pixels of it (150). An area uses its own shape.",
           "exclusiveMinimum": 0,
           "type": "number"
+        },
+        "retake": {
+          "description": "The side it began with (the enemy when nobody had it) sends soldiers to win it back once it is lost: true, how many, or how. zone_retake(id, side, count) is sent as they go.",
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "description": "How many are on their way at once (4).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "delay": {
+                  "description": "Seconds after it is lost before they go, and between tries (20).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                },
+                "within": {
+                  "description": "Only soldiers within this many pixels go (2500).",
+                  "exclusiveMinimum": 0,
+                  "type": "number"
+                }
+              },
+              "type": "object"
+            }
+          ]
         },
         "show": {
           "description": "Drawn on the map, with a line on screen as it changes hands (true).",
@@ -4837,10 +5173,144 @@
           "type": "boolean"
         },
         "orders": {
-          "description": "hold (stay where they came in, fighting) or attack (go to the nearest soldier of the squad). Left out, the game's own AI has them.",
+          "description": "hold (stay where they came in, fighting), attack (go to the nearest enemy), patrol (walk between spots of their own area together), or a table with a patrol in full. Left out, the game's own AI has them.",
+          "oneOf": [
+            {
+              "enum": [
+                "hold",
+                "attack",
+                "patrol"
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "calm": {
+                  "description": "Seconds without an enemy before they go on with the patrol (6).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "contact": {
+                  "description": "On meeting an enemy: engage (the game's own AI has them until it is over, the default), hold (they stand and fight), fall_back (they make room first) or ignore.",
+                  "enum": [
+                    "engage",
+                    "hold",
+                    "fall_back",
+                    "ignore"
+                  ]
+                },
+                "hear": {
+                  "description": "They go and look at the enemy's shots and explosions within this many pixels (unset: they don't).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "loop": {
+                  "description": "round (from the last spot on to the first, the default) or back (there and back).",
+                  "enum": [
+                    "round",
+                    "back"
+                  ]
+                },
+                "morale": {
+                  "description": "The same for one whose morale falls below this.",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "patrol": {
+                  "description": "The spots they walk between: each [x, y] in pixels along and down the map, or how many spots of their own area (4).",
+                  "oneOf": [
+                    {
+                      "maximum": 12,
+                      "minimum": 2,
+                      "type": "integer"
+                    },
+                    {
+                      "items": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ]
+                },
+                "pause": {
+                  "description": "Seconds they stop at each spot (3).",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "retreat": {
+                  "description": "A soldier with less health than this, in 100, goes back to where he came in and stays (unset: he doesn't).",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "sight": {
+                  "description": "They see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "maximum": 360,
+                      "minimum": 10,
+                      "type": "number"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "alert": {
+                          "description": "Seconds they look all round after a fight, a wound or a shot near by (8).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "angle": {
+                          "description": "How wide they see, in degrees (110).",
+                          "maximum": 360,
+                          "minimum": 10,
+                          "type": "number"
+                        },
+                        "hear": {
+                          "description": "How near a shot has to be for that, in pixels (500).",
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "near": {
+                          "description": "Pixels within which they notice anyone, behind them too (60).",
+                          "minimum": 0,
+                          "type": "number"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "track": {
+                  "description": "They follow the enemy's prints they come on (QM.AI.tracks makes them): true (within 60 pixels) or how near.",
+                  "oneOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "side": {
+          "description": "Whose soldiers they are: axis (the enemy's, the default) or allied (the player's side, led by the AI, with that side's units and classes).",
           "enum": [
-            "hold",
-            "attack"
+            "axis",
+            "allied"
           ]
         },
         "total": {
@@ -4849,15 +5319,25 @@
           "type": "integer"
         },
         "units": {
-          "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
+          "description": "The soldiers: each a unit, how many, and a class or weapon if not the unit's own.",
           "items": {
             "additionalProperties": false,
             "properties": {
               "class": {
-                "description": "gunner or sniper, with the game's weapon for it unless weapon is set.",
+                "description": "For the enemy gunner or sniper, with the game's weapon for it unless weapon is set; with side = \"allied\" any class.",
                 "enum": [
+                  "rifle",
+                  "light",
                   "gunner",
-                  "sniper"
+                  "medic",
+                  "comms",
+                  "officer",
+                  "engy",
+                  "scout",
+                  "sniper",
+                  "commando",
+                  "sapper",
+                  "intel"
                 ]
               },
               "count": {
@@ -4879,7 +5359,7 @@
                 ]
               },
               "unit": {
-                "description": "One of the enemy's units.",
+                "description": "One of the enemy's units, or with side = \"allied\" of the player's side.",
                 "enum": [
                   "base",
                   "officer",
@@ -4891,7 +5371,11 @@
                   "jager",
                   "vg",
                   "crew",
-                  "frie"
+                  "frie",
+                  "sarge",
+                  "para",
+                  "french",
+                  "grunt"
                 ]
               },
               "weapon": {
@@ -4911,7 +5395,7 @@
           "type": "boolean"
         },
         "vehicles": {
-          "description": "The enemy's vehicles: each a tag and how many.",
+          "description": "The vehicles: each a tag and how many.",
           "items": {
             "additionalProperties": false,
             "properties": {
@@ -4934,7 +5418,7 @@
                 ]
               },
               "tag": {
-                "description": "An enemy vehicle's tag, such as panzer.",
+                "description": "A vehicle's tag of their side, such as panzer.",
                 "type": "string"
               }
             },
@@ -5114,7 +5598,7 @@
           "type": "object"
         },
         "zone": {
-          "description": "Only while the enemy holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
+          "description": "Only while their side holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one.",
           "type": "string"
         }
       },
@@ -7350,7 +7834,7 @@
         },
         "type": "object"
       },
-      "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike, drop or drone ordnance id called in on a clicked spot, or a guided round fired in at it from the side's edge of the screen; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time, reveal, heal added per rarity tier). reveal (seconds every enemy is marked), heal ({ amount, radius, at }), reinforce ({ soldiers = [{ unit, class, count }], at }) and uses (a battle) need \"ability_kinds\" in qm_features; an ability's effects all happen. place ([{ object, count, at, ... }]: objects put on the map, at the clicked spot unless at says otherwise) needs \"placed_objects\" in qm_features. Needs \"abilities\" in qm_features. See the modding wiki's Commander abilities page: https://gamiseus.github.io/wiki/commander-abilities/",
+      "description": "Commander abilities the player is offered, for any mod: a game ability by its name (reinforcements, spirit_of_the_29th, strategic_bombing, sherman, mortars, greyhound, supply_drop, spotter_plane, precision_strike, tactical_advantage, flanking, westpointer, informant, smoke_screen, wp_barrage, lets_go, anti_tank_support, airburst, ranger_training, dismiss, ambulance, m10, p38, p47, meat_grinder, ht105, french_resistance, para_drop, take_charge, land_mattress, howitzer, big_red_one, churchill, scrounger, priest) changes it; any other key is a new ability, \"<mod id>:<key>\" in Lua. name, text, icon (an image's name in the game, or an image file in the mod such as icons/party.png, which needs \"icon_files\" in qm_features), weight (1 for a game ability), remove, cooldown (seconds; 1800), what it does (ordnance: an artillery, air strike, drop or drone ordnance id called in on a clicked spot, or a guided round fired in at it from the side's edge of the screen; vehicle and minutes; buff and time, for the whole squad), sound, announce, and per_rarity (shots, minutes, cooldown, time, reveal, heal added per rarity tier). reveal (seconds every enemy is marked), heal ({ amount, radius, at }), reinforce ({ soldiers = [{ unit, class, count }], at }) and uses (a battle) need \"ability_kinds\" in qm_features; an ability's effects all happen. place ([{ object, count, at, ... }]: objects put on the map, at the clicked spot unless at says otherwise) needs \"placed_objects\" in qm_features. Needs \"abilities\" in qm_features. See the modding wiki's Commander abilities page: https://gamiseus.github.io/wiki/commander-abilities/",
       "propertyNames": {
         "pattern": "^[A-Za-z0-9_]+$"
       },
@@ -9714,7 +10198,7 @@
             "type": "integer"
           },
           "height": {
-            "description": "The map's height in game pixels (720: the game's). The map type's pieces and groups fill the height; a battle shows more than the top 720 only with a mod that moves the camera and the interface down the map.",
+            "description": "The map's height in game pixels (720: the game's). The map type's pieces and groups fill the height; a battle uses more than the top 720 only with \"tall_maps\" in qm_features.",
             "maximum": 65535,
             "minimum": 720,
             "type": "integer"

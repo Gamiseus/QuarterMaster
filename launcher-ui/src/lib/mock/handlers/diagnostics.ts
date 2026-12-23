@@ -453,6 +453,7 @@ export const handlers: Handlers = {
   dll_repair: () => repairDll(),
   game_restore_clean: () => restoreClean(),
   overwrite_clear: () => overwriteClear(),
+  save_overrides_move: () => "C:\\QuarterMaster\\backups\\save-folder-files-20261106-101500",
   game_update_acknowledge: () => acknowledgeUpdate(),
   diagnostic_bundle_build: () =>
     runMockJob("diagnostic_bundle", "Building the bug report", () => ({

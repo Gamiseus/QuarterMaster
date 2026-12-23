@@ -245,7 +245,7 @@ pub fn game_perk(name: &str) -> Option<u32> {
         .map(|i| i as u32 + 1)
 }
 
-/// The game's 34 commander abilities in order (ability 1 is reinforcements), by the names a
+/// The game's 35 commander abilities in order (ability 1 is reinforcements), by the names a
 /// mod uses for them.
 pub const GAME_ABILITIES: &[&str] = &[
     "reinforcements",
@@ -282,9 +282,10 @@ pub const GAME_ABILITIES: &[&str] = &[
     "big_red_one",
     "churchill",
     "scrounger",
+    "priest",
 ];
 
-/// A game ability's number (1 to 34).
+/// A game ability's number (1 to 35).
 pub fn game_ability(name: &str) -> Option<u32> {
     GAME_ABILITIES
         .iter()
@@ -639,7 +640,7 @@ pub fn is_spec(s: &str) -> bool {
 pub const WEAPONS: &[(&str, usize)] = &[
     ("m1", 3),
     ("g98", 0),
-    ("k98", 14),
+    ("k98", 18),
     ("springfield", 3),
     ("boysRifle", 2),
     ("pz39", 1),
@@ -656,7 +657,7 @@ pub const WEAPONS: &[(&str, usize)] = &[
     ("scopedSpringfield", 2),
     ("scopedEnfield", 0),
     ("g43", 0),
-    ("scopedG43", 0),
+    ("scopedG43", 2),
     ("svt40", 0),
     ("vg15", 0),
     ("m1CarbinePara", 0),
@@ -856,6 +857,22 @@ pub const ZONES_FEATURE: &str = "zones";
 /// The feature name a mod lists for `[[spawn_zones]]`, `QM.Spawns` and a map type's `spawns`.
 pub const SPAWN_ZONES_FEATURE: &str = "spawn_zones";
 
+/// The feature name a mod lists for `QM.AI.plan`, `patrol` and `follow`, a zone's `retake`, and
+/// `side` and a patrol in `orders` on spawn zones and garrisons (3.1.0).
+pub const AI_ORDERS_FEATURE: &str = "ai_orders";
+
+/// The feature name a mod lists for `QM.Damage`: the hooks where the game wounds a soldier come
+/// only for a mod that lists it (3.1.0).
+pub const DAMAGE_HOOK_FEATURE: &str = "damage_hook";
+
+/// The feature name a mod lists for a map type's `height` to be ground to fight on: the hooks in
+/// the game's limits come only for a mod that lists it (3.1.0).
+pub const TALL_MAPS_FEATURE: &str = "tall_maps";
+
+/// The feature name a mod lists for `QM.Camera`: zoom, and an interface that keeps its place
+/// whatever the camera does (3.1.0).
+pub const CAMERA_FEATURE: &str = "camera";
+
 /// The feature name a mod lists to use `QM_BUFF_STATS`.
 pub const BUFF_NUMBERS_FEATURE: &str = "buff_numbers";
 
@@ -864,7 +881,7 @@ pub const BUFF_AURAS_FEATURE: &str = "buff_auras";
 
 /// The game's item lists a `[pools]` entry can change: the pool's name and what it is.
 pub const ITEM_POOLS: &[(&str, &str)] = &[
-    ("loot", "what a dead enemy drops (lootTable in main.lua)"),
+    ("loot", "the random loot of supply depots, wrecked supply vehicles and the loot ribbons (lootTable in main.lua)"),
     (
         "ammo_loot",
         "the special ammo a loot_ammo drop becomes (ammoLoot in main.lua)",
@@ -1682,7 +1699,7 @@ pub const GAME_OBJECTS: &[GameObject] = &[
         "placeables",
         &["dragonTooth"],
         None,
-        false,
+        true,
         Some("dragonTooth_destroyed"),
     ),
     obj(

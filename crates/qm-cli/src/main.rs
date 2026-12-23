@@ -39,6 +39,9 @@ MAKING A MOD
         feature names the mod uses in mod.json's qm_features.
   faction check <mod_dir> [--json]
         Check a faction mod's faction.toml and files, and list what it changes.
+  language check <folder-or-zip>
+        Check a language pack as the launcher and the game do, and count the texts it
+        still lacks.
   pack <mod_dir> [--out <folder>]
         Build the release zip (<ModFolder>.zip) and print its SHA-256 entry.
   schema [--out <folder>]
@@ -161,6 +164,7 @@ fn main() -> ExitCode {
         "register-protocols" => cmd_register_protocols(),
         "schema" => cmd_schema(rest),
         "faction" => cmd_faction(rest),
+        "language" => cmd_language(rest),
         other => Err(format!(
             "Unknown command '{other}'. Run `qm --help` for usage."
         )),
@@ -1182,6 +1186,55 @@ fn cmd_schema(args: &[String]) -> Result<(), String> {
         out_dir.display()
     );
     Ok(())
+}
+
+/// `qm language check <folder-or-zip>`, and `qm language pack <languages folder> <out folder>`,
+/// which tools/build-release.ps1 runs for the files players download.
+fn cmd_language(args: &[String]) -> Result<(), String> {
+    if let [cmd, languages, out] = args {
+        if cmd == "pack" {
+            for file in
+                qm_manager::languages::pack_for_release(Path::new(languages), Path::new(out))?
+            {
+                println!("{}", file.display());
+            }
+            return Ok(());
+        }
+    }
+    let (Some("check"), Some(source)) = (args.first().map(String::as_str), args.get(1)) else {
+        return Err("Usage: qm language check <folder-or-zip>".to_string());
+    };
+    let report = qm_manager::languages::check_pack(Path::new(source))?;
+    println!(
+        "{} ({}) {}: {} game texts, {} launcher texts, {} fonts.",
+        report.meta.name,
+        report.meta.code,
+        report.meta.version,
+        report.game_texts,
+        report.launcher_texts,
+        report.fonts
+    );
+    println!(
+        "Still in English: {} of the {} game texts and {} of the {} launcher texts in the example pack.",
+        report.game_missing.len(),
+        report.game_total,
+        report.launcher_missing,
+        report.launcher_total
+    );
+    for text in report.game_missing.iter().take(20) {
+        println!("  - {}", text.replace('\n', "\\n"));
+    }
+    if report.left_out.is_empty() {
+        println!("[OK] Every text of the pack can be used.");
+        return Ok(());
+    }
+    for l in &report.left_out {
+        println!("[WARN] {l}");
+    }
+    Err(format!(
+        "{} text(s) can't be used and show in English.",
+        report.left_out.len()
+    ))
 }
 
 fn cmd_faction(args: &[String]) -> Result<(), String> {

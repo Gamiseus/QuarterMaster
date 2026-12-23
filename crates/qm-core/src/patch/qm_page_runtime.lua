@@ -49,24 +49,17 @@ do
   local TAB = {}
   for _, t in ipairs(TABS) do TAB[t.id] = t end
 
-  -- The mods running, for About: with a mod config, their names (QM.Menu.about); else the ids
-  -- and versions the launcher stamps into saves.
-  local stamped
+  -- QuarterMaster's version and the mods running, in load order: Lua source in qm.about.
+  local about
   local function aboutData()
-    if menu and menu.about then return menu.about end
-    if stamped then return stamped end
-    stamped = { version = nil, mods = {} }
+    if about then return about end
     local ok, qm = pcall(require, "qm")
-    local src = ok and type(qm) == "table" and qm.save_info
-    local fn = type(src) == "string" and src ~= "" and (loadstring or load)(src, "=qm.save_info")
+    local src = ok and type(qm) == "table" and qm.about
+    local fn = type(src) == "string" and (loadstring or load)(src, "=qm.about")
     local okRun, info = false, nil
     if fn then okRun, info = pcall(fn) end
-    local list = okRun and type(info) == "table" and type(info.stamp) == "table" and info.stamp.mods
-    if type(list) == "table" then
-      for id, version in pairs(list) do stamped.mods[#stamped.mods + 1] = { id = id, name = id, version = version } end
-      table.sort(stamped.mods, function(a, b) return a.id < b.id end)
-    end
-    return stamped
+    about = okRun and type(info) == "table" and info or { mods = {} }
+    return about
   end
 
   local function modName(modId)

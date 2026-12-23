@@ -19,6 +19,7 @@ mod game_folder;
 mod github;
 mod install;
 mod jobs;
+mod languages;
 mod launch;
 mod load_order;
 mod map_preview;

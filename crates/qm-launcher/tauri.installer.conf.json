@@ -23,8 +23,8 @@
         "installerIcon": "icons/icon.ico",
         "sidebarImage": "installer/sidebar.bmp",
         "headerImage": "installer/header.bmp",
-        "languages": ["English"],
-        "customLanguageFiles": { "English": "installer/English.nsh" },
+        "languages": ["English", "SimpChinese"],
+        "customLanguageFiles": { "English": "installer/English.nsh", "SimpChinese": "installer/SimpChinese.nsh" },
         "displayLanguageSelector": false
       }
     }

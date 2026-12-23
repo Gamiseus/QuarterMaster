@@ -2134,3 +2134,157 @@ fn a_diagnostic_run_watches_names_and_keeps_what_the_game_reported() {
     // The diagnostic run is still the newest one of its kind.
     assert_eq!(c.svc.diagnostic_run_result().unwrap().run_id, run_id);
 }
+
+// ---- the game's language ----
+
+fn speak(c: &Ctx, code: &str) {
+    if code != "en" {
+        let pack = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../languages")
+            .join(code);
+        c.fx.paths.add_language(&pack).unwrap();
+    }
+    let view = c
+        .svc
+        .settings_update(qm_service::SettingsPatch {
+            language: Some(code.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(view.language_used, code);
+}
+
+/// The names in the staged Mods folder of `profile`.
+fn staged_names(c: &Ctx, profile: &str) -> Vec<String> {
+    let dir = c.fx.paths.profiles_dir.join(profile).join("Mods");
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The Vanilla profile in another language: the loader is in the game folder for the run, asked
+/// for the language and nothing else, and the save slot stays a vanilla one.
+#[test]
+fn vanilla_in_a_language_runs_the_loader_for_its_text_only() {
+    let c = Ctx::new();
+    speak(&c, "zh-Hans");
+    let st = c.launch_profile("vanilla", None).unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert!(!st.is_modded);
+    assert!(c.dll_present() && c.mods_present());
+    let cfg = c.launch_config("vanilla");
+    assert_eq!(cfg["vanilla_mode"], true);
+    assert_eq!(cfg["language"], "zh-Hans");
+    assert_eq!(staged_names(&c, "vanilla"), ["qm"]);
+    let mods = c.fx.paths.profiles_dir.join("vanilla").join("Mods");
+    assert!(qm_core::language::Pack::load(&mods.join("qm/language")).is_ok());
+    assert!(qm_core::language::achievement_blockers(&mods, &[], false).is_empty());
+    let slot =
+        c.fx.paths
+            .list_save_profiles()
+            .into_iter()
+            .find(|s| s.id == "vanilla")
+            .unwrap();
+    assert!(slot.locked_vanilla && !slot.tags.modded);
+
+    c.probe.exit(FAKE_PID);
+    c.wait_for(is_idle);
+    assert!(
+        !c.dll_present() && !c.mods_present(),
+        "nothing is left in the game folder"
+    );
+}
+
+/// Back in English the Vanilla profile runs without the loader, and the pack is gone.
+#[test]
+fn vanilla_in_english_again_has_no_loader() {
+    let c = Ctx::new();
+    speak(&c, "zh-Hans");
+    c.launch_profile("vanilla", None).unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    c.probe.exit(FAKE_PID);
+    c.wait_for(is_idle);
+    c.sink.clear();
+    speak(&c, "en");
+    c.launch_profile("vanilla", None).unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert!(!c.dll_present() && !c.mods_present());
+    assert!(c.launch_config("vanilla").get("language").is_none());
+    let mods = c.fx.paths.profiles_dir.join("vanilla").join("Mods");
+    assert!(!mods.join("qm/language").exists());
+}
+
+/// What a mod's run left in the profile does not come along once its mods are off.
+#[test]
+fn a_profile_with_its_mods_off_stages_only_the_language() {
+    let c = Ctx::new();
+    speak(&c, "zh-Hans");
+    let left = c.fx.paths.profiles_dir.join("default").join("overwrite");
+    for f in ["other/qm.toml", "loose.lua", "qm/language/run.lua"] {
+        let p = left.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "x").unwrap();
+    }
+    let mut prof = c.fx.paths.get_profile("default").unwrap();
+    prof.enabled_mods.clear();
+    c.fx.paths.save_profile(&prof).unwrap();
+    c.launch_profile("default", None).unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert_eq!(staged_names(&c, "default"), ["qm"]);
+    assert_eq!(c.launch_config("default")["vanilla_mode"], true);
+    let pack = c.fx.paths.profiles_dir.join("default/Mods/qm/language");
+    assert!(qm_core::language::Pack::load(&pack).is_ok());
+}
+
+/// With mods the language comes along, and the run is a run with mods in every other way.
+#[test]
+fn mods_in_a_language_are_still_mods() {
+    let c = Ctx::new();
+    speak(&c, "zh-Hans");
+    let left =
+        c.fx.paths
+            .profiles_dir
+            .join("default/overwrite/qm/language");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("run.lua"), "x").unwrap();
+    let st = c.launch_profile("default", None).unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert!(st.is_modded);
+    let cfg = c.launch_config("default");
+    assert_eq!(cfg["vanilla_mode"], false);
+    assert_eq!(cfg["language"], "zh-Hans");
+    let mods = c.fx.paths.profiles_dir.join("default").join("Mods");
+    assert!(
+        !mods.join("qm/language/run.lua").exists(),
+        "nothing gets into the staged pack"
+    );
+    assert!(!qm_core::language::achievement_blockers(&mods, &[], false).is_empty());
+}
+
+/// A file the game would load in place of its own is named, and moved away when asked.
+#[test]
+fn files_over_the_games_show_in_health_and_can_be_moved() {
+    let c = Ctx::new();
+    let save = c.fx.tmp.path().join("mnb");
+    std::fs::create_dir_all(save.join("includes")).unwrap();
+    std::fs::write(save.join("includes/localisation.lua"), "x").unwrap();
+    std::fs::write(save.join("saveMNB3.lua"), "x").unwrap();
+    let mut s = c.fx.paths.load_settings();
+    s.save_dir_path = Some(save.clone());
+    c.fx.paths.save_settings(&s).unwrap();
+    let health = c.fx.paths.check_system_health();
+    assert_eq!(
+        health["save_overrides"],
+        serde_json::json!(["includes/localisation.lua"])
+    );
+    let to = PathBuf::from(c.svc.save_overrides_move().unwrap());
+    assert!(to.join("includes/localisation.lua").is_file());
+    assert!(save.join("saveMNB3.lua").is_file());
+    assert_eq!(
+        c.fx.paths.check_system_health()["save_overrides"],
+        serde_json::json!([])
+    );
+}

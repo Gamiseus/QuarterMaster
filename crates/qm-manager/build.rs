@@ -1,7 +1,13 @@
 //! Embeds the mod templates (`Quartermaster/templates/<id>/`) into the crate, so `qm new` and
-//! the launcher's Mod Engine always carry the templates of the loader they ship with.
+//! the launcher's Mod Engine always carry the templates of the loader they ship with. Of the language
+//! packs (`Quartermaster/languages/<code>/`) it embeds only the list and the checksums.
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+#[path = "src/pack_zip.rs"]
+mod pack_zip;
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     println!("cargo:rerun-if-changed={}", dir.display());
@@ -20,8 +26,51 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The language packs in `languages/` are not built in: players download them. The program gets the
+/// list of them, each with the size and SHA-256 of its zip, so only the packs made with this version
+/// are taken from the release. The example for translators is built in, as `language_example.zip`;
+/// only `qm language check` reads it, so the launcher's exe does not carry it.
+fn offer_languages(manifest: &Path) {
+    let root = manifest.join("..").join("..").join("languages");
+    let mut files = Vec::new();
+    files_under(&root, &mut files);
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&root)
+        .map(|r| {
+            r.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    dirs.sort();
+    let mut code = String::from(
+        "/// The language packs of this version's release: language.json, the zip's size and its SHA-256.\n\
+         pub static OFFERED: &[(&str, u32, &str)] = &[\n",
+    );
+    for dir in dirs {
+        let zip = pack_zip::zip_pack(&dir).unwrap_or_else(|e| panic!("languages: {e}"));
+        if dir.file_name().is_some_and(|n| n == "example") {
+            fs::write(out.join("language_example.zip"), zip)
+                .unwrap_or_else(|e| panic!("language_example.zip: {e}"));
+            continue;
+        }
+        let meta = fs::read_to_string(dir.join("language.json"))
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        let hash: String = Sha256::digest(&zip)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        code.push_str(&format!("    ({meta:?}, {}, {hash:?}),\n", zip.len()));
+    }
+    code.push_str("];\n");
+    fs::write(out.join("languages_gen.rs"), code)
+        .unwrap_or_else(|e| panic!("could not write languages_gen.rs: {e}"));
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    println!("cargo:rerun-if-changed=src/pack_zip.rs");
+    offer_languages(&manifest);
     let root = manifest.join("..").join("..").join("templates");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut code = String::from(

@@ -1826,7 +1826,13 @@ end
     "\n",
     include_str!("ai_runtime.lua"),
     "\n",
+    include_str!("orders_runtime.lua"),
+    "\n",
     include_str!("zones_runtime.lua"),
+    "\n",
+    include_str!("damage_runtime.lua"),
+    "\n",
+    include_str!("camera_runtime.lua"),
     "\n",
     include_str!("resources_runtime.lua"),
     "\n",
@@ -2004,8 +2010,20 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
     ),
     ("ai_runtime.lua", newlines(include_str!("ai_runtime.lua"))),
     (
+        "orders_runtime.lua",
+        newlines(include_str!("orders_runtime.lua")),
+    ),
+    (
         "zones_runtime.lua",
         newlines(include_str!("zones_runtime.lua")),
+    ),
+    (
+        "damage_runtime.lua",
+        newlines(include_str!("damage_runtime.lua")),
+    ),
+    (
+        "camera_runtime.lua",
+        newlines(include_str!("camera_runtime.lua")),
     ),
     (
         "resources_runtime.lua",

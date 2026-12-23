@@ -11,6 +11,10 @@
 --                                              on a fallen soldier's text and in the memorial
 do
   _G.QM = _G.QM or {}
+  -- The game's language: "en" here, or what language_runtime.lua set up before main.lua.
+  --   QM.Language.code             "en", "de", "zh-Hans"
+  --   QM.Language.translate(text)  what is shown for a text; the drawing functions do it themselves
+  _G.QM.Language = _G.QM.Language or { code = "en", translate = function(text) return text end }
   if not _G.QM.Strings then
     local S = { list = {}, index = {}, cache = {}, cached = 0 }
     _G.QM.Strings = S

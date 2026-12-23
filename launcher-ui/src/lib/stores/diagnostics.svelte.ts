@@ -73,6 +73,12 @@ class DiagnosticsStore {
     toasts.info(t("diag.overwrite_removed", { count: n }));
   }
 
+  /** Moves the files in the save folder that take the place of the game's to a backup folder. */
+  async moveSaveFiles(): Promise<void> {
+    const path = await call(commands.saveOverridesMove());
+    toasts.info(t("diag.save_files_moved", { path }));
+  }
+
   /** Records the current game build, so the game update warning stops. */
   async acknowledgeUpdate(): Promise<void> {
     await call(commands.gameUpdateAcknowledge());

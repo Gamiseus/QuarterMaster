@@ -18,13 +18,18 @@
 --   QM.Decals.add(name, x, y, rotation, size[, fields])  on QuarterMaster's list; returns it
 --   QM.Decals.remove(d), QM.Decals.list(), QM.Decals.live(name), isLive(d)
 --   QM.Decals.changed()  a decal looks different now: QM.Draw.version.decals goes up
---   QM.Draw.take(layer, fn[, owner])  fn(list, draw, layer) draws the layer in its place; it
---     must call draw(sub_list) for what it does not draw itself. Layers: "decals",
+--   QM.Draw.take(layer, fn[, owner[, opts]])  fn(list, draw, layer, pass) draws the layer in its
+--     place: draw(sub_list) runs the game's loop over it, pass(sub_list) hands it to the next
+--     mod that took the layer (the game's loop after the last). Layers: "decals",
 --     "particles", "top_particles" (the game's loops) and "mod_decals", "mod_particles",
---     "mod_top_particles" (QuarterMaster's). One taker each; a taker that errors is dropped.
---   QM.Draw.release(layer[, owner]), QM.Draw.taken(layer), QM.Draw.hooked(layer)
+--     "mod_top_particles" (QuarterMaster's). The last to take it is first; with
+--     opts.whole = true it goes before those without, for one that needs the whole list (a
+--     baker). One that errors is dropped.
+--   QM.Draw.release(layer[, owner]), QM.Draw.taken(layer[, owner]), QM.Draw.hooked(layer)
 --   QM.Draw.reach(layer, px)  something in the layer draws up to px beyond its image: a
 --     taker culling or baking leaves that much room (QM.Draw.pad[layer])
+-- A registered type whose own code errors is dropped with a line in the log: what it had on
+-- the lists goes, and spawning or adding more does nothing.
 -- QuarterMaster's lists are the battle's (player.qmDeco, player.qmParticles,
 -- player.qmTopParticles): saved with it, emptied with the map, swept by the broom, moved with
 -- Mazocore's world.
@@ -32,8 +37,8 @@ do
   _G.QM = _G.QM or {}
   if not _G.QM.Draw then
     local D = { takers = {}, pad = {}, version = { decals = 0 }, hooks = {} }
-    local P = { defs = {}, live_types = {} }
-    local C = { defs = {}, live_names = {} }
+    local P = { defs = {}, live_types = {}, broken = {} }
+    local C = { defs = {}, live_names = {}, broken = {} }
     _G.QM.Draw, _G.QM.Particles, _G.QM.Decals = D, P, C
     local abs, sin, cos, min = math.abs, math.sin, math.cos, math.min
 
@@ -50,19 +55,31 @@ do
       mod_decals = "qmDeco", mod_particles = "qmParticles", mod_top_particles = "qmTopParticles" }
     for k in pairs(D.LAYERS) do D.pad[k] = 0 end
 
-    function D.take(layer, fn, owner)
+    function D.take(layer, fn, owner, opts)
       if not D.LAYERS[layer] then warn("take: no layer " .. tostring(layer)) return false end
       if type(fn) ~= "function" then warn("take: a function is needed") return false end
-      local was = D.takers[layer]
-      if was and was.owner ~= owner then warn(layer .. ": " .. tostring(owner) .. " takes it over from " .. tostring(was.owner)) end
-      D.takers[layer] = { fn = fn, owner = owner }
+      D.release(layer, owner or false)
+      local chain = D.takers[layer] or {}
+      D.takers[layer] = chain
+      local t = { fn = fn, owner = owner, whole = type(opts) == "table" and opts.whole == true }
+      local at = 1
+      if not t.whole then while chain[at] and chain[at].whole do at = at + 1 end end
+      table.insert(chain, at, t)
       return true
     end
+    -- Without an owner, every taker; owner false: those that gave none.
     function D.release(layer, owner)
-      local t = D.takers[layer]
-      if t and (owner == nil or t.owner == owner) then D.takers[layer] = nil end
+      local chain = D.takers[layer]
+      for i = chain and #chain or 0, 1, -1 do
+        if owner == nil or chain[i].owner == (owner or nil) then table.remove(chain, i) end
+      end
+      if chain and #chain == 0 then D.takers[layer] = nil end
     end
-    function D.taken(layer) local t = D.takers[layer] return t and (t.owner or true) or nil end
+    function D.taken(layer, owner)
+      for _, t in ipairs(D.takers[layer] or {}) do
+        if owner == nil or t.owner == owner then return t.owner or true end
+      end
+    end
     function D.hooked(layer) return D.hooks[layer] == true end
     function D.reach(layer, px)
       px = tonumber(px)
@@ -74,47 +91,89 @@ do
       if type(v) == "string" then v = rawget(_G, v) end
       return (type(v) == "userdata" or type(v) == "table") and v or nil
     end
-    local function draw_decals(list)
+    -- A registered type's own code failed: the type is dropped, and said once.
+    local function break_type(set, kind, name, what, err)
+      if set.broken[name] then return end
+      set.broken[name], set.defs[name] = true, nil
+      warn(kind .. " " .. tostring(name) .. ": its " .. what .. " failed and the type is dropped: " .. tostring(err))
+    end
+    -- f over the list; what breaks at one item is reported and the rest go on. The graphics
+    -- state is put back as it was, whatever the failed code left.
+    local function each(list, f, broke)
       local g = love.graphics
-      for i = 1, #list do
-        local d = list[i]
-        local def = C.defs[d.name]
-        if def and def.draw then def.draw(d)
-        else
-          local img = image_of(def and def.image or d.name)
-          if img then
-            local s = (tonumber(d.size) or 10) / 10
-            g.draw(img, d.x, d.y, d.rotation or 0, s, s, img:getWidth() / 2, img:getHeight() / 2)
+      local depth = g.getStackDepth and g.getStackDepth()
+      if depth then g.push("all") end
+      local i, n = 1, #list
+      local function go() while i <= n do f(list[i], g) i = i + 1 end end
+      while i <= n do
+        local ok, err = pcall(go)
+        if not ok then
+          broke(list[i], err)
+          i = i + 1
+          if depth then
+            while g.getStackDepth() > depth do g.pop() end
+            g.push("all")
           end
         end
       end
+      if depth then g.pop() end
+    end
+    local function draw_decal(d, g)
+      if C.broken[d.name] then return end
+      local def = C.defs[d.name]
+      if def and def.draw then return def.draw(d) end
+      local img = image_of(def and def.image or d.name)
+      if img then
+        local s = (tonumber(d.size) or 10) / 10
+        g.draw(img, d.x, d.y, d.rotation or 0, s, s, img:getWidth() / 2, img:getHeight() / 2)
+      end
+    end
+    local function draw_decals(list)
+      each(list, draw_decal, function(d, err) break_type(C, "decal", type(d) == "table" and d.name, "drawing", err) end)
+    end
+    local function draw_particle(p, g)
+      if P.broken[p.typez] then return end
+      local img = image_of(p.sprite)
+      local a = tonumber(p.alpha) or 255
+      if love.math and love.math.colorFromBytes then g.setColor(love.math.colorFromBytes(255, 255, 255, a)) else g.setColor(1, 1, 1, a / 255) end
+      local def = P.defs[p.typez]
+      if def and def.draw then def.draw(p, img)
+      elseif img then
+        g.draw(img, p.x, p.y, p.innerRotation or 0, p.scale or 1, p.scale or 1, p.xoffset or 0, p.yoffset or 0)
+      end
     end
     local function draw_particles(list)
-      local g = love.graphics
-      local fromBytes = love.math and love.math.colorFromBytes
-      for i = 1, #list do
-        local p = list[i]
-        local img = image_of(p.sprite)
-        local a = tonumber(p.alpha) or 255
-        if fromBytes then g.setColor(fromBytes(255, 255, 255, a)) else g.setColor(1, 1, 1, a / 255) end
-        local def = P.defs[p.typez]
-        if def and def.draw then def.draw(p, img)
-        elseif img then
-          g.draw(img, p.x, p.y, p.innerRotation or 0, p.scale or 1, p.scale or 1, p.xoffset or 0, p.yoffset or 0)
-        end
-      end
-      g.setColor(1, 1, 1, 1)
+      each(list, draw_particle, function(p, err) break_type(P, "particle", type(p) == "table" and p.typez, "drawing", err) end)
+      love.graphics.setColor(1, 1, 1, 1)
     end
     local OWN_DRAW = { mod_decals = draw_decals, mod_particles = draw_particles, mod_top_particles = draw_particles }
 
-    local function run(layer, list, draw)
-      local t = D.takers[layer]
+    -- The layer's takers in turn, from the i-th; after the last, the loop itself. An error in the
+    -- loop is the game's (or a patch's in it), not the taker's that ran it.
+    local function run(layer, list, draw, i)
+      local chain = D.takers[layer]
+      local t = chain and chain[i or 1]
       if not t then return draw(list) end
-      local ok, err = pcall(t.fn, list, draw, layer)
-      if not ok then
-        D.takers[layer] = nil
-        warn(layer .. ": " .. tostring(t.owner) .. "'s drawing failed and is dropped: " .. tostring(err))
+      local inner, passed
+      local function guarded(f, ...)
+        local ok, err = pcall(f, ...)
+        if not ok then inner = { err } error(err, 0) end
       end
+      local function pass(sub)
+        passed = true
+        for k, x in ipairs(D.takers[layer] or {}) do
+          if x == t then return guarded(run, layer, sub or list, draw, k + 1) end
+        end
+      end
+      local ok, err = pcall(t.fn, list, function(sub) return guarded(draw, sub or list) end, layer, pass)
+      if ok then return end
+      if inner then error(inner[1], 0) end
+      warn(layer .. ": " .. tostring(t.owner) .. "'s drawing failed and is dropped: " .. tostring(err))
+      if not passed then pass(list) end
+      for k, x in ipairs(D.takers[layer] or {}) do
+        if x == t then table.remove(D.takers[layer], k) break end
+      end
+      if D.takers[layer] and #D.takers[layer] == 0 then D.takers[layer] = nil end
     end
 
     -- The game's loop over any list: the list stands in for the game's own while it runs.
@@ -169,7 +228,16 @@ do
       local def = P.defs[typez]
       rotation = rotation or 0
       baseline(p, typez, x, y, rotation)
-      def.setup(p, x, y, rotation)
+      if def then
+        local ok, err = pcall(def.setup, p, x, y, rotation)
+        if ok then return true end
+        break_type(P, "particle", typez, "setup", err)
+        baseline(p, typez, x, y, rotation)
+      end
+      -- Dropped: over at once, and with a picture the game has, for one on the game's own list.
+      p.lifeSpan, p.alpha = 0, 0
+      if type(rawget(_G, typez)) ~= "userdata" then p.sprite = "pix1" end
+      return false
     end
 
     -- A registered type made with the game's addParticle gets its setup (it then lives on the
@@ -179,7 +247,7 @@ do
       P.add_wrapped = true
       local w = rawget(_G, "__qm_wrap")
       local make = function(game) return function(particle, typez, x, y, rotation, ...)
-        if P.defs[typez] and particle ~= nil then return fill(particle, typez, x, y, rotation) end
+        if (P.defs[typez] or P.broken[typez]) and particle ~= nil then fill(particle, typez, x, y, rotation) return end
         return game(particle, typez, x, y, rotation, ...)
       end end
       if type(w) == "function" then w("addParticle", make) else rawset(_G, "addParticle", make(addParticle)) end
@@ -188,7 +256,7 @@ do
     function P.register(typez, def)
       if type(typez) ~= "string" or typez == "" then warn("Particles.register: a type name is needed") return false end
       if type(def) ~= "table" or type(def.setup) ~= "function" then warn("Particles.register(" .. typez .. "): def.setup must be a function") return false end
-      P.defs[typez] = def
+      P.defs[typez], P.broken[typez] = def, nil
       if def.live then P.live_types[typez] = true end
       install_add()
       D.use()
@@ -206,8 +274,8 @@ do
     function P.spawn(typez, x, y, rotation, top)
       local p = {}
       local def = P.defs[typez]
-      if def then
-        fill(p, typez, x, y, rotation)
+      if def or P.broken[typez] then
+        if not fill(p, typez, x, y, rotation) then return p end
         if top == nil then top = def.top and true or false end
         local l = own(top and "qmTopParticles" or "qmParticles", true)
         if l then l[#l + 1] = p end
@@ -254,15 +322,25 @@ do
     -- Every live one updated, the ended ones taken out in one pass, order kept.
     local function update(list, dt)
       if type(list) ~= "table" then return end
-      local n, k = #list, 0
-      for i = 1, n do
-        local p = list[i]
-        if type(p) == "table" and not step(p, dt) then
-          k = k + 1
-          list[k] = p
+      local i, n, k = 1, #list, 0
+      local function go()
+        while i <= n do
+          local p = list[i]
+          if type(p) == "table" and not P.broken[p.typez] and not step(p, dt) then
+            k = k + 1
+            list[k] = p
+          end
+          i = i + 1
         end
       end
-      for i = n, k + 1, -1 do list[i] = nil end
+      while i <= n do
+        local ok, err = pcall(go)
+        if not ok then
+          break_type(P, "particle", list[i].typez, "update", err)
+          i = i + 1
+        end
+      end
+      for j = n, k + 1, -1 do list[j] = nil end
     end
     P.update = update
 
@@ -270,7 +348,7 @@ do
     function C.register(name, def)
       if type(name) ~= "string" or name == "" then warn("Decals.register: a name is needed") return false end
       if type(def) ~= "table" then def = {} end
-      C.defs[name] = def
+      C.defs[name], C.broken[name] = def, nil
       if def.live then C.live_names[name] = true end
       D.use()
       return true
@@ -287,9 +365,15 @@ do
       d.name, d.x, d.y, d.rotation, d.size = name, x, y, rotation or 0, size or 10
       local l = own("qmDeco", true)
       if not l then return nil end
-      l[#l + 1] = d
+      if not C.broken[name] then l[#l + 1] = d end
       D.use()
       return d
+    end
+    --- The picture a decal is drawn with, for a mod that bakes the layer; nil with its own draw.
+    function C.image(d)
+      local def = C.defs[d.name]
+      if C.broken[d.name] or def and def.draw then return nil end
+      return image_of(def and def.image or d.name)
     end
     function C.remove(d)
       local l = own("qmDeco", false)

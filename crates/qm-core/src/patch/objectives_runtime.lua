@@ -403,8 +403,8 @@ do
     if E and type(E.on) == "function" then
       E.on("game_loaded", function()
         local p = rawget(_G, "player")
-        -- A save written mid-battle (a quit) loads into the menus: its battle is over.
-        if type(p) == "table" and p.gameState ~= 0 then p.qmObjectives = nil O.last = nil return end
+        -- In the menus, a battle left to be resumed (ui_gameStarted) keeps its objectives.
+        if type(p) == "table" and p.gameState ~= 0 and p.ui_gameStarted ~= 1 then p.qmObjectives = nil O.last = nil return end
         if type(p) == "table" and type(p.qmObjectives) == "table" and #p.qmObjectives > 0 then
           O.last = nil
           O.install()
@@ -413,9 +413,17 @@ do
           end
         end
       end, "qm:objectives")
+      E.on("world_moved", function(by)
+        local p = rawget(_G, "player")
+        for _, s in ipairs(type(p) == "table" and type(p.qmObjectives) == "table" and p.qmObjectives or {}) do
+          if s.x then s.x = s.x - by end
+          if s.mx then s.mx = s.mx - by end
+          if s.box then s.box[1], s.box[3] = s.box[1] - by, s.box[3] - by end
+        end
+      end, "qm:objectives")
       E.on("battle_end", function()
         local p = rawget(_G, "player")
-        if type(p) == "table" then p.qmObjectives = nil end
+        if type(p) == "table" and p.ui_gameStarted ~= 1 then p.qmObjectives = nil end
         O.last = nil
       end, "qm:objectives")
     end

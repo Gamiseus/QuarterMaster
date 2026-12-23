@@ -90,6 +90,10 @@ pub struct PatchReportSummary {
     #[serde(skip_serializing_if = "is_zero", default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub runtime_warnings_dropped: u32,
+    /// The game's language, when it isn't English.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub language: Option<qm_core::language::LanguageReport>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -124,6 +128,9 @@ impl PatchReportSummary {
             load_warnings: list_of(v, "load_warnings"),
             runtime_warnings: list_of(v, "runtime_warnings"),
             runtime_warnings_dropped: u32_of(v, "runtime_warnings_dropped"),
+            language: v
+                .get("language")
+                .and_then(|l| serde_json::from_value(l.clone()).ok()),
         }
     }
 

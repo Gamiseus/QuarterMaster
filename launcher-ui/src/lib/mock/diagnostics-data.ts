@@ -14,6 +14,7 @@ export function healthyReport(): HealthReport {
     game_update_detected: null,
     overwrite_files: [],
     steam_cloud_warning: null,
+    save_overrides: [],
     patch_report: null,
     patch_report_error: null,
     recent_logs: [],

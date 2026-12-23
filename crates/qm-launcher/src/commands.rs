@@ -2,6 +2,7 @@
 use qm_core::handshake::{CrashReport, GluePatchEntry, StackMode};
 use qm_core::patch::order::OrderRule;
 use qm_core::patch::InsertPosition;
+use qm_manager::languages::LanguageInfo;
 use qm_manager::storage::{DetectedPaths, ModsSource, WindowSettings};
 use qm_manager::templates::TemplateInfo;
 use qm_manager::{
@@ -21,6 +22,7 @@ use qm_service::ops::engine::{
 };
 use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
+use qm_service::ops::languages::LanguageAdded;
 use qm_service::ops::map_edit::{MapLibraryGroup, MapPieceChoice, MapTypeDoc, MapTypeSaved};
 use qm_service::ops::map_preview::{MapGenerators, MapPreview, MapPreviewRequest};
 use qm_service::ops::map_types::MapTypesView;
@@ -100,6 +102,42 @@ pub async fn settings_update(
     patch: SettingsPatch,
 ) -> Result<SettingsView, QmError> {
     update_and_rewatch(&svc, &startup, move |s| s.settings_update(patch)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn languages_list(svc: Svc<'_>) -> Result<Vec<LanguageInfo>, QmError> {
+    run(&svc, move |s| Ok(s.languages_list())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn language_texts(svc: Svc<'_>, code: String) -> Result<Option<String>, QmError> {
+    run(&svc, move |s| Ok(s.language_texts(&code))).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn language_add(svc: Svc<'_>, path: PathBuf) -> Result<LanguageAdded, QmError> {
+    run(&svc, move |s| s.language_add(&path)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn language_install(svc: Svc<'_>, code: String) -> Result<LanguageInfo, QmError> {
+    run(&svc, move |s| s.language_install(&code)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn language_remove(svc: Svc<'_>, code: String) -> Result<(), QmError> {
+    run(&svc, move |s| s.language_remove(&code)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_overrides_move(svc: Svc<'_>) -> Result<String, QmError> {
+    run(&svc, move |s| s.save_overrides_move()).await
 }
 
 /// The folders the file watcher reads from the settings only when it starts.

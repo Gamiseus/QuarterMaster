@@ -69,6 +69,10 @@ export interface MockInit {
   /** Links or modpack files the launcher was started with. */
   open?: OpenRequest[];
   firstRun?: boolean;
+  /** Windows is in Simplified Chinese. */
+  windowsChinese?: boolean;
+  /** Downloads of language packs fail. */
+  offline?: boolean;
   /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
   restore?: "ok" | "integrity";

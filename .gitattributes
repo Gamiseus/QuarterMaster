@@ -6,3 +6,7 @@
 # tools/sync-site.ps1, whose -Check compares bytes: keep them LF on every checkout.
 CHANGELOG.md   text eol=lf
 schemas/*.json text eol=lf
+# The launcher takes a language pack only with the checksum it was built with: the same bytes
+# on every checkout.
+languages/**/*.json text eol=lf
+languages/**/*.txt  text eol=lf

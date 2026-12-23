@@ -45,7 +45,7 @@ do
       fires_ammo = "number", prone = "boolean", melee_damage = "dice", melee_skill = "number",
       melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
       ranged = "boolean", charge = "boolean", reload_time = "number", muzzle_smoke = "number",
-      volley_stagger = "number",
+      volley_stagger = "number", noise = "number",
     }
 
     -- A number, or { min, max }.

@@ -777,6 +777,7 @@ do
     if E and type(E.on) == "function" then
       E.on("battle_start", fresh, "qm:structures")
       E.on("game_loaded", fresh, "qm:structures")
+      E.on("world_moved", S.touch, "qm:structures")
     end
   end
 end

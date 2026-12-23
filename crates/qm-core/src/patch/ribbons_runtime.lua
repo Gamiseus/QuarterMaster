@@ -6,7 +6,7 @@
 --   QM.Ribbons.take(id)        takes it away; false if it wasn't there
 -- The game keeps ribbons as numbers in player.ribs and draws rib<n>, ribName_<n> and
 -- ribDesc_<n>. A mod's ribbon gets a number for the session (5001 on), which never reaches a
--- save: each write of the player (the game's serialize) leaves the numbers out and keeps the
+-- save: each write of a profile (the game's serialize) leaves the numbers out and keeps the
 -- ribbons in player.qm_ribbons by id, name and text, and they come back when the save is read.
 -- So a save stays good without QuarterMaster or the mod, and a ribbon whose mod is gone shows
 -- a plain placeholder under its saved name. They stay with the profile until taken away, a
@@ -118,9 +118,14 @@ do
       p[R.KEY] = #kept > 0 and kept or nil
     end
 
-    -- After a write, and when a save is read: each kept ribbon back in player.ribs.
-    function R.restore(p)
-      if type(p) ~= "table" or type(p[R.KEY]) ~= "table" then return end
+    -- After a write, and when a save is read: each kept ribbon back in player.ribs. On a read, a
+    -- number of an earlier session (saves written by QuarterMaster 3.0.0 to 3.0.2 hold them) goes.
+    function R.restore(p, read)
+      if type(p) ~= "table" then return end
+      if read and type(p.ribs) == "table" then
+        for i = #p.ribs, 1, -1 do if (tonumber(p.ribs[i]) or 0) > 5000 then table.remove(p.ribs, i) end end
+      end
+      if type(p[R.KEY]) ~= "table" then return end
       local list = ribs(p)
       for _, e in ipairs(p[R.KEY]) do
         if type(e) == "table" and type(e.id) == "string" then
@@ -182,12 +187,12 @@ do
       return found
     end
 
-    -- Every write of the player goes through the game's serializer (require "includes/ser");
-    -- this runs before main.lua takes its copy.
+    -- Every write of a profile goes through the game's serializer (require "includes/ser"), as a
+    -- copy that shares the player's lists; this runs before main.lua takes its copy.
     local okSer, ser = pcall(require, "includes/ser")
     if okSer and type(ser) == "function" and package and package.loaded then
       package.loaded["includes/ser"] = function(t, ...)
-        if type(t) ~= "table" or t ~= rawget(_G, "player") then return ser(t, ...) end
+        if type(t) ~= "table" or type(t.ribs) ~= "table" then return ser(t, ...) end
         R.store(t)
         local ok, out = pcall(ser, t, ...)
         R.restore(t)
@@ -204,7 +209,7 @@ do
         for n, id in pairs(R.numToId) do
           if R.defs[id] then show(n, id, nil, true) end
         end
-        R.restore(rawget(_G, "player"))
+        R.restore(rawget(_G, "player"), true)
       end, "qm:ribbons")
     end
   end

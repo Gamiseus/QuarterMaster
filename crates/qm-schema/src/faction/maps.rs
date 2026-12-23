@@ -158,8 +158,8 @@ pub struct MapTypeDef {
     /// The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier
     /// still stretches it.
     pub length: Option<i64>,
-    /// The map's height in game pixels (the game's: 720); taller needs a mod that moves the
-    /// camera and the interface down the map.
+    /// The map's height in game pixels (the game's: 720); a battle uses more of it with
+    /// `tall_maps`.
     pub height: Option<i64>,
     /// One of the game's map builders run first (its river, beach or trenches), before the
     /// type lays its own pieces.

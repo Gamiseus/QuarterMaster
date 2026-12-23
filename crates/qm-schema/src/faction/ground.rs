@@ -12,7 +12,207 @@ use serde::{Deserialize, Serialize};
 pub const ZONE_SIDES: &[&str] = &["axis", "allied"];
 
 /// What a spawned group is told to do.
-pub const SPAWN_ORDERS: &[&str] = &["hold", "attack"];
+pub const SPAWN_ORDERS: &[&str] = &["hold", "attack", "patrol"];
+/// How a group with a patrol meets the enemy (`QM.AI.CONTACT`), and how its spots go round.
+pub const ORDER_CONTACTS: &[&str] = &["engage", "hold", "fall_back", "ignore"];
+pub const ORDER_LOOPS: &[&str] = &["round", "back"];
+
+/// `orders`: one of `SPAWN_ORDERS`, or a patrol in full.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum GroupOrders {
+    Name(String),
+    Patrol(Box<PatrolOrders>),
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PatrolOrders {
+    pub patrol: Option<PatrolSpots>,
+    pub r#loop: Option<String>,
+    pub pause: Option<f64>,
+    pub contact: Option<String>,
+    pub calm: Option<f64>,
+    pub hear: Option<f64>,
+    pub retreat: Option<f64>,
+    pub morale: Option<f64>,
+    pub sight: Option<SightOrders>,
+    pub track: Option<TrackOrders>,
+}
+
+/// `sight`: true, an angle, or `{ angle, near, alert, hear }` (`QM.AI.sight`).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum SightOrders {
+    On(bool),
+    Angle(f64),
+    How(SightHow),
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SightHow {
+    pub angle: Option<f64>,
+    pub near: Option<f64>,
+    pub alert: Option<f64>,
+    pub hear: Option<f64>,
+}
+
+/// `track`: true, or how near a print he has to come, in pixels.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum TrackOrders {
+    On(bool),
+    Reach(f64),
+}
+
+/// How many spots of its own area, or the spots.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum PatrolSpots {
+    Count(i64),
+    Spots(Vec<[f64; 2]>),
+}
+
+/// `retake`: true, how many go, or `{ count, delay, within }`.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum Retake {
+    On(bool),
+    Count(i64),
+    How(RetakeHow),
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RetakeHow {
+    pub count: Option<i64>,
+    pub delay: Option<f64>,
+    pub within: Option<f64>,
+}
+
+fn check_orders(at: &str, o: &GroupOrders, diags: &mut Vec<ManifestDiagnostic>) {
+    let p = match o {
+        GroupOrders::Name(n) => {
+            if !SPAWN_ORDERS.contains(&n.as_str()) {
+                error(
+                    diags,
+                    format!(
+                        "{at}.orders: {}, or a table with a patrol; the game's own AI when left out.",
+                        SPAWN_ORDERS.join(", ")
+                    ),
+                );
+            }
+            return;
+        }
+        GroupOrders::Patrol(p) => p,
+    };
+    match &p.patrol {
+        Some(PatrolSpots::Count(n)) if !(2..=12).contains(n) => {
+            error(diags, format!("{at}.orders.patrol: 2 to 12 spots."))
+        }
+        Some(PatrolSpots::Spots(s)) if s.len() < 2 => error(
+            diags,
+            format!("{at}.orders.patrol: two spots or more, each [x, y]."),
+        ),
+        _ => {}
+    }
+    for (k, v, all) in [
+        ("loop", &p.r#loop, ORDER_LOOPS),
+        ("contact", &p.contact, ORDER_CONTACTS),
+    ] {
+        if v.as_ref().is_some_and(|v| !all.contains(&v.as_str())) {
+            error(diags, format!("{at}.orders.{k}: {}.", all.join(", ")));
+        }
+    }
+    for (k, v) in [
+        ("pause", p.pause),
+        ("calm", p.calm),
+        ("hear", p.hear),
+        ("morale", p.morale),
+    ] {
+        if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            error(diags, format!("{at}.orders.{k}: 0 or more."));
+        }
+    }
+    if p.retreat.is_some_and(|v| !(0.0..=100.0).contains(&v)) {
+        error(
+            diags,
+            format!("{at}.orders.retreat: health in 100, 0 to 100."),
+        );
+    }
+    let how = match &p.sight {
+        Some(SightOrders::Angle(a)) => SightHow {
+            angle: Some(*a),
+            ..SightHow::default()
+        },
+        Some(SightOrders::How(h)) => h.clone(),
+        _ => SightHow::default(),
+    };
+    if how.angle.is_some_and(|v| !(10.0..=360.0).contains(&v)) {
+        error(
+            diags,
+            format!("{at}.orders.sight: an angle of 10 to 360 degrees."),
+        );
+    }
+    let track = match &p.track {
+        Some(TrackOrders::Reach(v)) => Some(*v),
+        _ => None,
+    };
+    for (k, v) in [
+        ("sight.near", how.near),
+        ("sight.alert", how.alert),
+        ("sight.hear", how.hear),
+        ("track", track),
+    ] {
+        if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            error(diags, format!("{at}.orders.{k}: 0 or more."));
+        }
+    }
+}
+
+/// `side`, and for the player's side its own units and classes, as an ability's reinforcements.
+fn check_group(
+    at: &str,
+    side: Option<&str>,
+    units: &[WaveUnitDef],
+    vehicles: &[WaveVehicleDef],
+    diags: &mut Vec<ManifestDiagnostic>,
+) {
+    match side {
+        None | Some("axis") => return check_units(at, units, vehicles, diags),
+        Some("allied") => {}
+        Some(_) => return error(diags, format!("{at}.side: {}.", ZONE_SIDES.join(" or "))),
+    }
+    if units.is_empty() && vehicles.is_empty() {
+        error(
+            diags,
+            format!("{at}: no units and no vehicles, so nobody comes."),
+        );
+    }
+    for (i, u) in units.iter().enumerate() {
+        if vanilla::spawn_tag(super::Side::Allied, &u.unit).is_none() {
+            error(
+                diags,
+                format!(
+                    "{at}.units[{i}].unit: \"{}\" is not a unit of the player's side ({}).",
+                    u.unit,
+                    vanilla::spawn_units(super::Side::Allied).join(", ")
+                ),
+            );
+        }
+        if let Some(c) = u.class.as_ref().filter(|c| !vanilla::is_spec(c)) {
+            let all: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
+            error(
+                diags,
+                format!(
+                    "{at}.units[{i}].class: \"{c}\" is not a class ({}).",
+                    all.join(", ")
+                ),
+            );
+        }
+    }
+}
 
 /// `zone = { name, owner, take, need, radius, show, taken_text, lost_text }`.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
@@ -26,6 +226,7 @@ pub struct MapZone {
     pub show: Option<bool>,
     pub taken_text: Option<String>,
     pub lost_text: Option<String>,
+    pub retake: Option<Retake>,
 }
 
 /// `garrison = { units, vehicles, radius, hold }`: who stands there as the battle starts.
@@ -38,6 +239,8 @@ pub struct MapGarrison {
     pub vehicles: Vec<WaveVehicleDef>,
     pub radius: Option<f64>,
     pub hold: Option<bool>,
+    pub orders: Option<GroupOrders>,
+    pub side: Option<String>,
 }
 
 /// `spawns = { units, vehicles, every, ... }`: enemy groups that come out of it.
@@ -59,8 +262,10 @@ pub struct MapSpawns {
     pub clear: Option<f64>,
     pub unseen: Option<bool>,
     pub off_screen: Option<bool>,
-    pub orders: Option<String>,
-    /// Only while the enemy holds this zone.
+    pub orders: Option<GroupOrders>,
+    /// Whose soldiers they are: the enemy's (axis) unless set.
+    pub side: Option<String>,
+    /// Only while that side holds this zone.
     pub zone: Option<String>,
 }
 
@@ -129,7 +334,8 @@ pub struct SpawnZoneDef {
     pub clear: Option<f64>,
     pub unseen: Option<bool>,
     pub off_screen: Option<bool>,
-    pub orders: Option<String>,
+    pub orders: Option<GroupOrders>,
+    pub side: Option<String>,
     pub zone: Option<String>,
 }
 
@@ -223,6 +429,16 @@ fn check_sides(
 }
 
 fn check_zone(at: &str, z: &MapZone, diags: &mut Vec<ManifestDiagnostic>) {
+    let (count, delay, within) = match &z.retake {
+        Some(Retake::Count(n)) => (Some(*n), None, None),
+        Some(Retake::How(h)) => (h.count, h.delay, h.within),
+        _ => (None, None, None),
+    };
+    if count.is_some_and(|n| n < 1) {
+        error(diags, format!("{at}.retake: 1 soldier or more."));
+    }
+    more_than_0(&format!("{at}.retake"), "delay", delay, diags);
+    more_than_0(&format!("{at}.retake"), "within", within, diags);
     let at = format!("{at}.zone");
     if let Some(o) = &z.owner {
         if !ZONE_SIDES.contains(&o.as_str()) {
@@ -240,7 +456,7 @@ fn check_zone(at: &str, z: &MapZone, diags: &mut Vec<ManifestDiagnostic>) {
 }
 
 fn check_spawns(at: &str, s: &MapSpawns, diags: &mut Vec<ManifestDiagnostic>) {
-    check_units(at, &s.units, &s.vehicles, diags);
+    check_group(at, s.side.as_deref(), &s.units, &s.vehicles, diags);
     more_than_0(at, "every", s.every, diags);
     more_than_0(at, "radius", s.radius, diags);
     for (k, v) in [("first", s.first), ("clear", s.clear)] {
@@ -263,15 +479,7 @@ fn check_spawns(at: &str, s: &MapSpawns, diags: &mut Vec<ManifestDiagnostic>) {
         error(diags, format!("{at}.chance: a chance in 100, 0 to 100."));
     }
     if let Some(o) = &s.orders {
-        if !SPAWN_ORDERS.contains(&o.as_str()) {
-            error(
-                diags,
-                format!(
-                    "{at}.orders: {}; the game's own AI when left out.",
-                    SPAWN_ORDERS.join(" or ")
-                ),
-            );
-        }
+        check_orders(at, o, diags);
     }
 }
 
@@ -331,7 +539,10 @@ pub(super) fn check_carried(
     }
     if let Some(g) = garrison {
         let at = format!("{at}.garrison");
-        check_units(&at, &g.units, &g.vehicles, diags);
+        check_group(&at, g.side.as_deref(), &g.units, &g.vehicles, diags);
+        if let Some(o) = &g.orders {
+            check_orders(&at, o, diags);
+        }
         more_than_0(&at, "radius", g.radius, diags);
     }
     if let Some(o) = objective {
@@ -428,6 +639,7 @@ pub fn check_spawn_zones(list: &[SpawnZoneDef], diags: &mut Vec<ManifestDiagnost
             unseen: z.unseen,
             off_screen: z.off_screen,
             orders: z.orders.clone(),
+            side: z.side.clone(),
             zone: z.zone.clone(),
         };
         check_spawns(&at, &s, diags);
@@ -439,20 +651,51 @@ pub fn check_spawn_zones(list: &[SpawnZoneDef], diags: &mut Vec<ManifestDiagnost
 
 /// The schema of units and vehicles, as a wave's.
 fn units_schema(props: &mut serde_json::Map<String, serde_json::Value>) {
-    let units: Vec<&str> = vanilla::variants(super::Side::Axis)
+    let mut units: Vec<&str> = vanilla::variants(super::Side::Axis)
         .iter()
         .map(|(v, _)| *v)
         .collect();
+    for u in vanilla::spawn_units(super::Side::Allied) {
+        if !units.contains(&u) {
+            units.push(u);
+        }
+    }
+    let classes: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
     let count = serde_json::json!({ "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }], "description": "How many: a number, or [min, max] drawn each time (1)." });
-    props.insert("units".into(), serde_json::json!({ "type": "array", "description": "The enemy's soldiers: each a unit, how many, and a class or weapon if not the unit's own.", "items": {
+    props.insert("units".into(), serde_json::json!({ "type": "array", "description": "The soldiers: each a unit, how many, and a class or weapon if not the unit's own.", "items": {
         "type": "object", "additionalProperties": false, "required": ["unit"], "properties": {
-            "unit": { "enum": units, "description": "One of the enemy's units." },
+            "unit": { "enum": units, "description": "One of the enemy's units, or with side = \"allied\" of the player's side." },
             "count": count.clone(),
-            "class": { "enum": super::waves::WAVE_CLASSES, "description": "gunner or sniper, with the game's weapon for it unless weapon is set." },
+            "class": { "enum": classes, "description": "For the enemy gunner or sniper, with the game's weapon for it unless weapon is set; with side = \"allied\" any class." },
             "weapon": { "type": "string", "description": "A weapon's tag, in place of the unit's own." } } } }));
-    props.insert("vehicles".into(), serde_json::json!({ "type": "array", "description": "The enemy's vehicles: each a tag and how many.", "items": {
+    props.insert("vehicles".into(), serde_json::json!({ "type": "array", "description": "The vehicles: each a tag and how many.", "items": {
         "type": "object", "additionalProperties": false, "required": ["tag"], "properties": {
-            "tag": { "type": "string", "description": "An enemy vehicle's tag, such as panzer." }, "count": count } } }));
+            "tag": { "type": "string", "description": "A vehicle's tag of their side, such as panzer." }, "count": count } } }));
+}
+
+fn side_schema() -> serde_json::Value {
+    serde_json::json!({ "enum": ZONE_SIDES, "description": "Whose soldiers they are: axis (the enemy's, the default) or allied (the player's side, led by the AI, with that side's units and classes)." })
+}
+
+fn orders_schema() -> serde_json::Value {
+    serde_json::json!({ "oneOf": [
+        { "enum": SPAWN_ORDERS },
+        { "type": "object", "additionalProperties": false, "properties": {
+            "patrol": { "oneOf": [{ "type": "integer", "minimum": 2, "maximum": 12 }, { "type": "array", "minItems": 2, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }], "description": "The spots they walk between: each [x, y] in pixels along and down the map, or how many spots of their own area (4)." },
+            "loop": { "enum": ORDER_LOOPS, "description": "round (from the last spot on to the first, the default) or back (there and back)." },
+            "pause": { "type": "number", "minimum": 0, "description": "Seconds they stop at each spot (3)." },
+            "contact": { "enum": ORDER_CONTACTS, "description": "On meeting an enemy: engage (the game's own AI has them until it is over, the default), hold (they stand and fight), fall_back (they make room first) or ignore." },
+            "calm": { "type": "number", "minimum": 0, "description": "Seconds without an enemy before they go on with the patrol (6)." },
+            "hear": { "type": "number", "minimum": 0, "description": "They go and look at the enemy's shots and explosions within this many pixels (unset: they don't)." },
+            "retreat": { "type": "number", "minimum": 0, "maximum": 100, "description": "A soldier with less health than this, in 100, goes back to where he came in and stays (unset: he doesn't)." },
+            "morale": { "type": "number", "minimum": 0, "description": "The same for one whose morale falls below this." },
+            "sight": { "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 10, "maximum": 360 }, { "type": "object", "additionalProperties": false, "properties": {
+                "angle": { "type": "number", "minimum": 10, "maximum": 360, "description": "How wide they see, in degrees (110)." },
+                "near": { "type": "number", "minimum": 0, "description": "Pixels within which they notice anyone, behind them too (60)." },
+                "alert": { "type": "number", "minimum": 0, "description": "Seconds they look all round after a fight, a wound or a shot near by (8)." },
+                "hear": { "type": "number", "minimum": 0, "description": "How near a shot has to be for that, in pixels (500)." } } }], "description": "They see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game." },
+            "track": { "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 0 }], "description": "They follow the enemy's prints they come on (QM.AI.tracks makes them): true (within 60 pixels) or how near." } } }
+    ], "description": "hold (stay where they came in, fighting), attack (go to the nearest enemy), patrol (walk between spots of their own area together), or a table with a patrol in full. Left out, the game's own AI has them." })
 }
 
 fn spawns_props() -> serde_json::Map<String, serde_json::Value> {
@@ -493,13 +736,11 @@ fn spawns_props() -> serde_json::Map<String, serde_json::Value> {
         "off_screen",
         serde_json::json!({ "type": "boolean", "description": "Only off the screen as the player has it." }),
     );
-    put(
-        "orders",
-        serde_json::json!({ "enum": SPAWN_ORDERS, "description": "hold (stay where they came in, fighting) or attack (go to the nearest soldier of the squad). Left out, the game's own AI has them." }),
-    );
+    put("orders", orders_schema());
+    put("side", side_schema());
     put(
         "zone",
-        serde_json::json!({ "type": "string", "description": "Only while the enemy holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one." }),
+        serde_json::json!({ "type": "string", "description": "Only while their side holds this zone: an area's name, or a zone's id in Lua. Beside a zone of its own, that one." }),
     );
     props
 }
@@ -516,6 +757,8 @@ pub(crate) fn schema_defs(
     let mut garrison = serde_json::Map::new();
     units_schema(&mut garrison);
     garrison.insert("radius".into(), radius("they stand"));
+    garrison.insert("side".into(), side_schema());
+    garrison.insert("orders".into(), orders_schema());
     garrison.insert("hold".into(), serde_json::json!({ "type": "boolean", "description": "They stay where they are, still fighting (true); false leaves them to the game's own AI." }));
     let mut own = spawns_props();
     own.insert("id".into(), serde_json::json!({ "type": "string", "description": "Its name: \"<mod id>:<id>\" in Lua. Its place in the list unless set." }));
@@ -550,7 +793,11 @@ pub(crate) fn schema_defs(
             "radius": radius("its ground is"),
             "show": { "type": "boolean", "description": "Drawn on the map, with a line on screen as it changes hands (true)." },
             "taken_text": { "type": "string", "description": "The line on screen when the squad's side takes it (its name and \"taken\")." },
-            "lost_text": { "type": "string", "description": "The line on screen when the squad's side loses it (its name and \"lost\")." } } }),
+            "lost_text": { "type": "string", "description": "The line on screen when the squad's side loses it (its name and \"lost\")." },
+            "retake": { "oneOf": [{ "type": "boolean" }, { "type": "integer", "minimum": 1 }, { "type": "object", "additionalProperties": false, "properties": {
+                "count": { "type": "integer", "minimum": 1, "description": "How many are on their way at once (4)." },
+                "delay": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds after it is lost before they go, and between tries (20)." },
+                "within": { "type": "number", "exclusiveMinimum": 0, "description": "Only soldiers within this many pixels go (2500)." } } }], "description": "The side it began with (the enemy when nobody had it) sends soldiers to win it back once it is lost: true, how many, or how. zone_retake(id, side, count) is sent as they go." } } }),
         ),
         (
             "map_spawns",
@@ -632,13 +879,36 @@ mod tests {
             "t.areas[1].margin: only with obstacle",
             "t.areas[1].objective.kind: destroy is for",
             "t.areas[2].spawns.units[0].unit: \"para\"",
-            "t.areas[2].spawns.orders: hold or attack",
+            "t.areas[2].spawns.orders: hold, attack, patrol",
             "t.areas[2].spawns.max_alive: 1 or more",
             "t.areas[2].spawns.zone: no area named \"b\"",
             "t.areas[3].name: \"a\" names another",
             "t.areas[3].garrison: has no units",
         ] {
             assert!(bad.iter().any(|m| m.contains(want)), "{want}: {bad:#?}");
+        }
+    }
+
+    #[test]
+    fn orders_sides_and_retake_are_checked() {
+        let good = areas(
+            "[[areas]]\nname = \"a\"\nzone = { retake = true }\nspawns = { side = \"allied\", units = [{ unit = \"para\", class = \"medic\" }], orders = \"patrol\" }\n\
+             [[areas]]\nname = \"b\"\nzone = { retake = { count = 3, delay = 10 } }\ngarrison = { units = [{ unit = \"ss\" }], orders = { patrol = [[1, 2], [3, 4]], loop = \"back\", contact = \"hold\", hear = 500, retreat = 30, sight = { angle = 90, near = 40 }, track = true } }\n",
+        );
+        assert!(good.is_empty(), "{good:?}");
+        let bad = areas(
+            "[[areas]]\nname = \"a\"\nzone = { retake = 0 }\nspawns = { side = \"allied\", units = [{ unit = \"ss\" }], orders = { patrol = 1, contact = \"run\", sight = 5, track = -1 } }\n",
+        )
+        .join("\n");
+        for want in [
+            "retake: 1 soldier or more",
+            "\"ss\" is not a unit of the player's side",
+            "patrol: 2 to 12 spots",
+            "contact: engage, hold",
+            "sight: an angle of 10 to 360",
+            "track: 0 or more",
+        ] {
+            assert!(bad.contains(want), "{want}: {bad}");
         }
     }
 

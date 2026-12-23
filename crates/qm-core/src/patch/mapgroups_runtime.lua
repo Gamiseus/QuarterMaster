@@ -2258,7 +2258,7 @@ do
     -- lists and built again when they change or a map is made. A map type's ridges also block
     -- a step on their crest, unless whoever looks or is looked at stands on that hill.
     local SC = 64
-    local sight = { sig = nil, trees = {}, rocks = {} }
+    local sight = { trees = {}, rocks = {} }
     G.sight_version = 0
     local function bucket(cells, x, y, r, item)
       for i = math.floor((x - r) / SC), math.floor((x + r) / SC) do
@@ -2272,9 +2272,9 @@ do
     end
     local function sight_grid(p)
       local f, rk = type(p.forest) == "table" and p.forest or {}, type(p.rocks) == "table" and p.rocks or {}
-      local sig = tostring(f) .. #f .. ":" .. tostring(rk) .. #rk .. ":" .. G.sight_version
-      if sig == sight.sig then return sight end
-      sight = { sig = sig, trees = {}, rocks = {} }
+      -- Asked at every step of every sight line: compared, not made into a text.
+      if sight.f == f and sight.rk == rk and sight.nf == #f and sight.nr == #rk and sight.version == G.sight_version then return sight end
+      sight = { f = f, rk = rk, nf = #f, nr = #rk, version = G.sight_version, trees = {}, rocks = {} }
       for _, t in ipairs(f) do
         if type(t) == "table" and tonumber(t.x) and tonumber(t.y) and tonumber(t.radius) then
           local r = t.type == 8 and t.radius / 4 or t.radius

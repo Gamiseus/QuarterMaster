@@ -37,6 +37,7 @@ const WIKI_PAGES: [string, string][] = [
   ["The battle map", "Map types"],
   ["The battle map", "Map objects"],
   ["The battle map", "Structures"],
+  ["The battle map", "Camera and taller maps"],
   ["The battle map", "Obstacles"],
   ["The battle map", "Zones and spawns"],
   ["The battle map", "Particles and decals"],

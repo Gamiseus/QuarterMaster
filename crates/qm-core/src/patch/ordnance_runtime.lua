@@ -1471,11 +1471,11 @@ do
 
     -- A plane flies over, as the game's: kind is the game's plane it starts as; g.plane, when
     -- the game has that image, is what it looks like. The Axis's come from the other side.
-    local function flyOver(g, x, kind)
+    local function flyOver(g, x, kind, y)
       if type(addPlane) ~= "function" or not player.planes then return end
       local part = {}
       local axis = kind == "stukaSprite" or kind == "junkerSprite"
-      addPlane(part, kind, axis and x + 1800 or x - 1800, 0, 0)
+      addPlane(part, kind, axis and x + 1800 or x - 1800, type(__qm_strip) == "function" and __qm_strip(y) or 0, 0)
       -- The game's Allied planes are the default; the Axis's fly their own unless a plane is set.
       local stock = g.plane == "alliedPlaneSprite" or g.plane == "alliedCargoSprite"
       if g.plane and g.plane ~= kind and not (axis and stock) then
@@ -1512,15 +1512,15 @@ do
           if first and first.tag == "french" then sound("frenchPlaneWarn" .. randNbr(2))
           else sound("planeWarn" .. randNbr(8)) end
         end)
-        G.after(delay + 1, function() flyOver(g, x, "stukaSprite") end)
+        G.after(delay + 1, function() flyOver(g, x, "stukaSprite", y) end)
       else
         G.after(delay, function() sound("alliedPlane" .. randNbr(2)) end)
-        G.after(delay + 1, function() flyOver(g, x, "alliedPlaneSprite") end)
+        G.after(delay + 1, function() flyOver(g, x, "alliedPlaneSprite", y) end)
       end
       for i = 1, g.shots do
         local hx = x + (s > 0 and (randNbr(s * 2) - s) or 0)
         local hy = y + (s > 0 and (randNbr(s * 2) - s) or 0)
-        if hy > 720 or hy < 0 then hy = randNbr(720) end
+        if type(__qm_h) == "function" and __qm_h() > 720 then hy = __qm_shell(hy) elseif hy > 720 or hy < 0 then hy = randNbr(720) end
         G.after(delay + 2 + (i - 1) * interval, function() boom(g, hx, hy, side) end)
       end
     end
@@ -1529,7 +1529,7 @@ do
     -- supply crate; the crate is the drop's from then on.
     local function drop(g, x, y, side)
       local delay = g.delay or (randNbr(10) + 5)
-      G.after(delay, function() flyOver(g, x, side == "axis" and "junkerSprite" or "alliedCargoSprite") end)
+      G.after(delay, function() flyOver(g, x, side == "axis" and "junkerSprite" or "alliedCargoSprite", y) end)
       G.after(delay + 2, function()
         local part = {}
         addParticle(part, "parachute", x, y, 0)
@@ -1689,7 +1689,7 @@ do
           bx = bx + randNbr(s * 2) - s
           by = by + randNbr(s * 2) - s
         end
-        if by > 720 or by < 0 then by = randNbr(720) end
+        if type(__qm_h) == "function" and __qm_h() > 720 then by = __qm_shell(by) elseif by > 720 or by < 0 then by = randNbr(720) end
         local t = delay + i * (g.interval or randNbr(10))
         local sx, sy = bx, by
         G.after(t, function() sound("farShot" .. randNbr(3)) end)

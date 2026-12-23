@@ -9,8 +9,8 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     strictPort: true,
     // The Mod Engine's completion reads the editor schemas in ../schemas, and the mock backend
-    // reads the mod templates in ../templates.
-    fs: { allow: [".", "../schemas", "../templates"] },
+    // reads the mod templates in ../templates and the language packs in ../languages.
+    fs: { allow: [".", "../schemas", "../templates", "../languages"] },
   },
   // Svelte 5 components must resolve to the browser build under Vitest; extend (never replace)
   // Vite's client defaults, or the production bundle would pick Svelte's server entry.

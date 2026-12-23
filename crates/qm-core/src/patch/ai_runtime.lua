@@ -132,6 +132,19 @@ do
       end
       return true
     end
+    --- For the other AI runtimes: a function saying whether a soldier is one the filter means.
+    function M.filter(filter)
+      if type(filter) ~= "table" then return nil end
+      local f = {}
+      for k, v in pairs(filter) do
+        if not SOLDIER_KEYS[k] or k == "list" then
+          warn("filter key " .. tostring(k) .. " is not one of side, unit, class")
+          return nil
+        end
+        f[k] = set_of(v)
+      end
+      return function(e) return picks(f, e, false) end
+    end
 
     local function run(list, things, vehicle)
       local now = M.clock
@@ -541,6 +554,18 @@ do
         if type(rawget(_G, n)) ~= "function" then return end
       end
       M.installed = true
+      local E = _G.QM.Events
+      if E and type(E.on) == "function" then
+        E.on("world_moved", function(by)
+          for _, o in pairs(M.orders) do
+            if o.move then
+              o.move.x = o.move.x - by
+              for _, s in ipairs(o.move.route or {}) do s[1] = s[1] - by end
+            end
+            if o.hold then o.hold.x = o.hold.x - by end
+          end
+        end, "qm:ai")
+      end
       local vs = { infantry = rawget(_G, "vehicleVsInfantry"), vehicle = rawget(_G, "vehicleVsVehicle") }
       wrap("infantryUpdate", function(game, dt, ...)
         local r = { game(dt, ...) }

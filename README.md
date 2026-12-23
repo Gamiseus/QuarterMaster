@@ -84,7 +84,7 @@ Built-in helpers cover faction mods without code (units, weapons, classes, voice
 
 ## Translating
 
-The launcher can show its text in other languages. Each language is one text file; [TRANSLATING.md](TRANSLATING.md) explains how to add one.
+QuarterMaster shows the launcher and the game in the language you pick. Each language is one folder of texts in [`languages/`](languages/); [TRANSLATING.md](TRANSLATING.md) explains how to add one.
 
 ## Building from source
 

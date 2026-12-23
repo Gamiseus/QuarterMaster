@@ -393,7 +393,7 @@ fn spawn_swap_and_pools() {
         dir.path(),
     );
     assert!(errors(&r).is_empty());
-    assert!(warnings(&r).iter().any(|w| w.contains("14 place(s)")));
+    assert!(warnings(&r).iter().any(|w| w.contains("18 place(s)")));
 
     let r = check_faction(
         &format!("{HEADER}[spawn_swap]\ntommy = \"made_up\"\n"),

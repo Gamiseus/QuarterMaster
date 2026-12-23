@@ -38,13 +38,13 @@ pub fn sites() -> [(&'static str, &'static str, &'static str, usize); 7] {
         (
             "qm_obstacles_steer",
             r"if p\.gameType == 0 and s\.playerControlled == 1 then return end(\r?\n[ \t]*)if count == 0 or ",
-            "if p.gameType == 0 and s.playerControlled == 1 and not __qm_obstacles_player then return end${1}if (count == 0 and not __qm_obstacles_on) or ",
+            "__qm_obstacles_for = s${1}if p.gameType == 0 and s.playerControlled == 1 and not __qm_obstacles_player then return end${1}if (count == 0 and not __qm_obstacles_on) or ",
             1,
         ),
         (
             "qm_obstacles_lookahead",
             r"local scale = min\(1,sight/length\)",
-            "local scale = min(1,(__qm_lookahead or sight)/length)",
+            "local scale = min(1,(__qm_lookahead and __qm_lookahead(length) or sight)/length)",
             1,
         ),
         (

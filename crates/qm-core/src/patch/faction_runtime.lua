@@ -828,6 +828,17 @@ function R.wrap_weapon_creator()
     if #R.hooks > 0 then R.call_hooks("on_weapon_created", weapon, t) end
     return result
   end end)
+  -- A German sniper's rifle is made past weaponCreator (includes/weapons.lua): made once more
+  -- through it, so a swap or a faction's numbers reach it.
+  local W = package.loaded["includes/weapons"]
+  if type(W) == "table" and type(W.equipGermanSniper) == "function" and not R.sniper_wrapped then
+    R.sniper_wrapped = true
+    local equip = W.equipGermanSniper
+    W.equipGermanSniper = function(weapon, ...)
+      equip(weapon, ...)
+      if type(weapon) == "table" and weapon.tag then weaponCreator(weapon, weapon.tag) end
+    end
+  end
 end
 
 function R.wrap_pools()

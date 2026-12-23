@@ -37,8 +37,9 @@ export function pathsPatch(detected: Pick<DetectedPaths, PathKey>, current: Sett
   return patch;
 }
 
-export type OnboardingStep = "game" | "workspace" | "launch";
-const STEPS: OnboardingStep[] = ["game", "workspace", "launch"];
+export type OnboardingStep = "language" | "game" | "workspace" | "launch";
+export const ONBOARDING_STEPS: OnboardingStep[] = ["language", "game", "workspace", "launch"];
+const STEPS = ONBOARDING_STEPS;
 
 export function nextStep(s: OnboardingStep): OnboardingStep {
   return STEPS[Math.min(STEPS.length - 1, STEPS.indexOf(s) + 1)];

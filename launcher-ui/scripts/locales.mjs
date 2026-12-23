@@ -1,15 +1,17 @@
-// Sorts src/locales/en.json by key and writes src/locales/example.json from it: the same keys with
-// every text empty, for translators to copy (TRANSLATING.md). The `qm.*` keys, QuarterMaster's own
-// messages (scripts/qm-messages.mjs), are made again from the Rust and Lua sources each run, and a
-// language file's translations of messages that are gone are dropped. Run after adding or
+// Sorts src/locales/en.json by key and writes the example pack for translators to copy
+// (TRANSLATING.md), ../languages/example: launcher.json with en.json's keys and game.json with the
+// texts any pack has, every text empty. The `qm.*` keys, QuarterMaster's own messages
+// (scripts/qm-messages.mjs), are made again from the Rust and Lua sources each run, and a pack's
+// translations of launcher texts that are gone are dropped. Run after adding or
 // changing keys, or after changing a message in the Rust crates or the Lua runtimes:
 //   npm run locales
 // tests/unit/locales.test.ts fails while either file is out of date.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { hashKey, qmMessages } from "./qm-messages.mjs";
 
 const dir = fileURLToPath(new URL("../src/locales/", import.meta.url));
+const packs = fileURLToPath(new URL("../../languages/", import.meta.url));
 
 /** en.json sorted by key, as text. */
 export function sortedEnglish(en) {
@@ -36,17 +38,22 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     if (en[key] !== undefined && en[key] !== text) throw new Error(`${key} stands for two messages: pick another hash`);
     en[key] = text;
   }
-  for (const file of readdirSync(dir)) {
-    if (!file.endsWith(".json") || file === "en.json" || file === "example.json") continue;
-    const lang = JSON.parse(readFileSync(dir + file, "utf8"));
-    const gone = Object.keys(lang).filter((k) => k.startsWith("qm.") && en[k] === undefined);
+  const game = {};
+  for (const code of readdirSync(packs)) {
+    if (code === "example") continue;
+    for (const key of Object.keys(JSON.parse(readFileSync(`${packs}${code}/game.json`, "utf8")))) game[key] = "";
+    const file = `${packs}${code}/launcher.json`;
+    if (!existsSync(file)) continue;
+    const lang = JSON.parse(readFileSync(file, "utf8"));
+    const gone = Object.keys(lang).filter((k) => en[k] === undefined);
     for (const k of gone) delete lang[k];
     if (gone.length) {
-      writeFileSync(dir + file, JSON.stringify(lang, null, 2) + "\n");
-      console.log(`${file}: dropped ${gone.length} translations of QuarterMaster messages that are gone`);
+      writeFileSync(file, JSON.stringify(lang, null, 1) + "\n");
+      console.log(`${code}: dropped ${gone.length} translations of launcher texts that are gone`);
     }
   }
   writeFileSync(dir + "en.json", sortedEnglish(en));
-  writeFileSync(dir + "example.json", example(en));
-  console.log(`en.json sorted, example.json written: ${Object.keys(en).length} keys`);
+  writeFileSync(`${packs}example/launcher.json`, example(en));
+  writeFileSync(`${packs}example/game.json`, JSON.stringify(game, null, 1) + "\n");
+  console.log(`en.json sorted, the example pack written: ${Object.keys(en).length} launcher texts, ${Object.keys(game).length} game texts`);
 }

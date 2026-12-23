@@ -36,7 +36,7 @@ add = ["stenMKVI"]
 remove = ["springfield"]
 
 [pools.loot]
-remove = ["loot_contactFrag"]          # no more contact grenades from the dead
+remove = ["loot_contactFrag"]          # no contact grenades in random loot
 weights = { loot_medPack = 3 }         # med packs three times as often as one entry
 
 [pools.supply]

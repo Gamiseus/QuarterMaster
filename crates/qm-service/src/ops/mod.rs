@@ -9,6 +9,7 @@ pub mod engine;
 pub mod engine_test;
 pub mod extras;
 pub mod fixes;
+pub mod languages;
 pub mod launch;
 pub mod load_order;
 pub mod map_edit;

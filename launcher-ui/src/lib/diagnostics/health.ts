@@ -4,7 +4,7 @@ import { qm, t } from "../i18n.svelte";
 export type HealthTone = "ok" | "warn" | "danger" | "neutral";
 
 /** A fix offered on the row itself. */
-export type HealthAction = "clear_overwrite" | "acknowledge_update" | "find_cause";
+export type HealthAction = "clear_overwrite" | "acknowledge_update" | "find_cause" | "move_save_files";
 
 export interface HealthRow {
   label: string;
@@ -55,7 +55,20 @@ export type ProfileNameOf = (id: string) => string | undefined;
 
 /** What the last-run rows read from a report: the game folder's report and the run log's copy both have it. */
 type RunReport = Pick<HealthPatchReport, "launch_config_error" | "plan_error" | "plan_warnings" | "load_errors" | "fix_bindings"> &
-  Partial<Pick<HealthPatchReport, "runtime_warnings" | "runtime_warnings_dropped" | "load_warnings">>;
+  Partial<Pick<HealthPatchReport, "runtime_warnings" | "runtime_warnings_dropped" | "load_warnings" | "language">>;
+
+/** What went wrong with the game's language, or turned achievements off in a run without mods. Null when nothing did. */
+export function languageRow(p: RunReport): HealthRow | null {
+  const l = p.language;
+  if (!l) return null;
+  const label = t("health.language");
+  if (l.error) return { label, tone: "warn", detail: `${t("health.language_english")} ${qm(l.error)}` };
+  const off = l.achievements_off ?? [];
+  if (off.length > 0) return { label, tone: "warn", detail: `${t("health.achievements_off")} ${off.map((o) => qm(o)).join(" ")}` };
+  const left = l.left_out ?? [];
+  if (left.length > 0) return { label, tone: "neutral", detail: t("languages.left_out", { count: left.length, text: qm(left[0]) }) };
+  return null;
+}
 
 /**
  * Problems in the mods' files when the game loaded them: a faction left out comes first. Null
@@ -185,6 +198,8 @@ export function lastRunRows(r: HealthReport, activeId: string | null, nameOf: Pr
   if (loadRow) rows.push(loadRow);
   const warned = runtimeWarningsText(p);
   if (warned) rows.push({ label: t("health.last_warnings"), tone: "warn", detail: warned });
+  const spoken = languageRow(p);
+  if (spoken) rows.push(spoken);
   const waiting = waitingNotes(p.fix_bindings);
   if (waiting.length > 0) {
     rows.push({ label: t("health.last_copies"), tone: "neutral", detail: waiting.join(" ") });
@@ -225,6 +240,16 @@ export function healthRows(
           action: "clear_overwrite",
         }
       : { label: t("diagnostics.health_card.overwrite_files"), tone: "ok", detail: t("common.none_dot") },
+    ...(r.save_overrides.length > 0
+      ? [
+          {
+            label: t("health.save_folder"),
+            tone: "warn" as const,
+            detail: t("health.save_files", { count: r.save_overrides.length }),
+            action: "move_save_files" as const,
+          },
+        ]
+      : []),
     ...(r.test_plan ? [testPlanRow(r.test_plan, busy)] : []),
     ...lastRunRows(r, activeProfileId, nameOf),
   ];

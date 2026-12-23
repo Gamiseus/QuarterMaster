@@ -413,9 +413,10 @@ impl Service {
             }
             // The run id goes into the staged launch-config.json before deploy (D67).
             self.begin_run(&profile.id, req.without_mods, trial.clone())?;
-            if has_mods {
+            if has_mods || self.speaks_a_language(&profile.id) {
                 // Without mods the DLL still runs, so its built-in safety edits and the save
-                // identity apply (D16).
+                // identity apply (D16). With a language and no mods in the profile it only shows the
+                // game's text in it (`qm_core::language`).
                 self.tx_deploy(&profile.id)?;
                 if modded {
                     // Sticky: this slot has now been played with mods.
@@ -469,6 +470,15 @@ impl Service {
                 Err(QmError::new(ErrorKind::Internal, MSG_LOST_TRACK).with_details(e.message))
             }
         }
+    }
+
+    /// Whether the plan staged for `profile_id` has the game in another language than English.
+    fn speaks_a_language(&self, profile_id: &str) -> bool {
+        let mods = self.paths().profiles_dir.join(profile_id).join("Mods");
+        matches!(
+            qm_core::handshake::LaunchConfig::load_from_mod_dir(&mods),
+            Ok(Some(c)) if c.language.is_some()
+        )
     }
 
     /// The checks before a launch, on the files as they are on disk (hand edits cannot get past
@@ -576,7 +586,15 @@ impl Service {
             .game_exe_path
             .as_deref()
             .and_then(Path::parent)
-            .is_some_and(|d| std::fs::symlink_metadata(d.join("Mods")).is_ok());
+            .is_some_and(|d| {
+                // A run with only a language has the folder too, and says so.
+                let mods = d.join("Mods");
+                std::fs::symlink_metadata(&mods).is_ok()
+                    && !matches!(
+                        qm_core::handshake::LaunchConfig::load_from_mod_dir(&mods),
+                        Ok(Some(c)) if c.vanilla_mode
+                    )
+            });
         let status = GameStatus {
             stage: GameStage::Running { pid },
             profile_id: Some(settings.active_profile_id),

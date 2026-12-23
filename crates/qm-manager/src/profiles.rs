@@ -340,7 +340,7 @@ fn is_launcher_owned(rel: &Path) -> bool {
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .collect::<Vec<_>>()
         .join("/");
-    LAUNCHER_OWNED.contains(&rel.as_str())
+    LAUNCHER_OWNED.contains(&rel.as_str()) || rel.starts_with("qm/language/")
 }
 
 #[cfg(any(test, feature = "test-seams"))]
@@ -2238,7 +2238,13 @@ impl QuarterMasterPaths {
         load_order_plan.save_to_mod_dir_atomic(&profile_mods_dir)?;
 
         let is_vanilla = profile.enabled_mods.is_empty();
+        let mut language = self.language_in_use(&settings);
+        if let Err(e) = self.stage_language(&profile_mods_dir, language.as_deref()) {
+            warnings.push(format!("The game stays in English: {e}"));
+            language = None;
+        }
         let launch_cfg = LaunchConfig {
+            language,
             profile_id: Some(profile.id.clone()),
             profile_name: Some(profile.name.clone()),
             vanilla_mode: is_vanilla,
@@ -2276,7 +2282,7 @@ impl QuarterMasterPaths {
         launch_cfg.save_to_mod_dir(&profile_mods_dir)?;
 
         // Overlay any files in `profiles/<profile_id>/overwrite/` into `profiles/<profile_id>/Mods/`,
-        // except the two files the launcher owns.
+        // except the files the launcher owns.
         if overwrite_dir.is_dir() && !without_mods {
             for owned in LAUNCHER_OWNED {
                 if overwrite_dir.join(owned).is_file() {
@@ -2285,7 +2291,18 @@ impl QuarterMasterPaths {
                     ));
                 }
             }
-            let _ = copy_directory_skipping(&overwrite_dir, &profile_mods_dir, &is_launcher_owned);
+            let _ = if is_vanilla {
+                // Without mods nothing loads the rest, and with a language alone the game's Mods
+                // folder holds only `qm` (`qm_core::language::achievement_blockers`).
+                let qm = overwrite_dir.join("qm");
+                let owned = |rel: &Path| is_launcher_owned(&Path::new("qm").join(rel));
+                match qm.is_dir() {
+                    true => copy_directory_skipping(&qm, &profile_mods_dir.join("qm"), &owned),
+                    false => Ok(()),
+                }
+            } else {
+                copy_directory_skipping(&overwrite_dir, &profile_mods_dir, &is_launcher_owned)
+            };
         }
 
         #[cfg(any(test, feature = "test-seams"))]
@@ -2818,6 +2835,7 @@ impl QuarterMasterPaths {
             })),
             "overwrite_files": overwrite_files,
             "steam_cloud_warning": steam_cloud_warning,
+            "save_overrides": self.save_folder_overrides(&settings),
             "patch_report": patch_report_val,
             "patch_report_error": patch_report_error,
             "recent_logs": recent_logs,

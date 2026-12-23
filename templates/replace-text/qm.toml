@@ -6,7 +6,8 @@
 # game's text) or korean.ttf. None comes with this example, because fonts have licences: save
 # one you may share (many under the SIL Open Font Licence are) as assets/fonts/impact.ttf.
 # [strings] replaces text written into the game's code where it is drawn: two campaign sector
-# names and the day count here.
+# names and the day count here. languages/de.json is this mod's text in German, for players who
+# picked that language: the English as it is shown, then the translation.
 # Change first: the text in assets/text/weaponText_m1.txt.
 # Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#text-files
 
@@ -15,5 +16,5 @@ version = "1.0.0"
 
 [strings]
 "OMAHA BEACH" = "EXAMPLE BEACH"         # wherever it appears in a text
-"DDAY + " = "DAY "
+"D-DAY +" = "DAY "
 "Berlin" = { to = "Example Town", whole = true }   # only a text that is exactly "Berlin"

@@ -57,8 +57,12 @@ pub struct SettingsView {
     pub color_vision: String,
     pub high_contrast: bool,
     pub text_scale: f32,
-    /// The launcher's language code; empty follows Windows.
+    /// The language picked for the launcher and the game; empty follows Windows.
     pub language: String,
+    /// The language that gives: a code with a language pack, else "en".
+    pub language_used: String,
+    /// The language picked, or Windows' own, when its pack still has to be downloaded.
+    pub language_missing: Option<String>,
     /// Mod id -> the colour (1 to 8) picked for it.
     pub mod_colors: HashMap<String, u8>,
     pub window: qm_manager::storage::WindowSettings,
@@ -95,6 +99,8 @@ impl From<&LauncherSettings> for SettingsView {
             high_contrast: s.high_contrast,
             text_scale: s.text_scale,
             language: s.language.clone(),
+            language_used: "en".to_string(),
+            language_missing: None,
             mod_colors: s.mod_colors.clone(),
             window: s.window.clone(),
             mods_source: s.mods_source,
@@ -543,6 +549,9 @@ pub struct HealthReport {
     pub game_update_detected: Option<GameUpdateDetected>,
     pub overwrite_files: Vec<String>,
     pub steam_cloud_warning: Option<String>,
+    /// Files in the save folder that the game loads in place of its own, with or without mods.
+    #[serde(deserialize_with = "lenient_vec")]
+    pub save_overrides: Vec<String>,
     /// `None` when `patch-report.json` is missing or unreadable.
     #[serde(deserialize_with = "lenient")]
     pub patch_report: Option<HealthPatchReport>,
@@ -616,6 +625,14 @@ pub struct HealthPatchReport {
     #[serde(skip_serializing_if = "is_zero_u32", default)]
     #[specta(optional)]
     pub runtime_warnings_dropped: u32,
+    /// The game's language, when it isn't English.
+    #[serde(
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[specta(optional)]
+    pub language: Option<qm_core::language::LanguageReport>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]

@@ -105,6 +105,28 @@ fn remove_data(paths: QuarterMasterPaths) -> i32 {
     }
 }
 
+/// `--language <code>`, run by the installer with the language picked there: keeps it as the setting
+/// and downloads its pack. Returns the exit code: 0 done, 1 the pack could not be had, which the
+/// first start tries again.
+fn language_from_setup(paths: QuarterMasterPaths, code: &str) -> i32 {
+    struct Quiet;
+    impl EventSink for Quiet {
+        fn emit(&self, _event: QmEvent) {}
+    }
+    let svc = Service::new(paths, Arc::new(Quiet), Arc::new(Win32Probe));
+    match svc.language_from_setup(code) {
+        Ok(()) => 0,
+        Err(e) => {
+            log::warn!(
+                "--language {code}: {} {}",
+                e.message,
+                e.details.unwrap_or_default()
+            );
+            1
+        }
+    }
+}
+
 /// `--path-add` and `--path-remove`, run by the installer and the uninstaller (as administrator):
 /// puts the program's folder on the machine `PATH`, so `qm` works in any terminal, or takes it off.
 fn machine_path(add: bool) -> i32 {
@@ -126,6 +148,10 @@ fn main() {
     let paths = QuarterMasterPaths::resolve(None);
     if has("--remove-data") {
         std::process::exit(remove_data(paths));
+    }
+    if let Some(code) = std::env::args().skip_while(|a| a != "--language").nth(1) {
+        logging::init(&paths.logs_dir);
+        std::process::exit(language_from_setup(paths, &code));
     }
     // One launcher per data folder: a second one (a link, a modpack file, the shortcut again)
     // hands what it was asked to open to the first and exits, before it touches the log.

@@ -2,6 +2,40 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.1.0
+
+- the game in other languages: **Settings > Appearance > Language** now sets the launcher and the game, in every profile. Simplified Chinese is the first, made from PigKing's translation. What a language lacks shows in English
+- a language is downloaded when you pick it, in the installer, in the first-start setup or in Settings, and kept up to date with QuarterMaster. Without a connection QuarterMaster stays in English and tries again at the next start. A pack can also be added from a file
+- the installer asks for the language first and has a Simplified Chinese translation of its own
+- a language is no mod: with no mods on, Steam achievements stay on. A language pack holds texts and fonts only, and one with anything else in it is refused
+- mods bring their own translations in `languages/<code>.json`, and `QM.Language` (feature `language`) tells a mod which language is in use. `qm lint` checks them
+- `qm language check` checks a language pack and counts what is still in English; TRANSLATING.md and the pack in `languages/example` are for making one
+- Diagnostics names files in the game's save folder that take the place of the game's own, with or without mods, such as an older patch's, and can move them to a backup
+- saves: a mod's ribbon no longer leaves its session number in the game's own ribbon list. Since 3.0.0 it did, so the save held a nameless ribbon once the mod or QuarterMaster was gone; numbers left by 3.0.0 to 3.0.2 are taken out as a save loads
+- a battle left and resumed keeps its zones, spawn zones and objectives. Before, they started over
+- Mazocore moves its world back as the squad advances: zones, spawn zones, areas, objectives, civilians, structures, placed objects' boxes and `QM.AI` orders move with it. `world_moved(pixels)` tells a mod to do the same for positions it keeps
+- maps taller than the screen (feature `tall_maps`): on a map type with a `height` over 720 the camera scrolls up and down (W and S), orders, soldiers, vehicles and guns use the whole height, the battle's bar stays on the screen, and the enemy, aircraft, rain and sounds come where the squad is. Trench mode digs its trenches down the whole map
+- zoom (feature `camera`): off until a mod turns it on with `QM.Camera.configure({ zoom = { min, max } })`. The mouse wheel then zooms, clicks land where they should and the battle's bar keeps its size
+- `QM.Camera.on_screen`, `on_map` and `button`: a mod's own drawing and buttons in a battle keep their place whatever the camera does. `mouse`, `to_map`, `to_screen`, `view`, `at`, `look` and `height` tell where things are
+- plans and patrols (feature `ai_orders`): `QM.AI.plan`, `patrol` and `follow` give soldiers and vehicles orders one after another, alone or as a group behind a leader, with what they do on meeting the enemy, hearing him, or badly hurt or shaken. Kept in the save; events `ai_mood`, `ai_step`, `ai_plan_done`
+- spawn zones and garrisons: `orders` takes `patrol` or a patrol in full, and `side = "allied"` brings soldiers of the player's side. Zones: `retake` sends soldiers to win a lost one back (`zone_retake`)
+- sight and tracks (feature `ai_orders`): `QM.AI.sight` gives soldiers a cone ahead of them in place of the game's all-round sight, until a fight, a wound or a shot near by rouses them. `QM.AI.tracks` has soldiers leave prints, and a patrol with `track` follows them. Both are `orders` keys of spawn zones and garrisons too. A weapon's `noise` says how far its shots are heard
+- `QM.Damage` (feature `damage_hook`): every wound the game is about to give a soldier passes a mod's function, with who did it and how, and can be lessened, stopped or made worse; `deal` wounds one the same way. A buff's `damage_per_second` goes through it
+- the M7 Priest (`priest`, ability 35) is one of the game's abilities for `[abilities]`, `QM.Abilities` and battle conditions. With a mod that used `[abilities]` it was never offered
+- `spawn_swap` and a faction's own numbers reach the rifles of German snipers the game arms by its new way
+- Campaign maps: `snow = false` no longer changes the ground at steps 68 to 84, which 1.0 draws green
+- map objects: dragon's teeth give their cover when a mod places them
+- map types: one shorter than the game's 12600 keeps that length under Trench mode's five trenches. Before, the far trenches lay past the map's end and the mode could not be won
+- `QM.Draw`: several mods can take the same layer. `fn(list, draw, layer, pass)` hands items to the next one with `pass(list)`; `{ whole = true }` as `take`'s fourth argument goes first, for a mod that needs the whole list; `taken(layer, owner)` asks for one of them. Before, the last mod to take a layer had it alone
+- particles and decals: a registered type whose own code fails is dropped with one line in the log, and the rest go on. Before, a failing `update` or `draw` could stop the game
+- `QM.Decals.image(decal)`: the picture a decal is drawn with
+- `QM.Obstacles.configure`: `lookahead` also takes `{ share, min, max }`, a share of the way a soldier has left, so long walks turn off early
+- `QM.Obstacles`: an entry's `side` keeps it to one side's soldiers; `ignore(soldier, who)` lets one soldier through all of them or one owner's; `crossing` takes a soldier
+- placed objects' auras cost far less on maps with many objects
+- the Mods page's About tab names QuarterMaster's version and the mods running, also when no mod has settings, keybinds or operations
+- launcher: a file another program holds for a moment (a virus scanner) is written once it lets go. Before, a profile could lose a run from its history
+- templates: the example weapons are drawn at the size of the game's own, so they fit a soldier's hands
+
 ## 3.0.2
 
 - the game's Mods button no longer crashes the game when none of the mods running have settings, keybinds or other config, or when no mods are on

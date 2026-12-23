@@ -95,11 +95,24 @@ do
       return def.where == nil or (W ~= nil and W.check(def.where) ~= nil)
     end
 
+    -- How far Mazocore's world has moved back in this battle (world_moved): a definition's
+    -- coordinates are those of the world as it was when it started (its state's at).
+    local function moved() return state() and tonumber(state().moved) or 0 end
+    local function shift(s, by)
+      if s.x then s.x = s.x - by end
+      if s.box then s.box[1], s.box[3] = s.box[1] - by, s.box[3] - by end
+      return s
+    end
+    local function shape_now(def, kept)
+      return shift(shape_of(def), moved() - (type(kept) == "table" and tonumber(kept.at) or moved()))
+    end
+
     -- What stands for one zone or spawn zone: its id, definition and shape, and its state.
     local function live(list, kept, id, def, shape, fresh, piece)
       local st = kept[id]
       if type(st) ~= "table" then
         st = fresh
+        st.at = moved()
         kept[id] = st
       end
       for i = #list, 1, -1 do if list[i].id == id then table.remove(list, i) end end
@@ -130,7 +143,11 @@ do
     function Z.define(id, def)
       if type(id) ~= "string" or type(def) ~= "table" then warn("define needs an id and a table") return false end
       Z.defs[id] = def
-      if in_battle() and state() then start_zone(id, def, shape_of(def)) Z.run() end
+      if in_battle() and state() then
+        local z = start_zone(id, def, shape_of(def))
+        if z then z.state.at = moved() end
+        Z.run()
+      end
       return true
     end
 
@@ -181,6 +198,44 @@ do
       return true
     end
 
+    -- retake: soldiers of the side a zone began with (or its owner's enemy) sent to win it back
+    -- some seconds after it is lost, and again while it is not. true, a count, or a table:
+    -- { count, delay, within }.
+    local function retake(z, t)
+      local st, r = z.state, z.def.retake
+      local side = st.first
+      if not r or not side or st.owner == side then st.again = nil return end
+      if type(r) ~= "table" then r = { count = tonumber(r) } end
+      local delay = math.max(1, tonumber(r.delay) or 20)
+      if not st.again then st.again = t + delay return end
+      if t < st.again then return end
+      st.again = t + delay
+      local A = _G.QM.AI
+      if not (A and A.plan) then return end
+      local x, y = middle(z.shape)
+      local within, free, coming = tonumber(r.within) or 2500, {}, 0
+      for _, d in ipairs(list_of("deployedTroops")) do
+        if alive(d) and d.faction == side and d.playerControlled ~= 1 then
+          if d.qmRetake == z.id and A.plan_of(d) then coming = coming + 1
+          elseif d.qmHold ~= 1 then
+            local far = math.sqrt((d.x - x) ^ 2 + (d.y - y) ^ 2)
+            if far <= within then free[#free + 1] = { d, far } end
+          end
+        end
+      end
+      table.sort(free, function(a, b) return a[2] < b[2] end)
+      local sent = 0
+      for i = 1, math.min(#free, math.max(0, (tonumber(r.count) or 4) - coming)) do
+        local d = free[i][1]
+        local tx, ty = spot_in(z.shape)
+        d.qmRetake = z.id
+        A.plan(d, { { move = { tx, ty } }, { hold = 30 } }, { calm = 3 })
+        sent = sent + 1
+      end
+      local E = _G.QM.Events
+      if sent > 0 and E and E.emit then E.emit("zone_retake", z.id, side, sent) end
+    end
+
     -- The side alone in a zone with enough soldiers takes it in take seconds; both there, it
     -- waits; nobody there, what was taken of it goes back.
     function Z.check(dt)
@@ -195,6 +250,8 @@ do
           if n[d.faction] and alive(d) and inside(z.shape, d.x, d.y) then n[d.faction] = n[d.faction] + 1 end
         end
         local st, need = z.state, math.max(1, tonumber(z.def.need) or 1)
+        if st.first == nil then st.first = side_of(z.def.owner) or "axis" end
+        if z.def.retake then retake(z, now()) end
         z.contested = n.allied > 0 and n.axis > 0
         if not z.contested then
           local side = n.allied >= need and "allied" or n.axis >= need and "axis" or nil
@@ -218,6 +275,8 @@ do
       local p, g = game(), love.graphics
       if not p then return end
       local x0, y0 = tonumber(p.screenx) or 0, tonumber(p.screeny) or 0
+      local x1, y1 = x0 + 1280, y0 + 720
+      if _G.QM.Camera and _G.QM.Camera.installed then x0, y0, x1, y1 = _G.QM.Camera.view() end
       local r, gr, b, a = g.getColor()
       local w = g.getLineWidth and g.getLineWidth() or 1
       local font, was = rawget(_G, "tpFont"), g.getFont and g.getFont()
@@ -226,7 +285,7 @@ do
       for _, z in ipairs(Z.live) do
         local s = z.shape
         local bx = s.box or { s.x - s.r, s.y - s.r, s.x + s.r, s.y + s.r }
-        if z.def.show ~= false and bx[3] >= x0 and bx[1] <= x0 + 1280 and bx[4] >= y0 and bx[2] <= y0 + 720 then
+        if z.def.show ~= false and bx[3] >= x0 and bx[1] <= x1 and bx[4] >= y0 and bx[2] <= y1 then
           local c = Z.COLOURS[z.state.owner or "none"]
           g.setColor(c[1], c[2], c[3], 0.55)
           if s.r then g.circle("line", s.x, s.y, s.r) else g.rectangle("line", bx[1], bx[2], bx[3] - bx[1], bx[4] - bx[2]) end
@@ -267,7 +326,11 @@ do
     function S.add(id, def)
       if type(id) ~= "string" or type(def) ~= "table" then warn("add needs an id and a table") return false end
       S.defs[id] = def
-      if in_battle() and state() then start_spawns(id, def, shape_of(def)) Z.run() end
+      if in_battle() and state() then
+        local z = start_spawns(id, def, shape_of(def))
+        if z then z.state.at = moved() end
+        Z.run()
+      end
       return true
     end
     function S.load(mod_id, list)
@@ -307,8 +370,10 @@ do
         local x, y = spot_in(z.shape)
         local ok = true
         if def.off_screen then
-          local sx, sy = x - (tonumber(p.screenx) or 0), y - (tonumber(p.screeny) or 0)
-          ok = sx < -60 or sx > 1340 or sy < -60 or sy > 780
+          local x0, y0 = tonumber(p.screenx) or 0, tonumber(p.screeny) or 0
+          local x1, y1 = x0 + 1280, y0 + 720
+          if _G.QM.Camera and _G.QM.Camera.installed then x0, y0, x1, y1 = _G.QM.Camera.view() end
+          ok = x < x0 - 60 or x > x1 + 60 or y < y0 - 60 or y > y1 + 60
         end
         for _, d in ipairs(men) do
           if not ok then break end
@@ -324,6 +389,24 @@ do
       return nil
     end
 
+    -- What a group just put down is to do: hold, attack, patrol (between spots in its own area)
+    -- or a table: { patrol = { { x, y }, ... } or how many spots, loop, pause, contact, calm,
+    -- hear, retreat, morale, sight, track }. The soldiers patrol together, each vehicle by itself.
+    local function order_group(men, cars, how, shape)
+      local A = _G.QM.AI
+      if not A or not A.patrol then return end
+      local o = type(how) == "table" and how or {}
+      local points = o.patrol
+      if type(points) ~= "table" then
+        local n = math.max(2, math.min(12, tonumber(points) or 4))
+        points = {}
+        for i = 1, n do points[i] = { spot_in(shape) } end
+      end
+      local with = { loop = o.loop, pause = o.pause or 3, contact = o.contact, calm = o.calm, hear = o.hear, retreat = o.retreat, morale = o.morale, sight = o.sight, track = o.track }
+      if #men > 0 then A.patrol(men, points, with) end
+      for _, v in ipairs(cars) do A.patrol(v, points, with) end
+    end
+
     local function order(d, how)
       local A = _G.QM.AI
       if not A then return end
@@ -333,7 +416,7 @@ do
       elseif how == "attack" then
         local best, near
         for _, m in ipairs(list_of("deployedTroops")) do
-          if squad(m) then
+          if d.faction == "allied" and alive(m) and m.faction == "axis" or d.faction ~= "allied" and squad(m) then
             local far = (m.x - d.x) ^ 2 + (m.y - d.y) ^ 2
             if not best or far < near then best, near = m, far end
           end
@@ -349,13 +432,15 @@ do
       local function spot()
         return math.max(20, math.min(m.length, x + rnd(-60, 60))), math.max(20, math.min(m.height - 20, y + rnd(-60, 60)))
       end
-      local men, vehicles = W.spawn_at({ id = "zone:" .. z.id, units = z.def.units, vehicles = z.def.vehicles }, spot, false, most)
+      local men, vehicles = W.spawn_at({ id = "zone:" .. z.id, units = z.def.units, vehicles = z.def.vehicles, side = z.def.side }, spot, false, most)
+      local how = z.def.orders
       for _, l in ipairs({ men, vehicles }) do
         for _, d in ipairs(l) do
           d.qmSpawnZone = z.id
-          order(d, z.def.orders)
+          if type(how) == "string" and how ~= "patrol" then order(d, how) end
         end
       end
+      if how == "patrol" or type(how) == "table" then order_group(men, vehicles, how, z.shape) end
       z.state.made = z.state.made + #men + #vehicles
       local E = _G.QM.Events
       if E and E.emit and #men + #vehicles > 0 then E.emit("zone_spawned", z.id, men, vehicles) end
@@ -379,7 +464,7 @@ do
           if tonumber(def.total) then room = math.min(room, tonumber(def.total) - st.made) end
           if not standing(z) then
             table.remove(S.live, i)
-          elseif room > 0 and not (z.zone and Z.owner(z.zone) ~= "axis") and rnd(0, 100) < (tonumber(def.chance) or 100) then
+          elseif room > 0 and not (z.zone and Z.owner(z.zone) ~= (def.side or "axis")) and rnd(0, 100) < (tonumber(def.chance) or 100) then
             local x, y = good_spot(z)
             if x then spawn(z, x, y, room) else st.due = t + math.min(every, 5) end
           end
@@ -426,9 +511,13 @@ do
       local W = _G.QM.Waves
       if not (W and W.spawn_at) then return end
       local shape = shape_for(s, def)
-      local men, vehicles = W.spawn_at({ id = "garrison:" .. s.id, units = def.units, vehicles = def.vehicles },
+      local men, vehicles = W.spawn_at({ id = "garrison:" .. s.id, units = def.units, vehicles = def.vehicles, side = def.side },
         function() return spot_in(shape) end, true)
-      if def.hold ~= false then
+      if def.orders ~= nil and def.orders ~= "hold" then
+        if def.orders == "attack" then
+          for _, l in ipairs({ men, vehicles }) do for _, d in ipairs(l) do order(d, "attack") end end
+        else order_group(men, vehicles, def.orders, shape) end
+      elseif def.hold ~= false then
         for _, l in ipairs({ men, vehicles }) do for _, d in ipairs(l) do order(d, "hold") end end
       end
     end
@@ -476,8 +565,8 @@ do
           start_spawns(s.id, k.spawns, shape_for(s, k.spawns), s.piece, type(k.zone) == "table" and s.id or nil)
         end
       end
-      for id, def in pairs(Z.defs) do start_zone(id, def, shape_of(def)) end
-      for id, def in pairs(S.defs) do start_spawns(id, def, shape_of(def)) end
+      for id, def in pairs(Z.defs) do start_zone(id, def, shape_now(def, p.qmGround.zones[id])) end
+      for id, def in pairs(S.defs) do start_spawns(id, def, shape_now(def, p.qmGround.spawns[id])) end
       if fresh then
         for _, s in ipairs(found) do
           if type(s.kept.garrison) == "table" then garrison(s, s.kept.garrison) end
@@ -523,12 +612,22 @@ do
     if E and type(E.on) == "function" then
       local function over()
         local p = game()
-        if p then p.qmGround = nil end
+        -- A battle left to be resumed (ui_gameStarted) keeps its state.
+        if p and p.ui_gameStarted ~= 1 then p.qmGround = nil end
         Z.live, S.live, Z.running = {}, {}, nil
       end
       E.on("battle_start", Z.start, "qm:zones")
+      E.on("world_moved", function(by)
+        local st, done = state(), {}
+        if st then st.moved = moved() + by end
+        for _, l in ipairs({ Z.live, S.live, list_of("qmAreas") }) do
+          for _, z in ipairs(l) do
+            local s = z.shape or z
+            if not done[s] then done[s] = true shift(s, by) end
+          end
+        end
+      end, "qm:zones")
       E.on("battle_end", over, "qm:zones")
-      -- A save written in a battle left for the menus: that battle is over.
       E.on("game_loaded", function() if not in_battle() then over() end end, "qm:zones")
     end
   end

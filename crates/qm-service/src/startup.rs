@@ -63,6 +63,7 @@ impl Service {
 
         self.warm_mods();
         self.warm_vanilla();
+        self.languages_catch_up();
 
         let cache = &self.paths().cache_dir;
         let auto_check = self.paths().load_settings().auto_check_updates;

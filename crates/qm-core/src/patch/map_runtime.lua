@@ -133,7 +133,7 @@ do
       fence3 = { list = "placeables", image = "fence3", size = 10, turn = 0, radius = 50, cover = sides(50, 100, 10), destroyed = "fence3_destroyed" },
       achWall = { list = "placeables", image = "achWall", size = 10, turn = 0, radius = 50, cover = sides(50, 100, 10), destroyed = "achWallDestroyed" },
       barbWire = { list = "placeables", image = "barbWire", size = 10, turn = 90, wire = box(0, 31, 120, -20, -60), destroyed = "barbWireDestroyed", roads = "across" },
-      dragonTooth = { list = "placeables", image = "dragonTooth", size = 10, turn = 90, radius = 25, destroyed = "dragonTooth_destroyed", roads = true },
+      dragonTooth = { list = "placeables", image = "dragonTooth", size = 10, turn = 90, radius = 25, cover = sides(30, 55, 25), destroyed = "dragonTooth_destroyed", roads = true },
       crate = { list = "placeables", images = { "crate1", "crate2", "crate3", "crate4", "crate5", "crate6" }, size = 10, turn = "random", destroyed = "crate1_destroyed", roads = true },
       barrel = { list = "placeables", images = { "barrel1", "barrel2" }, size = 10, turn = "random", destroyed = "crate2_destroyed", roads = true },
       wheelBarrow = { list = "placeables", image = "wheelBarrow", size = 10, turn = "random", destroyed = "crate2_destroyed", roads = true },
@@ -147,6 +147,11 @@ do
     -- The base of the wreck laid for an object with a destroyed image of its own where the game
     -- leaves only flying debris (and its name in saves).
     M.DEBRIS = "crate2_destroyed"
+    -- What stands on the map changed: objects' buffs and auras are counted again.
+    local function changed()
+      local B = _G.QM.Buffs
+      if B and B.objects_changed then B.objects_changed() end
+    end
     M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField" }
 
     -- QuarterMaster's builders, by a catalogue entry's maker: (x, y), as the game's take theirs.
@@ -698,12 +703,10 @@ do
       if type(opts.aura) == "table" and opts.aura.buff then
         e.qmAura = { buff = opts.aura.buff, radius = tonumber(opts.aura.radius) or 150,
           targets = opts.aura.targets or "allies", side = opts.side or "allied" }
-        M.cache = nil
-        M.hold_auras()
+        if _G.QM.Buffs and _G.QM.Buffs.placed_auras_used then _G.QM.Buffs.placed_auras_used() end
       end
       if e.qmArt or e.qmDestroyed then M.wrap() end
-      local B = _G.QM.Buffs
-      if B and B.objects_changed then B.objects_changed() end
+      changed()
       return e
     end
 
@@ -754,9 +757,7 @@ do
         end
       end
       if e.cheeseID ~= nil and type(rawget(_G, "deleteRelatedCover")) == "function" then deleteRelatedCover(e.cheeseID) end
-      M.cache = nil
-      local B = _G.QM.Buffs
-      if B and B.objects_changed then B.objects_changed() end
+      changed()
       return gone
     end
 
@@ -774,7 +775,7 @@ do
           end
         end
       end
-      M.cache = nil
+      changed()
     end
     M.undo = undo
 
@@ -866,7 +867,7 @@ do
         local x0, y0, x1, y1 = box(e.qmBox[1], e.qmBox[2], e.qmBox[3], e.qmBox[4])
         e.qmBox[1], e.qmBox[2], e.qmBox[3], e.qmBox[4] = x0, y0, x1, y1
       end
-      M.cache = nil
+      changed()
       local St = _G.QM.Structures
       if St and St.touch then St.touch() end
       return true
@@ -1113,43 +1114,6 @@ do
       end end)
     end
 
-    -- Auras: the buffs placed objects give those near them, held through QM.Buffs.
-    function M.auras()
-      local now = os.clock()
-      if M.cache and now - M.clock < 0.25 then return M.cache end
-      M.clock = now
-      local out = {}
-      local p = rawget(_G, "player")
-      if type(p) == "table" then
-        for _, l in ipairs({ "placeables", "deco", "buildings" }) do
-          for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
-            if type(e) == "table" and type(e.qmAura) == "table" then out[#out + 1] = e end
-          end
-        end
-      end
-      M.cache = out
-      return out
-    end
-
-    function M.hold_auras()
-      if M.holding then return end
-      local B = _G.QM and _G.QM.Buffs
-      if not (B and B.hold_with) then return end
-      M.holding = true
-      B.hold_with(function(dude, out)
-        for _, e in ipairs(M.auras()) do
-          local a = e.qmAura
-          local who = a.targets
-          local ok = who == "all" or (who == "enemies" and dude.faction ~= a.side) or (who ~= "enemies" and dude.faction == a.side)
-          if ok then
-            local dx, dy = (tonumber(dude.x) or 0) - (tonumber(e.x) or 0), (tonumber(dude.y) or 0) - (tonumber(e.y) or 0)
-            local r = tonumber(a.radius) or 150
-            if dx * dx + dy * dy <= r * r then out[a.buff] = true end
-          end
-        end
-      end)
-    end
-
     -- The image a variant's wreck is sized like: the game's wreck of the object, or of a tree.
     local function wreck_of(name)
       if name:match("^tree%d+$") then return "tree_destroyed" end
@@ -1314,8 +1278,12 @@ do
 
     -- A save with auras placed: held again.
     function M.loaded()
-      M.cache = nil
-      if #M.auras() > 0 then M.hold_auras() end
+      local B = _G.QM.Buffs
+      for _, l in ipairs(B and B.placed_auras_used and M.LISTS or {}) do
+        for _, e in ipairs(type(player[l]) == "table" and player[l] or {}) do
+          if type(e) == "table" and e.qmAura then B.placed_auras_used() break end
+        end
+      end
       for _, o in ipairs(M.objects({ placed = true })) do
         if o.entry.qmArt or o.entry.qmDestroyed then M.wrap() break end
       end
@@ -1328,6 +1296,15 @@ do
       -- loads mods (no mod asks).
       E.on("battle_start", function() M.centre_fortified() M.battle_start() M.loaded() end, "qm:map")
       E.on("game_loaded", function() M.centre_fortified() M.loaded() end, "qm:map")
+      -- The game moves its entries; the boxes kept on them are QuarterMaster's.
+      E.on("world_moved", function(by)
+        for _, l in ipairs(M.LISTS) do
+          for _, e in ipairs(type(player[l]) == "table" and player[l] or {}) do
+            local b = type(e) == "table" and e.qmBox
+            if b then b[1], b[3] = b[1] - by, b[3] - by end
+          end
+        end
+      end, "qm:map")
     end
   end
 end

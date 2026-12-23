@@ -181,6 +181,7 @@ generate! (LuaLib {
     pub unsafe extern "C" fn lua_tolstring(state: *mut LuaState, index: c_int, len: *mut usize) -> *const c_char;
     pub unsafe extern "C" fn lua_type(state: *mut LuaState, index: c_int) -> c_int;
     pub unsafe extern "C" fn lua_pushstring(state: *mut LuaState, string: *const char);
+    pub unsafe extern "C" fn lua_pushlstring(state: *mut LuaState, string: *const c_char, len: usize);
     pub unsafe extern "C" fn lua_pushnumber(state: *mut LuaState, number: f64);
     pub unsafe extern "C" fn lua_pushboolean(state: *mut LuaState, b: c_int);
     pub unsafe extern "C" fn lua_toboolean(state: *mut LuaState, index: c_int) -> c_int;
@@ -491,6 +492,7 @@ mod tests {
         "lua_tolstring",
         "lua_type",
         "lua_pushstring",
+        "lua_pushlstring",
         "lua_pushnumber",
         "lua_pushboolean",
         "lua_toboolean",

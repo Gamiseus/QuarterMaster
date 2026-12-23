@@ -60,7 +60,7 @@ fn test_compile_menu_configs_generates_valid_lua_table() {
 #[test]
 fn test_build_menu_patches_generates_synthetic_patches() {
     // Without a mod config there is nothing to inject: QuarterMaster's page is in the footer.
-    assert!(build_menu_patches(&[], &[]).is_empty());
+    assert!(build_menu_patches(&[]).is_empty());
 
     let loaded = LoadedModConfig {
         mod_id: "test_mod".into(),
@@ -74,12 +74,7 @@ fn test_build_menu_patches_generates_synthetic_patches() {
             keybinds: Vec::new(),
         },
     };
-    let about = [AboutMod {
-        id: "test_mod".into(),
-        name: "Test \"Mod\"".into(),
-        version: "1.0.0".into(),
-    }];
-    let patches = build_menu_patches(&[loaded], &about);
+    let patches = build_menu_patches(&[loaded]);
     let ids: Vec<&str> = patches.iter().filter_map(|p| p.id()).collect();
     assert_eq!(
         ids,
@@ -104,8 +99,7 @@ fn test_build_menu_patches_generates_synthetic_patches() {
     let Patch::Pattern(init) = &patches[1] else {
         panic!("a pattern patch")
     };
-    assert!(init.payload.contains(&about_lua(&about)));
-    assert!(about_lua(&about).contains(&format!("version=\"{}\"", crate::QM_VERSION)));
+    assert!(init.payload.contains("QM.Menu.applyConfigs"));
 }
 
 /// The About tab's data is Lua that loads, with each mod's name as written.
@@ -123,7 +117,8 @@ fn about_lists_the_mods_in_lua() {
             version: String::new(),
         },
     ]);
-    assert!(lua.starts_with("{version=") && lua.contains("mods={{id=\"a\""));
+    assert!(lua.starts_with(&format!("return {{version=\"{}\"", crate::QM_VERSION)));
+    assert!(lua.contains("mods={{id=\"a\""));
     assert!(lua.contains("{id=\"b\",name=\"B\",version=\"\"}"));
 }
 

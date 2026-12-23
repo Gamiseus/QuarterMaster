@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
+  // check.ps1 runs these beside a release build, which can hold a page back for seconds.
+  expect: { timeout: 15_000 },
   testDir: "tests/e2e",
   fullyParallel: false,
   reporter: "list",

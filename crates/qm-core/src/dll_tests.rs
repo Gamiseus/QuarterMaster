@@ -29,6 +29,7 @@ unsafe extern "C" fn s_type(_: *mut LuaState, _: c_int) -> c_int {
     0
 }
 unsafe extern "C" fn s_pushstring(_: *mut LuaState, _: *const char) {}
+unsafe extern "C" fn s_pushlstring(_: *mut LuaState, _: *const c_char, _: usize) {}
 unsafe extern "C" fn s_pushnumber(_: *mut LuaState, _: f64) {}
 unsafe extern "C" fn s_pushboolean(_: *mut LuaState, _: c_int) {}
 unsafe extern "C" fn s_toboolean(_: *mut LuaState, _: c_int) -> c_int {
@@ -59,6 +60,7 @@ fn stub_lua() {
         lua_tolstring: s_tolstring,
         lua_type: s_type,
         lua_pushstring: s_pushstring,
+        lua_pushlstring: s_pushlstring,
         lua_pushnumber: s_pushnumber,
         lua_pushboolean: s_pushboolean,
         lua_toboolean: s_toboolean,
@@ -162,6 +164,7 @@ fn rig_with(toml: &str, plan: Option<&str>) -> Rig {
         degraded: AtomicBool::new(false),
         degraded_notice_shown: AtomicBool::new(false),
         load_errors_shown: AtomicBool::new(false),
+        language: None,
     };
     Rig {
         _dir: dir,
@@ -201,8 +204,16 @@ fn rig_from_init(launch: Option<&str>) -> Rig {
     }
     let (config, error) = read_launch_config(&mods);
     let (loadbuffer, loaded) = recording_loadbuffer();
-    let (qm, panic) =
-        QuarterMaster::start_runtime(mods.clone(), false, config, error, false, loadbuffer);
+    let (qm, panic) = QuarterMaster::start_runtime(
+        mods.clone(),
+        false,
+        config,
+        error,
+        false,
+        false,
+        &[],
+        loadbuffer,
+    );
     assert!(panic.is_none());
     Rig {
         _dir: dir,
@@ -1585,4 +1596,194 @@ fn patch_labels_prefer_a_real_name() {
         crate::patch_label(&o("Spread the group out")),
         "Spread the group out"
     );
+}
+
+// ---------------------------------------------------------------- a language and no mods
+
+/// What the DLL gives the game for each file, started as the launcher starts a run with a
+/// language and no mods. `extra` files are put under the test's root first.
+struct LanguageRun {
+    _dir: tempfile::TempDir,
+    qm: QuarterMaster,
+    loaded: Arc<Mutex<Vec<String>>>,
+}
+
+fn language_run(launch: &str, extra: &[(&str, &str)], developer: bool) -> LanguageRun {
+    stub_lua();
+    let dir = tempfile::TempDir::new().unwrap();
+    let mods = dir.path().join("Mods");
+    let base = [
+        ("Mods/qm/launch-config.json", launch),
+        (
+            "Mods/qm/language/language.json",
+            r#"{"format":1,"code":"de","name":"Deutsch","version":"1"}"#,
+        ),
+        ("Mods/qm/language/game.json", r#"{"OPTIONS":"OPTIONEN"}"#),
+        ("mnb/saveMNB3.lua", ""),
+    ];
+    for (name, text) in base.iter().chain(extra) {
+        let p = dir.path().join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let (config, error) = read_launch_config(&mods);
+    let (loadbuffer, loaded) = recording_loadbuffer();
+    let (qm, panic) = QuarterMaster::start_runtime(
+        mods.clone(),
+        false,
+        config,
+        error,
+        false,
+        developer,
+        &[dir.path().join("mnb")],
+        loadbuffer,
+    );
+    assert!(panic.is_none());
+    LanguageRun {
+        _dir: dir,
+        qm,
+        loaded,
+    }
+}
+
+const LANGUAGE_ONLY: &str = r#"{"vanilla_mode":true,"language":"de"}"#;
+
+impl LanguageRun {
+    /// The texts the game's Lua got while it loaded this file.
+    fn load(&self, name: &str, text: &str) -> Vec<String> {
+        let cname = CString::new(name).unwrap();
+        self.loaded.lock().unwrap().clear();
+        self.qm.load_buffer_guarded(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            text.len(),
+            cname.as_ptr() as *const u8,
+            std::ptr::null(),
+        );
+        self.loaded.lock().unwrap().clone()
+    }
+
+    /// Steam works as in the game alone: no file is changed, and before main.lua only
+    /// QuarterMaster's text runtime runs.
+    fn is_untouched(&self) -> bool {
+        self.load("@main.lua", MAIN) == [language::LANGUAGE_RUNTIME, MAIN]
+            && self.load("@includes/external.lua", EXTERNAL) == [EXTERNAL]
+            && self.load("@conf.lua", CONF) == [CONF]
+            && self.load("@includes/other.lua", OTHER) == [OTHER]
+    }
+
+    /// Steam's stats are blocked, as with mods.
+    fn blocks_steam(&self) -> bool {
+        self.load("@main.lua", MAIN)
+            .last()
+            .is_some_and(|t| t.starts_with(STEAM_SAFETY_PAYLOAD))
+            && self
+                .load("@includes/external.lua", EXTERNAL)
+                .last()
+                .is_some_and(|t| t.contains("return false end function _disabled_"))
+    }
+
+    fn report(&self) -> language::LanguageReport {
+        PatchReport::load_from_mod_dir(&self.qm.mod_dir)
+            .unwrap()
+            .unwrap()
+            .language
+            .unwrap()
+    }
+}
+
+#[test]
+fn a_language_alone_changes_no_file_and_leaves_steam_alone() {
+    let run = language_run(LANGUAGE_ONLY, &[], false);
+    assert!(run.is_untouched());
+    assert!(!run.blocks_steam());
+    let report = run.report();
+    assert_eq!((report.code.as_str(), report.entries), ("de", 1));
+    assert!(report.achievements_off.is_empty() && report.error.is_none());
+}
+
+/// Everything a mod could try: each of these runs has Steam blocked and no mod code in it.
+#[test]
+fn a_mod_beside_a_language_never_keeps_achievements() {
+    let as_language = r#"{"format":1,"code":"de","name":"Deutsch","version":"1"}"#;
+    let tries: &[(&str, &[(&str, &str)])] = &[
+        ("a mod in the folder", &[("Mods/ModA/qm.toml", MOD_TOML)]),
+        (
+            "a mod named like a language",
+            &[
+                ("Mods/de/qm.toml", MOD_TOML),
+                ("Mods/de/language.json", as_language),
+            ],
+        ),
+        (
+            "a mod with a languages folder",
+            &[
+                ("Mods/ModA/qm.toml", MOD_TOML),
+                ("Mods/ModA/languages/de.json", "{}"),
+            ],
+        ),
+        (
+            "a file over the game's",
+            &[("mnb/includes/other.lua", "print(1)")],
+        ),
+        ("a library over the game's", &[("mnb/luasteam.dll", "MZ")]),
+    ];
+    for (what, files) in tries {
+        let run = language_run(LANGUAGE_ONLY, files, false);
+        assert!(run.blocks_steam(), "{what}");
+        assert!(!run.is_untouched(), "{what}");
+        assert_eq!(run.report().achievements_off.len(), 1, "{what}");
+        let all = [("@main.lua", MAIN), ("@includes/other.lua", OTHER)]
+            .map(|(n, t)| run.load(n, t).concat());
+        assert!(
+            all.iter().all(|t| !t.contains("MOD_MARK")),
+            "{what}: the mod's code ran"
+        );
+    }
+    assert!(
+        language_run(LANGUAGE_ONLY, &[], true).blocks_steam(),
+        "developer commands"
+    );
+}
+
+/// The launch file only asks. Told that there are mods, or not that there are none, the DLL
+/// loads them the usual way, with Steam blocked.
+#[test]
+fn a_language_with_mods_blocks_steam() {
+    let mods: &[(&str, &str)] = &[("Mods/ModA/qm.toml", MOD_TOML)];
+    for launch in [
+        r#"{"language":"de"}"#,
+        r#"{"language":"de","vanilla_mode":false}"#,
+    ] {
+        let run = language_run(launch, mods, false);
+        assert!(run.blocks_steam(), "{launch}");
+        assert!(run
+            .load("@includes/other.lua", OTHER)
+            .concat()
+            .contains("MOD_MARK"));
+        assert!(run
+            .load("@main.lua", MAIN)
+            .contains(&language::LANGUAGE_RUNTIME.to_string()));
+    }
+    // A launch file that can't be read is never a run without mods' rules either.
+    assert!(language_run("{", mods, false)
+        .load("@main.lua", MAIN)
+        .concat()
+        .contains("Steam Safety"));
+}
+
+/// A pack that isn't one leaves the game as it is, in English.
+#[test]
+fn a_refused_pack_does_nothing() {
+    for (file, text) in [
+        ("Mods/qm/language/run.lua", "os.exit()"),
+        ("Mods/qm/language/mod.json", "{}"),
+        ("Mods/qm/language/game.json", "not json"),
+        ("Mods/qm/language/language.json", "{}"),
+    ] {
+        let run = language_run(LANGUAGE_ONLY, &[(file, text)], false);
+        assert_eq!(run.load("@main.lua", MAIN), [MAIN], "{file}");
+        assert_eq!(run.load("@includes/external.lua", EXTERNAL), [EXTERNAL]);
+        assert!(run.report().error.is_some(), "{file}");
+    }
 }

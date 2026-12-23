@@ -57,7 +57,8 @@ fn panic_action(guarded: bool) -> PanicAction {
     }
 }
 
-/// Whether DllMain returns before installing any hook (vanilla). A launch-config.json that
+/// Whether DllMain returns before installing any hook (vanilla without a language; with one the
+/// DLL shows the game's text in it and touches nothing else). A launch-config.json that
 /// cannot be read or parsed never does: its `vanilla_mode` is unknown, so QuarterMaster starts,
 /// loads no mods and keeps its safety edits (D65). The command line and the environment
 /// still turn mods off.
@@ -66,7 +67,8 @@ fn takes_vanilla_return(
     args: &[String],
     env_disables_mods: bool,
 ) -> bool {
-    let config_vanilla = matches!(launch, Ok(Some(c)) if c.vanilla_mode);
+    let config_vanilla =
+        matches!(launch, Ok(Some(c)) if c.vanilla_mode && c.language.is_none());
     config_vanilla
         || env_disables_mods
         || args
@@ -284,6 +286,14 @@ mod tests {
             ..LaunchConfig::default()
         }));
         assert!(takes_vanilla_return(&vanilla, &none, false));
+        // With a language the DLL starts, unless the command line turns everything off.
+        let language = Ok(Some(LaunchConfig {
+            vanilla_mode: true,
+            language: Some("de".to_string()),
+            ..LaunchConfig::default()
+        }));
+        assert!(!takes_vanilla_return(&language, &none, false));
+        assert!(takes_vanilla_return(&language, &["--vanilla".to_string()], false));
         // The command line and the environment still turn mods off.
         let args = vec!["mnb.exe".to_string(), "--vanilla".to_string()];
         assert!(takes_vanilla_return(&broken, &args, false));

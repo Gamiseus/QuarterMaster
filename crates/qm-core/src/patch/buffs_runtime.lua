@@ -741,9 +741,23 @@ do
 
     -- Per buff an object holds: its holders, in cells of the aura's radius. Rebuilt when the
     -- map's lists change, not each second.
+    -- An object placed with an aura of its own (QM.Map.place: qmAura, with its radius, targets and
+    -- side) is a holder too, one group per buff, radius and targets.
+    local function put_holder(g, src)
+      g.list[#g.list + 1] = src
+      local k = math.floor(src.x / g.cell) * 65537 + math.floor(src.y / g.cell)
+      local c = g.cells[k]
+      if not c then c = {} g.cells[k] = c end
+      c[#c + 1] = src
+    end
+    function B.placed_auras_used()
+      if B.placed_auras then return end
+      B.placed_auras, B.objects_dirty = true, true
+      B.wrap()
+    end
     function B.object_holders()
       local p = rawget(_G, "player")
-      if type(p) ~= "table" or not next(B.object_held) then return {} end
+      if type(p) ~= "table" or not (next(B.object_held) or B.placed_auras) then return {} end
       local sig = signature(p)
       if B.held_cache and not B.objects_dirty and B.held_sig == sig then return B.held_cache end
       local out = {}
@@ -755,16 +769,22 @@ do
           for _, l in ipairs(B.OBJECT_LISTS) do
             for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
               if type(e) == "table" and tonumber(e.x) and tonumber(e.y) and object_holds(d.held_by, e, l) then
-                local src = { x = e.x, y = e.y, faction = e.qmSide or d.held_by.side or "allied", entry = e }
-                g.list[#g.list + 1] = src
-                local k = math.floor(e.x / cell) .. "," .. math.floor(e.y / cell)
-                local c = g.cells[k]
-                if not c then c = {} g.cells[k] = c end
-                c[#c + 1] = src
+                put_holder(g, { x = e.x, y = e.y, faction = e.qmSide or d.held_by.side or "allied", entry = e })
               end
             end
           end
           out[name] = g
+        end
+      end
+      for _, l in ipairs(B.placed_auras and B.OBJECT_LISTS or {}) do
+        for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
+          local a = type(e) == "table" and e.qmAura
+          if type(a) == "table" and tonumber(e.x) and tonumber(e.y) then
+            local r, who = tonumber(a.radius) or 150, a.targets or "allies"
+            local k = a.buff .. "|" .. r .. "|" .. who
+            if not out[k] then out[k] = { name = a.buff, def = { aura = { radius = r, targets = who } }, cell = math.max(64, r), cells = {}, list = {} } end
+            put_holder(out[k], { x = e.x, y = e.y, faction = a.side or "allied", entry = e })
+          end
         end
       end
       B.held_cache, B.held_sig, B.objects_dirty = out, sig, false
@@ -777,7 +797,7 @@ do
       local n = 0
       for i = cx - 1, cx + 1 do
         for j = cy - 1, cy + 1 do
-          for _, src in ipairs(g.cells[i .. "," .. j] or NONE) do
+          for _, src in ipairs(g.cells[i * 65537 + j] or NONE) do
             if reaches(src, s, r, who) then n = n + 1 end
           end
         end
@@ -789,7 +809,8 @@ do
     -- Soldiers reached by objects' auras: the count of holders in reach (for scale).
     local function spread_objects(troops, wants)
       for name, g in pairs(B.object_holders()) do
-        local a = g.def.aura
+        if g.name then name = (held_def(g.name) or NONE).id end
+        local a = name and g.def.aura
         if a and a.targets ~= "objects" and #g.list > 0 then
           for i, s in ipairs(troops) do
             local w = wants[i]
@@ -1031,7 +1052,14 @@ do
       for _, dude in ipairs(troops) do
         if type(dude) == "table" and alive(dude) then
           local n = B.total(dude, "damage_per_second")
-          if n > 0 then
+          local D = _G.QM.Damage
+          if n > 0 and D and D.deal then
+            local first
+            for _, b in ipairs(type(dude.buff) == "table" and dude.buff or {}) do
+              if type(b) == "table" and (tonumber(b.qmDps) or 0) > 0 then first = b.qmBuff break end
+            end
+            D.deal(dude, n, { kind = "aura", buff = first })
+          elseif n > 0 then
             dude.health = dude.health - n
             if dude.health <= 10 and (dude.called or 0) == 0 and dude.dead ~= 1 then
               local loot, death = rawget(_G, "dropLoot"), rawget(_G, "death")
@@ -1053,7 +1081,7 @@ do
         if type(dude) == "table" then wants[i] = wanted(dude) end
       end
       if next(B.auras) then spread(troops, wants) end
-      if next(B.object_held) then spread_objects(troops, wants) end
+      if next(B.object_held) or B.placed_auras then spread_objects(troops, wants) end
       for i, dude in ipairs(troops) do
         if wants[i] then B.hold(dude, wants[i]) end
       end
@@ -1119,6 +1147,10 @@ do
           for _, dude in ipairs(_G.player and _G.player.deployedTroops or {}) do B.refill(dude) end
         end
       end, "qm:buffs")
+    end
+
+    if _G.QM.Events and type(_G.QM.Events.on) == "function" then
+      _G.QM.Events.on("world_moved", function() B.objects_changed() end, "qm:buffs")
     end
 
     -- From a mod's [buffs] in qm.toml: each named <mod id>:<name>, and its plain name too

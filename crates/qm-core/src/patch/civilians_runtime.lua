@@ -205,7 +205,8 @@ do
       return math.max(1280, tonumber(type(p) == "table" and p.endLine) or 3000)
     end
 
-    local function clampY(y) return math.max(30, math.min(690, y)) end
+    local function high() return type(__qm_h) == "function" and __qm_h() or 720 end
+    local function clampY(y) return math.max(30, math.min(high() - 30, y)) end
     local function clampX(x) return math.max(10, math.min(mapEnd() - 10, x)) end
 
     -- The map's buildings: player.groundType's floors of houses, churches, city blocks and ruins
@@ -247,7 +248,7 @@ do
         return clampX(h.x + w / 2 + math.cos(a) * (w / 2 + r)), clampY(h.y + l / 2 + math.sin(a) * (l / 2 + r))
       end
       local x0 = math.min(startX(), mapEnd() - 200)
-      return clampX(x0 + random(math.max(1, mapEnd() - x0 - 100))), clampY(30 + random(660))
+      return clampX(x0 + random(math.max(1, mapEnd() - x0 - 100))), clampY(30 + random(high() - 60))
     end
 
     local function make(g, x, y, look)
@@ -379,7 +380,7 @@ do
       if not living(c) or c.burn then return end
       c.burn, c.pin, c.bt, c.bf = true, nil, 0, random(4)
       burners[c] = type(by) == "table" and by or nil
-      c.tx, c.ty, c.wait = clampX(random(mapEnd())), clampY(random(720)), 0
+      c.tx, c.ty, c.wait = clampX(random(mapEnd())), clampY(random(high())), 0
       sound("burning" .. random(4), c)
       sound("fireSound" .. random(4), c)
     end
@@ -430,7 +431,7 @@ do
           c.bf = random(4)
           c.health = (tonumber(c.health) or 0) - (random(4) - 1)
           if c.health <= 0 then kill(c, burners[c], "fire") return end
-          if random(100) <= 10 then c.tx, c.ty = clampX(random(mapEnd())), clampY(random(720)) end
+          if random(100) <= 10 then c.tx, c.ty = clampX(random(mapEnd())), clampY(random(high())) end
         end
         c.fear = math.max(c.fear, 1)
       end
@@ -467,7 +468,7 @@ do
         c.wait = (c.wait or 0) - dt
         if c.wait <= 0 then
           if c.burn then
-            c.tx, c.ty, c.wait = clampX(random(mapEnd())), clampY(random(720)), 0
+            c.tx, c.ty, c.wait = clampX(random(mapEnd())), clampY(random(high())), 0
           elseif c.fear > 0 then
             local a = math.rad(random(360))
             c.tx, c.ty = clampX(c.x + math.cos(a) * 150), clampY(c.y + math.sin(a) * 150)
@@ -746,6 +747,12 @@ do
           end
         end
       end
+    end
+
+    if _G.QM.Events and type(_G.QM.Events.on) == "function" then
+      _G.QM.Events.on("world_moved", function(by)
+        for _, c in ipairs(C.list()) do c.x, c.tx, c.hx = c.x - by, c.tx - by, c.hx - by end
+      end, "qm:civilians")
     end
 
     _G.__qm_civ_draw = function()

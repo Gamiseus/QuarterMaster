@@ -75,7 +75,8 @@ pub struct AboutMod {
     pub version: String,
 }
 
-/// What QuarterMaster's About tab shows: its version and the mods loaded, in load order.
+/// What QuarterMaster's About tab shows: its version and the mods loaded, in load order. Lua
+/// source, which the page reads as `qm.about`.
 pub fn about_lua(mods: &[AboutMod]) -> String {
     use crate::patch::faction::lua_quote;
     let list: Vec<String> = mods
@@ -90,7 +91,7 @@ pub fn about_lua(mods: &[AboutMod]) -> String {
         })
         .collect();
     format!(
-        "{{version={},mods={{{}}}}}",
+        "return {{version={},mods={{{}}}}}",
         lua_quote(crate::QM_VERSION),
         list.join(",")
     )
@@ -99,7 +100,7 @@ pub fn about_lua(mods: &[AboutMod]) -> String {
 /// The patches that inject QM.Menu and QM.Input with the mods' options, cards, pages, keybinds
 /// and own screens, when a loaded mod has a config. QuarterMaster's page in the game's menus,
 /// which shows them, is in the code QuarterMaster adds to main.lua (`QM_RUNTIME_FOOTER_PAYLOAD`).
-pub fn build_menu_patches(configs: &[LoadedModConfig], mods: &[AboutMod]) -> Vec<Patch> {
+pub fn build_menu_patches(configs: &[LoadedModConfig]) -> Vec<Patch> {
     if configs.is_empty() {
         return Vec::new();
     }
@@ -112,8 +113,7 @@ pub fn build_menu_patches(configs: &[LoadedModConfig], mods: &[AboutMod]) -> Vec
     );
 
     let init_payload = format!(
-        "if QM and QM.Menu then QM.Menu.about = {} end\nif QM and QM.Menu and QM.Menu.applyConfigs then\n  QM.Menu.applyConfigs((function() return {} end)())\nend\nif QM and QM.Input and QM.Input.applyConfigs then\n  QM.Input.applyConfigs((function() return {} end)())\nend\n",
-        about_lua(mods),
+        "if QM and QM.Menu and QM.Menu.applyConfigs then\n  QM.Menu.applyConfigs((function() return {} end)())\nend\nif QM and QM.Input and QM.Input.applyConfigs then\n  QM.Input.applyConfigs((function() return {} end)())\nend\n",
         compiled_lua,
         compiled_lua
     );

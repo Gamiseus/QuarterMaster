@@ -1,54 +1,86 @@
-# Translating QuarterMaster
+# Translating QuarterMaster and the game
 
-The launcher's text is in `launcher-ui/src/locales/`. `en.json` holds the English text. Each other language gets one file beside it, named after its language code. Anything a language file leaves out or leaves empty shows in English, so a translation can be sent before it is finished.
+A language pack puts Mud and Blood, QuarterMaster's launcher and QuarterMaster's screens in the game into one language. The packs are in [`languages/`](languages/), one folder each, named after the language's code: `zh-Hans`, `de`, `pt-BR`. Anything a pack leaves out shows in English, so you can use it and send it before it is finished.
+
+A pack holds texts and fonts, nothing that runs. Steam achievements stay on while a language is in use and no mods are.
 
 ## Starting a language
 
-1. Copy `launcher-ui/src/locales/example.json` to a file named after the language's code: `de.json`, `fr.json`, `pt-BR.json`, `zh-Hans.json`. A code is two or three lower-case letters, optionally followed by a region or a script.
-2. Fill in the values. `example.json` has every key with an empty value. `en.json` has the same keys with the English text to translate from.
+1. Copy the folder `languages/example` and name the copy after your language's code.
+2. Fill in `language.json`: the code, the language's name in the language itself (`Deutsch`), its name in English, a version and who made it.
+3. Fill in the texts of `game.json` and `launcher.json`. Every text of both is there with an empty translation. For `launcher.json`, the English is in `launcher-ui/src/locales/en.json` under the same keys.
 
-The launcher starts in the language Windows is set to when a file for it exists. Players can also pick a language under Settings > Appearance > Language. That setting only appears once a second language is in the launcher.
+| File | Holds |
+| --- | --- |
+| `language.json` | What the pack is. `note` is optional: a line for the player, such as what is still in English. |
+| `game.json` | The game's texts, and QuarterMaster's in the game: the English, then your translation. |
+| `launcher.json` | The launcher's texts, by key. |
+| `mods/<mod id>.json` | Texts of one mod, written like `game.json`. A mod can also [bring its own](https://gamiseus.github.io/wiki/replacing-art-and-sound/#other-languages-languages). |
+| `fonts/` | Up to two `.ttf` or `.otf` files, for letters the game's font lacks. Each needs its licence beside it, with the same name and `.txt`. |
 
-## What to leave as it is
+A pack with any other file in it is refused.
+
+## The game's texts
+
+```json
+{
+ "OPTIONS": "OPTIONEN",
+ "{1#} men lost": "{1} Mann verloren",
+ "{1} picked up by {2}": "{2} hebt {1} auf"
+}
+```
+
+- The English has to stay exactly as it is. It is how the game's text is found, whole: a translation of `mine` never touches `a bounding mine`.
+- `{1}`, `{2}` stand for what the game fills in: a name, a weapon, a number. `{1#}` is always a number. Use each of them in your text, in the order your sentence needs.
+- What is filled in is translated too when it has an entry of its own.
+- The game shows some texts in capitals. You don't need a second entry for those.
+- A long text without an entry of its own, such as a letter home, is put together from entries for its lines or its sentences. If one of its sentences has no entry, all of that paragraph stays in English.
+- `\n` is a line break. Break your text where it reads well: the game's boxes don't grow.
+- When a word means two things in the game, you can give another translation for one place, named after the game file that shows it:
+
+```json
+"FIRE": { "text": "FEUER", "in": { "careerMenu": "FEUERKRAFT" } }
+```
+
+When an update changes an English text, its old translation is no longer used and the new English shows until you translate it.
+
+## The launcher's texts
+
+Leave these as they are:
 
 - The keys, on the left of each line.
-- Placeholders in braces, such as `{name}` or `{count}`. Keep each one in your text, wherever your sentence needs it. Don't add placeholders the English text doesn't have.
-- The marks `<b>`, `<code>` and `<kbd>`. Keep them around the same words. They show as bold text, file names and keys.
-- Names of files, settings and code, such as `qm.toml`, `mnb.exe`, `winmm.dll` or `[sprites]`.
+- Placeholders in braces, such as `{name}` or `{count}`. Keep each one, wherever your sentence needs it, and add none.
+- The marks `<b>`, `<code>` and `<kbd>`, around the same words. They show as bold text, file names and keys.
+- Names of files, settings and code, such as `qm.toml`, `mnb.exe` or `[sprites]`.
 
-Some messages change with a number. In the file they look like this:
+Some messages change with a number:
 
 ```json
 "mods.installed_tab.selected": { "one": "{count} mod selected", "other": "{count} mods selected" }
 ```
 
-English needs two forms, `one` and `other`. Your language may need others (`zero`, `two`, `few`, `many`): add the ones it uses, and keep `other`. The [CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) list the forms for each language. `{count}` is the number.
+Your language may need other forms (`zero`, `two`, `few`, `many`): add the ones it uses, and keep `other`. The [CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) list them for each language.
+
+The keys that start with `qm.` are the messages QuarterMaster writes while it checks mods and runs the game. There are a lot of them, and many are only seen by mod authors. Translate the ones you want. Their placeholders are numbers, `{1}` and `{2}`. When one of these messages changes in English its key changes too, and the old translation is dropped.
+
+## Fonts
+
+The game's font has Latin, Cyrillic and Greek letters. Languages that use others, such as Chinese, Japanese or Korean, need a font you may share; many under the SIL Open Font License are. It gives only the letters the game's font lacks. Cut it down to the characters your language needs: a whole Chinese font is over 10 MB.
+
+Arabic and Hebrew don't work in the game: it can't write from right to left.
 
 ## Trying it
 
-You need Node.js 20 or newer. From the `launcher-ui` folder:
+In the launcher, **Settings > Appearance > Language > Add from a file** takes your pack as a `.zip` and switches to it. Adding it again replaces it.
 
-```powershell
-npm install
-npm run dev:mock
-```
-
-Then open `http://localhost:5173/?lang=de`, with your own code in place of `de`. The launcher runs in the browser with sample mods and saves, so you can go through every screen and see how your text fits. `npm run test -- locales` checks that your file's keys, placeholders and marks match the English ones.
-
-When English gains new text, `example.json` gets the new keys too. Compare it with your file to find what to add.
-
-## QuarterMaster's own messages
-
-The keys that start with `qm.`, such as `qm.1a2b3c4d`, are the messages QuarterMaster writes while it checks mods, builds the load order or runs in the game: errors, warnings and notes. There are a lot of them, and many are only seen by mod authors. Translate the ones you want, and leave the rest empty to show them in English.
-
-In these messages the placeholders are numbers: `{1}`, `{2}` and so on, in the order they appear in the English text. They stand for names of mods, files and settings, numbers, or a shorter message that is translated on its own. You can move them around in your sentence, as with the other placeholders.
-
-When one of these messages changes in English, its key changes too, and the old translation is dropped from your file the next time the files are updated.
+`qm language check <folder or zip>` checks a pack as the launcher and the game do. It names each text that can't be used and why, and counts what is still in English. `qm.exe` comes with QuarterMaster.
 
 ## Sending it
 
-Open a pull request on GitHub that adds your file. If you don't use GitHub, open an issue and attach the file to it.
+Open a pull request on GitHub that adds your folder to `languages/`. If you don't use GitHub, open an issue and attach the zip.
+
+Once your pack is in, players can pick the language from the next QuarterMaster release on. It is downloaded when they do.
 
 ## What stays in English
 
-Logs, crash reports and the report file made for a bug report stay in English, so whoever reads them can follow them. Errors from the game's own code stay in English, and so does the [modding wiki](https://gamiseus.github.io/wiki/). The text QuarterMaster shows inside the game is English for now.
+Logs, crash reports, the crash screen and the file made for a bug report, so whoever reads them can follow them. So does the [modding wiki](https://gamiseus.github.io/wiki/).

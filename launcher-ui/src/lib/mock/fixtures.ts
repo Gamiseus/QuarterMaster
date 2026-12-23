@@ -28,6 +28,8 @@ export const settings: SettingsView = {
   high_contrast: false,
   text_scale: 1,
   language: "",
+  language_used: "en",
+  language_missing: null,
   mod_colors: {},
   window: { vsync: null, resizable: null, width: null, height: null, borderless: null, display: null, fullscreen: null, fullscreen_type: null },
   mods_source: "library",

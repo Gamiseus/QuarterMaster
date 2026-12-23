@@ -3149,6 +3149,11 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod's Lua uses QM.Strings. Add \"strings\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.3.0 has no QM.Strings.".to_string(),
         ));
     }
+    if uses("QM.Language") && !listed("language") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Language. Add \"language\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.1.0 has no QM.Language.".to_string(),
+        ));
+    }
     if uses("QM.Pools") && !listed("item_pools") {
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Pools. Add \"item_pools\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks item pools work through only for a mod that lists it, and one older than 2.3.0 has no QM.Pools.".to_string(),
@@ -3178,6 +3183,80 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         out.push(ManifestDiagnostic::warning(
             "The mod's Lua uses QM.Weapons. Add \"weapon_kinds\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks weapon behaviour works through only for a mod that lists it, and one older than 2.2.2 has no QM.Weapons.".to_string(),
         ));
+    }
+    let tall = qm_schema::faction::vanilla::TALL_MAPS_FEATURE;
+    let has_tall = map_types.and_then(|v| v.as_table()).is_some_and(|t| {
+        t.values().any(|m| {
+            m.get("height")
+                .and_then(|h| h.as_integer())
+                .is_some_and(|h| h > 720)
+        })
+    });
+    if has_tall && !listed(tall) {
+        out.push(ManifestDiagnostic::info(format!(
+            "The mod has a map taller than the game's 720. The generator fills all of it, but a battle stays in the top 720 unless a mod moves the camera and the fighting down, or \"{tall}\" in \"qm_features\" has QuarterMaster do it (3.1.0)."
+        )));
+    }
+    let camera = qm_schema::faction::vanilla::CAMERA_FEATURE;
+    if uses("QM.Camera") && !listed(camera) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua uses QM.Camera. Add \"{camera}\" to \"qm_features\" in mod.json: QuarterMaster keeps the screen and the map apart only for a mod that lists it, and one older than 3.1.0 has no QM.Camera."
+        )));
+    }
+    let damage = qm_schema::faction::vanilla::DAMAGE_HOOK_FEATURE;
+    if uses("QM.Damage") && !listed(damage) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua uses QM.Damage. Add \"{damage}\" to \"qm_features\" in mod.json: QuarterMaster asks it about the game's wounds only for a mod that lists it, and one older than 3.1.0 has no QM.Damage."
+        )));
+    }
+    let orders = qm_schema::faction::vanilla::AI_ORDERS_FEATURE;
+    let ground_orders = qm_toml.as_ref().is_some_and(|v| {
+        fn has(v: &toml::Value) -> bool {
+            match v {
+                toml::Value::Table(t) => t.iter().any(|(k, x)| {
+                    k == "retake"
+                        || (k == "orders" && (x.is_table() || x.as_str() == Some("patrol")))
+                        || (k == "side" && x.as_str() == Some("allied") && t.contains_key("units"))
+                        || has(x)
+                }),
+                toml::Value::Array(a) => a.iter().any(has),
+                _ => false,
+            }
+        }
+        ["map_types", "spawn_zones"]
+            .iter()
+            .any(|k| v.get(*k).is_some_and(has))
+    });
+    let has_noise = |t: &toml::Value| t.get("noise").is_some();
+    let loud = faction.as_ref().is_some_and(|f| {
+        sides(f).iter().any(|h| {
+            h.get("weapons")
+                .and_then(|w| w.as_array())
+                .is_some_and(|a| a.iter().any(has_noise))
+                || h.get("weapon_kinds")
+                    .and_then(|w| w.as_table())
+                    .is_some_and(|t| t.values().any(has_noise))
+        })
+    });
+    if ([
+        "QM.AI.plan",
+        "QM.AI.patrol",
+        "QM.AI.follow",
+        "QM.AI.noise",
+        "QM.AI.mood",
+        "QM.AI.sight",
+        "QM.AI.sees",
+        "QM.AI.tracks",
+    ]
+    .iter()
+    .any(|a| uses(a))
+        || ground_orders
+        || loud)
+        && !listed(orders)
+    {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod gives patrols, plans, sight, tracks, a weapon's noise, a retake or groups of the player's side. Add \"{orders}\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.1.0 does not have them."
+        )));
     }
     let ai_hook_feature = qm_schema::faction::vanilla::AI_HOOK_FEATURE;
     if uses("QM.AI.") && !listed(ai_hook_feature) {
@@ -3518,6 +3597,39 @@ pub fn fold_requested_features(
     names
 }
 
+/// The mod's translations, `languages/<code>.json`, read as the game reads them.
+fn translation_diagnostics(mod_dir: &Path) -> Vec<ManifestDiagnostic> {
+    let mut out = Vec::new();
+    let files = fs::read_dir(mod_dir.join("languages"));
+    for path in files
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+    {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file = format!("languages/{name}");
+        let code = name.strip_suffix(".json").unwrap_or_default();
+        if !qm_core::language::is_language_code(code) {
+            out.push(ManifestDiagnostic::warning(format!(
+                "{file} is never read: a translation is named after its language, such as languages/de.json."
+            )));
+            continue;
+        }
+        let mut left_out = Vec::new();
+        let read = fs::read_to_string(&path)
+            .map_err(|e| format!("{file}: {e}"))
+            .and_then(|t| qm_core::language::read_entries(&t, &file, &mut left_out));
+        if let Err(e) = read {
+            out.push(ManifestDiagnostic::error(e));
+        }
+        out.extend(left_out.into_iter().map(ManifestDiagnostic::warning));
+    }
+    out
+}
+
 /// 1. Validates `mod.json` schema & version ranges
 /// 2. Parses `qm.toml` and verifies all `[[patches.module]]` / `[[patches.copy]]` source files exist
 /// 3. Dry-runs every patch against `vanilla_files` to verify 0 broken anchors
@@ -3538,6 +3650,7 @@ pub fn lint_mod_directory(
         &installed.manifest.qm_features,
     ));
     diagnostics.extend(unused_manifest_priority(mod_dir, &installed.manifest));
+    diagnostics.extend(translation_diagnostics(mod_dir));
     diagnostics.extend(lua_feature_diagnostics(
         mod_dir,
         &installed.manifest.qm_features,
@@ -6877,6 +6990,32 @@ id = \"t34\"
         assert!(resolve_mod_dir(sample_mod.to_str().unwrap(), &paths, false).is_ok());
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn a_mods_translations_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, text: &str| {
+            let p = dir.path().join("languages").join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        assert!(translation_diagnostics(dir.path()).is_empty());
+        put("de.json", r#"{"Hello":"Hallo","{1#} men":"Mann"}"#);
+        put("german.json", "{}");
+        put("fr.json", "{");
+        let mut found: Vec<String> = translation_diagnostics(dir.path())
+            .into_iter()
+            .map(|d| d.message)
+            .collect();
+        found.sort();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(
+            found[0].contains("de.json: \"{1#} men\" needs the same values"),
+            "{found:?}"
+        );
+        assert!(found[1].starts_with("languages/fr.json: "), "{found:?}");
+        assert!(found[2].contains("german.json is never read"), "{found:?}");
     }
 
     #[test]

@@ -25,6 +25,11 @@ fn run(runtimes: &[&str], body: &str) {
     for r in runtimes {
         script.push_str(&format!("dofile([[{}]])\n", dir.join(r).display()));
     }
+    // The map generator stops at a time limit: its clock stands still here, so a busy machine
+    // builds the same map. Scripts that time something have the real one as wall_clock.
+    if runtimes.contains(&"mapgroups_runtime.lua") {
+        script.push_str("wall_clock = os.clock\nos.clock = function() return 0 end\n");
+    }
     script.push_str(body.split("--RUNTIMES--").nth(1).unwrap_or(body));
     // A long script goes through a file: Windows caps a command line at 32K.
     let out = if script.len() > 24_000 {
@@ -457,6 +462,21 @@ B.hold_all()
 check(held(picker, "t:orchard"), "a map group's member")
 check(not held(scout, "t:orchard"), "far from it")
 check(#B.object_holders()["t:woods"].list == 1, "the holders, gathered once")
+-- An object placed with an aura of its own (QM.Map.place): its radius, targets and side.
+B.define("t:rally", { time = "lasting", pin_resist = 10 })
+local flag = { name = "crate1", x = 9000, y = 100, qmAura = { buff = "t:rally", radius = 200, targets = "enemies", side = "axis" } }
+table.insert(player.placeables, flag)
+local by, out_of, own = soldier(9150, 100, "allied"), soldier(9250, 100, "allied"), soldier(9000, 100, "axis")
+B.placed_auras_used()
+B.hold_all()
+check(held(by, "t:rally") and not held(out_of, "t:rally") and not held(own, "t:rally"), "a placed object's aura")
+flag.x = 9200
+B.objects_changed()
+B.hold_all()
+check(held(by, "t:rally") and held(out_of, "t:rally"), "moved with it")
+table.remove(player.placeables)
+B.hold_all()
+check(not held(by, "t:rally"), "gone with it")
 
 -- Object numbers: cover and sight on the objects that hold them, off when they stop.
 B.define("t:hardened", { time = "lasting", cover = 20, sight = 30, blast_resist = 100,
@@ -1016,7 +1036,7 @@ A.change("mortars", { name = "120mm Mortars" })
 check(playerSkillText_5 == "120mm Mortars: does 5" and skillText_5 == "120mm Mortars", "a game ability renamed: " .. tostring(playerSkillText_5))
 
 -- The offer: everything out but the three new ones; weights pick among them by order.
-for i = 1, 34 do A.change(i, { remove = true }) end
+for i = 1, 35 do A.change(i, { remove = true }) end
 seq = { 0.1, 0.5, 0.9 }
 shuffleAbilities()
 check(player.skillPick[1].id == kat and player.skillPick[2].id == tank and player.skillPick[3].id == ura,
@@ -2945,7 +2965,7 @@ function affectBc() end
 function bcReset() end
 function setNewBc() end
 local held = {}
-QM = { Buffs = { hold_with = function(fn) held[#held + 1] = fn end, define = function(name, t) QM.Buffs.defined = name end },
+QM = { Buffs = { placed_auras_used = function() held.placed = true end, objects_changed = function() held.changed = (held.changed or 0) + 1 end, define = function(name, t) QM.Buffs.defined = name end },
   Sprites = { matchSize = function(img, base) img.like = base end },
   Data = { image = function(path) if path == "C:/m/logs.png" then return { "file logs" } end end } }
 --RUNTIMES--
@@ -3065,19 +3085,12 @@ check(slow and wire.rotation == math.rad(90), "wire slows, turned as the game's"
 C.start()
 check(#M.objects({ placed = "condition:t:logs_line" }) == 3, "not twice")
 
--- Its aura: held by the soldiers near it, of its side.
-check(#held == 1, "held through QM.Buffs")
+-- Its aura: on the object, for QM.Buffs to give those near it.
 local hay = M.objects({ object = "hayStack" })[1].entry
-local near = { faction = "allied", x = hay.x + 50, y = hay.y }
-local far = { faction = "allied", x = hay.x + 500, y = hay.y }
-local foe = { faction = "axis", x = hay.x, y = hay.y }
-local out = {} held[1](near, out)
-check(out["t:logs_line:place2_aura"] == true, "near it")
-out = {} held[1](far, out) check(next(out) == nil, "too far")
-out = {} held[1](foe, out) check(next(out) == nil, "not the other side")
+check(held.placed and hay.qmAura.buff == "t:logs_line:place2_aura" and hay.qmAura.radius == 100 and hay.qmAura.side == "allied", "held through QM.Buffs")
+local n = held.changed
 M.remove(hay)
-M.cache = nil
-out = {} held[1](near, out) check(next(out) == nil, "gone with it")
+check(held.changed == n + 1, "and told when it goes")
 
 -- An ability: at the clicked spot.
 local A = QM.Abilities
@@ -3758,7 +3771,21 @@ R.restore(player)
 check(#player.ribs == 3 and R.has("example_mod:medal"), "kept through a reset that cleared the game's list")
 check(R.take("example_mod:medal") and not R.has("example_mod:medal") and #player.qm_ribbons == 1, "taken away")
 check(not serialize(player):find("example_mod:medal"), "and gone from the save")
-check(serialize({ ribs = { 5002 } }):find("5002"), "another table is written as it is")
+-- The game writes a copy that shares the player's lists.
+R.give("example_mod:medal")
+local count = #player.ribs
+local copy = {}
+for k, v in pairs(player) do copy[k] = v end
+text = serialize(copy)
+check(not text:find("5001") and text:find("example_mod:medal") and #player.ribs == count and R.has("example_mod:medal"), "a copy of the player: the id, and the player's list whole")
+-- A save that holds a number (written before the copy was handled): it goes, the ribbon stays.
+player = loadstring(text)()
+player.ribs[#player.ribs + 1] = 5077
+QM.Events.emit("game_loaded", "saveMNB3.lua")
+local stale = false
+for _, v in ipairs(player.ribs) do if v == 5077 then stale = true end end
+check(not stale and R.has("example_mod:medal"), "a number of an earlier session goes")
+check(serialize({ 5002 }):find("5002"), "another table is written as it is")
 done()
 "#
     .replace("SER", &ser.display().to_string());
@@ -8705,6 +8732,27 @@ E.tick()
 check(Z.get("t:hill") ~= nil and Z.owner("village") == "axis", "the next battle starts afresh")
 Z.remove("t:hill")
 check(Z.get("t:hill") == nil, "removed")
+-- Mazocore's world moves back: every x less by the same amount, and what is QuarterMaster's with it.
+player.mazocore = { offset = 0 }
+E.tick()
+Z.define("t:far", { area = { x = 9000, y = 300, radius = 100 }, owner = "axis" })
+S.add("t:reserve", { area = { from = 9500, to = 9900 }, units = { { unit = "base" } }, first = 9999 })
+local village = Z.get("village")
+local moves = 0
+E.on("world_moved", function(by) moves = moves + by end)
+player.mazocore.offset = 2100
+E.tick()
+check(moves == 2100 and Z.get("t:far").x == 6900 and Z.get("t:far").y == 300, "a zone moves with it")
+check(village == nil or Z.get("village").box[1] == village.box[1] - 2100, "an area's too, once")
+Z.define("t:new", { area = { x = 5000, y = 300, radius = 100 }, owner = "axis" })
+player.mazocore.offset = 3100
+E.tick()
+check(Z.get("t:far").x == 5900 and Z.get("t:new").x == 4000, "again, and one made since from where it was made")
+Z.start()
+check(Z.get("t:far").x == 5900 and Z.get("t:new").x == 4000, "and where they were in a save read in: " .. Z.get("t:far").x .. " " .. Z.get("t:new").x)
+player.mazocore = nil
+E.tick()
+check(moves == 3100, "leaving Mazocore is no move")
 done()
 "##,
     );
@@ -8769,9 +8817,35 @@ O.configure({ lookahead = 600 })
 check(steer() ~= nil, "a longer lookahead sees it")
 O.configure({ lookahead = false })
 check(O.config().lookahead == nil and steer() == nil, "and back to the game's")
+O.configure({ lookahead = { share = 0.9 } })
+check(steer() ~= nil, "a share of the way left")
+O.configure({ lookahead = { share = 0.9, max = 300 } })
+check(steer() == nil, "no further than max")
+O.configure({ lookahead = { share = 0.01, min = 600 } })
+check(steer() ~= nil, "and no less than min")
+O.configure({ lookahead = { share = 2 } })
+check(O.config().lookahead.share == 0.01, "a wrong one is refused, the last kept")
+O.configure({ lookahead = false })
 s.x = 600
 check(steer() == nil, "a soldier standing in one is not held by it")
 s.x = 100
+-- One side's obstacle, and a soldier who ignores one owner's or all.
+O.clear()
+s.faction = "allied"
+O.add({ x = 250, y = 300, r = 30, side = "axis" }, "example_mod")
+check(steer() == nil, "the other side's obstacle is not his")
+check(O.crossing(100, 300, 900, 300) ~= nil and O.crossing(100, 300, 900, 300, s) == nil, "and crossing says so for him")
+s.faction = "axis"
+check(steer() ~= nil, "his own side's is")
+O.ignore(s, "other_mod")
+check(steer() ~= nil, "ignoring another owner's changes nothing")
+O.ignore(s, "example_mod")
+check(steer() == nil, "ignoring this owner's: straight on")
+O.ignore(s, true)
+check(steer() == nil, "ignoring all")
+O.ignore(s, false)
+check(steer() ~= nil, "and back")
+s.faction = nil
 -- Three boxes touching, across the way: the lane goes round all three.
 O.clear()
 for _, y in ipairs({ 240, 300, 360 }) do O.add({ box = { 230, y - 30, 270, y + 30 } }) end
@@ -8853,6 +8927,27 @@ __qm_layer("decals", loop)
 check(player.deco == mine and D.taken("decals") == nil, "a taker that fails is dropped, the list put back")
 __qm_layer("decals", loop)
 check(#seen == 3, "and the game's loop runs again")
+-- Two takers: the last to take it first, what it passes on to the other.
+local order = {}
+D.take("decals", function(list, draw, _, pass) order[#order + 1] = "culls:" .. #list pass({ list[1], list[2] }) end, "example_culler")
+D.take("decals", function(list, draw) order[#order + 1] = "draws:" .. #list draw({ list[2] }) end, "example_drawer")
+__qm_layer("decals", loop)
+check(table.concat(order, " ") == "draws:3", "one that only draws ends it")
+order = {}
+D.take("decals", function(list, draw, _, pass) order[#order + 1] = "bakes:" .. #list draw({ list[3] }) pass({ list[1], list[2] }) end, "example_baker", { whole = true })
+D.release("decals", "example_drawer")
+D.take("decals", function(list, draw, _, pass) order[#order + 1] = "culls:" .. #list pass({ list[2] }) end, "example_culler")
+__qm_layer("decals", loop)
+check(table.concat(order, " ") == "bakes:3 culls:2" and #seen == 1 and seen[1] == 2, "whole = true goes first, then the rest, then the game's loop: " .. table.concat(order, " "))
+check(D.taken("decals", "example_culler") and not D.taken("decals", "example_drawer"), "taken, by whom")
+D.take("decals", function(list) error("broken") end, "example_broken")
+__qm_layer("decals", loop)
+check(#seen == 1 and not D.taken("decals", "example_broken") and D.taken("decals", "example_baker"), "a broken one is dropped, the others still draw")
+local ok, err = pcall(__qm_layer, "decals", function() error("the game's loop") end)
+check(not ok and tostring(err):find("the game's loop") and D.taken("decals", "example_baker"), "an error in the game's loop is not the taker's")
+check(player.deco == mine, "and the list is back")
+D.release("decals")
+check(D.taken("decals") == nil, "released")
 -- Registered decals on QuarterMaster's list, drawn after the game's.
 C.register("example_scorch", { image = "blood1" })
 check(particleUpdate ~= origUpdate, "registering wraps the game's update")
@@ -8894,10 +8989,181 @@ package.loaded["includes/worldOrigin"].shift(player, 100)
 check(keep.x == -98, "moved with Mazocore's world")
 mapReset()
 check(resets == 1 and #P.list() == 0 and #C.list() == 0, "a new map empties them")
+-- A type whose own code errors is dropped, the others go on.
+for _, where in ipairs({ "setup", "update", "draw", "on_death" }) do
+  local t = "example_bad_" .. where
+  local def = { setup = function(q) q.lifeSpan = 0.05 end }
+  def[where] = function() error("bad " .. where) end
+  P.register(t, def)
+  local good = P.spawn("example_ash", 1, 1, 0)
+  P.spawn(t, 1, 1, 0)
+  local after = P.spawn("example_ash", 2, 1, 0)
+  __qm_layer("particles", function() end)
+  particleUpdate(0.1)
+  check(#P.list() == 2 and P.list()[1] == good and P.list()[2] == after and not P.isRegistered(t), where .. ": the type goes, the rest stay")
+  check(type(P.spawn(t, 1, 1, 0)) == "table" and #P.list() == 2, where .. ": spawning it again does nothing")
+  for i = #P.list(), 1, -1 do table.remove(P.list()) end
+end
+local on_game = {}
+addParticle(on_game, "example_bad_update", 5, 6, 0)
+check(on_game.lifeSpan == 0 and on_game.alpha == 0 and on_game.sprite == "pix1", "one made for the game's own list is over at once")
+C.register("example_bad_mark", { draw = function() error("bad draw") end })
+C.add("example_bad_mark", 1, 1)
+C.add("example_scorch", 7, 7)
+drawn = {}
+__qm_layer("decals", loop)
+__qm_layer("decals", loop)
+check(#drawn == 2, "a decal type that errors is skipped, the rest are drawn: " .. #drawn)
+mapReset()
 -- Top particles.
 P.register("example_ember", { setup = function(q) q.lifeSpan = 9 end, top = true })
 P.spawn("example_ember", 1, 1, 0)
 check(#P.list(true) == 1 and #P.list() == 0, "top = true: the top list")
+done()
+"#,
+    );
+}
+
+/// The game, as far as QM.Camera needs it.
+const CAMERA_GAME: &str = r#"
+randNbr = function(n) return n end
+local px, py = 0, 0
+love = { graphics = {}, keyboard = { isDown = function() return false end },
+  mouse = { getPosition = function() return px, py end, getX = function() return px end, getY = function() return py end } }
+xmomentum, ymomentum = 0, 0
+local scrolled = 0
+function screenControl(dt) scrolled = scrolled + 1 end
+"#;
+
+/// QM.Camera: off until a mod lists a feature, the game's numbers at zoom 1 on a map 720 high, and
+/// the screen and the map apart when zoomed or on a taller map.
+#[test]
+fn camera_positions_and_limits() {
+    let game = r#"
+package.loaded.qm = { features = "--FEATURES--" }
+player = { gameState = 0, gameType = 0, landed = 1, endLine = 12600, screenx = 0, screeny = 0, masterScreenx = 0, masterScreeny = 0,
+  qmMapHeight = 2400, deployedTroops = {} }
+--RUNTIMES--
+local C = QM.Camera
+local function near(a, b) return math.abs(a - b) < 0.001 end
+"#;
+    let off = r#"
+check(C.height() == 720 and __qm_y(720) == 720 and __qm_mid() == 360, "no feature listed: the game's height")
+check(C.configure({ zoom = true }) == false and C.on_screen(function() end) == nil and not C.installed, "and nothing is put in")
+check(C.set_zoom(2) == false and C.zoom() == 1, "no zoom")
+done()
+"#;
+    let on = r#"
+check(C.height() == 2400, "the map's own height")
+for _, k in ipairs({ { "landed", 0 }, { "mazocore", {} } }) do
+  local was = player[k[1]]
+  player[k[1]] = k[2]
+  check(C.height() == 720, k[1] .. ": the game's view")
+  player[k[1]] = was
+end
+for _, bad in ipairs({ { min = 2, max = 1 }, { min = 0.01 }, { step = 1 }, { start = 5 }, 3 }) do
+  check(C.configure({ zoom = bad }) == false, "a wrong zoom is refused")
+end
+check(C.configure({ zoom = { min = 0.2, max = 3 } }) and C.installed, "zoom set in a battle is on at once")
+C.look(5000, 1200)
+check(player.screenx == 4360 and player.screeny == 840, "look: the spot in the middle")
+C.look(-500, 9999)
+check(player.screenx == 0 and player.screeny == 1680, "and never past the map's edges")
+C.look(5000, 1200)
+local mx, my = C.to_map(300, 200)
+check(mx == 4660 and my == 1040, "at zoom 1 the map is the screen moved by the camera")
+check(C.set_zoom(2, 300, 200), "a zoom")
+local nx, ny = C.to_map(300, 200)
+check(near(nx, mx) and near(ny, my), "what is under the spot stays there")
+local sx, sy = C.to_screen(nx, ny)
+check(near(sx, 300) and near(sy, 200), "there and back")
+local x0, y0, x1, y1 = C.view()
+check(near(x1 - x0, 640) and near(y1 - y0, 360), "twice as close: half as much of the map")
+px, py = 300, 200
+local a, b, c, d = C.mouse()
+check(a == 300 and b == 200 and near(c, mx) and near(d, my), "the pointer, on the screen and on the map")
+C.set_zoom(0.01)
+check(near(C.zoom(), 720 / 2400), "no wider than the map is high")
+player.qmMapHeight = nil
+C.set_zoom(0.01)
+check(C.zoom() == 1, "so not at all on the game's own height")
+C.configure({ zoom = { min = 0.2, beyond = true } })
+C.set_zoom(0.01)
+check(near(C.zoom(), 0.2), "unless beyond is set")
+check(not C.button({ id = "example" }), "a button needs its place and size")
+done()
+"#;
+    for (features, body) in [(",events,", off), (",camera,tall_maps,", on)] {
+        let game = game.replace("--FEATURES--", features);
+        run(
+            &["camera_runtime.lua"],
+            &format!("{CAMERA_GAME}{game}{body}"),
+        );
+    }
+}
+
+/// QM.AI's sight cones and prints: the game's all-round sight until one is asked for, a cone ahead
+/// of the soldier after, roused by a shot near by, and prints left, followed and faded.
+#[test]
+fn ai_sight_and_tracks() {
+    run(
+        &["ai_runtime.lua", "orders_runtime.lua"],
+        r#"
+randNbr = function(n) return n end
+for _, n in ipairs({ "infantryUpdate", "vehicleUpdate", "soldierAI", "vehicleVsInfantry", "vehicleVsVehicle", "weaponFiring", "createExplosion", "mapReset" }) do _G[n] = function() end end
+local asked = 0
+function los2(a, b) asked = asked + 1 return true end
+los3 = los2
+player = { deployedTroops = {}, deployedVehicles = {} }
+--RUNTIMES--
+local A = QM.AI
+local function man(id, x, y, side)
+  local d = { id = id, x = x, y = y, targetx = x, targety = y, faction = side, health = 100, maxHealth = 100, dead = 0, targetPointer = 0, rotation = math.rad(90) }
+  table.insert(player.deployedTroops, d)
+  return d
+end
+local s, e = man(1, 1000, 300, "axis"), man(2, 1300, 300, "allied")
+local game = los2
+check(A.sees(s, e) and los2 == game, "all round, and nothing wrapped, until a cone is asked for")
+check(A.sight({ side = "axis", height = 3 }, true) == false and A.sight(s, "far") == false, "a wrong filter or cone is refused")
+check(A.sight({ side = "axis" }, { angle = 90, near = 50, alert = 2, hear = 400 }), "a cone for a side")
+-- 90 degrees is the way the game's Germans come in: to the left.
+check(math.abs(math.cos(A.sight_of(s).facing) + 1) < 0.001, "he faces left")
+asked = 0
+check(los2(s, e) == false and asked == 0, "behind him: not seen, and the game isn't asked")
+check(los2(e, s) == true, "the other side sees as before")
+e.x = 700
+check(los2(s, e) == true, "ahead: the game decides")
+e.y = 640
+check(los2(s, e) == false, "past the cone's edge")
+e.x, e.y = 1030, 300
+check(los2(s, e) == true, "close behind him: noticed")
+e.x = 1300
+A.noise(1300, 300, "allied", 200)
+infantryUpdate(0.5)
+check(los2(s, e) == false, "a quiet shot doesn't rouse him")
+infantryUpdate(1)
+A.noise(1300, 300, "allied")
+infantryUpdate(0.3)
+check(los2(s, e) == true and A.sight_of(s).alerted, "one he hears does")
+for _ = 1, 12 do infantryUpdate(0.25) end
+check(los2(s, e) == false, "for a while")
+A.sight(s, 200)
+e.x, e.y = 1000, 0
+check(los2(s, e) == true, "his own cone beats the side's")
+
+-- Prints.
+check(A.tracks({ side = "allied" }, { every = 40, life = 5 }), "prints for a side")
+for x = 0, 400, 20 do e.x, e.y = x, 600 infantryUpdate(0.25) end
+local l = A.tracks_at(200, 600, 1000, "allied")
+check(#l >= 8 and l[1].n == l[2].n + 1 and l[1].x > l[2].x, "left as he walks, the freshest first")
+check(#A.tracks_at(200, 600, 1000, "axis") == 0, "none by those who don't")
+check(#A.tracks_at(200, 600, 50) <= 3, "within reach only")
+for _ = 1, 30 do infantryUpdate(0.25) end
+check(#player.qmTracks == 0, "and they fade")
+for x = 0, 400, 20 do e.x = x infantryUpdate(0.25) end
+mapReset()
+check(player.qmTracks == nil, "a new map has none")
 done()
 "#,
     );

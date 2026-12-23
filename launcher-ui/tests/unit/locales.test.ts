@@ -1,14 +1,16 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs script, without types
 import { hashKey, qmMessages } from "../../scripts/qm-messages.mjs";
 
 const ROOT = join(__dirname, "..", "..");
-const LOCALES = join(ROOT, "src", "locales");
+const PACKS = join(ROOT, "..", "languages");
 type Message = string | Record<string, string>;
-const read = (file: string): Record<string, Message> => JSON.parse(readFileSync(join(LOCALES, file), "utf8"));
-const en = read("en.json");
+const read = (path: string): Record<string, Message> => JSON.parse(readFileSync(path, "utf8"));
+const en = read(join(ROOT, "src", "locales", "en.json"));
+/** The language packs, without the example for translators. */
+const CODES = readdirSync(PACKS).filter((c) => c !== "example");
 const CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,4}){0,2}$/;
 /** Keys built at run time (`t("crash.hint." + id)`), so not found as literals in the source. */
 const DYNAMIC_PREFIXES: string[] = ["crash.hint.", "mods.separator_dialog.colour_", "qm."];
@@ -31,7 +33,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("locale files", () => {
-  it("en.json is sorted and example.json matches it (run npm run locales)", () => {
+  it("en.json is sorted and the example pack matches it (run npm run locales)", () => {
     const keys = Object.keys(en);
     expect(keys).toEqual([...keys].sort());
     const example: Record<string, Message> = {};
@@ -39,7 +41,7 @@ describe("locale files", () => {
       const v = en[k];
       example[k] = typeof v === "string" ? "" : Object.fromEntries(Object.keys(v).map((f) => [f, ""]));
     }
-    expect(read("example.json")).toEqual(example);
+    expect(read(join(PACKS, "example", "launcher.json"))).toEqual(example);
   });
 
   it("English texts are filled in, and plural messages have an other form", () => {
@@ -75,12 +77,19 @@ describe("locale files", () => {
     expect(ours).toEqual(want);
   });
 
-  it("each language file has only English's keys, the same shape and no new arguments", () => {
-    for (const file of readdirSync(LOCALES)) {
-      if (file === "en.json" || file === "example.json") continue;
-      const code = file.replace(/\.json$/, "");
-      expect(CODE.test(code), `${file}: name it after a language code such as de.json or pt-BR.json`).toBe(true);
-      const lang = read(file);
+  it("the example pack has every game text of the packs, empty (run npm run locales)", () => {
+    const want = new Set(CODES.flatMap((c) => Object.keys(read(join(PACKS, c, "game.json")))));
+    const example = read(join(PACKS, "example", "game.json"));
+    expect(new Set(Object.keys(example))).toEqual(want);
+    expect(Object.values(example).every((v) => v === "")).toBe(true);
+  });
+
+  it("each pack's launcher texts have only English's keys, the same shape and no new arguments", () => {
+    for (const code of CODES) {
+      const file = `languages/${code}/launcher.json`;
+      expect(CODE.test(code), `${code}: name the folder after a language code such as de or pt-BR`).toBe(true);
+      if (!existsSync(join(PACKS, code, "launcher.json"))) continue;
+      const lang = read(join(PACKS, code, "launcher.json"));
       for (const [k, v] of Object.entries(lang)) {
         expect(en[k], `${file}: ${k} is not a key in en.json`).toBeDefined();
         expect(typeof v, `${file}: ${k}`).toBe(typeof en[k]);

@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { languages, t } from "../../lib/i18n.svelte";
-  import { Badge, FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
+  import { untrack } from "svelte";
+  import { t } from "../../lib/i18n.svelte";
+  import { formatBytes } from "../../lib/saves/format";
+  import { Badge, Button, FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
   import type { ColourVision } from "../../lib/settings/cvd";
   import { normalizeTheme, THEMES, type Theme } from "../../lib/settings/form";
   import { TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampScale, scaledSize } from "../../lib/settings/typescale";
   import { cssVars } from "../../lib/actions/cssVars";
   import { app } from "../../lib/stores/app.svelte";
+  import { languages } from "../../lib/stores/languages.svelte";
 
   const THEME_LABELS: Record<Theme, () => string> = {
     system: () => t("settings.appearance_card.theme_system"),
@@ -27,9 +30,22 @@
     { value: "mono", label: t("settings.appearance_card.vision_mono"), description: t("settings.appearance_card.vision_mono_text") },
   ]);
 
-  /** Shown once a second language ships: "" follows Windows. */
-  const LANGUAGES = languages();
-  const languageItems = $derived([{ value: "", label: t("settings.appearance_card.language_system") }, ...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))]);
+  /** Each language in its own name; "" follows Windows. */
+  const languageItems = $derived([
+    { value: "", label: t("settings.appearance_card.language_system") },
+    { value: "en", label: "English" },
+    ...languages.list.map((l) => ({
+      value: l.code,
+      label: l.installed ? l.name : t("languages.to_download", { name: l.name, size: formatBytes(l.download) }),
+    })),
+  ]);
+  const inUse = $derived(languages.list.find((l) => l.code === s?.language_used));
+  const missing = $derived(languages.list.find((l) => l.code === s?.language_missing));
+  // Again when the language changes: a pack can arrive in the background.
+  $effect(() => {
+    void s?.language_used;
+    untrack(() => languages.load().catch(() => {}));
+  });
 
   const s = $derived(app.settings);
   const disabled = $derived(!app.startupDone || !s);
@@ -51,7 +67,7 @@
   }
 
   function pickLanguage(v: string | undefined) {
-    if (v !== undefined && v !== (s?.language ?? "")) save({ language: v });
+    if (v !== undefined && v !== (s?.language ?? "")) languages.pick(v).catch(() => {});
   }
 
   function pickVision(v: ColourVision | undefined) {
@@ -70,11 +86,27 @@
   <StencilHeading level={2}>{t("settings.appearance_card.title")}</StencilHeading>
   <div class="settings-fields">
     <div>
-    {#if LANGUAGES.length > 1}
-      <FieldRow label={t("settings.appearance_card.language")} help={t("settings.appearance_card.language_help")}>
-        <Select class="control-select" label={t("settings.appearance_card.language")} hideLabel items={languageItems} {disabled} bind:value={() => s?.language ?? "", pickLanguage} />
-      </FieldRow>
-    {/if}
+    <FieldRow label={t("settings.appearance_card.language")} help={t("settings.appearance_card.language_help")}>
+      <div class="language">
+        <Select class="control-select" label={t("settings.appearance_card.language")} hideLabel items={languageItems} disabled={disabled || languages.downloading !== null} bind:value={() => s?.language ?? "", pickLanguage} />
+        <div class="pack">
+          {#if languages.downloading}
+            <span class="qm-muted" role="status">{t("languages.downloading", { name: languages.downloading })}</span>
+          {:else if missing}
+            <Button size="sm" onclick={() => languages.pick(s?.language ?? "").catch(() => {})} {disabled}>
+              {t("languages.download", { name: missing.name, size: formatBytes(missing.download) })}
+            </Button>
+          {/if}
+          <Button size="sm" variant="ghost" {disabled} onclick={() => languages.add().catch(() => {})}>{t("languages.add")}</Button>
+          {#if inUse}
+            <Button size="sm" variant="ghost" {disabled} onclick={() => languages.remove(inUse.code).catch(() => {})}>{t("languages.remove")}</Button>
+          {/if}
+        </div>
+        {#if inUse?.authors.length}
+          <span class="qm-muted">{t("languages.by", { names: inUse.authors.join(", ") })}</span>
+        {/if}
+      </div>
+    </FieldRow>
     <FieldRow label={t("settings.appearance_card.theme")} help={t("settings.appearance_card.theme_help")}>
       <Select class="control-select" label={t("settings.appearance_card.theme")} hideLabel items={THEME_ITEMS} {disabled} bind:value={() => theme, pickTheme} />
     </FieldRow>
@@ -140,6 +172,14 @@
   :global(.qm-field-row.vision-row) {
     padding-bottom: 0;
     border-bottom: 0;
+  }
+
+  /* The buttons go under the select, so it lines up with the ones below. */
+  .language {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--qm-space-1);
   }
 
   .samples {

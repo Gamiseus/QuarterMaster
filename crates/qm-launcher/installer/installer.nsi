@@ -612,6 +612,9 @@ LangString choowHowToInstall 0 ""
   !include "{{this}}"
 {{/each}}
 
+; QM: the language box, called below.
+!insertmacro QM_LANGUAGE_FUNCTIONS
+
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
@@ -633,6 +636,13 @@ Function .onInit
   !endif
 
   !insertmacro SetContext
+
+  ; QM: our own language box in place of the one above (language.nsh).
+  ${IfNot} ${Silent}
+  ${AndIf} $PassiveMode <> 1
+  ${AndIf} $UpdateMode <> 1
+    Call QmPickLanguage
+  ${EndIf}
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     ; Set default install location

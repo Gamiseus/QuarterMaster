@@ -1,5 +1,5 @@
 -- QuarterMaster: commander abilities (QM.Abilities)
--- The game offers the player three of its 34 abilities at a time (shuffleAbilities, each with
+-- The game offers the player three of its 35 abilities at a time (shuffleAbilities, each with
 -- a rarity from 1 to 5), keeps the ones picked in player.skill[1..12] ({ name, id, rarity,
 -- timer }), shows them with playerSkillIcon<id>, skillText_<id> and playerSkillText_<id>, and
 -- runs one with performPlayerSkill<id>(slot). QM.Abilities adds abilities to the offer (each
@@ -46,7 +46,7 @@ do
       "flanking", "westpointer", "informant", "smoke_screen", "wp_barrage", "lets_go",
       "anti_tank_support", "airburst", "ranger_training", "dismiss", "ambulance", "m10", "p38",
       "p47", "meat_grinder", "ht105", "french_resistance", "para_drop", "take_charge",
-      "land_mattress", "howitzer", "big_red_one", "churchill", "scrounger",
+      "land_mattress", "howitzer", "big_red_one", "churchill", "scrounger", "priest",
     }
     A.GAME_NUMBER = {}
     for i, name in ipairs(A.GAME) do A.GAME_NUMBER[name] = i end

@@ -727,6 +727,8 @@ do
       if tonumber(t.length) then
         local stretch = in_campaign(p) and (tonumber(p.bcModfieldIncrease) or 0) or 0
         p.endLine = math.floor(tonumber(t.length) * (1 + stretch / 100))
+        -- Trench mode's five trenches run to 10000 whatever the map: never shorter than the game's.
+        if p.gameType == 1 and p.mnb2SubGame == 8 then p.endLine = math.max(p.endLine, M.LENGTH) end
       end
       local L = tonumber(p.endLine) or M.LENGTH
       -- The height: the type's sets the map's (QM.Maps.size); one set by a type before is taken off.
@@ -881,12 +883,12 @@ do
       end
       return grounds[name] or nil
     end
-    -- The steps whose ground the game draws as snow (preGameAdmin).
+    -- The steps whose ground the game draws as snow (menu_goButton, whose ground is the last).
     local function snowy_step(p)
       local g = tonumber(p.gainz) or 0
       local C = _G.QM.Campaign
       if C and C.vanillaStep then g = C.vanillaStep(g) end
-      return in_campaign(p) and ((g > 186 and g < 216) or (g > 67 and g < 85))
+      return in_campaign(p) and g > 186 and g < 216
     end
     local function snow_ground()
       local I = _G.QM.Images

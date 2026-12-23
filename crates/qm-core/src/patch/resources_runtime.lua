@@ -310,11 +310,13 @@ do
       g.rectangle("fill", x, y, w * math.max(0, math.min(1, frac)), h)
     end
 
-    function R.draw()
+    -- where: "map" for the bars under soldiers, "screen" for the commander's and the portraits'.
+    local function draw(where)
       local p = player()
       if not (p and love and love.graphics) then return end
       local troops = type(p.deployedTroops) == "table" and p.deployedTroops or {}
-      local sx = tonumber(p.screenx) or 0
+      local screen = where == "screen"
+      local sx = screen and 0 or tonumber(p.screenx) or 0
       local shown = {}
       for _, d in ipairs(R.list) do if d.shown == "bar" then shown[#shown + 1] = d end end
       if #shown == 0 then return end
@@ -327,15 +329,15 @@ do
           for _, d in ipairs(shown) do
             if d.scope == "soldier" and R.has(s, d.id) then
               local v = R.get(s, d.id) or 0
-              if alive(s) then bar((tonumber(s.x) or 0) - 15, (tonumber(s.y) or 0) + 24 + k * 5, 30, 2, v / d.max, d.colour) end
-              if faces then bar(peeps * 60 + sx, 659 - k * 5, 40, 2, v / d.max, d.colour) end
+              if not screen and alive(s) then bar((tonumber(s.x) or 0) - 15, (tonumber(s.y) or 0) + 24 + k * 5, 30, 2, v / d.max, d.colour) end
+              if where ~= "map" and faces then bar(peeps * 60 + sx, 659 - k * 5, 40, 2, v / d.max, d.colour) end
               k = k + 1
             end
           end
         end
       end
       local k = 0
-      for _, d in ipairs(shown) do
+      for _, d in ipairs(where == "map" and {} or shown) do
         if d.scope == "commander" then
           local v = R.get(nil, d.id) or 0
           local x, y = 1040 + sx, 652 - k * 14
@@ -433,7 +435,14 @@ do
         W.draw = true
         wrap("displayMousePromptIcons", function(game, ...)
           local r = { game(...) }
-          local ok, err = pcall(R.draw)
+          local C = _G.QM.Camera
+          local ok, err
+          if C and C.installed then
+            -- Each part where it belongs, whatever the camera does.
+            ok, err = C.draw("map", draw, "map")
+            if ok ~= false then ok, err = C.draw("screen", draw, "screen") end
+            ok = ok ~= false
+          else ok, err = pcall(draw) end
           if not ok and not R.draw_failed then R.draw_failed = true warn("bars: " .. tostring(err)) end
           return unpack(r)
         end)

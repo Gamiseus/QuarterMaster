@@ -112,6 +112,11 @@ pub const QM_FEATURES: &[&str] = &[
     "decals",
     "zones",
     "spawn_zones",
+    "ai_orders",
+    "damage_hook",
+    "tall_maps",
+    "camera",
+    "language",
 ];
 
 /// Mods this QuarterMaster does not load, whatever their version, because the game it is for has

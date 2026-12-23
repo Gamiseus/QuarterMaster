@@ -130,6 +130,11 @@ impl Service {
     pub(crate) fn settings_view(&self, s: &qm_manager::LauncherSettings) -> SettingsView {
         let mut v = SettingsView::from(s);
         v.workspace_mode = self.paths().workspace_mode;
+        v.language_used = self
+            .paths()
+            .language_in_use(s)
+            .unwrap_or_else(|| "en".to_string());
+        v.language_missing = self.paths().language_missing(s);
         v
     }
 

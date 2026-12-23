@@ -19,6 +19,7 @@
   import LegacyDataDialog from "./screens/setup/LegacyDataDialog.svelte";
   import ManualInstallDialog from "./screens/setup/ManualInstallDialog.svelte";
   import ReportIssueDialog from "./components/ReportIssueDialog.svelte";
+  import { languages } from "./lib/stores/languages.svelte";
   import { setup } from "./lib/stores/setup.svelte";
   import DiagnosticsScreen from "./screens/diagnostics/DiagnosticsScreen.svelte";
   import UnsavedDialog from "./screens/modengine/UnsavedDialog.svelte";
@@ -39,6 +40,11 @@
     updates.onReview = openUpdates;
     loadStores();
     return disconnect;
+  });
+
+  // Once per start: Windows is in a language there is a pack for, and nobody was asked.
+  $effect(() => {
+    if (app.startupDone && app.settings?.language_missing) untrack(() => void languages.offer().catch(() => {}));
   });
 
   // Updates found before startup finished (or before settings loaded) are handled once both are ready.

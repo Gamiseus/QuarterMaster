@@ -1,6 +1,7 @@
 ; QuarterMaster installer hooks. They are inserted inside the Install and Uninstall sections of
 ; installer.nsi, so they can use its variables ($QmInstallCli, $QmAddPath,
 ; $DeleteAppDataCheckboxState, $UpdateMode).
+!include "${__FILEDIR__}\language.nsh"
 
 !macro NSIS_HOOK_POSTINSTALL
   ; QuarterMaster keeps its data (qm-data), its mod workspace and its own updates in the install
@@ -19,6 +20,9 @@
   ${Else}
     nsExec::ExecToLog '"$INSTDIR\qm-launcher.exe" --path-remove'
   ${EndIf}
+
+  ; After the rights above, so what the launcher writes here can be changed by any account.
+  !insertmacro QM_LANGUAGE_INSTALL
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
