@@ -395,6 +395,35 @@ fn window_settings_become_a_mod_on_conf_lua() {
     );
     assert_eq!(sim.applied_patches, sim.total_patches);
     assert!(sim.total_patches >= 1);
+    assert!(!dir.join("sharp_window.lua").exists());
+
+    // Sharp picture: its code goes on top of main.lua, and full screen is the monitor's own mode.
+    let w = WindowSettings {
+        fullscreen_type: Some("exclusive".into()),
+        sharp: Some(true),
+        ..Default::default()
+    };
+    svc.window_settings_set(w).unwrap();
+    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
+    let lua = std::fs::read_to_string(dir.join("window.lua")).unwrap();
+    assert!(
+        lua.contains("t.window.fullscreentype = \"desktop\""),
+        "{lua}"
+    );
+    let toml = std::fs::read_to_string(dir.join("qm.toml")).unwrap();
+    assert!(toml.contains("target = \"main.lua\""), "{toml}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("sharp_window.lua")).unwrap(),
+        qm_manager::storage::SHARP_WINDOW_LUA
+    );
+    svc.warm_vanilla();
+    assert!(svc.jobs().wait_idle(Duration::from_secs(30)));
+    support::idle(&svc);
+    let Loadable::Ready(sim) = svc.simulation_get() else {
+        panic!("no simulation");
+    };
+    assert_eq!(sim.applied_patches, sim.total_patches);
+    assert!(sim.total_patches >= 2);
 
     // Every value back to the game's: the mod goes.
     let view = svc.window_settings_set(WindowSettings::default()).unwrap();

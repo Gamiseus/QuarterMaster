@@ -131,11 +131,21 @@ pub struct WindowSettings {
     /// "desktop" | "exclusive".
     #[serde(default)]
     pub fullscreen_type: Option<String>,
+    /// Draw at the window's own resolution instead of 1280 by 720 (`SHARP_WINDOW_LUA`).
+    #[serde(default)]
+    pub sharp: Option<bool>,
 }
+
+/// Put at the top of the game's `main.lua` when `WindowSettings::sharp` is on.
+pub const SHARP_WINDOW_LUA: &str = include_str!("sharp_window.lua");
 
 impl WindowSettings {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub fn is_sharp(&self) -> bool {
+        self.sharp == Some(true)
     }
 
     /// The Lua appended to `conf.lua`: the game's own `love.conf` runs first, then the
@@ -166,7 +176,10 @@ impl WindowSettings {
         if let Some(v) = self.fullscreen {
             set("fullscreen", v.to_string());
         }
-        if let Some(v) = &self.fullscreen_type {
+        if self.is_sharp() {
+            // Exclusive would put the monitor itself at 1280 by 720.
+            set("fullscreentype", format!("{:?}", "desktop"));
+        } else if let Some(v) = &self.fullscreen_type {
             set("fullscreentype", format!("{v:?}"));
         }
         if let Some(v) = self.borderless {

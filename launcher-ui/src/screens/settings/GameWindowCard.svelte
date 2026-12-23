@@ -34,6 +34,7 @@
   let borderless = $state<Tri>("");
   let resizable = $state<Tri>("");
   let vsync = $state<Tri>("");
+  let sharp = $state<Tri>("");
   let busy = $state(false);
 
   function fill(w: WindowSettings) {
@@ -45,6 +46,7 @@
     borderless = tri(w.borderless);
     resizable = tri(w.resizable);
     vsync = tri(w.vsync);
+    sharp = tri(w.sharp);
   }
 
   // The saved values fill the form when they load or change (Apply, Reset).
@@ -62,6 +64,7 @@
     borderless: bool(borderless),
     resizable: bool(resizable),
     vsync: bool(vsync),
+    sharp: bool(sharp),
   });
   const changed = $derived(!sameWindow(draft, saved));
   const blocked = $derived(
@@ -99,6 +102,9 @@
         <span aria-hidden="true">x</span>
         <TextField class="number" label={t("settings.game_window_card.window_height")} hideLabel type="number" min="320" max="16384" placeholder="720" bind:value={height} />
       </span>
+    </FieldRow>
+    <FieldRow label={t("settings.game_window_card.sharp")} help={t("settings.game_window_card.sharp_help")}>
+      <Select label={t("settings.game_window_card.sharp")} hideLabel class="control-select" items={choices(false)} bind:value={sharp} />
     </FieldRow>
     <FieldRow label={t("settings.game_window_card.fullscreen")}>
       <Select label={t("settings.game_window_card.fullscreen")} hideLabel class="control-select" items={choices(false)} bind:value={fullscreen} />

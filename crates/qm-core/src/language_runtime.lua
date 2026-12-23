@@ -366,15 +366,19 @@ font_files = nil
 local newFont0, made = lg.newFont, {}
 local function complete(font, size)
   if #files == 0 or not font then return font end
-  if not made[size] then
+  -- A font made with more pixels (a sharp window) needs the pack's with as many, or their letters
+  -- come out smaller than its own.
+  local dpi = font.getDPIScale and font:getDPIScale() or 1
+  local key = size .. "@" .. dpi
+  if not made[key] then
     local list = {}
     for i = 1, #files do
-      local ok, extra = pcall(newFont0, files[i], size)
+      local ok, extra = pcall(newFont0, files[i], size, "normal", dpi)
       if ok and extra then list[#list + 1] = extra end
     end
-    made[size] = list
+    made[key] = list
   end
-  if #made[size] > 0 then pcall(font.setFallbacks, font, unpack(made[size])) end
+  if #made[key] > 0 then pcall(font.setFallbacks, font, unpack(made[key])) end
   return font
 end
 local function newFont(a, b, ...)

@@ -10,6 +10,7 @@ export const EMPTY_WINDOW: WindowSettings = {
   display: null,
   fullscreen: null,
   fullscreen_type: null,
+  sharp: null,
 };
 
 export function windowIsEmpty(w: WindowSettings): boolean {

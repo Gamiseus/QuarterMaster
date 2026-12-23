@@ -6466,6 +6466,8 @@
   "settings.game_window_card.resizable_help": "Lets you drag the window's edges. The game draws for 1280 by 720, so other sizes may show empty edges.",
   "settings.game_window_card.resizable_window": "Resizable window",
   "settings.game_window_card.saved": "Saved. The Game window settings mod is on in this profile.",
+  "settings.game_window_card.sharp": "Sharp picture",
+  "settings.game_window_card.sharp_help": "Draws the game at the window's own resolution instead of enlarging 1280 by 720. Text gets sharper. The battle shows as much of the map as before.",
   "settings.game_window_card.size_help": "Width and height in pixels. Empty: the game's 1280 by 720.",
   "settings.game_window_card.type_help": "Used when fullscreen is on. Desktop keeps the screen's own size; Exclusive changes the screen mode, and is the game's default.",
   "settings.game_window_card.use_game_values": "Use the game's values",

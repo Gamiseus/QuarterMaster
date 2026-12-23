@@ -8,7 +8,7 @@ use crate::jobs::{JobId, JobKind};
 use crate::ops::mods::is_plain_id;
 use crate::service::Service;
 use qm_manager::profiles::VANILLA_ID;
-use qm_manager::storage::{ModsSource, WindowSettings};
+use qm_manager::storage::{ModsSource, WindowSettings, SHARP_WINDOW_LUA};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -190,17 +190,22 @@ impl Service {
             "category": "Launcher",
             "load_priority": 900,
         });
-        let toml = format!(
+        let mut toml = format!(
             "[manifest]\nversion = \"{WINDOW_MOD_VERSION}\"\npriority = 900\n\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:conf\"\nname = \"Window values\"\ntarget = \"conf.lua\"\nposition = \"append\"\nsources = [\"window.lua\"]\n"
         );
-        for (name, text) in [
-            (
-                "mod.json",
-                serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-            ),
-            ("qm.toml", toml),
-            ("window.lua", window.conf_lua()),
-        ] {
+        let mut files = vec![("window.lua", window.conf_lua())];
+        if window.is_sharp() {
+            toml.push_str(&format!(
+                "\n[[patches]]\n[patches.copy]\nid = \"{WINDOW_MOD_ID}:sharp\"\nname = \"Sharp picture\"\ntarget = \"main.lua\"\nposition = \"prepend\"\nsources = [\"sharp_window.lua\"]\n"
+            ));
+            files.push(("sharp_window.lua", SHARP_WINDOW_LUA.to_string()));
+        }
+        files.push((
+            "mod.json",
+            serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+        ));
+        files.push(("qm.toml", toml));
+        for (name, text) in files {
             std::fs::write(stage.join(name), text).or_kind(ErrorKind::Io)?;
         }
         {

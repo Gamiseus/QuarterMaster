@@ -29,7 +29,7 @@ export function settingsView(overrides: Partial<SettingsView> = {}): SettingsVie
     language_used: "en",
     language_missing: null,
     mod_colors: {},
-    window: { vsync: null, resizable: null, width: null, height: null, borderless: null, display: null, fullscreen: null, fullscreen_type: null },
+    window: { vsync: null, resizable: null, width: null, height: null, borderless: null, display: null, fullscreen: null, fullscreen_type: null, sharp: null },
     mods_source: "library",
     workspace_mode: false,
     ...overrides,

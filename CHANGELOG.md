@@ -2,6 +2,10 @@
 
 Versions are `Major.Minor.Patch`.
 
+## Unreleased
+
+- **Settings > Game window > Sharp picture**: the game drawn at the window's own resolution instead of 1280 by 720 enlarged, off until you turn it on. Text gets sharper, images drawn smaller than their file keep their detail, and the battle shows as much of the map as before. The game and its mods still draw for 1280 by 720, and nothing in them changes. With it on, the window size picked in Settings holds, and full screen keeps the monitor's own mode
+
 ## 3.1.0
 
 - the game in other languages: **Settings > Appearance > Language** now sets the launcher and the game, in every profile. Simplified Chinese is the first, made from PigKing's translation. What a language lacks shows in English

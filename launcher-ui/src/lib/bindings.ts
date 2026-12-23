@@ -6551,7 +6551,11 @@ display?: number | null; fullscreen?: boolean | null;
 /**
  * "desktop" | "exclusive".
  */
-fullscreen_type?: string | null }
+fullscreen_type?: string | null; 
+/**
+ * Draw at the window's own resolution instead of 1280 by 720 (`SHARP_WINDOW_LUA`).
+ */
+sharp?: boolean | null }
 export type WreckInfo = { 
 /**
  * The vehicle's tag.
