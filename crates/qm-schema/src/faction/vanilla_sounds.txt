@@ -414,6 +414,7 @@ mineTalk	pool	sounds/vo/allied	6	6	urb_engine.lua:skillClick	mineTalk
 mineTrigger	single	sounds	1		urb_engine.lua:mineCheck	mineTrigger
 missionSuccess	single	sounds	1		urb_engine.lua:announceRibbon	missionSuccess
 mnb2WaveSound	single	sounds	1		mnb2.lua:spawnMNB2Wave	mnb2WaveSound
+mnbMusic	single	music	1		menuIntro.lua:Intro.update,urb_engine.lua:op_musicButton	MudAndBloodFull
 morphineTalk	pool	sounds/vo/allied	6	6	urb_engine.lua:troopClick	morphineTalk
 mortarFireSound	single	sounds	1		ai.lua:infantryUpdate	mortarFireSound
 mortarTalk	pool	sounds/vo/allied	5	5	main.lua:love.mousereleased,urb_engine.lua:shootingMortar	mortarTalk

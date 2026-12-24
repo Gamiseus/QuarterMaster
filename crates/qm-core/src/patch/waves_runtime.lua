@@ -324,6 +324,21 @@ do
       return (table.unpack or unpack)(r, 2)
     end
 
+    -- A fresh battle's vehicles wait here while the game starts it (menu_goButton): it puts the
+    -- enemy on the map first, then empties the map and its vehicles (mapReset).
+    local waiting = nil
+    function M.go(game, ...)
+      waiting = {}
+      local r = { game(...) }
+      local list = waiting
+      waiting = nil
+      for _, e in ipairs(list) do
+        local ok, err = pcall(spawn_entry, { id = e.id, vehicles = e.vehicles }, field_spot)
+        if not ok then warn(tostring(e.id) .. ": " .. tostring(err)) end
+      end
+      return (table.unpack or unpack)(r)
+    end
+
     -- Campaign: the battle's enemy as it starts (fresh), and again when it is fought again.
     local function battle(game, retry, ...)
       local p = game_player()
@@ -351,7 +366,12 @@ do
       local r = { n = 0 }
       if not troops then r = { game(...) } end
       for _, e in ipairs(picked) do
-        local ok, err = pcall(spawn_entry, e, field_spot, retry)
+        local now = e
+        if waiting and not retry then
+          now = { id = e.id, side = e.side, units = e.units }
+          waiting[#waiting + 1] = e
+        end
+        local ok, err = pcall(spawn_entry, now, field_spot, retry)
         if not ok then warn(tostring(e.id) .. ": " .. tostring(err)) end
       end
       return (table.unpack or unpack)(r)
@@ -372,6 +392,7 @@ do
       wrap("spawnMNB2Wave", M.wave)
       wrap("resetEnemies", M.fresh)
       wrap("replenishEnemies", M.again)
+      wrap("menu_goButton", M.go)
     end
 
     -- list: the entries; first: a faction's, ahead of the mods'.

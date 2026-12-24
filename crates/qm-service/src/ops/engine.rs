@@ -625,12 +625,21 @@ impl Service {
         let mut report = qm_manager::lint_mod_directory(&dir, files).map_err(|e| {
             QmError::new(ErrorKind::InvalidInput, "The mod could not be checked.").with_details(e)
         })?;
+        if let Ok(lua) = self.lua_compiler() {
+            qm_manager::devtools::lint_mod_lua(&dir, &lua, &mut report);
+        }
         crate::ops::studio::list_requested_features(&dir, &mut report.diagnostics)?;
-        let patch_text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
+        let patch_files: Vec<(String, String)> = qm_core::patch::loader::dir_patch_files(&dir)
+            .iter()
+            .filter_map(|p| {
+                let name = p.strip_prefix(&dir).unwrap_or(p).to_string_lossy();
+                Some((name.replace('\\', "/"), std::fs::read_to_string(p).ok()?))
+            })
+            .collect();
         let diagnostics: Vec<EngineDiagnostic> = report
             .diagnostics
             .iter()
-            .map(|d| place_lint_finding(d, &patch_text))
+            .map(|d| place_lint_finding(d, &patch_files))
             .collect();
         let counts = EngineCheckCounts {
             errors: count(&diagnostics, EngineSeverity::Error),
@@ -1115,8 +1124,12 @@ fn lua_diagnostic(path: &str, e: &qm_core::compile::CompileError) -> EngineDiagn
     }
 }
 
-/// A `qm lint` finding, placed in `qm.toml` when it names a patch found there.
-fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnostic {
+/// A `qm lint` finding, placed in its file when it names one, and in the patch file
+/// (`patch_files`: path in the mod and text) that has the patch it names.
+fn place_lint_finding(
+    d: &ManifestDiagnostic,
+    patch_files: &[(String, String)],
+) -> EngineDiagnostic {
     let mut out = EngineDiagnostic {
         path: None,
         line: None,
@@ -1136,10 +1149,20 @@ fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnos
         out.path = Some(qm_schema::structures::STRUCTURES_FILE.to_string());
         return out;
     }
+    // "recipes.lua, line 5: ..." and "config.toml, line 3: ...".
+    if let Some((path, rest)) = d.message.split_once(", line ") {
+        let line = rest.split_once(':').and_then(|(n, _)| n.parse().ok());
+        if line.is_some() && (path.ends_with(".lua") || path == "config.toml") {
+            out.path = Some(path.to_string());
+            out.line = line;
+            return out;
+        }
+    }
     if lower.contains("mod.json") || lower.starts_with("manifest") || lower.starts_with("mod `") {
         out.path = Some("mod.json".to_string());
     }
-    // "Patch 'name' (id) had 0 matches on 'file'.": find the patch's id or name in qm.toml.
+    // "Patch 'name' (id) had 0 matches on 'file'.": the file that has the patch's id, else its
+    // name.
     if let Some(rest) = d.message.strip_prefix("Patch '") {
         if let Some((name, after)) = rest.split_once("' (") {
             let id = after.split_once(')').map_or("", |(i, _)| i);
@@ -1150,14 +1173,38 @@ fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnos
                 format!("\"{name}\""),
             ]
             .iter()
-            .find_map(|needle| patch_text.find(needle.as_str()));
-            out.path = Some("qm.toml".to_string());
-            if let Some(at) = found {
-                let (l, c) = line_col(patch_text, at);
+            .find_map(|needle| {
+                patch_files
+                    .iter()
+                    .find_map(|(file, text)| Some((file, text, text.find(needle.as_str())?)))
+            });
+            if let Some((file, text, at)) = found {
+                let (l, c) = line_col(text, at);
+                out.path = Some(file.clone());
                 out.line = Some(l);
                 out.column = Some(c);
+            } else {
+                // One with no id of its own: the finding names a file in qm/, not qm.toml.
+                let file = after
+                    .rsplit_once(" It is in ")
+                    .map(|(_, f)| f.trim_end_matches('.'));
+                out.path = Some(file.unwrap_or("qm.toml").to_string());
             }
+            return out;
         }
+    }
+    if out.path.is_none() {
+        out.path = patch_files
+            .iter()
+            .map(|(file, _)| file)
+            .find(|file| d.message.starts_with(file.as_str()))
+            .or_else(|| {
+                patch_files
+                    .iter()
+                    .map(|(f, _)| f)
+                    .find(|f| lower.contains(f.as_str()))
+            })
+            .cloned();
     }
     if lower.contains("qm.toml") && out.path.is_none() {
         out.path = Some("qm.toml".to_string());
@@ -1293,8 +1340,25 @@ mod tests {
         let toml =
             "[manifest]\nversion = \"1.0.0\"\n\n[[pattern]]\nid = \"m:hud\"\nname = \"HUD\"\n";
         let d = ManifestDiagnostic::error("Patch 'HUD' (m:hud) had 0 matches on 'main.lua'.");
-        let placed = place_lint_finding(&d, toml);
+        let files = [("qm.toml".to_string(), toml.to_string())];
+        let placed = place_lint_finding(&d, &files);
         assert_eq!(placed.path.as_deref(), Some("qm.toml"));
         assert_eq!(placed.line, Some(5));
+        // A patch of a file in qm/ is shown there.
+        let files = [
+            (
+                "qm.toml".to_string(),
+                "[manifest]\nversion = \"1.0.0\"\n".to_string(),
+            ),
+            ("qm/hud.toml".to_string(), toml.to_string()),
+        ];
+        let placed = place_lint_finding(&d, &files);
+        assert_eq!(placed.path.as_deref(), Some("qm/hud.toml"));
+        assert_eq!(placed.line, Some(5));
+        // A Lua file's mistake opens at its line.
+        let d = ManifestDiagnostic::error("lua/hud.lua, line 3: this Lua does not compile: x");
+        let placed = place_lint_finding(&d, &files);
+        assert_eq!(placed.path.as_deref(), Some("lua/hud.lua"));
+        assert_eq!(placed.line, Some(3));
     }
 }

@@ -115,7 +115,7 @@
               "type": "array"
             },
             "resist": {
-              "description": "Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in.",
+              "description": "Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. It does nothing without the zone's own cover. Only on a zone soldiers can stand in.",
               "type": "number"
             },
             "sight": {

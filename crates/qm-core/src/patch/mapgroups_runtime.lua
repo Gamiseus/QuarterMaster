@@ -349,7 +349,15 @@ do
       return c
     end
 
-    -- Put one member down at (x, y): its entry and its list, or nil.
+    -- A building with no rotation written: its builder turns it with the floors it lays, which are
+    -- never at a slant.
+    local function builder_turned(m)
+      local Map = _G.QM.Map
+      return m.rotation == nil and kind_of(m) == "object" and Map ~= nil and (Map.OBJECTS[m.object or "prop"] or {}).list == "buildings"
+    end
+
+    -- Put one member down at (x, y): its entry and its list, or nil. rot nil: a building as its
+    -- builder turned it.
     local function build_one(p, m, x, y, scale, rot, gname, owner, side)
       m = G.look_of(m)
       local kind = kind_of(m)
@@ -395,6 +403,7 @@ do
         elseif Map and Map.blank_name then
           e.qmDestroyed = Map.blank_name()
         end
+        if e.qmDestroyed then Map.wrap() end
         list = "forest"
       elseif kind == "decal" then
         local name = type(m.image) == "string" and m.image or "dirt1"
@@ -508,6 +517,23 @@ do
       return out
     end
 
+    -- The groups a group's own state and its members' name for their rubble: { name, group, member,
+    -- radius } each, member by its id (nil: the group's, for every member with none of its own).
+    local function rubble_sources(g)
+      local out = {}
+      local function add(state, member)
+        local rb = type(state) == "table" and type(state.rubble) == "table" and state.rubble or nil
+        if rb and type(rb.group) == "string" then
+          out[#out + 1] = { name = rb.group, group = g.full, member = member, radius = tonumber(rb.radius) }
+        end
+      end
+      for i, m in ipairs(type(g.spec.members) == "table" and g.spec.members or {}) do
+        if type(m) == "table" then add(m.state, tostring(m.id or i)) end
+      end
+      add(g.spec.state, nil)
+      return out
+    end
+
     -- Top-level groups by priority (higher first), a group a near-rule names before the group
     -- naming it, ties by name; each group's children after it, depth first.
     function G.order(t)
@@ -539,8 +565,11 @@ do
         local ar = type(g.spec.line) == "table" and by_name[g.spec.line.around]
         if ar and ar ~= g and not ar.parent then add(ar) end
         for _, o in ipairs(all) do
-          local st = type(o.spec.state) == "table" and o.spec.state or nil
-          if o ~= g and not o.parent and st and type(st.rubble) == "table" and st.rubble.group == g.name then add(o) end
+          for _, src in ipairs(rubble_sources(o)) do
+            local top_o = o
+            while top_o.parent do top_o = top_o.parent end
+            if src.name == g.name and top_o ~= g then add(top_o) end
+          end
         end
         for _, k in ipairs({ "span_start", "span_end" }) do
           local v = g.spec[k]
@@ -934,8 +963,8 @@ do
       if not on_map(spec, ctx, g.full) then rep.skipped = "chance" return placed end
       local empty = vacancy(spec, ctx, g.full, rep)
       local members = members_of(spec)
-      -- A road span may have none: the game's road is its piece.
-      if #members == 0 and not (spec.span and spec.road) then return placed end
+      -- A road or river span may have none: the game's image is its piece.
+      if #members == 0 and not (spec.span and (spec.road or spec.river == true)) then return placed end
       local r = G.random(G.seed_of(ctx.seed, g.full))
       local gctx = { size = ctx.size, grid = ctx.grid, full = g.full, clear = ctx.clear, empty = empty }
       if spec.keep_start_clear ~= nil then gctx.clear = tonumber(spec.keep_start_clear) or 0 end
@@ -979,6 +1008,7 @@ do
         else rot = 0 end
         if tonumber(m.rotation) then rot = tonumber(m.rotation) end
         if tonumber(spec.rotation_jitter) then rot = rot + r.range(-spec.rotation_jitter, spec.rotation_jitter) end
+        if spec.rotation == nil and builder_turned(m) then rot = nil end
         local blocks = {}
         for k, v in pairs(G.BLOCKS[kind]) do blocks[k] = v end
         if spec.overlap == true then blocks = {}
@@ -1031,10 +1061,18 @@ do
       elseif g.parent or (ctx.rubble_of and ctx.rubble_of[g.name]) then
         -- Children: per_parent of them round each parent member, a few tries each. A group
         -- another names for its rubble: round each of that group's members it left destroyed.
-        local src = not g.parent and ctx.rubble_of[g.name] or nil
         local pd = type(spec.parent_distance) == "table" and spec.parent_distance or {}
-        local dlo, dhi = tonumber(pd.min) or 0, tonumber(pd.max) or (src and src.radius or 80)
-        local parents = src and (ctx.destroyed[src.group] or {}) or (ctx.placed[g.parent.full] or {})
+        local dlo, dhi = tonumber(pd.min) or 0, tonumber(pd.max) or 80
+        local parents, reach = g.parent and ctx.placed[g.parent.full] or {}, {}
+        for _, src in ipairs(not g.parent and ctx.rubble_of[g.name] or {}) do
+          for _, rec in ipairs(ctx.destroyed[src.group] or {}) do
+            local id = tostring(not rec.slot and rec.fixed or rec.member_id)
+            if src.member == id or (src.member == nil and not ctx.own_rubble[src.group .. ":" .. id]) then
+              parents[#parents + 1] = rec
+              reach[rec] = src.radius
+            end
+          end
+        end
         local cw = { edge = 0, rules = 0, spacing = 0, room = 0 }
           for _, par in ipairs(parents) do
           if os.clock() - ctx.start > ctx.budget then rep.out_of_time = true break end
@@ -1064,7 +1102,7 @@ do
           local pat = type(bp) == "table" and rawget(bp, "pattern") or nil
           if type(pat) == "string" then n = math.floor(tonumber(rawget(bp, "pattern_count")) or n) end
           local bpd = type(rs.parent_distance) == "table" and rs.parent_distance or {}
-          local plo, phi = tonumber(bpd.min) or dlo, tonumber(bpd.max) or dhi
+          local plo, phi = tonumber(bpd.min) or dlo, tonumber(bpd.max) or reach[par] or dhi
           -- A pattern round the parent: its spots in turn (ring: evenly round pattern_radius;
           -- cluster: close in, within a third of it; scatter: anywhere within it; line: across it
           -- through the parent, evenly).
@@ -1672,7 +1710,7 @@ do
               local a2 = atan2(pts[i + 1][2] - pts[i][2], pts[i + 1][1] - pts[i][1])
               local d = math.abs(math.deg(a2 - a1))
               if d > 180 then d = 360 - d end
-              if d > 8 then lay(bm, pts[i][1], pts[i][2], k, math.deg((a1 + a2) / 2) + (across and -90 or 90) + (tonumber(bm.rotation) or 0)) end
+              if d >= 4 then lay(bm, pts[i][1], pts[i][2], k, math.deg((a1 + a2) / 2) + (across and -90 or 90) + (tonumber(bm.rotation) or 0)) end
             end
           end
         end
@@ -1690,7 +1728,7 @@ do
             -- The game's roadClear works across x only.
             clear_old(p, pts, w / 2 + 20)
           end
-          if not across then
+          if not across and road_kind ~= "rail" then
             -- Vehicles keep to a road along the map: straight, its whole run; bending, each stretch.
             p.qmRoadsAlong = type(p.qmRoadsAlong) == "table" and p.qmRoadsAlong or {}
             if straight_full then p.qmRoadsAlong[#p.qmRoadsAlong + 1] = { 0, L, c }
@@ -2094,11 +2132,11 @@ do
 
     -- One object as a blast leaves it: the game's destruction on it alone (its wreck, a mod's
     -- destroyed image through QuarterMaster's wrap, loot it drops), without the blast's flying
-    -- debris, sounds or the blasts it sets off later. True if it was destroyed (the game's blasts
-    -- destroy concrete bunkers among buildings, not houses).
+    -- debris, sounds or the blasts it sets off later. True if it was destroyed: a rock or a ground
+    -- patch never is.
     function G.destroy_one(p, e, list)
       local fn = rawget(_G, "destruction")
-      if type(fn) ~= "function" then return false end
+      if type(fn) ~= "function" or not (list == "forest" or list == "placeables" or list == "buildings" or list == "deco") then return false end
       -- It walks these (and neutrals, kept out) and adds to the rest: each a table for it.
       local lists = { "forest", "placeables", "buildings", "deco", "neutrals" }
       local keep = {}
@@ -2109,7 +2147,8 @@ do
       end
       p[list] = { e }
       local marks = {}
-      for _, l in ipairs({ "particles", "topParticles", "delayedAction" }) do
+      -- (deployedVehicles: the gun a bunker's next stage may get.)
+      for _, l in ipairs({ "particles", "topParticles", "delayedAction", "deployedVehicles" }) do
         marks[l] = type(p[l]) == "table" and #p[l] or nil
       end
       -- Silent and still: the blast's sounds take their volume from stepScale and gunScale, and
@@ -2119,7 +2158,16 @@ do
         loud[n] = rawget(_G, n)
         if type(loud[n]) == "function" then rawset(_G, n, n == "addParticle" and function() end or function() return 0 end) end
       end
+      -- Classic counts the buildings brought down in battle.
+      local count = p.mnb2BuildDestroyed
       local ok = pcall(fn, e.x, e.y, 5)
+      -- A concrete bunker goes by stages, each a new building: down to its ruin.
+      for _ = 1, 3 do
+        local left = list == "buildings" and ok and p[list][1]
+        if not left or left == e then break end
+        ok = pcall(fn, left.x, left.y, 5)
+      end
+      p.mnb2BuildDestroyed = count
       for n, f in pairs(loud) do rawset(_G, n, f) end
       local made = {}
       for _, l in ipairs(lists) do made[l] = type(p[l]) == "table" and p[l] or {} p[l] = keep[l] end
@@ -2130,8 +2178,7 @@ do
       for l in pairs(made_lists) do if #p[l] == 0 then p[l] = nil end end
       local gone = true
       for _, o in ipairs(made[list]) do if o == e then gone = false end end
-      if list == "buildings" then gone = gone or e.destroyed == 1 or e.destroyed == true or e.qmDestroyedAt ~= nil end
-      if gone and list ~= "buildings" then
+      if gone then
         local own = p[list]
         for i = #own, 1, -1 do if own[i] == e then table.remove(own, i) break end end
       end
@@ -2306,7 +2353,7 @@ do
       local rs = type(p) == "table" and p.qmRidges
       if type(rs) ~= "table" then return false end
       for _, rd in ipairs(rs) do
-        if math.abs(x - rd.x) < rd.crest / 2 and math.abs(y - rd.y) < rd.r then
+        if math.abs(x - rd.x) < rd.crest and math.abs(y - rd.y) < rd.r then
           local function on(px, py) return (px - rd.x) ^ 2 + (py - rd.y) ^ 2 < rd.r * rd.r end
           if not (on(look[1], look[2]) or on(look[3], look[4])) then return true end
         end
@@ -2338,8 +2385,11 @@ do
       return r
     end
     function G.spawn_at(full, x, y)
+      -- The map type is what is left without the group's name, or without its parents' too.
       local map, name = tostring(full):match("^(.*):([^:]+)$")
-      local t = map and _G.QM.Maps.types and _G.QM.Maps.types[map]
+      local types = _G.QM.Maps.types or {}
+      while map and not types[map] do map = map:match("^(.*):[^:]+$") end
+      local t = map and types[map]
       if not t then return 0 end
       local g
       for _, c in ipairs(collect(t)) do if c.full == full or c.name == name then g = c break end end
@@ -2615,6 +2665,7 @@ do
       local done = {}   -- index -> { recs, box, member, rot } once down; false if not put down
       -- One member (a prefab's pieces each) at x, y: its records and the box round all of them.
       local function put(f, m, x, y, rot, scale, i)
+        local as_built = f.rotation == nil and f.rotation_jitter == nil and not (type(f.link) == "table" and f.link.rotation)
         local recs, box = {}, nil
         local c, s = math.cos(math.rad(rot)), math.sin(math.rad(rot))
         for _, pc in ipairs(type(m.prefab) == "table" and m.prefab or { m }) do
@@ -2625,6 +2676,7 @@ do
               pc.named = m.named
             end
             local r2 = rot + (pc ~= m and (tonumber(pc.rotation) or 0) or 0)
+            if pc == m and as_built and builder_turned(m) then r2 = nil end
             local e, l = build_one(p, pc, x + dx * c - dy * s, y + dx * s + dy * c, scale, r2, full, ctx.owner, ctx.side)
             if e then
               local kind = kind_of(pc)
@@ -2638,7 +2690,7 @@ do
       end
       local function place(i)
         local f = list[i]
-        if type(f) ~= "table" or not (tonumber(f.x) and tonumber(f.y)) then done[i] = false return end
+        if type(f) ~= "table" or not (tonumber(f.x) and tonumber(f.y)) or not allowed(f) then done[i] = false return end
         local dicey = f.chance ~= nil or f.spread ~= nil or f.rotation_jitter ~= nil or f.group ~= nil or type(f.link) == "table"
         local r = dicey and G.dice(ctx.seed, full .. ":" .. (type(f.name) == "string" and f.name or tostring(i))) or nil
         if tonumber(f.chance) and r.float() * 100 >= tonumber(f.chance) then done[i] = false return end
@@ -2737,6 +2789,23 @@ do
         end
         left = wait
       end
+      -- Its own state and buffs, as a group's member's: a prefab's state is its first piece's, and
+      -- a slot's piece has its group's.
+      local B = _G.QM.Buffs
+      for i, f in ipairs(list) do
+        local recs = done[i] and f.group == nil and done[i].recs or {}
+        if type(f.state) == "table" and recs[1] then
+          G.apply_states(p, { full = full }, { state = f.state }, ctx, G.dice(ctx.seed, full .. ":" .. (type(f.name) == "string" and f.name or tostring(i)) .. ":state"), { recs[1] }, {})
+        end
+        if type(f.buffs) == "table" and #f.buffs > 0 and recs[1] then
+          -- By its place when it has no id of its own: a slot's piece can have the same number.
+          local holder = full .. ":" .. (f.named and tostring(f.id) or "#" .. i)
+          for _, rec in ipairs(recs) do rec.e.qmMapMember = holder end
+          for _, name in ipairs(f.buffs) do
+            if B and B.held_by_group then B.held_by_group(name, holder) end
+          end
+        end
+      end
     end
 
     -- rooftops on a group: the map type's rooftop table, on its buildings that have a roof
@@ -2755,7 +2824,7 @@ do
         local e = rec.e
         local name = type(e) == "table" and e.qmObject or nil
         local foot = name and M.FOOT and M.FOOT[name]
-        if rec.list == "buildings" and foot and foot[3] and (not only or only[name]) and rr.float() * 100 < chance then
+        if rec.list == "buildings" and not rec.destroyed and foot and foot[3] and (not only or only[name]) and rr.float() * 100 < chance then
           M.put_rooftop(p, rt, e, e.x, e.y, name)
         end
       end
@@ -2775,7 +2844,7 @@ do
       local size = M.size()
       local ctx = { seed = seed, size = size, grid = occupancy(p), placed = {}, report = {},
         owner = owner or t.owner, side = "allied", clear = size.start, start = os.clock(),
-        budget = tonumber(t.budget) or 2.0, destroyed = {}, rubble_of = {} }
+        budget = tonumber(t.budget) or 2.0, destroyed = {}, rubble_of = {}, own_rubble = {} }
       local order, by_name = G.order(t)
       -- Looks are picked on random numbers of their own, as the groups' places are.
       G.look_r = G.random(G.seed_of(seed, tostring(t.id) .. ":looks"))
@@ -2787,20 +2856,30 @@ do
         local ok, err = pcall(G.place_fixed, p, t, ctx, by_name)
         if not ok then warn(tostring(t.id) .. ":fixed: " .. tostring(err)) end
       end
-      for _, g in ipairs(order) do
-        local st = type(g.spec.state) == "table" and g.spec.state or nil
-        local rb = st and type(st.rubble) == "table" and st.rubble or nil
-        if rb and type(rb.group) == "string" then ctx.rubble_of[rb.group] = { group = g.full, radius = tonumber(rb.radius) } end
+      local sources = {}
+      for _, g in ipairs(order) do sources[#sources + 1] = rubble_sources(g) end
+      for i, f in ipairs(type(t.fixed) == "table" and t.fixed or {}) do
+        -- By its place in fixed, not its id: ids there are the mod's to repeat.
+        sources[#sources + 1] = type(f) == "table" and rubble_sources({ full = tostring(t.id) .. ":fixed", spec = { members = { { id = i, state = f.state } } } }) or nil
       end
-      -- Groups a member's on_destroyed spawns: put down only then, in battle.
+      for _, list in ipairs(sources) do
+        for _, src in ipairs(list) do
+          ctx.rubble_of[src.name] = ctx.rubble_of[src.name] or {}
+          table.insert(ctx.rubble_of[src.name], src)
+          if src.member then ctx.own_rubble[src.group .. ":" .. src.member] = true end
+        end
+      end
+      -- Groups a member's (or a fixed placement's) on_destroyed spawns: put down only then, in battle.
       local spawn_only = {}
-      for _, g in ipairs(order) do
-        for _, m in ipairs(type(g.spec.members) == "table" and g.spec.members or {}) do
+      local function spawns(list)
+        for _, m in ipairs(type(list) == "table" and list or {}) do
           if type(m) == "table" and type(m.on_destroyed) == "table" and type(m.on_destroyed.spawn) == "string" then
             spawn_only[m.on_destroyed.spawn] = true
           end
         end
       end
+      for _, g in ipairs(order) do spawns(g.spec.members) end
+      spawns(t.fixed)
       for _, g in ipairs(order) do
         if not (spawn_only[g.name] and not g.parent) then
           local ok, err = pcall(place_group, g, ctx, by_name, p)

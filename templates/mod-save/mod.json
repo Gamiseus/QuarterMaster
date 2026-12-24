@@ -7,9 +7,9 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Counts the squad's kills and the battles it wins, and keeps both in the save from battle to battle, with the count on the screens after each battle.",
+  "description": "Counts your side's kills and the battles it wins, and keeps both in the save from battle to battle, with the count on the screens after each battle.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "events",
     "combat_events",

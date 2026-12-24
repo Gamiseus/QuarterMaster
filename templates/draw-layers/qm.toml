@@ -1,0 +1,23 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: loads drawing.lua, which draws in the battle.
+# mod.json lists "draw_layers" for the soldiers' layer and the arrows, "particles" for the sparks,
+# "events" and "combat_events" for the moment a soldier falls.
+# Change first: the order of the soldiers and the arrow, in drawing.lua.
+# Wiki: https://gamiseus.github.io/wiki/particles-and-decals/#drawing-the-games-layers-qmdraw
+
+[manifest]
+version = "1.0.0"
+
+[[module]]
+id = "example_mod:drawing_module"
+source = "drawing.lua"
+name = "includes/example_mod_drawing"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[pattern]]
+id = "example_mod:drawing_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_drawing"'

@@ -565,6 +565,17 @@ impl Service {
         if draft.id.trim().is_empty() {
             return Err(invalid("Give the patch an id."));
         }
+        if kind == StudioPatchKind::Module {
+            // Without either, the whole qm.toml would not load.
+            if draft.name.trim().is_empty() {
+                return Err(invalid(
+                    "Give the module a name: it is what require() loads it by.",
+                ));
+            }
+            if draft.source.first().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid("Choose the Lua file of the mod the module loads."));
+            }
+        }
         // An edited patch goes back into its own file; a new one into qm.toml.
         let (path, shown) = patch_file(&dir, editing.map_or("qm.toml", |a| a.file.as_str()))?;
         let (text, crlf, bom) = match std::fs::read(&path) {
@@ -1146,7 +1157,17 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
                 "source",
                 d.source.first().and_then(|s| opt_str(s.trim())),
             );
-            set_key(t, "before", opt_str(d.load_before.trim()));
+            let before = d.load_before.trim();
+            // The loader reads `before` with `load_now` only. A patch whose `before` was not
+            // changed here keeps what its file says.
+            if t.get("before").and_then(Item::as_str).unwrap_or_default() != before {
+                set_key(t, "before", opt_str(before));
+                set_key(
+                    t,
+                    "load_now",
+                    (!before.is_empty()).then(|| Value::from(true)),
+                );
+            }
         }
     }
 }
@@ -1496,6 +1517,30 @@ mod tests {
         );
         let back = drafts_of(&text.parse().unwrap(), "qm.toml", true, "");
         assert_eq!(back[0].draft.before, vec!["other:b".to_string()]);
+    }
+
+    #[test]
+    fn load_before_of_a_module_patch_makes_it_load() {
+        let mut doc: DocumentMut = "".parse().unwrap();
+        let mut d = draft(StudioPatchKind::Module);
+        d.id = "m:main".into();
+        d.name = "includes/m".into();
+        d.source = vec!["main.lua".into()];
+        d.load_before = "main.lua".into();
+        let kind = StudioPatchKind::Module;
+        let at = insert_draft(&mut doc, &d, kind, false, None, "qm.toml").unwrap();
+        let text = doc.to_string();
+        assert!(
+            text.contains("before = \"main.lua\"\nload_now = true"),
+            "{text}"
+        );
+        d.load_before = String::new();
+        insert_draft(&mut doc, &d, kind, false, Some(&at), "qm.toml").unwrap();
+        let text = doc.to_string();
+        assert!(
+            !text.contains("before") && !text.contains("load_now"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -435,7 +435,7 @@
   name={sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite")}
   path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
   global={use?.global ?? null}
-  target={use?.target ?? null}
+  target={use?.original ? use.target : null}
 />
 
 <CraterMaker bind:open={cratering} {folder} />
@@ -447,7 +447,7 @@
   name={sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite")}
   path={sprites.mine && sprites.mine.item.sprite.source === "workspace" && sprites.mine.item.sprite.owner === folder ? sprites.mine.item.sprite.path : null}
   global={use?.global ?? null}
-  target={use?.target ?? null}
+  target={use?.original ? use.target : null}
 />
 
 <SpritePicker

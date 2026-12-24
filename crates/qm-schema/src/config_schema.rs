@@ -15,6 +15,15 @@ pub enum ConfigValue {
 }
 
 impl ConfigValue {
+    /// Equal values; a switch's `true`/`false` also matches `1`/`0`, as in the game.
+    pub fn same_as(&self, other: &ConfigValue) -> bool {
+        match (self, other) {
+            (ConfigValue::Bool(b), ConfigValue::Number(n))
+            | (ConfigValue::Number(n), ConfigValue::Bool(b)) => f64::from(u8::from(*b)) == *n,
+            _ => self == other,
+        }
+    }
+
     pub fn as_display_string(&self) -> String {
         match self {
             ConfigValue::Bool(b) => b.to_string(),
@@ -350,6 +359,11 @@ struct ConfigEnvelope {
     config: TomlModConfig,
 }
 
+/// Whether the text is TOML with a `[config]` table.
+fn has_config_table(raw: &str) -> bool {
+    toml::from_str::<toml::Table>(raw).is_ok_and(|t| t.contains_key("config"))
+}
+
 impl ModConfigSchema {
     pub fn from_path(path: &Path) -> Result<Self, String> {
         let raw = std::fs::read_to_string(path)
@@ -362,12 +376,36 @@ impl ModConfigSchema {
     }
 
     pub fn from_toml_str(raw: &str) -> Result<Self, String> {
-        if let Ok(env) = toml::from_str::<ConfigEnvelope>(raw) {
-            return Ok(env.config.into());
+        let read = match toml::from_str::<ConfigEnvelope>(raw) {
+            Ok(env) => return Ok(env.config.into()),
+            // The mistake is in the `[config]` table, not in a file without one.
+            Err(e) if has_config_table(raw) => Err(e),
+            Err(_) => toml::from_str::<TomlModConfig>(raw),
+        };
+        read.map(Into::into).map_err(|e| {
+            let line = e
+                .span()
+                .and_then(|s| raw.get(..s.start))
+                .map_or(1, |before| before.matches('\n').count() + 1);
+            format!("config.toml, line {line}: {}", e.message())
+        })
+    }
+
+    /// What keeps a mod's `config.toml` (or the `[config]` table of its `qm.toml`) from being
+    /// read; None when it reads or there is none.
+    pub fn mistake_in(dir: &Path) -> Option<String> {
+        if dir.join("config.toml").is_file() {
+            return match std::fs::read_to_string(dir.join("config.toml")) {
+                Ok(raw) => Self::from_toml_str(&raw).err(),
+                Err(e) => Some(format!("config.toml: {e}")),
+            };
         }
-        toml::from_str::<TomlModConfig>(raw)
-            .map(Into::into)
-            .map_err(|e| format!("Failed to parse config TOML: {e}"))
+        let raw = std::fs::read_to_string(dir.join("qm.toml")).ok()?;
+        if !has_config_table(&raw) {
+            return None;
+        }
+        let e = Self::from_toml_str(&raw).err()?;
+        Some(e.replacen("config.toml", "[config] in qm.toml", 1))
     }
 
     /// The `[config]` table of a `qm.toml`, or None when it has none.
@@ -824,7 +862,8 @@ fn parse_scalar_array(raw: &str) -> Vec<ConfigValue> {
 }
 
 /// Persistent per-profile mod settings table (`mod_id -> (option_id -> ConfigValue)`),
-/// compatible with `saveModSettings.lua` read/written by `GMenu` in-game.
+/// compatible with `saveModSettings.lua` read/written by `GMenu` in-game. It holds what the player
+/// changed; an option that is not in it has its default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModSettingsStore {
     pub mods: HashMap<String, HashMap<String, ConfigValue>>,
@@ -914,18 +953,25 @@ impl ModSettingsStore {
             .map_err(|e| format!("Failed to write {}: {e}", path.display()))
     }
 
-    /// Resets all options for `mod_id` back to the defaults declared in `schema`.
-    pub fn reset_mod_to_defaults(&mut self, mod_id: &str, schema: &ModConfigSchema) {
-        let mut defaults = HashMap::new();
+    /// Takes out `mod_id`'s values that are the defaults in `schema`, so an update that changes a
+    /// default reaches a player who left the option alone. Files from before 3.3.0 hold every
+    /// option's value. True when something went.
+    pub fn drop_defaults(&mut self, mod_id: &str, schema: &ModConfigSchema) -> bool {
+        let Some(saved) = self.mods.get_mut(mod_id) else {
+            return false;
+        };
+        let before = saved.len();
         for opt in &schema.options {
-            if let Some(ref def_val) = opt.default {
-                defaults.insert(opt.id.clone(), def_val.clone());
+            if let (Some(default), Some(value)) = (&opt.default, saved.get(&opt.id)) {
+                if value.same_as(default) {
+                    saved.remove(&opt.id);
+                }
             }
         }
-        self.mods.insert(mod_id.to_string(), defaults);
+        saved.len() != before
     }
 
-    /// Safe-reset: preserves valid user choices for `mod_id` and resets only unknown or out-of-range keys to defaults.
+    /// Safe-reset: preserves valid user choices for `mod_id` and resets only out-of-range ones to their defaults and drops unknown ones.
     pub fn safe_reset_mod(&mut self, mod_id: &str, schema: &ModConfigSchema) {
         let entry = self.mods.entry(mod_id.to_string()).or_default();
         // A submenu holds no value, so a value saved under its id is dropped too.
@@ -964,15 +1010,12 @@ impl ModSettingsStore {
                     }
                     _ => {}
                 }
-            } else {
-                needs_reset = true;
             }
-            if needs_reset {
-                if let Some(ref def_val) = opt.default {
-                    entry.insert(opt.id.clone(), def_val.clone());
-                }
+            if needs_reset && opt.default.is_some() {
+                entry.remove(&opt.id);
             }
         }
+        self.drop_defaults(mod_id, schema);
     }
 }
 

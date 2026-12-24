@@ -66,6 +66,24 @@ local function has_cannon(veh)
   return false
 end
 
+-- How the game sets the turret's aim at a vehicle, tgt (urb_engine.lua): with the gunner in, but
+-- for two vehicles.
+local function game_aim_vehicle(veh, tgt)
+-- game copy: aim vehicle (begin)
+      if(veh.turret == 1 and (veh.gunner > 0 or (veh.tag == "bofor" and veh.gunner + veh.driver > 0) or (veh.tag == "m10" and veh.gunner + veh.driver > 0))) then
+        veh.turretTargetAngle = math.atan2(veh.y -(tgt.y), veh.x-(tgt.x)) + 1.5
+        if(math.deg(veh.turretTargetAngle) < 0) then
+          veh.turretTargetAngle = veh.turretTargetAngle + math.rad(360)
+        end
+        if(math.deg(veh.turretTargetAngle) > 360) then
+          veh.turretTargetAngle = veh.turretTargetAngle - math.rad(360)
+        end
+-- game copy: aim vehicle (end)
+    return true
+  end
+  return false
+end
+
 -- How the game sets the turret's aim at a soldier, tgt (urb_engine.lua).
 local function game_aim(veh, tgt)
 -- game copy: aim (begin)
@@ -180,12 +198,14 @@ local out = {}
 local dt = 1 / 30
 for _ = 1, math.max(1, math.floor(RUN.seconds / dt + 0.5)) do
   V.ttime = V.ttime + dt
-  -- The game checks its main gun's lock as it aims, with both angles just put into 0 to 360
-  -- there (its turn leaves the turret's within -180 to 180).
+  -- The game checks its main gun's lock as it aims. At a soldier both angles were just put into 0
+  -- to 360 there; at a vehicle only the aim's was, and its turn leaves the turret's within -180
+  -- to 180, so the game never locks on a vehicle to its right.
   local locked = 0
   if veh.turret == 1 and game_marker then
-    game_aim(veh, game_marker)
-    if turretManned(veh) and has_cannon(veh) and math.abs(math.deg(veh.turretTargetAngle) - math.deg(veh.turretCurrentAngle)) < 1 then locked = 1 end
+    local aims = true
+    if RUN.vehicles then aims = game_aim_vehicle(veh, game_marker) else game_aim(veh, game_marker) end
+    if aims and turretManned(veh) and has_cannon(veh) and math.abs(math.deg(veh.turretTargetAngle) - math.deg(veh.turretCurrentAngle)) < 1 then locked = 1 end
   end
   if veh.turret == 1 then game_turn(veh, dt) end
   fired = {}
@@ -239,7 +259,8 @@ for _, c in ipairs(list) do
 end
 if veh.turret == 1 and game_marker then
   if veh.gunner + veh.driver <= 0 then out[#out + 1] = "G crew"
-  elseif not turretManned(veh) then out[#out + 1] = "G unmanned" end
+  elseif not turretManned(veh) then out[#out + 1] = "G unmanned"
+  elseif RUN.vehicles and not game_aim_vehicle(veh, game_marker) then out[#out + 1] = "G gunner" end
 end
 for _, w in ipairs(said) do out[#out + 1] = "W " .. w:gsub("[\r\n]", " ") end
 return table.concat(out, "\n")

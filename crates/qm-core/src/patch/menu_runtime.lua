@@ -42,6 +42,29 @@ local function playClickSound()
   end
 end
 
+-- Runs a mod's function. An error goes to the log with the mod's name and what failed; `once`, for
+-- what runs every frame, writes the same one only once.
+menu.modNames = {}         -- modId -> the name its config gives
+local told = {}
+function menu.call(modId, what, once, fn, ...)
+  local ok, value = pcall(fn, ...)
+  if ok then return true, value end
+  local msg = "[QM.Menu] Error in " .. tostring(menu.modNames[modId] or modId) .. ", " .. what .. ": " .. tostring(value)
+  if not (once and told[msg]) then
+    told[msg] = true
+    print(msg)
+  end
+  return false
+end
+
+-- A checkbox may hold true/false or 1/0, so a rule written with one matches the other.
+local function sameValue(a, b)
+  if a == b then return true end
+  if type(a) == "boolean" and type(b) == "number" then return (a and 1 or 0) == b end
+  if type(b) == "boolean" and type(a) == "number" then return (b and 1 or 0) == a end
+  return false
+end
+
 -- ============================================================================
 -- PERSISTENCE: saveModSettings.lua
 -- ============================================================================
@@ -79,7 +102,27 @@ function menu.loadSavedSettings()
   end
 end
 
+-- Only what the player changed is kept: a value that is the option's default goes, so an update that
+-- changes the default reaches everyone who left the option alone. Files from before 3.3.0 hold every
+-- option's value. True when something went.
+local function dropDefaults()
+  local dropped = false
+  for modId, modData in pairs(menu.optionsByMod) do
+    local saved = menu.savedSettings[modId]
+    if type(saved) == "table" then
+      for _, opt in ipairs(modData.options) do
+        if saved[opt.id] ~= nil and opt.default ~= nil and sameValue(saved[opt.id], opt.default) then
+          saved[opt.id] = nil
+          dropped = true
+        end
+      end
+    end
+  end
+  return dropped
+end
+
 function menu.saveCurrentSettings()
+  dropDefaults()
   if love and love.filesystem then
     local ser = require "includes/ser"
     if ser then
@@ -148,7 +191,7 @@ end
 -- table. A name is looked up when the click happens, so a function defined later still works.
 function menu.runHandler(modId, ref)
   if type(ref) == "function" then
-    pcall(ref)
+    menu.call(modId, "on_click", false, ref)
     return
   end
   if type(ref) ~= "string" then return end
@@ -182,7 +225,7 @@ function menu.runHandler(modId, ref)
       fn = _G[tableName][fnName]
     end
   end
-  if type(fn) == "function" then pcall(fn) end
+  if type(fn) == "function" then menu.call(modId, "on_click " .. ref, false, fn) end
 end
 
 -- ============================================================================
@@ -200,14 +243,6 @@ end
 
 local function isSubmenu(opt)
   return optionTypeOf(opt) == "submenu"
-end
-
--- A checkbox may hold true/false or 1/0, so a rule written with one matches the other.
-local function sameValue(a, b)
-  if a == b then return true end
-  if type(a) == "boolean" and type(b) == "number" then return (a and 1 or 0) == b end
-  if type(b) == "boolean" and type(a) == "number" then return (b and 1 or 0) == a end
-  return false
 end
 
 local function findOption(modId, id)
@@ -350,6 +385,7 @@ function menu.registerOption(modId, modName, def)
       name = modName or modId,
       options = {}
     }
+    menu.modNames[modId] = menu.modNames[modId] or modName
     table.insert(menu.modList, modId)
   end
 
@@ -384,10 +420,6 @@ function menu.registerOption(modId, modName, def)
   local initialVal = def.default
   if menu.savedSettings[modId][def.id] ~= nil then
     initialVal = menu.savedSettings[modId][def.id]
-  else
-    if def.default ~= nil then
-      menu.savedSettings[modId][def.id] = def.default
-    end
   end
 
   _G.QM.settings[modId][def.id] = initialVal
@@ -401,7 +433,7 @@ function menu.registerOption(modId, modName, def)
   end
 
   if def.set and initialVal ~= nil then
-    pcall(def.set, initialVal)
+    menu.call(modId, "set of option " .. tostring(def.id), false, def.set, initialVal)
   end
 end
 
@@ -411,7 +443,7 @@ function menu.getOptionValue(modId, opt)
     return _G.QM.settings[modId][opt.id]
   end
   if opt.get then
-    local ok, val = pcall(opt.get)
+    local ok, val = menu.call(modId, "get of option " .. tostring(opt.id), true, opt.get)
     if ok and val ~= nil then return val end
   end
   return opt.default
@@ -431,7 +463,7 @@ function menu.setOptionValue(modId, opt, newVal)
   menu.saveCurrentSettings()
 
   if opt.set then
-    pcall(opt.set, newVal)
+    menu.call(modId, "set of option " .. tostring(opt.id), false, opt.set, newVal)
   end
 end
 
@@ -478,7 +510,7 @@ end
 function menu.isOptionLocked(modId, opt)
   local l = opt.locked
   if type(l) == "function" then
-    local ok, v = pcall(l)
+    local ok, v = menu.call(modId, "locked of option " .. tostring(opt.id), true, l)
     if ok and v then return true end
   elseif l == true or l == 1 then
     return true
@@ -655,13 +687,6 @@ function menu.registerMenuButton(def)
     def.onClick = function() menu.runHandler(modId, ref) end
   end
 
-  for i, btn in ipairs(menu.menuButtons) do
-    if btn.id == def.id then
-      menu.menuButtons[i] = def
-      return
-    end
-  end
-
   def.priority = def.priority or 50
 
   -- Load image if provided
@@ -700,7 +725,12 @@ function menu.registerMenuButton(def)
     def.iconImage = def.icon
   end
 
-  table.insert(menu.menuButtons, def)
+  -- A card added again takes the old one's place.
+  local at = #menu.menuButtons + 1
+  for i, btn in ipairs(menu.menuButtons) do
+    if btn.id == def.id then at = i break end
+  end
+  menu.menuButtons[at] = def
   table.sort(menu.menuButtons, function(a, b) return (a.priority or 50) > (b.priority or 50) end)
 end
 
@@ -743,6 +773,7 @@ function menu.applyConfigs(compiledData)
   -- Register mod configs
   for modId, cfg in pairs(compiledData) do
     local modName = cfg.name or modId
+    menu.modNames[modId] = modName
 
     -- Options
     if cfg.options then
@@ -767,6 +798,9 @@ function menu.applyConfigs(compiledData)
       end
     end
   end
+
+  -- Written at once: with the next version's defaults it could no longer be told what was changed.
+  if dropDefaults() then menu.saveCurrentSettings() end
 
   if player and _G.QM and _G.QM.syncToPlayer then
     _G.QM.syncToPlayer(player)

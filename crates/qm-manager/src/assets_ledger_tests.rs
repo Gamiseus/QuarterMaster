@@ -74,6 +74,7 @@ fn faction(id: &str, root: &Path) -> LoadedFaction {
             waves: Vec::new(),
             civilians: Vec::new(),
             resources: Default::default(),
+            bodies: Default::default(),
             own_size: Default::default(),
             worn_from: Default::default(),
             vehicle_variants: Vec::new(),
@@ -411,6 +412,7 @@ fn a_faction_loads_after_every_mod_and_is_left_out_by_slot() {
     );
     f.faction.weapons.push(ResolvedWeapon {
         tag: "m1".into(),
+        name: None,
         mode: "reskin".into(),
         based_on: None,
         top: Some("weapons/mosin_top.png".into()),
@@ -608,7 +610,7 @@ fn a_file_name_the_game_has_in_several_folders_fills_them_all() {
     let listing = game(&["sprites/icon.png", "ui/icon.png", "sounds/icon.wav"]);
     // `assets/gfx/...` is the sprites folder; `assets/extra/...` has no folder of its own.
     let exact = manifest("exact", d, &["assets/gfx/icon.png"]);
-    let loose = manifest("loose", d, &["assets/cheevos/icon.png"]);
+    let loose = manifest("loose", d, &["assets/splash/icon.png"]);
     let l = ledger(&[exact, loose], &[], Some(&listing), &[]);
     let sprites = l.slot("sprites/icon").unwrap();
     assert_eq!(sprites.claims.len(), 2);
@@ -625,6 +627,25 @@ fn a_file_name_the_game_has_in_several_folders_fills_them_all() {
         l.slot("sounds/icon").is_none(),
         "an image never fills a sound"
     );
+}
+
+/// An image in the wrong one of `sprites`, `ui` and `cheevos` replaces nothing in the game, so it
+/// is not counted against the game's.
+#[test]
+fn an_image_in_the_wrong_folder_replaces_nothing() {
+    let listing = game(&["ui/button.png", "splash/art.png"]);
+    let slots = |folder, stem| slots_for(Some(&listing), folder, stem, AssetKind::Image).0;
+    assert_eq!(slots("sprites", "button"), ["sprites/button"]);
+    assert_eq!(slots("ui", "button"), ["ui/button"]);
+    assert_eq!(slots("sprites", "art"), ["splash/art"], "any other folder still does");
+
+    let index = qm_core::patch::loader::VanillaAssetIndex::from_archive_paths(
+        ["ui/button.png", "splash/art.png"],
+        ["button = love.graphics.newImage(\"ui/button.png\")\n"],
+    );
+    let replaces = |rel: &str| index.overrides(&classify_asset_relative_path(rel).unwrap());
+    assert!(!replaces("assets/sprites/button.png") && !replaces("assets/cheevos/button.png"));
+    assert!(replaces("assets/ui/button.png") && replaces("assets/sprites/art.png"));
 }
 
 #[test]

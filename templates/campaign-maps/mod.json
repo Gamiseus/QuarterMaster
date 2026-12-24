@@ -7,9 +7,9 @@
   "authors": [
     "Your Name"
   ],
-  "description": "The Campaign's maps: which of the game's map builders makes the battle at each step, no snow, and the ground of one sector as sand.",
+  "description": "The Campaign's maps: which of the game's map builders makes the battle at each step, no snow, and sand patches on the ground of one sector.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "campaign_maps",
     "campaign_where"

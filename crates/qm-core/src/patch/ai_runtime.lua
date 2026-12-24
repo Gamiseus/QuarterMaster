@@ -10,7 +10,8 @@
 --   QM.AI.target(who, enemy)           who fires at enemy (a soldier or a vehicle) whenever he
 --                                      can; nil clears it. For a soldier, a vehicle the game's
 --                                      soldiers would not fire at (no one aboard) is refused,
---                                      and the order ends when it empties
+--                                      and the order ends when it empties; a soldier who is
+--                                      down (10 health or less) is refused the same way
 --   QM.AI.worth(vehicle)               whether the game's soldiers fire at that vehicle
 --   QM.AI.move(who, x, y[, force])     who goes to x, y; force: no stopping on the way
 --   QM.AI.on_route(fn, owner)          fn(who, x, y) -> { { x, y }, ... } or nil: the spots a
@@ -72,6 +73,9 @@ do
       return aboard > 0 or ARMED[v.tag] == true
     end
     M.worth = worth
+
+    -- The game fires at no soldier who is down.
+    local function down(e) return (tonumber(e.health) or 0) <= 10 end
 
     -- Hooks ----------------------------------------------------------------------------------
 
@@ -187,6 +191,7 @@ do
       if enemy.faction == who.faction then warn("a target is of the other side") return false end
       local enemy_vehicle = is_vehicle(enemy)
       if enemy_vehicle and not is_vehicle(who) and not worth(enemy) then return false end
+      if not enemy_vehicle and down(enemy) then return false end
       local o = order_of(who)
       o.target = enemy
       o.target_vehicle = enemy_vehicle
@@ -291,10 +296,15 @@ do
 
     local function empty(o) return not (o.target or o.move or o.hold or o.state) end
 
-    -- An ordered target still there: alive, and for a soldier a vehicle still worth firing at.
+    -- An order's target is gone: dead, or for a soldier a vehicle no longer worth firing at.
+    local function over(o)
+      return not alive(o.target) or (o.target_vehicle and not o.vehicle and not worth(o.target)) or false
+    end
+
+    -- One to fire at now. While a soldier is down the order waits, for the game fires at none:
+    -- he may get up, and a mod that finishes the wounded goes by the order.
     local function standing(o)
-      local e = o.target
-      return alive(e) and not (o.target_vehicle and not o.vehicle and not worth(e))
+      return not over(o) and (o.target_vehicle or not down(o.target))
     end
 
     function M.order(who)
@@ -310,7 +320,7 @@ do
 
     -- After the game's update: each order put back where the game moved it.
     local function apply_soldier(s, o)
-      if o.target and not standing(o) then o.target = nil end
+      if o.target and over(o) then o.target = nil end
       if o.state then
         local st = o.state
         local pinned = (tonumber(s.pinned) or 0) ~= 0
@@ -352,7 +362,7 @@ do
     end
 
     local function apply_vehicle(v, o)
-      if o.target and not standing(o) then o.target = nil end
+      if o.target and over(o) then o.target = nil end
       if o.hold then
         local h = o.hold
         if h.till and M.clock >= h.till then
@@ -486,7 +496,7 @@ do
       end
       local o = M.orders[soldier]
       local e = o and o.target
-      if not e or not alive(e) or o.target_vehicle then return ordered_turn(game, soldier, i, ...) end
+      if not e or not standing(o) or o.target_vehicle then return ordered_turn(game, soldier, i, ...) end
       local r = { ordered_turn(game, soldier, i, ...) }
       pin_gunner(soldier, e)
       return (table.unpack or unpack)(r)

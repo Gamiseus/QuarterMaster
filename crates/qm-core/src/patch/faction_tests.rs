@@ -633,6 +633,13 @@ place = [{ object = "crate", image = "sandBags", at = [1200, 300] }]
     assert!(payload.contains(r#"["image"]="sandBags""#), "{payload}");
     assert!(payload.contains(r#"["map"]="#), "{payload}");
     assert!(errs.is_empty(), "{errs:?}");
+    // An ability's place on the clicked spot needs the click hook.
+    assert!(
+        loaded
+            .iter()
+            .any(|(p, ..)| p.id() == Some("qm_ordnance_click")),
+        "the click hook"
+    );
 }
 
 /// A condition's objective reaches the game as data, its target object's image as a path, and
@@ -984,9 +991,18 @@ fn patches_match_the_vanilla_sources_once() {
         return;
     }
     let dir = TempDir::new().unwrap();
-    let lf = loaded(&red_army_mod(dir.path()));
+    let root = red_army_mod(dir.path());
+    write(
+        &root,
+        "faction.toml",
+        &format!("{RED_ARMY}\n[standard_issue]\nkeep = [\"springfield\"]\n"),
+    );
+    let patches = build_faction_patches(&[loaded(&root)], None);
+    assert!(patches
+        .iter()
+        .any(|p| p.id() == Some("qm_factions_keeps_springfield")));
     let mut patched_main = None;
-    for patch in build_faction_patches(&[lf], None) {
+    for patch in patches {
         let (target, entry, text) = match &patch {
             Patch::Pattern(p) => {
                 let target = p.target.primary().to_string();
@@ -1023,6 +1039,8 @@ fn patches_match_the_vanilla_sources_once() {
             patched_main = Some(rope.to_string());
         } else if patch.id() == Some("qm_factions_vehicle_label") {
             assert!(text.contains("__qm_vehicle_label(player.deployedVehicles[id])"));
+        } else if patch.id() == Some("qm_factions_keeps_springfield") {
+            assert!(text.contains("__qm_keeps_springfield(player.deployedTroops[i]))) then"));
         } else if patch.id() == Some("qm_factions_magazines") {
             // The patched addParticle drops a faction's magazine and still drops the game's.
             let Some(lua) = lua_exe() else { continue };
@@ -1360,6 +1378,16 @@ ammo = "magazine"
         !got.iter().any(|i| i.starts_with("qm_weapons_fires")),
         "{got:?}"
     );
+    // A pick-up's own weapon with no behaviour of its own: its magazine has to reload.
+    let pickup = r#"
+[[weapons]]
+tag = "ptrd"
+based_on = "springfield"
+replaces_pickup = "boysRifle"
+
+[hooks]"#;
+    write(&root, "faction.toml", &RED_ARMY.replace("\n[hooks]", pickup));
+    assert_eq!(ids(loaded(&root)), ["qm_weapons_prone_ready"]);
 }
 
 /// A file with an `[axis]` half: two factions, one per side, sharing the id. Picking keeps the
@@ -2440,6 +2468,11 @@ reveal = 20
 cost = { command = 3 }
 "#,
     );
+    write(
+        &m,
+        "qm/more.toml",
+        "[manifest]\nversion = \"1.0.0\"\n[buffs.lamp]\npin_resist = 1\ndrain = { battery = 2, other = 4 }\n",
+    );
     let (loaded, errs) = crate::patch::loader::load_patches_reporting(dir.path()).unwrap();
     let payload = loaded
         .iter()
@@ -2459,6 +2492,24 @@ cost = { command = 3 }
             && payload.contains(r#"["cost"]="#),
         "{payload}"
     );
+    // Its own resources by their full ids, wherever in the mod's files: another mod can have a
+    // battery too.
+    let all: String = loaded
+        .iter()
+        .filter_map(|(p, ..)| match p {
+            Patch::Pattern(pp) => Some(pp.payload.as_str()),
+            _ => None,
+        })
+        .filter(|t| t.contains("QM.Data.apply(\"example_mod\""))
+        .collect();
+    for want in [
+        r#"["example_mod:battery"]=1"#,
+        r#"["example_mod:command"]=3"#,
+        r#"["example_mod:battery"]=2"#,
+        r#"["other"]=4"#,
+    ] {
+        assert!(all.contains(want), "{want}: {all}");
+    }
 }
 
 /// A mod of nothing but mod.json and structures.toml loads; its profiles reach the game as

@@ -119,6 +119,22 @@ fn count(
     Some([lo as u32, hi.min(i64::from(u32::MAX)) as u32])
 }
 
+/// Vehicles of `[[waves]]` the game puts at a place it is given: a wave has none for them.
+pub fn check_wave_places(waves: &[WaveDef], diags: &mut Vec<ManifestDiagnostic>) {
+    for (i, w) in waves.iter().enumerate() {
+        for (j, v) in w.vehicles.iter().enumerate() {
+            if vanilla::vehicle_side(&v.tag) == Some(Side::Axis)
+                && vanilla::vehicle_spawn(&v.tag).is_some_and(|(_, xy)| xy)
+            {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "waves[{i}].vehicles[{j}].tag: \"{}\" needs a place and a wave gives none, so it stands in the map's top left corner. Send it with QM.Waves.spawn and an x and y.",
+                    v.tag
+                )));
+            }
+        }
+    }
+}
+
 /// Checks `[[waves]]`. None when an entry has an error. `known`: the weapons the faction itself
 /// makes, besides the game's.
 pub fn resolve_waves(

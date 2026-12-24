@@ -63,8 +63,8 @@ end
 -- thing in love.mousereleased (main.lua makes that function after this file loads).
 function ExampleMod.released(x, y, button)
   if mousePrompt ~= ExampleMod.SANDBAGS_PROMPT or mousePromptLock ~= 0 then return end
-  if button == 2 then
-    mousePrompt = 0                       -- a right click puts the button away
+  if button == 2 or player.gameState ~= 0 then
+    mousePrompt = 0                       -- a right click, or one in the menus, puts the button away
   elseif button == 1 and distanceCheck(x, y, selectionX, selectionY) < 25 then  -- a click, not a drag
     mousePrompt = 0
     mousePromptLock = 1                   -- the game's own click code leaves this click alone

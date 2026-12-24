@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,7 +7,7 @@ use std::process::Command;
 use qm_core::handshake::{GluePatchEntry, LaunchConfig, LoadOrderPlan, StackMode};
 use qm_core::lenient::Lenient;
 use qm_core::patch::Priority;
-use qm_schema::{ModManifest, ModSettingsStore, SaveSummary};
+use qm_schema::{ConfigValue, ModManifest, ModSettingsStore, SaveSummary};
 
 use crate::library::{copy_directory_clean, copy_directory_skipping, InstalledMod};
 use crate::solver::{resolve_load_order, LoadOrderResolution};
@@ -333,6 +333,9 @@ impl From<String> for ActivateError {
 /// Files in the staged Mods folder that the launcher writes; the overwrite bucket never
 /// replaces them.
 const LAUNCHER_OWNED: [&str; 2] = ["qm/load-order.json", "qm/launch-config.json"];
+
+/// Mods the player leaves out, one folder name a line, in the profile's folder.
+const BLACKLIST_FILE: &str = "blacklist.txt";
 
 fn is_launcher_owned(rel: &Path) -> bool {
     let rel = rel
@@ -1204,19 +1207,37 @@ impl QuarterMasterPaths {
             ModSettingsStore::from_path(&self.profiles_dir.join(id_b).join("saveModSettings.lua"))
                 .unwrap_or_default();
 
+        // An option one of them does not hold has its default there.
+        let installed = self.list_installed_mods();
         let mut setting_diffs = Vec::new();
-        for (mod_id, opts_a) in &store_a.mods {
-            if let Some(opts_b) = store_b.mods.get(mod_id) {
-                for (opt_id, val_a) in opts_a {
-                    if let Some(val_b) = opts_b.get(opt_id) {
-                        if val_a != val_b {
-                            setting_diffs.push((
-                                mod_id.clone(),
-                                opt_id.clone(),
-                                val_a.as_display_string(),
-                                val_b.as_display_string(),
-                            ));
-                        }
+        let none = HashMap::new();
+        let mod_ids: BTreeSet<&String> = store_a.mods.keys().chain(store_b.mods.keys()).collect();
+        for mod_id in mod_ids {
+            let enabled = |p: &ModProfile| p.enabled_mods.contains(mod_id);
+            let stored = store_a.mods.contains_key(mod_id) && store_b.mods.contains_key(mod_id);
+            if !stored && !(enabled(&pa) && enabled(&pb)) {
+                continue;
+            }
+            let opts_a = store_a.mods.get(mod_id).unwrap_or(&none);
+            let opts_b = store_b.mods.get(mod_id).unwrap_or(&none);
+            let default = |opt_id: &String| {
+                let m = installed.iter().find(|m| m.manifest.id == *mod_id)?;
+                let options = &m.config_schema.as_ref()?.options;
+                options.iter().find(|o| o.id == *opt_id)?.default.clone()
+            };
+            let opt_ids: BTreeSet<&String> = opts_a.keys().chain(opts_b.keys()).collect();
+            for opt_id in opt_ids {
+                let value = |opts: &HashMap<String, ConfigValue>| {
+                    opts.get(opt_id).cloned().or_else(|| default(opt_id))
+                };
+                if let (Some(a), Some(b)) = (value(opts_a), value(opts_b)) {
+                    if !a.same_as(&b) {
+                        setting_diffs.push((
+                            mod_id.clone(),
+                            opt_id.clone(),
+                            a.as_display_string(),
+                            b.as_display_string(),
+                        ));
                     }
                 }
             }
@@ -1380,12 +1401,24 @@ impl QuarterMasterPaths {
 
     /// The campaign save file the slot holds now: the live one for the active slot, else its copy.
     pub fn slot_save_file(&self, save_profile_id: &str) -> Option<PathBuf> {
+        self.slot_file(save_profile_id, "saveMNB3.lua")
+    }
+
+    /// The Campaign, Classic and Mazocore saves the slot holds now, each as `slot_save_file`.
+    pub fn slot_game_saves(&self, save_profile_id: &str) -> Vec<PathBuf> {
+        ["saveMNB3.lua", "saveMNB2.lua", "saveMazocore.lua"]
+            .iter()
+            .filter_map(|f| self.slot_file(save_profile_id, f))
+            .collect()
+    }
+
+    fn slot_file(&self, save_profile_id: &str, name: &str) -> Option<PathBuf> {
         let settings = self.load_settings();
         if settings.active_save_profile_id == save_profile_id {
             if let Some(f) = settings
                 .save_dir_path
                 .as_ref()
-                .map(|d| d.join("saveMNB3.lua"))
+                .map(|d| d.join(name))
                 .filter(|f| f.is_file())
             {
                 return Some(f);
@@ -1395,7 +1428,7 @@ impl QuarterMasterPaths {
             .saves_dir
             .join(save_profile_id)
             .join("active")
-            .join("saveMNB3.lua");
+            .join(name);
         f.is_file().then_some(f)
     }
 
@@ -1577,7 +1610,39 @@ impl QuarterMasterPaths {
 
     /// Inspects a save profile's `saveMNB3.lua` (or the live `%APPDATA%\mnb\saveMNB3.lua`)
     /// using the defensive zero-execution `SaveSummary` parser, caching parsed results by SHA-256 hash (Section 11).
+    /// `mod_data` is of the Campaign, Classic and Mazocore saves together.
     pub fn inspect_save_profile(&self, save_profile_id: &str) -> Result<SaveSummary, String> {
+        let mut summary = self.inspect_campaign_save(save_profile_id)?;
+        for file in self.slot_game_saves(save_profile_id) {
+            if file.ends_with("saveMNB3.lua") {
+                continue;
+            }
+            // A Classic or Mazocore save that cannot be read hides only its own mod data.
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            if !raw.contains(qm_schema::MOD_SAVE_PREFIX) {
+                continue;
+            }
+            let more = SaveSummary::from_ser_str("", &raw)
+                .map(|s| s.mod_data)
+                .unwrap_or_default();
+            for d in more {
+                match summary.mod_data.iter_mut().find(|m| m.field == d.field) {
+                    Some(m) => {
+                        m.keys.extend(d.keys);
+                        m.keys.sort();
+                        m.keys.dedup();
+                    }
+                    None => summary.mod_data.push(d),
+                }
+            }
+        }
+        summary.mod_data.sort_by(|a, b| a.mod_id.cmp(&b.mod_id));
+        Ok(summary)
+    }
+
+    fn inspect_campaign_save(&self, save_profile_id: &str) -> Result<SaveSummary, String> {
         let settings = self.load_settings();
         let slot_file = self
             .saves_dir
@@ -2314,8 +2379,8 @@ impl QuarterMasterPaths {
             dev_hot_reload: false,
             run_id: None,
             // Of every installed mod, enabled or not: the game needs it for the mods that
-            // are off (Phase E D87). Not for a test launch without mods, which must leave
-            // the save as it is.
+            // are off (Phase E D87). Not for a launch without mods: the weapons of mods become
+            // the K98 in that run, and the backup made before it is what protects the save.
             save_content: installed
                 .iter()
                 .filter(|_| !without_mods)
@@ -2355,6 +2420,20 @@ impl QuarterMasterPaths {
             } else {
                 copy_directory_skipping(&overwrite_dir, &profile_mods_dir, &is_launcher_owned)
             };
+        }
+
+        // The player's own blacklist.txt has its place beside overwrite/, which can be cleared.
+        // One in overwrite/qm/ counts too.
+        let own_blacklist = profile_dir.join(BLACKLIST_FILE);
+        if own_blacklist.is_file() && !without_mods {
+            let staged = profile_mods_dir.join("qm").join(BLACKLIST_FILE);
+            let written = fs::read_to_string(&own_blacklist).and_then(|own| {
+                let more = fs::read_to_string(&staged).unwrap_or_default();
+                fs::write(&staged, format!("{}\n{more}", own.trim_end()))
+            });
+            if let Err(e) = written {
+                warnings.push(format!("The profile's {BLACKLIST_FILE} was not used: {e}"));
+            }
         }
 
         #[cfg(any(test, feature = "test-seams"))]
@@ -3643,6 +3722,28 @@ mod tests {
         let cfg = LaunchConfig::load_from_mod_dir(&staged).unwrap().unwrap();
         assert!(!cfg.vanilla_mode);
         assert_eq!(paths.load_settings().active_profile_id, "default");
+    }
+
+    #[test]
+    fn the_profiles_blacklist_is_staged_and_outlives_a_cleared_overwrite() {
+        let (_t, paths) = paths_with_default();
+        let profile = paths.profiles_dir.join("default");
+        let staged = || {
+            let _ = paths.activate_profile_reporting("default").unwrap();
+            let text = fs::read_to_string(profile.join("Mods/qm/blacklist.txt"));
+            text.map(|t| t.lines().map(str::to_string).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        assert!(staged().is_empty());
+        fs::create_dir_all(profile.join("overwrite/qm")).unwrap();
+        fs::write(profile.join("overwrite/qm/blacklist.txt"), "old_place\n").unwrap();
+        assert_eq!(staged(), ["old_place"]);
+        fs::write(profile.join("blacklist.txt"), "mod_a\nmod_b").unwrap();
+        assert_eq!(staged(), ["mod_a", "mod_b", "old_place"]);
+        assert_eq!(paths.clear_overwrite_files("default").unwrap(), 1);
+        assert_eq!(staged(), ["mod_a", "mod_b"]);
+        fs::remove_file(profile.join("blacklist.txt")).unwrap();
+        assert!(staged().is_empty(), "nothing is left behind");
     }
 
     #[test]

@@ -6,14 +6,14 @@
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 
-local function alive(e) return e.dead ~= 1 and e.health > 0 end
+local function alive(e, least) return e.dead ~= 1 and e.health > (least or 0) end
 
 -- Snipers: once a second, an officer or a radioman in sight, held for 20 s.
 QM.AI.on({ side = "axis", class = "sniper" }, function(s)
   local now = QM.AI.order(s)
   if now and now.target then return end
   for _, e in ipairs(player.deployedTroops) do
-    if e.faction == "allied" and (e.spec == "officer" or e.spec == "comms") and alive(e) and los3(s, e) then
+    if e.faction == "allied" and (e.spec == "officer" or e.spec == "comms") and alive(e, 10) and los3(s, e) then   -- at 10 health he is down
       QM.AI.target(s, e)
       QM.AI.hold(s, 20)
       return
@@ -25,7 +25,7 @@ end, 1)
 QM.AI.on({ side = "axis", class = "officer" }, function(s)
   if QM.AI.order(s) then return end
   for _, e in ipairs(player.deployedTroops) do
-    if e.faction == "allied" and alive(e) and (e.x - s.x) ^ 2 + (e.y - s.y) ^ 2 < 400 ^ 2 then
+    if e.faction == "allied" and alive(e, 10) and (e.x - s.x) ^ 2 + (e.y - s.y) ^ 2 < 400 ^ 2 then
       QM.AI.state(s, "point", 3)
       return
     end
@@ -48,12 +48,12 @@ end, 0.5)
 QM.Events.on("wave_start", function(wave)
   local n = 0
   for _, s in ipairs(player.deployedTroops) do
-    if s.faction == "axis" and (s.spec == "" or s.spec == "rifle") and alive(s) then
+    if s.faction == "axis" and (s.spec == "" or s.spec == "rifle") and alive(s, 10) then
       n = n + 1
       if n % 4 == 0 then
         local best, bd
         for _, e in ipairs(player.deployedTroops) do
-          if e.faction == "allied" and alive(e) then
+          if e.faction == "allied" and alive(e, 10) then
             local d = (e.x - s.x) ^ 2 + (e.y - s.y) ^ 2
             if not best or d < bd then best, bd = e, d end
           end

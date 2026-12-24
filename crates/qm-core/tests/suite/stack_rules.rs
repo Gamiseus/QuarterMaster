@@ -48,6 +48,7 @@ fn rule(below: Option<&str>, above: Option<&str>, source: RuleSource) -> StackRu
         below: below.map(str::to_string),
         above: above.map(str::to_string),
         source,
+        seq: 0,
     }
 }
 
@@ -292,6 +293,26 @@ fn a_plan_rule_waits_for_a_mod_that_is_not_loaded() {
         .find(|b| b.fix_id == "fx_wait" && matches!(b.status, BindingStatus::Waiting { .. }));
     assert!(waiting.is_some(), "{:?}", table.plan_report.bindings);
     assert_eq!(stack(&run(&table)), LEGACY);
+}
+
+/// Two rules of the profile that contradict each other, one on each patch: the later one holds,
+/// whichever patch is first in the table.
+#[test]
+fn the_later_of_two_equal_rules_holds() {
+    for (dumper_seq, want) in [(1, [TO, DUMPER, GSE, GMENU, GCORE]), (0, LEGACY)] {
+        let mut table = directives(StackMode::Legacy);
+        let below = StackRuleSpec {
+            seq: dumper_seq,
+            ..rule(Some(TO), None, mine("fx_a"))
+        };
+        let other = StackRuleSpec {
+            seq: 1 - dumper_seq,
+            ..rule(Some(DUMPER), None, mine("fx_b"))
+        };
+        add_rule(&mut table, DUMPER, below);
+        add_rule(&mut table, TO, other);
+        assert_eq!(stack(&run(&table)), want, "{dumper_seq}");
+    }
 }
 
 #[test]

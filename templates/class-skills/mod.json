@@ -7,9 +7,9 @@
   "authors": [
     "Your Name"
   ],
-  "description": "A fourth skill for the riflemen, and class skills changed, given code or another class's skill, removed, moved and added past level 3.",
+  "description": "A fourth skill for the riflemen, and class skills changed, given code or another class's skill, removed, unlocked earlier and added past level 3.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "skills",
     "buffs",

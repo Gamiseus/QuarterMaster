@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "../../../lib/i18n.svelte";
+  import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge, Button, ConfirmDialog, Dialog } from "../../../components/ui";
   import type { CatalogEntry, CatalogVersion } from "../../../lib/bindings";
   import { formatLicense, formatUpdated } from "../../../lib/catalog/format";
@@ -24,6 +24,10 @@
   const versions = $derived(entry.versions ?? []);
   // Why the game would skip the latest with this QuarterMaster (its min_qm or qm_features).
   const latestSkip = $derived(versions.find((v) => v.download_url === entry.download_url)?.skipped ?? null);
+  // A reason that holds for every version (a mod the game no longer needs) is said once, above the list.
+  const everySkip = $derived(latestSkip && versions.every((v) => v.skipped === latestSkip) ? latestSkip : null);
+  // The reasons follow a mod's name and have no period: "needs QuarterMaster 3.1.0 or newer (this is 3.0.2)".
+  const skipText = (name: string, why: string) => t("mods.catalog_card.skipped", { name, reason: qm(why) });
   const installVersion = (v: CatalogVersion) => {
     versionsOpen = false;
     catalog.installVersion(entry, v).catch(() => {});
@@ -49,7 +53,8 @@
       {#if entry.stargazers_count > 0}<div><dt>{t("mods.catalog_card.stars")}</dt><dd>{entry.stargazers_count}</dd></div>{/if}
     {/if}
     {#if entry.latest_version}<div><dt>{t("common.version")}</dt><dd>{entry.latest_version}</dd></div>{/if}
-    <div><dt>{t("mods.catalog_card.updated")}</dt><dd>{formatUpdated(entry.updated_at)}</dd></div>
+    <!-- A release found before the mod list names it can have no date. -->
+    {#if entry.updated_at}<div><dt>{t("mods.catalog_card.updated")}</dt><dd>{formatUpdated(entry.updated_at)}</dd></div>{/if}
     {#if !nexus}
       <div><dt>{t("mods.catalog_card.license")}</dt><dd>{formatLicense(entry.license)}</dd></div>
     {/if}
@@ -60,6 +65,9 @@
         <li><Badge>{topic}</Badge></li>
       {/each}
     </ul>
+  {/if}
+  {#if latestSkip}
+    <p class="skip">{skipText(entry.name, latestSkip)}</p>
   {/if}
   <footer class="actions">
     {#if nexus}
@@ -78,8 +86,6 @@
       {/if}
       {#if reason}
         <span class="qm-muted reason">{reason}</span>
-      {:else if latestSkip}
-        <span class="qm-muted reason">{latestSkip}</span>
       {/if}
     {/if}
   </footer>
@@ -98,6 +104,7 @@
   title={t("mods.catalog_card.versions_title", { name: entry.name })}
   description={t("mods.catalog_card.versions_body")}
 >
+  {#if everySkip}<p class="skip">{skipText(entry.name, everySkip)}</p>{/if}
   <ul class="versions" aria-label={t("mods.catalog_card.versions_list", { name: entry.name })}>
     {#each versions as v (v.download_url)}
       <li class="version">
@@ -107,11 +114,12 @@
           {#if v.download_url === entry.download_url}<Badge>{t("mods.catalog_card.versions_latest")}</Badge>{/if}
           {#if entry.installed && v.version === entry.installed_version}<Badge tone="ok">{t("mods.catalog_card.versions_yours")}</Badge>{/if}
         </span>
-        {#if v.skipped}<span class="qm-muted when">{v.skipped}</span>{:else if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
+        {#if v.released_at}<span class="qm-muted when">{formatUpdated(v.released_at)}</span>{/if}
         <!-- Only the latest is filled: the one recommended. Older ones and betas are framed. -->
         <Button size="sm" variant={v.download_url === entry.download_url ? "primary" : "secondary"} disabled={reason !== null} onclick={() => installVersion(v)}>
           {entry.installed && v.version === entry.installed_version ? t("plan.reinstall") : t("mods.catalog_card.install_version", { version: v.version })}
         </Button>
+        {#if v.skipped && !everySkip}<p class="skip why">{skipText(`${entry.name} ${v.version}`, v.skipped)}</p>{/if}
       </li>
     {/each}
   </ul>
@@ -129,6 +137,7 @@
 
   .version {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--qm-space-3);
     padding: var(--qm-space-2) 0;
@@ -150,6 +159,22 @@
   .when {
     font-size: var(--qm-text-12);
   }
+
+  .skip {
+    margin: 0;
+    color: var(--qm-warn);
+    font-size: var(--qm-text-12);
+  }
+
+  .skip + .versions {
+    margin-top: var(--qm-space-3);
+  }
+
+  /* Under its version, over the whole row. */
+  .why {
+    flex-basis: 100%;
+  }
+
   .card {
     display: flex;
     flex-direction: column;

@@ -9,7 +9,7 @@ use zip::ZipArchive;
 use qm_core::patch::PatchFile;
 use qm_schema::{
     sha256_hex, IntegrityManifest, IntegrityVerifyResult, ModConfigSchema, ModManifest,
-    ParsedVersion, SecurityScanReport,
+    ModSettingsStore, ParsedVersion, SecurityScanReport,
 };
 
 use crate::storage::QuarterMasterPaths;
@@ -256,6 +256,14 @@ impl QuarterMasterPaths {
         if !workspace_mods_dir.is_dir() {
             return Ok(Vec::new());
         }
+        // Workspace mode runs the folders themselves: a copy would take a link's place.
+        let same = |ws: &Path| {
+            dunce::canonicalize(ws).ok() == dunce::canonicalize(workspace_mods_dir).ok()
+        };
+        let own = self.load_settings().workspace_mods_dir;
+        if self.workspace_mode && own.as_deref().is_some_and(same) {
+            return self.link_workspace_mods(workspace_mods_dir);
+        }
         let mut synced = Vec::new();
         let entries = fs::read_dir(workspace_mods_dir)
             .map_err(|e| format!("Failed to read {}: {e}", workspace_mods_dir.display()))?;
@@ -266,7 +274,7 @@ impl QuarterMasterPaths {
                 continue;
             }
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if dir_name.starts_with('.') || dir_name == "qm" {
+            if dir_name.starts_with(['.', '_']) || dir_name == "qm" {
                 continue;
             }
             if path.join("qm.toml").is_file()
@@ -431,7 +439,7 @@ impl QuarterMasterPaths {
             let mut mod_roots = find_mod_roots_in_tree(root);
             if mod_roots.is_empty() {
                 if !allow_unmanaged {
-                    return Err(format!("No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{fallback_name}'."));
+                    return Err(format!("{NO_MOD_FILES} '{fallback_name}'."));
                 }
                 mod_roots.push(root.to_path_buf());
             }
@@ -631,8 +639,7 @@ impl QuarterMasterPaths {
         if mod_roots.is_empty() {
             if !allow_unmanaged {
                 return Err(format!(
-                    "No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{}'. Pass `allow_unmanaged = true` to import as an unmanaged mod.",
-                    fallback_name
+                    "{NO_MOD_FILES} '{fallback_name}'. Pass `allow_unmanaged = true` to import as an unmanaged mod."
                 ));
             }
             mod_roots.push(root.to_path_buf());
@@ -685,6 +692,7 @@ impl QuarterMasterPaths {
 
             let policy = conflict_policy.unwrap_or("upgrade");
             if let Some(prev) = existing_mods.iter().find(|m| m.manifest.id == manifest.id) {
+                self.drop_default_options(prev);
                 if prev.manifest.version != manifest.version {
                     upgraded_from_versions
                         .push((manifest.id.clone(), prev.manifest.version.clone()));
@@ -788,6 +796,38 @@ impl QuarterMasterPaths {
             upgraded_from_versions,
             cas_deduplicated_files,
         })
+    }
+
+    /// Before another version of `installed` comes in: takes the options no player changed out of
+    /// every profile's settings, while the defaults they were left at are still known. From then on
+    /// they follow the new version's.
+    fn drop_default_options(&self, installed: &InstalledMod) {
+        let id = &installed.manifest.id;
+        let settings = self.load_settings();
+        self.capture_live_mod_settings(&settings.active_profile_id);
+        for prof in self.list_profiles() {
+            let path = self.profiles_dir.join(&prof.id).join("saveModSettings.lua");
+            let Ok(mut store) = ModSettingsStore::from_path(&path) else {
+                continue;
+            };
+            let schema = match prof.pinned_versions.get(id) {
+                Some(v) if *v != installed.manifest.version => {
+                    ModConfigSchema::from_mod_dir(&self.library_dir.join(id).join(v))
+                        .ok()
+                        .flatten()
+                }
+                _ => installed.config_schema.clone(),
+            };
+            if !schema.is_some_and(|s| store.drop_defaults(id, &s)) {
+                continue;
+            }
+            let _ = store.save_to_path(&path);
+            if prof.id == settings.active_profile_id {
+                if let Some(dir) = &settings.save_dir_path {
+                    let _ = store.save_to_path(&dir.join("saveModSettings.lua"));
+                }
+            }
+        }
     }
 
     /// The real version folders of a mod (links, which are workspace mods, are left out).
@@ -1254,6 +1294,8 @@ pub fn has_supported_assets_dir(mod_dir: &Path) -> bool {
 
 /// Discovers all mod root directories inside `root`: those with a `qm.toml` / `quartermaster.toml`,
 /// a `faction.toml` (a faction mod has no patch file), or a supported `assets/` directory.
+const NO_MOD_FILES: &str = "No `qm.toml`, `faction.toml`, `structures.toml`, `sounds.toml` or supported `assets/` directory found in";
+
 fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
     let mut mod_roots = Vec::new();
     for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
@@ -1264,6 +1306,7 @@ fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
                 || fname == "quartermaster.toml"
                 || fname == qm_schema::faction::FACTION_FILE
                 || fname == qm_schema::structures::STRUCTURES_FILE
+                || fname == qm_schema::sounds::SOUNDS_FILE
             {
                 if let Some(parent) = p.parent() {
                     if !mod_roots.contains(&parent.to_path_buf()) {
@@ -1683,6 +1726,52 @@ mod tests {
         assert_eq!(paths.list_installed_mods().len(), 1);
     }
 
+    /// On the Workspace side a sync of the workspace folder leaves its links in place and links
+    /// what is new; it makes no copy.
+    #[test]
+    fn a_sync_in_workspace_mode_keeps_the_links() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        paths.workspace_mode = true;
+        let ws = temp.path().join("ws_mods");
+        let add = |name: &str| {
+            fs::create_dir_all(ws.join(name)).unwrap();
+            let json = format!(r#"{{"id": "{name}", "name": "{name}", "version": "1.0.0"}}"#);
+            fs::write(ws.join(name).join("mod.json"), json).unwrap();
+        };
+        add("one");
+        let mut settings = paths.load_settings();
+        settings.workspace_mods_dir = Some(ws.clone());
+        paths.save_settings(&settings).unwrap();
+        paths.link_workspace_mods(&ws).unwrap();
+        add("two");
+
+        assert_eq!(paths.sync_workspace_mods(&ws).unwrap().len(), 2);
+        for name in ["one", "two"] {
+            let link = paths.library_dir.join(name).join("1.0.0");
+            assert!(crate::profiles::is_reparse_point(&link), "{name}");
+        }
+        // The watch goes the same way.
+        assert_eq!(paths.poll_dev_watch_changes(1)["changed"], true);
+        assert_eq!(paths.linked_workspace_versions().len(), 2);
+    }
+
+    /// Every file that makes a folder a mod is named when none is found.
+    #[test]
+    fn a_folder_without_mod_files_is_refused_with_what_counts() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        let folder = temp.path().join("Notes");
+        fs::create_dir_all(&folder).unwrap();
+        let err = paths.import_mod_from_path(&folder, None, false).unwrap_err();
+        for file in ["qm.toml", "faction.toml", "structures.toml", "sounds.toml", "assets/"] {
+            assert!(err.contains(&format!("`{file}`")), "{file}: {err}");
+        }
+        // And each does count.
+        fs::write(folder.join("sounds.toml"), "").unwrap();
+        assert!(paths.import_mod_from_path(&folder, None, false).is_ok());
+    }
+
     #[test]
     fn imports_and_syncs_asset_only_mods_without_qm_toml() {
         use std::io::Write;
@@ -1704,6 +1793,12 @@ mod tests {
             b"ID3_MUSIC",
         )
         .unwrap();
+
+        // Folders whose name starts with `_` or `.` are no mods.
+        for name in ["_game_dump", ".git", "qm"] {
+            fs::create_dir_all(ws_mods.join(name).join("assets/sounds")).unwrap();
+            fs::write(ws_mods.join(name).join("assets/sounds/shot.wav"), b"RIFF").unwrap();
+        }
 
         let synced = paths.sync_workspace_mods(&ws_mods).unwrap();
         assert_eq!(synced.len(), 1);

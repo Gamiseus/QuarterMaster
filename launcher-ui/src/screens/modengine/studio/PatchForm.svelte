@@ -83,7 +83,7 @@
       />
       <Select label={t("modengine.patch_form.if_it_finds_nothing")} items={FAILURE} bind:value={() => d.on_failure, (v) => studio.update({ on_failure: v ?? "" })} />
       {#if kind === "pattern"}
-        <Checkbox label={t("modengine.patch_form.match_the_game_s_indentation")} bind:checked={() => d.match_indent ?? true, (v) => studio.update({ match_indent: v })} />
+        <Checkbox label={t("modengine.patch_form.match_the_game_s_indentation")} bind:checked={() => d.match_indent ?? false, (v) => studio.update({ match_indent: v })} />
       {/if}
     </div>
 

@@ -295,6 +295,66 @@ eq(S.icon("medic", 6), S.button(), "a new skill with no icon shows the blank but
 S.set({ class = "sniper", slot = 2, game = 1, sprite_icon = true })
 eq(S.get("sniper", 2).backdrop, nil, "sprite_icon without ordnance does nothing")
 
+-- The sniper's mark: the game starts its timer as the click arms it, and again at 180 when the
+-- target is marked. A mod's cooldown holds through both.
+local plainClick = skillClick
+S.gameClick = (function(before) return function(n)
+  local d = player.deployedTroops[convertedId(specID)]
+  if d.spec == "sniper" and n == 1 then
+    if d.skill1Timer <= 0 then d.skill1Timer, mousePrompt, mousePrompter = 300, 10, specID end
+    return
+  end
+  if d.spec == "comms" then mousePrompt, mousePrompter = 7, specID return end
+  return before(n)
+end end)(S.gameClick)
+local function man(spec)
+  local id = #player.deployedTroops + 1
+  player.deployedTroops[id] = { id = id, spec = spec, health = 100, playerControlled = 1, skillUpgrade = 4,
+    skill1Timer = 0, skill2Timer = 0, skill3Timer = 0, callID = 0 }
+  specID = id
+  return player.deployedTroops[id]
+end
+S.set({ class = "scout", slot = 4, game = "sniper:1", cooldown = 45 })
+S.set({ class = "scout", slot = 5, game = "sniper:1" })
+local sc = man("scout")
+skillClick(4)
+eq(sc.skill4Timer, 45, "the mod's cooldown as it is armed")
+eq(sc.skill1Timer, 0, "the game's slot left alone")
+skillTimerUpdate()
+sc.skill1Timer, mousePrompt = 180, 0      -- marked
+skillTimerUpdate()
+eq(sc.skill4Timer, 45, "and as the target is marked")
+eq(sc.skill1Timer, 0, "the game's slot still left alone")
+skillTimerUpdate()
+eq(sc.skill4Timer, 44, "then it runs down")
+skillClick(5)
+eq(sc.skill5Timer, 300, "without a cooldown of the mod's, the game's as it is armed")
+sc.skill1Timer, mousePrompt = 180, 0
+skillTimerUpdate()
+eq(sc.skill5Timer, 179, "and the game's as the target is marked")
+-- On the sniper himself the slot is the game's: only its timer is watched.
+S.slots.sniper = nil
+S.set({ class = "sniper", slot = 1, cooldown = 400 })
+local sn = man("sniper")
+S.watch(sn, 1, 1, 400)
+S.gameClick(1)
+S.check(sn)
+eq(sn.skill1Timer, 400, "a longer cooldown as it is armed")
+skillTimerUpdate()
+sn.skill1Timer, mousePrompt = 180, 0
+skillTimerUpdate()
+eq(sn.skill1Timer, 400, "and a longer one holds as the target is marked")
+-- A radio call that goes through only after minutes of tries.
+S.set({ class = "scout", slot = 6, game = "comms:1", cooldown = 20 })
+local op = man("scout")
+skillClick(6)
+op.callID, mousePrompt = 1, 0
+for _ = 1, 100 do skillTimerUpdate() end
+op.callID, op.skill1Timer = 0, 180
+skillTimerUpdate()
+eq(op.skill6Timer, 20, "a late call still takes the mod's cooldown")
+eq(op.skill1Timer, 0, "and leaves the game's slot alone")
+
 -- An icon from a mod's file is shown at the size of the game's icon in its slot, slot 1's past
 -- the game's three; a named image keeps its size.
 local inherited = {}

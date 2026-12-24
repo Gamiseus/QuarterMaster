@@ -31,7 +31,7 @@ hold = { bazooka1 = [112, 96], bazooka2 = [112, 96], faustFired = [110, 97, 10] 
 [[units.base.variants]]
 id = "desert"
 weight = 3                                # three times as often as the plain one
-folder = "units/desert"                   # idle.png, aim.png ... as the unit's folder
+folder = "units/desert"                   # idle.png, aim.png, deadBBQ.png ... as the unit's folder
 
 [[units.base.variants]]
 id = "winter"
@@ -89,7 +89,7 @@ debris = "vehicles/tank/debris"      # debris1.png, debris2.png ..., spread over
 call_signs = ["Old Faithful", "Lucky Seven"]
 stats = { health = 220, reload_time = 8, smoke = [1, 3] }   # [min, max] is rolled as it spawns
 scale = { speed = 1.2 }                 # 20% faster than the game's
-deflect = 30                            # 30% of direct anti-tank hits glance off
+deflect = 30                            # 30% of anti-tank explosions glance off
 deflect_behind = 0                      # but none from behind
 
 weight = 1                              # the vehicle as itself, among its variants

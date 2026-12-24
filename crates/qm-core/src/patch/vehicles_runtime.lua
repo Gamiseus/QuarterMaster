@@ -108,6 +108,7 @@ do
       m2hb = { fn = "createMNB2Fifty", xy = true }, panzer4 = { fn = "spawnPanzer" },
       panther = { fn = "spawnPanther" }, tiger = { fn = "spawnTiger" }, stug = { fn = "spawnStug" },
       flakPanzer = { fn = "spawnFlakPanzer" }, wespe = { fn = "spawnWespe" },
+      priest = { fn = "spawnPriest" },
       puma = { fn = "spawnPuma" }, sdkfz = { fn = "spawnSdkfz" }, sdkfz2 = { fn = "spawnSDKFZ2" },
       sdkfz222 = { fn = "spawnSdkfz222" }, opel = { fn = "spawnOpel" }, kubel = { fn = "spawnKubel" },
       benz = { fn = "spawnBenz" }, bike = { fn = "spawnBike" }, horseCart = { fn = "spawnHorseCart" },
@@ -124,6 +125,11 @@ do
     V.GAME_DEFLECT = { tiger = 50, churchill = 50 }
 
     V.GROUPS = { all = true, allied = true, axis = true }
+
+    -- The vehicles with a main gun in a turret, which fixed_gun can fix in the hull. (Others have
+    -- a turret and rounds the game never fires, as the M20.)
+    V.TURRET_GUNS = { sherman = true, stuart = true, churchill = true, m10 = true, greyHound = true,
+      panzer4 = true, panther = true, tiger = true, puma = true }
 
     -- The wreck the game leaves for a vehicle whose wreck is not <tag>_husk: another
     -- vehicle's image.
@@ -427,7 +433,10 @@ do
 
     function V.get(tag)
       local s = V.sets[tag]
-      if not s then return nil end
+      if not s then
+        if not (V.swaps[tag] or V.wrecks[tag] or V.debris[tag]) then return nil end
+        s = { stats = {}, scale = {} }
+      end
       local copy = { stats = {}, scale = {}, deflect = s.deflect, deflect_behind = s.deflect_behind,
         call_signs = s.call_signs, swap = V.swaps[tag], wreck = V.wrecks[tag] and V.wrecks[tag].name,
         debris = V.debris[tag], overlays = s.overlays, fires = s.fires, turrets = s.turrets,
@@ -523,7 +532,7 @@ do
       -- Its main gun fixed in the hull, as the game's StuG has it.
       local fixed
       for _, l in ipairs(ls) do if l.fixed_gun ~= nil then fixed = l.fixed_gun end end
-      if fixed and (tonumber(veh.turret) or 0) > 0 and (tonumber(veh.cannonAmmo) or 0) > 0 then
+      if fixed and V.TURRET_GUNS[veh.tag] and (tonumber(veh.turret) or 0) > 0 and (tonumber(veh.cannonAmmo) or 0) > 0 then
         veh.turret, veh.bodyGun, veh.turretSpeed, veh.qmFixedGun = 0, 1, 0, true
         if (tonumber(veh.pivotSpeed) or 0) <= 0 then veh.pivotSpeed = 0.2 end
         veh.turretCurrentAngle = veh.rotation
@@ -741,6 +750,21 @@ do
       end end)
     end
 
+    -- One of the game's own (`only`: of this tag) that nothing comes in place of: it is there for
+    -- the game's next lines, which change the last vehicle in the list, and gone after.
+    local function gone(orig, only, ...)
+      local list = _G.player and _G.player.deployedVehicles
+      local before = type(list) == "table" and #list or 0
+      local r = orig(...)
+      local v = type(list) == "table" and #list > before and list[#list]
+      if type(v) == "table" and (not only or v.tag == only) then
+        v.qmGone = true
+        v.hidden = 1
+        V.wrap_cleanup()
+      end
+      return r
+    end
+
     function V.wrap_spawn(tag)
       local sp = V.SPAWN[tag]
       if not sp or V.wrapped[tag] then return end
@@ -750,19 +774,10 @@ do
         V.originals[tag] = orig
         return function(...)
           local w = V.swaps[tag]
-          local to = w and pick(w) or tag
+          -- V.swapping: a Tiger sent for a bike sends a bike of its own early in the Campaign.
+          local to = w and V.swapping ~= tag and pick(w) or tag
           if to == tag or to == nil then return orig(...) end
-          if to == "none" then
-            local r = orig(...)
-            local list = _G.player and _G.player.deployedVehicles
-            local v = type(list) == "table" and list[#list]
-            if type(v) == "table" and v.tag == tag then
-              v.qmGone = true
-              v.hidden = 1
-              V.wrap_cleanup()
-            end
-            return r
-          end
+          if to == "none" then return gone(orig, tag, ...) end
           local other = V.SPAWN[to]
           if not other or (other.xy or false) ~= (sp.xy or false) then
             warn_once("swap:" .. tag .. ">" .. tostring(to), tag .. " can't be swapped for " .. tostring(to))
@@ -771,7 +786,14 @@ do
           -- A swapped-to vehicle that is swapped itself spawns as it is, so swaps never loop.
           local fn = V.swaps[to] and V.originals[to] or rawget(_G, other.fn)
           if type(fn) ~= "function" then return orig(...) end
-          return fn(...)
+          local list = _G.player and _G.player.deployedVehicles
+          local before, outer = type(list) == "table" and #list, V.swapping
+          V.swapping = tag
+          local r = fn(...)
+          V.swapping = outer
+          -- The game holds some vehicles back early in the Campaign: then nothing comes.
+          if before and #list == before then return gone(orig, nil, ...) end
+          return r
         end
       end)
     end
@@ -882,6 +904,7 @@ do
       if sp.xy then fn(x or 0, y or 0) else fn() end
       if #list <= before then return nil end
       local v = list[#list]
+      if v.qmGone then return nil end
       if not sp.xy and x then v.x = x end
       if not sp.xy and y then v.y = y v.targety = y end
       if (x or y) and not V.fixed(v) then pcall(V.settle, v) end
@@ -1146,11 +1169,17 @@ do
       end
     end
 
-    -- The top layer: over every vehicle, after the last is drawn.
-    _G.__qm_veh_parts_top = function()
+    -- The top layer: over every vehicle, after the last is drawn. With the vehicles' layer taken
+    -- (QM.Draw), over those it drew; QM.Draw.run gives a list of its own after that.
+    _G.__qm_veh_parts_top = function(list)
       local p = _G.player
-      if type(p) ~= "table" or type(p.deployedVehicles) ~= "table" then return end
-      for _, veh in ipairs(p.deployedVehicles) do
+      local drawn = _G.QM.Draw and _G.QM.Draw.drawn
+      if not list then
+        list = drawn and drawn.vehicles or (type(p) == "table" and p.deployedVehicles)
+        if drawn then drawn.tops = true end
+      end
+      if type(list) ~= "table" then return end
+      for _, veh in ipairs(list) do
         if (tonumber(veh.flagged) or 0) > 0 or veh.faction == "allied" then _G.__qm_veh_parts(veh, "top") end
       end
     end
@@ -1819,6 +1848,7 @@ do
           for _, vr in ipairs(list) do V.build_art(vr) end
         end
         V.landing = {}
+        V.swapping = nil
         V.tidy()
       end, "qm:vehicles")
       E.on("game_loaded", function() V.tidy() end, "qm:vehicles")

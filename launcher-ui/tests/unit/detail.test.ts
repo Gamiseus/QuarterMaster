@@ -282,7 +282,7 @@ describe("detail panel", () => {
     );
   });
 
-  it("read-only options without a value show Not set", async () => {
+  it("read-only options without a value show Not set, a separator only its heading", async () => {
     const user = userEvent.setup();
     const base = detail();
     const option = base.config_schema!.options[0];
@@ -292,7 +292,11 @@ describe("detail panel", () => {
           config_schema: {
             mod_id: "alpha",
             name: "Alpha",
-            options: [option, { ...option, id: "hdr", label: "Display", option_type: "separator", default: null }],
+            options: [
+              option,
+              { ...option, id: "hdr", label: "Display", option_type: "separator", default: null },
+              { ...option, id: "speed", label: "Speed", option_type: "slider", default: null },
+            ],
             modes: [],
             pages: [],
             keybinds: [],
@@ -304,7 +308,8 @@ describe("detail panel", () => {
     await screen.findByRole("heading", { name: "Hello" });
     await user.click(screen.getByRole("tab", { name: "Options" }));
     expect(await screen.findByText("Display")).toBeTruthy();
-    expect(screen.getByText("Not set")).toBeTruthy();
+    // One: the slider's.
+    expect(screen.getByText("Not set").parentElement?.textContent).toContain("Speed");
   });
 
   async function numberField(

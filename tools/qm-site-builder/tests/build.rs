@@ -142,6 +142,29 @@ fn published_mod_is_listed_with_hash_and_page() {
     );
 }
 
+/// A mod with no README of its own shows the repository's, whose pictures are beside that file.
+#[test]
+fn the_repository_readme_keeps_its_own_links() {
+    let mut fx = Fx::new("root-readme");
+    fx.repo("alice/guns", &["quartermaster-mod"], false);
+    fx.mod_dir("alice/guns", "Guns", "guns", Some("alice/guns"));
+    let files = "repos/alice/guns/files";
+    std::fs::remove_file(fx.root.join(files).join("Guns/README.md")).unwrap();
+    fx.put(&format!("{files}/README.md"), "![shot](art/shot.png)\n");
+    fx.release(
+        "alice/guns",
+        "v1.0.0",
+        "2026-11-01T00:00:00Z",
+        &[("guns.zip", &["guns"])],
+    );
+    let b = build(&fx.src(), &Registry::new(), &none(), SITE, NOW).unwrap();
+    let html = &b.pages[0].readme_html;
+    assert!(
+        html.contains("https://raw.githubusercontent.com/alice/guns/main/art/shot.png"),
+        "{html}"
+    );
+}
+
 /// Other releases, newest first: `(tag, published_at, version, prerelease, ids in the asset)`.
 fn other_releases(fx: &Fx, full: &str, list: &[(&str, &str, &str, bool, &[&str])]) {
     let rels: Vec<_> = list

@@ -489,10 +489,25 @@ fn resolve_length(
             STEPS_AHEAD - 1
         )));
     }
-    let sectors = vanilla::SECTORS.len();
-    if def.length.is_some_and(|l| l < sectors as i64) {
+    // The game's step each step stands for, as QM.Campaign.vanillaStep has it.
+    let stands_for = |s: i64| {
+        let part = (s - 1) as f64 * (VANILLA_LENGTH - 1) as f64 / (length - 1) as f64;
+        (1 + (part + 0.5).floor() as i64).max(2)
+    };
+    let missing: Vec<&str> = vanilla::SECTORS
+        .iter()
+        .filter(|(_, from, to)| {
+            *from > 1
+                && !(2..=length)
+                    .map(stands_for)
+                    .any(|v| v >= i64::from(*from) && to.is_none_or(|t| v <= i64::from(t)))
+        })
+        .map(|(name, ..)| *name)
+        .collect();
+    if !missing.is_empty() {
         diags.push(ManifestDiagnostic::warning(format!(
-            "{label}.length: shorter than the game's {sectors} sectors, so some sectors never come."
+            "{label}.length: {length} steps are too few for every sector. These never come: {}.",
+            missing.join(", ")
         )));
     }
     Some((def.length.map(|l| l as u32), def.days.map(|d| d as u32)))
@@ -574,7 +589,11 @@ mod length_tests {
         // Ten days ahead and the battle's own step: just winnable.
         let (_, d) = check("length = 200\ndays = 190");
         assert!(d.is_empty(), "{d:?}");
-        let (_, d) = check("length = 10");
-        assert!(d.iter().any(|x| x.message.contains("20 sectors")), "{d:?}");
+        let (_, d) = check("length = 95");
+        assert!(
+            d[0].message.ends_with("These never come: aure_valley."),
+            "{d:?}"
+        );
+        assert!(check("length = 96").1.is_empty());
     }
 }

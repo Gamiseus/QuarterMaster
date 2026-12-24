@@ -209,7 +209,8 @@ do
     end
 
     -- A skill paid for once it fires: its timer starts (the game sets it, or QuarterMaster's
-    -- cooldown). Dropped after 30 s without (a grenade skill armed and never thrown).
+    -- cooldown). Dropped after 30 s without (a grenade skill armed and never thrown), counted
+    -- from when he is no longer at it (QM.Skills.busy: a click waited for, a radio call tried).
     function R.pend(dude, slot, cost)
       for _, p in ipairs(R.pending) do
         if p.dude == dude and p.slot == slot then p.cost, p.at = cost, R.clock return end
@@ -224,6 +225,8 @@ do
         if t > 0 then
           R.take(p.dude, p.cost)
           table.remove(R.pending, i)
+        elseif _G.QM.Skills and _G.QM.Skills.busy and _G.QM.Skills.busy(p.dude) then
+          p.at = R.clock
         elseif R.clock - p.at > 30 then
           table.remove(R.pending, i)
         end

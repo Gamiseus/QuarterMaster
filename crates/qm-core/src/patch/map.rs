@@ -170,7 +170,7 @@ pub fn build_map_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qm_schema::faction::vanilla::{game_object, GAME_OBJECTS};
+    use qm_schema::faction::vanilla::{game_object, GAME_OBJECTS, OWN_COVER};
     use std::path::Path;
 
     fn base() -> Option<std::path::PathBuf> {
@@ -374,6 +374,12 @@ mod tests {
                 .map(|q| q[1].to_string())
                 .collect();
             assert_eq!(named, g.images, "{}", g.name);
+            assert_eq!(
+                rest.contains("move = true") && g.cover,
+                OWN_COVER.contains(&g.name),
+                "{}",
+                g.name
+            );
             seen += 1;
         }
         assert_eq!(seen, GAME_OBJECTS.len());

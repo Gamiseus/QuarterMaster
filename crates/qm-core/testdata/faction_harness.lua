@@ -85,6 +85,9 @@ local function vanilla_unlock()
   }
 end
 
+-- The game's list of weapon names, which the squad screen reads.
+package.loaded["includes/weaponNames"] = dofile(engine_path:match("^(.*)[/\\]") .. "/weaponNames.lua")
+
 -- The loader runtime goes first, exactly as at the top of main.lua.
 run("payload.lua")
 
@@ -250,6 +253,12 @@ if scenario == "apply" then
   player.deployedTroops[3].weapon.ammo = 2
   QM.Events.emit("game_loaded", "saveMNB2.lua")
   eq(player.deployedTroops[3].weapon.ammo, 2, "a weapon already up to date is left alone")
+end
+
+if scenario == "apply" then
+  local names = require("includes/weaponNames")
+  eq(names.pps43, "PPS-43", "a weapon's name is its title")
+  eq(names.m1, "M1 Garand", "without one, the game's stays")
 end
 
 if scenario == "pools" then

@@ -9,7 +9,7 @@
   ],
   "description": "A faction's soldiers drawn with frames of its own, in variants and class looks, the Sherman reskinned, its own voice lines, and other game images and sounds replaced while it is active.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "faction_sprite_sizes",
     "faction_unit_tags",
@@ -17,6 +17,7 @@
     "unit_own_size",
     "unit_art",
     "vehicles",
-    "vehicle_variants"
+    "vehicle_variants",
+    "campaign_where"
   ]
 }

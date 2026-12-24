@@ -248,6 +248,15 @@ pub struct StagedTestPlan {
     pub staged_at: String,
 }
 
+/// The save slot a run used and the backup made just before it.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunSaveBackup {
+    pub slot_id: String,
+    pub backup_id: String,
+}
+
 /// One launch of a profile.
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +281,10 @@ pub struct RunEntry {
     /// The first crash's error, the load problem, or why the outcome is unknown.
     pub message: Option<String>,
     pub trial: Option<TrialInfo>,
+    /// Set for a run without mods, until the player has said whether the save goes back.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub save_backup: Option<RunSaveBackup>,
 }
 
 impl RunEntry {
@@ -860,6 +873,20 @@ impl QuarterMasterPaths {
             self.keep_crashes(&crashes, &entry.crashes);
         }
         let _ = self.save_runs(profile_id, runs);
+    }
+
+    /// Sets or clears the save backup of run `run_id` of `profile_id`.
+    pub fn set_run_save_backup(
+        &self,
+        profile_id: &str,
+        run_id: &str,
+        backup: Option<RunSaveBackup>,
+    ) -> Result<(), String> {
+        let mut runs = self.runs_to_change(profile_id)?;
+        if let Some(run) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            run.save_backup = backup;
+        }
+        self.save_runs(profile_id, runs)
     }
 
     /// Marks the trial runs of search `bisect_id` of `profile_id` as from a search that

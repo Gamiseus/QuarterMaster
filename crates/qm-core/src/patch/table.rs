@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::dump::{ByteDebugEntry, PatchDebug};
 use crate::handshake::{
@@ -118,6 +119,8 @@ pub struct PatchTable {
     // Unsorted
     pub patches: Vec<(Patch, Priority, PathBuf)>,
     pub vars: HashMap<String, String>,
+    /// What the game's Lua set with `qm.set_var`: these win over `vars`.
+    pub set_vars: Arc<RwLock<HashMap<String, String>>>,
     /// `[vars]` names two mods set to different values (G12); `vars` keeps the last.
     pub var_collisions: Vec<crate::patch::loader::VarCollision>,
     /// Image rules and weapon tags two mods set differently (the launcher's checks warn).
@@ -300,6 +303,7 @@ impl Default for PatchTable {
             targets: HashSet::new(),
             patches: Vec::new(),
             vars: HashMap::new(),
+            set_vars: Arc::default(),
             var_collisions: Vec::new(),
             name_collisions: Vec::new(),
             order_rules: Vec::new(),
@@ -377,6 +381,17 @@ impl PatchTable {
         Ok((table, Some(raw), prep))
     }
 
+    /// The mods' `[vars]` with what Lua set over them.
+    pub fn current_vars(&self) -> Cow<'_, HashMap<String, String>> {
+        let set = self.set_vars.read().unwrap_or_else(PoisonError::into_inner);
+        if set.is_empty() {
+            return Cow::Borrowed(&self.vars);
+        }
+        let mut vars = self.vars.clone();
+        vars.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        Cow::Owned(vars)
+    }
+
     /// The table `apply_plan` describes.
     pub fn from_applied(a: Applied, mod_dir: PathBuf) -> PatchTable {
         PatchTable {
@@ -384,6 +399,7 @@ impl PatchTable {
             targets: a.targets,
             patches: a.patches,
             vars: a.vars,
+            set_vars: Arc::default(),
             var_collisions: a.var_collisions,
             name_collisions: a.name_collisions,
             order_rules: a.order_rules,
@@ -602,6 +618,7 @@ impl PatchTable {
                             site: spec.site.clone(),
                             side: spec.side,
                             source: spec.source.clone(),
+                            seq: spec.seq,
                         };
                         if let Some(v) = out.get_mut(i) {
                             v.push(bound(other, me_below));
@@ -612,6 +629,9 @@ impl PatchTable {
                     }
                 }
             }
+        }
+        for rules in &mut out {
+            rules.sort_by_key(|r| r.seq);
         }
         out
     }
@@ -860,10 +880,11 @@ impl PatchTable {
         })
     }
 
-    /// Inject QuarterMaster metadata into the game's Lua runtime.
+    /// Inject QuarterMaster metadata into the game's Lua runtime. `order`: the patches' order,
+    /// None when no mod runs.
     /// # Safety
     /// Unsafe due to raw Lua state operations.
-    pub unsafe fn inject_metadata(&self, state: *mut LuaState) {
+    pub unsafe fn inject_metadata(&self, state: *mut LuaState, order: Option<&OrderResult>) {
         let mod_dir = self.mod_dir.to_str().unwrap_or_default().replace('\\', "/");
         let repo = "https://github.com/mnb-modding/QuarterMaster";
 
@@ -891,9 +912,15 @@ impl PatchTable {
                     .save_info_lua(&|id| self.mods.iter().any(|m| m.id.eq_ignore_ascii_case(id)))
             })
             .unwrap_or_default();
-        // QuarterMaster's About tab.
-        let about: Vec<crate::patch::menu::AboutMod> = self
-            .mods
+        // The mods as they load: QuarterMaster's About tab, QM.UI (the last one draws) and
+        // QM.Files.mods().
+        let runs = order.into_iter().flat_map(|o| self.in_order(o));
+        let loaded = crate::files::in_load_order(
+            &self.mods,
+            runs.filter(|(p, _, _)| !p.is_disabled())
+                .map(|(p, _, _)| p.mod_id()),
+        );
+        let about: Vec<crate::patch::menu::AboutMod> = loaded
             .iter()
             .map(|m| crate::patch::menu::AboutMod {
                 id: m.id.clone(),
@@ -902,6 +929,7 @@ impl PatchTable {
             })
             .collect();
         let about = crate::patch::menu::about_lua(&about);
+        let mods = crate::files::mods_lua(&loaded);
         // What the mods list, for runtimes that stay out of the way until one asks.
         let listed: std::collections::BTreeSet<&str> = self
             .mods
@@ -946,6 +974,10 @@ impl PatchTable {
                 .add_var("features", features.clone())
                 .add_var("save_info", save_info.clone())
                 .add_var("about", about.clone())
+                .add_var("mods", mods.clone())
+                .add_var("mod_list", crate::files::mod_list as LuaFunc)
+                .add_var("mod_file", crate::files::mod_file as LuaFunc)
+                .add_var("mod_read", crate::files::mod_read as LuaFunc)
                 .add_var("diagnostics", diagnostics.clone())
                 .add_var("record_diagnostics", record_diagnostics as LuaFunc)
         };
@@ -1219,7 +1251,7 @@ impl PatchTable {
                             skipped(
                                 "disabled",
                                 PatchOutcomeStatus::SkippedDisabled,
-                                "Disabled by user in profile",
+                                &turned_off_by(patch, &self.mods),
                             ),
                         ));
                         note(&mut status_of, patch_ix, &raw_records);
@@ -1346,7 +1378,7 @@ impl PatchTable {
                             expected_count: patch.expected_count(),
                             on_failure: policy,
                             status: PatchOutcomeStatus::SkippedDisabled,
-                            warnings: vec!["Disabled by user in profile".to_string()],
+                            warnings: vec![turned_off_by(patch, &self.mods)],
                             regions: Vec::new(),
                             stack_moves: Vec::new(),
                             anchoring: None,
@@ -1429,6 +1461,8 @@ impl PatchTable {
                         ));
                     } else if status_of.get(hit as usize).copied().flatten()
                         != Some(PatchOutcomeStatus::Applied)
+                        // A wrong count under `warn`: its code is in all the same.
+                        && committed.get(hit as usize).is_none_or(Vec::is_empty)
                     {
                         missing = true;
                         needs.push(format!(
@@ -1630,9 +1664,10 @@ impl PatchTable {
         let raw_text = journal.is_some().then(|| patched.clone());
 
         let mut vars_moved_lines = false;
-        if !self.vars.is_empty() {
+        let vars = self.current_vars();
+        if !vars.is_empty() {
             let before = patched.matches('\n').count();
-            vars::apply_var_interp(&mut patched, &self.vars);
+            vars::apply_var_interp(&mut patched, &vars);
             vars_moved_lines = patched.matches('\n').count() != before;
         }
 
@@ -1724,6 +1759,21 @@ impl PatchTable {
 impl InnerApply {
     fn into_tuple(self) -> (String, PatchDebug, Vec<PatchExecutionRecord>) {
         (self.text, self.debug, self.records)
+    }
+}
+
+/// Who turned a disabled patch off: compatibility mods, or the profile.
+fn turned_off_by(patch: &Patch, mods: &[ModMeta]) -> String {
+    let by: Vec<String> = patch
+        .extra()
+        .off_by
+        .iter()
+        .map(|m| anchor::mod_label(mods, m))
+        .collect();
+    if by.is_empty() {
+        "Disabled by user in profile".to_string()
+    } else {
+        format!("Turned off by {}", by.join(", "))
     }
 }
 
@@ -1841,6 +1891,7 @@ fn copy_record(
 /// kind of rule that put it there (D54).
 fn copy_pass_warning(pred: &str, via: Strength) -> String {
     let (code, why) = match via {
+        Strength::Mod => ("mod", "the mods' load order"),
         Strength::Author => ("author", "the mod's own order"),
         Strength::Compat => ("compat", "a compatibility mod's order rule"),
         Strength::Profile => ("profile", "a profile order rule"),

@@ -3,7 +3,7 @@
 # A profile gives the church stone walls that block sight, a window and its east door that let
 # sight through, and an altar and a pew that soldiers walk round. Cover is the ground a soldier
 # stands on: under the window (only against shooters outside) and beside the altar and the pew.
-# The ruins get a broken wall that blocks nothing, with cover on either side of it.
+# The ruins get cover on either side of a broken wall. Their floor still blocks sight.
 # The points are the game's pixels on the picture, 0, 0 its middle: the Mod Engine's
 # Structures view draws them on it, so you can drag them into place.
 # mod.json lists "structures".
@@ -78,7 +78,7 @@ thickness = 30
 cover = 55
 facing = "left"
 
-# The game's ruins: a broken wall that blocks nothing, with cover on either side of it.
+# The game's ruins: cover on either side of a broken wall. The wall gets no zone of its own.
 [[ruins1.zones]]
 name = "outside the north wall"
 line = [[-95, -110], [95, -110]]

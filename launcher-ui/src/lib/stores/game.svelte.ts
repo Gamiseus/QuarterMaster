@@ -1,5 +1,5 @@
 import { call } from "../api";
-import { commands, type GameStatus, type LaunchMethod, type QmEvent, type TrialRequest } from "../bindings";
+import { commands, type GameStatus, type LaunchMethod, type LaunchRequest, type QmEvent, type TrialRequest } from "../bindings";
 
 const IDLE: GameStatus = { stage: { stage: "idle" }, profile_id: null, is_modded: false };
 
@@ -26,10 +26,15 @@ class GameStore {
     if (!this.isBusy) this.banner = null;
   }
 
-  /** `method` null uses the profile's own launch method; `withoutMods` starts the game with no mods. */
-  async launch(profileId: string, method: LaunchMethod | null = null, withoutMods = false): Promise<void> {
-    const req = withoutMods ? { profile_id: profileId, method, without_mods: true } : { profile_id: profileId, method };
-    const status = await call(commands.gameLaunch(req));
+  /**
+   * `method` null uses the profile's own launch method; `withoutMods` starts the game with no mods.
+   * A save that could not be backed up is rethrown, and `withoutBackup` goes on all the same.
+   */
+  async launch(profileId: string, method: LaunchMethod | null = null, withoutMods = false, withoutBackup = false): Promise<void> {
+    const req: LaunchRequest = { profile_id: profileId, method };
+    if (withoutMods) req.without_mods = true;
+    if (withoutBackup) req.without_backup = true;
+    const status = await call(commands.gameLaunch(req), { expect: ["backup_failed"] });
     this.#seq++;
     this.#set(status);
   }

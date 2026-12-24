@@ -1,4 +1,4 @@
--- QuarterMaster: particle and decal layers (QM.Particles, QM.Decals, QM.Draw)
+-- QuarterMaster: the game's drawing layers (QM.Particles, QM.Decals, QM.Draw)
 -- A mod's own particle and decal types live on QuarterMaster's lists, updated and drawn by
 -- QuarterMaster right after the game's loop of the same layer; every other particle and decal
 -- stays on the game's lists, run by the game's code. The game's three draw loops (decals,
@@ -24,7 +24,14 @@
 --     "particles", "top_particles" (the game's loops) and "mod_decals", "mod_particles",
 --     "mod_top_particles" (QuarterMaster's). The last to take it is first; with
 --     opts.whole = true it goes before those without, for one that needs the whole list (a
---     baker). One that errors is dropped.
+--     baker). One that errors is dropped. "soldiers", "animals", "vehicles" and "planes" are the
+--     game's loops too (feature draw_layers); QuarterMaster has no list of its own beside them.
+--   QM.Draw.run(layer, list)  the game's loop of one of those four over list once more, later in
+--     the same frame; false when the loop has not come yet, or outside the battle's drawing
+--   QM.Draw.at(place, fn[, owner])  fn() each frame of a battle, in map positions: "sky" is over
+--     the roofs and trees and under the top particles, weather and night, "lights" over those
+--     and under the game's texts. An owner has one a place. One that errors is dropped
+--   QM.Draw.off(owner)  takes an owner's places away
 --   QM.Draw.release(layer[, owner]), QM.Draw.taken(layer[, owner]), QM.Draw.hooked(layer)
 --   QM.Draw.reach(layer, px)  something in the layer draws up to px beyond its image: a
 --     taker culling or baking leaves that much room (QM.Draw.pad[layer])
@@ -36,7 +43,8 @@
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Draw then
-    local D = { takers = {}, pad = {}, version = { decals = 0 }, hooks = {} }
+    local D = { takers = {}, pad = {}, version = { decals = 0 }, hooks = {}, all = {}, drawn = {},
+      places = { sky = {}, lights = {} } }
     local P = { defs = {}, live_types = {}, broken = {} }
     local C = { defs = {}, live_names = {}, broken = {} }
     _G.QM.Draw, _G.QM.Particles, _G.QM.Decals = D, P, C
@@ -52,7 +60,10 @@ do
     end
 
     D.LAYERS = { decals = "deco", particles = "particles", top_particles = "topParticles",
-      mod_decals = "qmDeco", mod_particles = "qmParticles", mod_top_particles = "qmTopParticles" }
+      mod_decals = "qmDeco", mod_particles = "qmParticles", mod_top_particles = "qmTopParticles",
+      soldiers = "deployedTroops", animals = "neutrals", vehicles = "deployedVehicles", planes = "planes" }
+    -- The layers QM.Draw.run can draw again.
+    local AGAIN = { soldiers = true, animals = true, vehicles = true, planes = true }
     for k in pairs(D.LAYERS) do D.pad[k] = 0 end
 
     function D.take(layer, fn, owner, opts)
@@ -65,6 +76,7 @@ do
       local at = 1
       if not t.whole then while chain[at] and chain[at].whole do at = at + 1 end end
       table.insert(chain, at, t)
+      if AGAIN[layer] then D.watch() end
       return true
     end
     -- Without an owner, every taker; owner false: those that gave none.
@@ -181,19 +193,29 @@ do
       if D.takers[layer] and #D.takers[layer] == 0 then D.takers[layer] = nil end
     end
 
-    -- The game's loop over any list: the list stands in for the game's own while it runs.
+    -- The game's loop over any list: the list stands in for the game's own while it runs, and
+    -- D.all[layer] is the game's then. D.drawn.vehicles is every vehicle drawn this frame, once.
     local loops = {}
+    local in_frame = false
     local game_draw = {}
-    for _, layer in ipairs({ "decals", "particles", "top_particles" }) do
+    local function note(layer, list)
+      local drawn = D.drawn[layer]
+      for _, x in ipairs(drawn and list or {}) do
+        if not drawn[x] then drawn[x] = true drawn[#drawn + 1] = x end
+      end
+    end
+    for _, layer in ipairs({ "decals", "particles", "top_particles", "soldiers", "animals", "vehicles", "planes" }) do
       local field = D.LAYERS[layer]
       game_draw[layer] = function(list)
         local loop, p = loops[layer], player_()
         if not loop or not p then return end
         local mine = p[field]
+        note(layer, list or mine)
         if list == nil or list == mine then return loop() end
-        p[field] = list
+        local all = D.all[layer]
+        D.all[layer], p[field] = all or mine, list
         local ok, err = pcall(loop)
-        p[field] = mine
+        D.all[layer], p[field] = all, mine
         if not ok then error(err, 0) end
       end
     end
@@ -203,7 +225,9 @@ do
       D.hooks[layer] = true
       loops[layer] = loop
       local p = player_()
+      if in_frame and layer == "vehicles" then D.drawn.vehicles = {} end
       run(layer, p and p[D.LAYERS[layer]] or {}, game_draw[layer])
+      if in_frame and AGAIN[layer] then return end
       loops[layer] = nil
       local mod = "mod_" .. layer
       local l = p and p[D.LAYERS[mod]]
@@ -213,9 +237,81 @@ do
       end
     end
 
+    -- Whether a soldier in the loop is the one the pointer would recruit: index counts in the
+    -- game's own list, whatever list the loop runs over.
+    function __qm_recruit(soldier, index)
+      local p = player_()
+      return index ~= nil and p ~= nil and (D.all.soldiers or p.deployedTroops)[index] == soldier
+    end
+
+    -- A soldier's place in the game's own list, whatever list the loop runs over.
+    function __qm_troop_index(soldier, index)
+      for i, d in ipairs(D.all.soldiers or {}) do
+        if d == soldier then return i end
+      end
+      return index
+    end
+
+    local function plain()
+      local g = love.graphics
+      g.setColor(1, 1, 1, 1)
+      g.setBlendMode("alpha")
+      g.setShader()
+    end
+    function D.run(layer, list)
+      if not AGAIN[layer] then warn("run: no layer " .. tostring(layer) .. " to draw again") return false end
+      D.watch()
+      if not in_frame or not loops[layer] then return false end
+      if type(list) ~= "table" then list = player_()[D.LAYERS[layer]] end
+      plain()
+      game_draw[layer](list)
+      plain()
+      -- The vehicles' top parts were drawn already: these get theirs now.
+      if layer == "vehicles" and D.drawn.tops then
+        __qm_veh_parts_top(list)
+        plain()
+      end
+      return true
+    end
+
+    function D.at(place, fn, owner)
+      local list = D.places[place]
+      if not list then warn("at: no place " .. tostring(place)) return false end
+      if type(fn) ~= "function" then warn("at: a function is needed") return false end
+      for i = #list, 1, -1 do if owner ~= nil and list[i].owner == owner then table.remove(list, i) end end
+      list[#list + 1] = { fn = fn, owner = owner }
+      return true
+    end
+    function D.off(owner)
+      local n = 0
+      for _, list in pairs(D.places) do
+        for i = #list, 1, -1 do if list[i].owner == owner then table.remove(list, i) n = n + 1 end end
+      end
+      return n
+    end
+    -- Called by the hooks in drawState0 at each place.
+    function __qm_place(place)
+      local list, g = D.places[place], love.graphics
+      local i = 1
+      while list[i] do
+        local t = list[i]
+        local depth = g.getStackDepth()
+        g.push("all")
+        g.setColor(1, 1, 1, 1)
+        local ok, err = pcall(t.fn)
+        while g.getStackDepth() > depth do g.pop() end
+        if not ok then
+          warn(place .. ": " .. tostring(t.owner) .. "'s drawing failed and is dropped: " .. tostring(err))
+          for k = #list, 1, -1 do if list[k] == t then table.remove(list, k) end end
+        end
+        if list[i] == t then i = i + 1 end
+      end
+    end
+
     -- Particles ------------------------------------------------------------------------------
     local function baseline(p, typez, x, y, rotation)
       p.scale, p.lob, p.targetRotation, p.trail, p.faction = 1, 0, rotation, "", ""
+      p.qmAim = rotation   -- targetRotation while nobody has set another: it goes with rotationz
       p.once, p.bounce, p.bounced, p.walled, p.wallImmune, p.shrink = 0, 0, 0, 0, 0, 0
       p.replaceable, p.bounceAngle, p.waterSplash, p.drift, p.immunity, p.sounded = 0, 0, false, 0, 0, 0
       p.typez, p.sprite, p.velocity, p.rotationz, p.innerRotation, p.spin = typez, typez, 0, rotation, rotation, 0
@@ -234,8 +330,19 @@ do
       rotation = rotation or 0
       baseline(p, typez, x, y, rotation)
       if def then
+        -- The image turns about its middle, whichever sprite setup gives, unless setup sets
+        -- the offsets: what it writes is told from what it finds there.
+        local found = { xoffset = p.xoffset, yoffset = p.yoffset }
+        p.xoffset, p.yoffset = nil, nil
+        setmetatable(p, { __index = found })
         local ok, err = pcall(def.setup, p, x, y, rotation)
-        if ok then return true end
+        setmetatable(p, nil)
+        if ok then
+          local img = image_of(p.sprite)
+          if img and img.getWidth then found.xoffset, found.yoffset = img:getWidth() / 2, img:getHeight() / 2 end
+          p.xoffset, p.yoffset = p.xoffset or found.xoffset, p.yoffset or found.yoffset
+          return true
+        end
         break_type(P, "particle", typez, "setup", err)
         baseline(p, typez, x, y, rotation)
       end
@@ -305,7 +412,9 @@ do
         if p.velocity <= 0 then p.velocity, p.spin = 0, 0 end
       end
       if (p.fade or 0) > 0 then p.alpha = p.alpha - p.fade * 60 * dt end
-      if p.targetRotation and p.rotationz and abs(p.targetRotation - p.rotationz) > 0.1 then
+      if p.targetRotation == p.qmAim then
+        p.targetRotation, p.qmAim = p.rotationz, p.rotationz
+      elseif p.targetRotation and p.rotationz and abs(p.targetRotation - p.rotationz) > 0.1 then
         p.rotationz = p.rotationz + (p.targetRotation > p.rotationz and 0.1 or -0.1)
       end
       p.scale = (p.scale or 1) + (p.expand or 0) * dt - (p.shrink or 0) * dt
@@ -402,6 +511,28 @@ do
       local f = rawget(_G, name)
       if type(f) == "function" then rawset(_G, name, make(f)) end
     end
+    -- The loops are kept for QM.Draw.run while the battle is drawn, and never past it: a frame
+    -- that failed halfway is let go at the next tick.
+    local function forget() in_frame, loops, D.drawn = false, {}, {} end
+    function D.watch()
+      D.watching = true
+      if D.frame_wrapped or type(rawget(_G, "drawState0")) ~= "function" then return end
+      D.frame_wrapped = true
+      wrap("drawState0", function(game) return function(...)
+        forget()
+        in_frame = true
+        game(...)
+        forget()
+      end end)
+      local E = _G.QM.Events
+      if E and type(E.tick) == "function" then
+        local tick = E.tick
+        E.tick = function(...)
+          if in_frame then forget() end
+          return tick(...)
+        end
+      end
+    end
     local OWN_LISTS = { "qmDeco", "qmParticles", "qmTopParticles" }
     function D.install()
       if not D.update_wrapped and type(rawget(_G, "particleUpdate")) == "function" then
@@ -494,8 +625,8 @@ do
     end
     local E = _G.QM.Events
     if E and type(E.on) == "function" then
-      E.on("battle_start", function() if D.wanted or used() then D.use() end end, "qm:draw")
-      E.on("game_loaded", function() if D.wanted or used() then D.use() end C.changed() end, "qm:draw")
+      E.on("battle_start", function() if D.watching then D.watch() end if D.wanted or used() then D.use() end end, "qm:draw")
+      E.on("game_loaded", function() if D.watching then D.watch() end if D.wanted or used() then D.use() end C.changed() end, "qm:draw")
     end
   end
 end

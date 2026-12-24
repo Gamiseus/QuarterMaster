@@ -934,6 +934,24 @@ pub async fn save_restore(svc: Svc<'_>, id: String, backup_id: String) -> Result
 
 #[tauri::command]
 #[specta::specta]
+pub async fn save_put_back_offer(
+    svc: Svc<'_>,
+) -> Result<Option<qm_service::ops::saves::SavePutBackOffer>, QmError> {
+    run(&svc, |s| Ok(s.save_put_back_offer())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_put_back_answer(
+    svc: Svc<'_>,
+    offer: qm_service::ops::saves::SavePutBackOffer,
+    put_back: bool,
+) -> Result<(), QmError> {
+    run(&svc, move |s| s.save_put_back_answer(&offer, put_back)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn save_delete_backup(
     svc: Svc<'_>,
     id: String,

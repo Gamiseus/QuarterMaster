@@ -87,7 +87,7 @@ do
       variant = true, launcher = true, base = true, class_look = true, register = true,
       registerAction = true, change = true, set = true }
     -- Setters of live state (a soldier's resources, a save's values), not registrations.
-    local SKIP = { ["Resources.set"] = true, ["Save.set"] = true }
+    local SKIP = { ["Resources.set"] = true, ["Save.set"] = true, ["Bodies.set"] = true }
     local function note(v, at, api, depth, budget)
       if budget.n <= 0 or L.nowned >= 20000 then return end
       budget.n = budget.n - 1

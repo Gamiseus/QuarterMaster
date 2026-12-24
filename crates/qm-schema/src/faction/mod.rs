@@ -6,6 +6,7 @@
 //!
 //! Design: `docs/specs/2026-11-07-faction-framework-design.md`.
 
+pub mod bodies;
 pub mod campaign;
 pub mod civilians;
 pub mod ground;
@@ -144,6 +145,9 @@ pub struct FactionFile {
     /// Amounts kept for each soldier or for the commander, which costs and drains take.
     #[serde(default)]
     pub resources: BTreeMap<String, ResourceDef>,
+    /// A unit's size in play, how easily it is hit and what cover does for it.
+    #[serde(default)]
+    pub bodies: BTreeMap<String, bodies::BodyDef>,
     /// The Allied side, when the file `replaces` the Axis: that side's own keys.
     pub allied: Option<SideHalf>,
     /// The Axis side, when the file `replaces` the Allies: that side's own keys.
@@ -245,6 +249,7 @@ pub const SHARED_KEYS: &[&str] = &[
     "abilities",
     "conditions",
     "resources",
+    "bodies",
     "pools",
     "text",
     "strings",
@@ -493,7 +498,8 @@ pub struct OrdnanceDef {
     pub replaces_frag: bool,
     #[serde(default)]
     pub replaces_rifle_grenade: bool,
-    /// A mortar's rounds per use, or an artillery barrage's shells.
+    /// A mortar's rounds per use, an artillery barrage's shells, or the rounds a guided one
+    /// sends when it is called in.
     pub shots: Option<u32>,
     /// How far each round or shell lands from the last spot.
     pub spread: Option<f64>,
@@ -1411,7 +1417,7 @@ pub struct WeaponBehaviour {
     /// Paid for each shot. Resolved to full resource ids.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<BTreeMap<String, f64>>,
-    /// `false`: a hand-to-hand weapon. Its soldier never aims or fires it; he fights within the
+    /// `false`: a hand-to-hand weapon. Its soldier never fires it and never aims it at a soldier; he fights within the
     /// game's hand-to-hand reach (30 pixels), and still throws grenades and uses launchers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ranged: Option<bool>,
@@ -1559,7 +1565,7 @@ pub struct HeldByDef {
     /// Trees that hold it: `true` for every tree, or their types (1 to 10).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trees: Option<TreesRef>,
-    /// Every object a map type's group placed (`"<map type>:<group>"`).
+    /// Every object a map type's group placed (`"<mod id>:<map type>:<group>"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<String>>,
 }
@@ -1572,7 +1578,7 @@ pub enum TreesRef {
     Types(Vec<i64>),
 }
 
-/// A rank, 0 to 3, or `"recruit"`: no rank yet (a Recruit or a Cadet).
+/// A rank, 0 to 4 (4 in Classic, from 100 experience), or `"recruit"`: no rank yet (a Recruit or a Cadet).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum RankRef {
@@ -1583,7 +1589,7 @@ pub enum RankRef {
 /// Who an aura reaches, from its holder.
 pub const AURA_TARGETS: &[&str] = &["allies", "enemies", "squad", "all", "objects"];
 
-/// Seconds, or `"lasting"`: on until the battle ends.
+/// Seconds, or `"lasting"`: it never runs out.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum BuffTime {
@@ -1830,7 +1836,7 @@ fn check_held_by(
     }
     for r in h.ranks.iter().flatten() {
         let good = match r {
-            RankRef::Num(n) => (0..=3).contains(n),
+            RankRef::Num(n) => (0..=4).contains(n),
             RankRef::Word(w) => w == "recruit",
         };
         if !good {
@@ -1840,7 +1846,7 @@ fn check_held_by(
             };
             err(
                 diags,
-                format!("{label}.held_by.ranks: {shown} is not a rank; 0 to 3, or \"recruit\" for no rank yet."),
+                format!("{label}.held_by.ranks: {shown} is not a rank; 0 to 4, or \"recruit\" for no rank yet."),
             );
         }
     }
@@ -2350,7 +2356,7 @@ pub fn check_place_entry(
         }
         if p.destroyed.is_some() && g.list != "placeables" {
             err(diags, format!(
-                "{at}.destroyed: the game never destroys a {} ({}); only standing objects can be destroyed.",
+                "{at}.destroyed: only a standing object leaves an image of the mod's when it is destroyed; a {} ({}) is not one.",
                 g.name, g.list
             ));
             ok = false;
@@ -2369,6 +2375,11 @@ pub fn check_place_entry(
         if p.cover.is_some() && g.build.is_some() && !g.cover {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{at}.cover: the game's {} gives no cover to change; it is left out.",
+                g.name
+            )));
+        } else if p.cover.is_some() && vanilla::OWN_COVER.contains(&g.name) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}.cover: a {} keeps the cover the game gives it; cover is left out.",
                 g.name
             )));
         }
@@ -2587,7 +2598,7 @@ pub fn check_objective(label: &str, o: &ObjectiveDef, diags: &mut Vec<ManifestDi
                 if let Some(g) = g {
                     if g.list != "placeables" && g.list != "buildings" {
                         errors.push(format!(
-                            "{at}.target.object: the game never destroys a {} ({}); destroy needs a standing object or a building.",
+                            "{at}.target.object: a {} ({}) is no target to destroy; destroy needs a standing object or a building.",
                             g.name, g.list
                         ));
                     }
@@ -2895,6 +2906,11 @@ pub fn resolve_condition(
             }
         }
     }
+    if game.is_some() && def.like.is_some() {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}.like does nothing on one of the game's conditions: make a new condition, with a title and this like."
+        )));
+    }
     for side in def.buffs.keys() {
         if !["allied", "axis", "both"].contains(&side.as_str()) {
             diags.push(ManifestDiagnostic::error(format!(
@@ -3146,6 +3162,7 @@ fn check_blocks(
 pub fn check_waves(list: &[WaveDef]) -> Vec<ManifestDiagnostic> {
     let mut diags = Vec::new();
     waves::resolve_waves("waves", list, None, &mut diags);
+    waves::check_wave_places(list, &mut diags);
     diags
 }
 
@@ -3230,7 +3247,7 @@ pub struct AbilityDef {
     pub weight: Option<f64>,
     #[serde(default)]
     pub remove: bool,
-    /// Seconds before it can be used again (the game's: 1800).
+    /// Seconds of battle between uses (1800). On a game ability: the game's own unless set.
     pub cooldown: Option<f64>,
     /// An ordnance of kind artillery, airstrike, drop or loiter (a drone), called in on a clicked
     /// spot, or a guided round fired in at it from the side's edge of the screen.
@@ -3511,6 +3528,29 @@ pub fn resolve_ability(
                 vanilla::ABILITY_PER_RARITY.join(", ")
             )));
             ok = false;
+        }
+    }
+    // The game's own ability runs: what of these can reach it.
+    if game.is_some() && effects == 0 && !def.remove {
+        if vanilla::BRIEFING_ABILITIES.contains(&key) {
+            for (k, set) in [
+                ("cooldown", def.cooldown.is_some()),
+                ("sound", def.sound.is_some()),
+                ("announce", def.announce.is_some()),
+                ("per_rarity", !def.per_rarity.is_empty()),
+            ] {
+                if set {
+                    diags.push(ManifestDiagnostic::warning(format!(
+                        "{label}.{k} does nothing here: the game spends {key} before the battle, on a new draw. Take it out, or give the ability an effect of your own."
+                    )));
+                }
+            }
+        } else {
+            for k in def.per_rarity.keys().filter(|k| *k != "cooldown") {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.per_rarity.{k} does nothing here: it needs an effect of your own on the ability. Without one, per_rarity takes cooldown."
+                )));
+            }
         }
     }
     ok &= amounts_ok(&format!("{label}.cost"), def.cost.as_ref(), diags);
@@ -4779,6 +4819,16 @@ pub fn resolve_vehicle_tweak(
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let no_effect = |table: &str, k: &str| {
+        let help = if k == "max_passengers" {
+            " dismounts sets the riders."
+        } else {
+            ""
+        };
+        ManifestDiagnostic::warning(format!(
+            "{label}.{table}.{k}: no effect, as the game never goes by this number for a vehicle. Leave it out.{help}"
+        ))
+    };
     let mut out = ResolvedVehicleTweak::default();
     for (k, d) in stats {
         if !vanilla::is_vehicle_stat(k) {
@@ -4813,6 +4863,12 @@ pub fn resolve_vehicle_tweak(
             )));
             continue;
         }
+        // A max_morale of 97 is the game's mark for a flamethrower bike or a grenadier truck.
+        if vanilla::VEHICLE_STATS_WITHOUT_EFFECT.contains(&k.as_str())
+            && !(k == "max_morale" && lo == 97.0 && hi == 97.0)
+        {
+            diags.push(no_effect("stats", k));
+        }
         out.stats.insert(k.clone(), *d);
     }
     for (k, f) in scale {
@@ -4829,7 +4885,9 @@ pub fn resolve_vehicle_tweak(
             )));
             continue;
         }
-        if out.stats.contains_key(k) {
+        if vanilla::VEHICLE_STATS_WITHOUT_EFFECT.contains(&k.as_str()) {
+            diags.push(no_effect("scale", k));
+        } else if out.stats.contains_key(k) {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{label}: {k} is in both stats and scale; scale multiplies the stats value."
             )));
@@ -5118,6 +5176,9 @@ pub struct ResolvedFaction {
     /// `[resources]`, checked; `QM.Resources` names each `<faction id>:<key>`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub resources: BTreeMap<String, ResourceDef>,
+    /// `[bodies]`, checked, by unit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bodies: BTreeMap<String, bodies::BodyDef>,
     /// Game global -> image.
     pub sprites: BTreeMap<String, String>,
     /// Game global -> the size it is shown at, handed to the `[sprites]` size rules.
@@ -5527,6 +5588,9 @@ impl Scatter {
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedWeapon {
     pub tag: String,
+    /// Its title, in place of the game's for the tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// `"reskin"` or `"new"`.
     pub mode: String,
     pub based_on: Option<String>,
@@ -6685,6 +6749,7 @@ impl<'a> Checker<'a> {
         let ranks = self.ranks(f.ranks.as_ref(), side);
         let intro = self.intro(f.intro.as_ref(), side);
         let sounds = self.shared(|c| c.globals_map("sounds", &f.sounds, vanilla::AUDIO_EXTS));
+        self.shared(|c| c.sound_names(f, &sounds));
         let sound_lines = self.shared(|c| {
             let mut diags = Vec::new();
             let root = c.root;
@@ -6736,6 +6801,7 @@ impl<'a> Checker<'a> {
         let waves = self.shared(|c| c.waves(f, side, &known));
         let civilians = self.shared(|c| c.civilians(f));
         let resources = self.shared(|c| c.resources(f));
+        let bodies = self.shared(|c| c.bodies(f));
         self.mute = was_mute;
         buffs.extend(std::mem::take(&mut self.inline_buffs));
         self.costs(
@@ -6779,6 +6845,7 @@ impl<'a> Checker<'a> {
             waves,
             civilians,
             resources,
+            bodies,
             buffs,
             sprites,
             sprite_sizes,
@@ -7162,10 +7229,13 @@ impl<'a> Checker<'a> {
                         "{label}: an aircraft comes down on the spot; spread is left out."
                     ));
                 }
-            } else if g.shots.is_some() || g.spread.is_some() {
+            } else if (g.shots.is_some() && g.guided.is_none()) || g.spread.is_some() {
                 self.warn(format!(
                     "{label}: shots and spread are for a mortar, artillery or an air strike; a {noun} is one at a time."
                 ));
+            } else if g.shots == Some(0) {
+                // A guided round called in: its shots are fired in one above the other.
+                self.error(format!("{label}: shots must be 1 or more."));
             }
             if g.spread.is_some_and(|v| !v.is_finite() || v < 0.0) {
                 self.error(format!("{label}: spread can't be negative."));
@@ -7625,7 +7695,11 @@ impl<'a> Checker<'a> {
                     None
                 },
                 replaces: targets,
-                shots: if thrown_or_rifle { None } else { g.shots },
+                shots: if thrown_or_rifle && guided.is_none() {
+                    None
+                } else {
+                    g.shots
+                },
                 spread: if thrown_or_rifle || is_drop || is_lands {
                     None
                 } else {
@@ -8770,6 +8844,7 @@ impl<'a> Checker<'a> {
             out.push((
                 ResolvedWeapon {
                     tag,
+                    name: w.name.clone(),
                     mode: mode.to_string(),
                     based_on,
                     top,
@@ -9166,6 +9241,7 @@ impl<'a> Checker<'a> {
         }
         let mut diags = Vec::new();
         let r = waves::resolve_waves("waves", &f.waves, Some(known), &mut diags);
+        waves::check_wave_places(&f.waves, &mut diags);
         for d in diags {
             self.report(d);
         }
@@ -9179,6 +9255,16 @@ impl<'a> Checker<'a> {
         }
         let mut diags = Vec::new();
         let out = resources::check_resources("resources", &f.resources, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        out
+    }
+
+    /// `[bodies]`, checked.
+    fn bodies(&mut self, f: &FactionFile) -> BTreeMap<String, bodies::BodyDef> {
+        let mut diags = Vec::new();
+        let out = bodies::check_bodies("bodies", &f.bodies, &mut diags);
         for d in diags {
             self.report(d);
         }
@@ -9981,13 +10067,8 @@ impl<'a> Checker<'a> {
 
     fn names(&mut self, f: &FactionFile, side: Side) -> Option<ResolvedNames> {
         let n = f.names.as_ref()?;
-        if side == Side::Axis
-            && (n.french.is_some()
-                || n.units.is_some()
-                || n.vehicles.is_some()
-                || n.vehicles_file.is_some())
-        {
-            self.warn("names: on the axis side only the soldier names are used (for the German commander); french, units and vehicles are ignored.");
+        if side == Side::Axis {
+            self.warn("names: on the Axis side the game shows none of them. German soldiers have no names, and the enemy commander in Trench mode has the game's own. Leave it out.");
         }
         let soldiers = self.name_pool(
             "names",
@@ -10173,6 +10254,42 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// `[sounds]` names: the game's, a set's by its number. A new one is only heard when
+    /// something plays it: a weapon or a turret of the faction's by its `sound`.
+    fn sound_names(&mut self, f: &FactionFile, sounds: &BTreeMap<String, String>) {
+        let turrets = f
+            .vehicles
+            .iter()
+            .filter_map(|v| v.turrets.as_ref())
+            .chain(f.vehicle_variants.iter().filter_map(|v| v.turrets.as_ref()))
+            .flatten()
+            .filter_map(|t| t.gun.as_ref()?.sound.as_deref());
+        let played: BTreeSet<&str> = f
+            .weapons
+            .iter()
+            .filter_map(|w| w.sound.as_deref())
+            .chain(turrets)
+            .collect();
+        for name in sounds.keys() {
+            if let Some(set) = vanilla::game_sound(name).filter(|s| s.pool) {
+                self.warn(format!(
+                    "sounds.{name}: the game has {} sounds of this name and plays them by number, so this changes none. Write {name}1 to {name}{}, or use [sound_lines] for all of them.",
+                    set.files, set.files
+                ));
+            } else if !vanilla::is_game_sound(name) && !played.contains(name.as_str()) {
+                let near = vanilla::near_sounds(name);
+                let hint = if near.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (nearest: {})", near.join(", "))
+                };
+                self.warn(format!(
+                    "sounds.{name}: the game has no sound {name}{hint}, so this changes nothing in the game; only code of yours can play it."
+                ));
+            }
+        }
+    }
+
     /// `[sprites]`: the image files, and the sizes and places of the entries that give one.
     fn sprites(
         &mut self,
@@ -10301,6 +10418,20 @@ impl<'a> Checker<'a> {
                 "ranks.sarge: the Sarge is the Allies'; on the Axis side it is never used."
                     .to_string(),
             );
+        }
+        if side == Side::Axis {
+            for (key, set) in [
+                ("soldier", r.soldier.is_some()),
+                ("officer", r.officer.is_some()),
+                ("recruit", r.recruit.is_some()),
+                ("cadet", r.cadet.is_some()),
+            ] {
+                if set {
+                    self.warn(format!(
+                        "ranks.{key}: the game shows the ranks of the player's soldiers only; on the Axis side it is never used."
+                    ));
+                }
+            }
         }
         let mut bad = false;
         for (key, list) in [("soldier", &r.soldier), ("officer", &r.officer)] {
@@ -10738,13 +10869,8 @@ impl<'a> Checker<'a> {
             let spawner = if call_signs.is_empty() {
                 None
             } else {
-                match vanilla::vehicle_spawner(tag) {
-                    Some(f) => Some(f.to_string()),
-                    None => {
-                        self.warn(format!("{label}: call signs only work for Allied vehicles that have them; \"{tag}\" has none."));
-                        None
-                    }
-                }
+                // Without one of these, QM.Vehicles names it as it spawns.
+                vanilla::vehicle_spawner(tag).map(str::to_string)
             };
             let mut diags = Vec::new();
             let tweak = resolve_vehicle_tweak(

@@ -18,6 +18,7 @@ pub use regex::RegexPatch;
 
 pub mod anchor;
 pub mod art;
+pub mod bodies;
 pub mod buffs;
 pub mod camera;
 pub mod campaign;
@@ -152,6 +153,7 @@ pub const DATA_TABLES: &[&str] = &[
     "map_types",
     "resources",
     "sound_lines",
+    "bodies",
 ];
 
 /// `qm.toml` as written. A patch is either an entry of `[[patches]]` holding one table named
@@ -213,6 +215,8 @@ struct RawPatchFile {
     resources: Option<toml::Value>,
     #[serde(default)]
     sound_lines: Option<toml::Value>,
+    #[serde(default)]
+    bodies: Option<toml::Value>,
 }
 
 impl From<RawPatchFile> for PatchFile {
@@ -270,6 +274,7 @@ impl From<RawPatchFile> for PatchFile {
                 ("map_types", raw.map_types),
                 ("resources", raw.resources),
                 ("sound_lines", raw.sound_lines),
+                ("bodies", raw.bodies),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_string(), v)))

@@ -40,6 +40,7 @@ Ein Paket, das irgendeine andere Datei enthält, wird abgelehnt.
 - Das Englische muss genau so bleiben, wie es ist. Daran wird der Text des Spiels erkannt, und zwar als Ganzes: Eine Übersetzung des englischen Textes `mine` ändert nie etwas an `a bounding mine`.
 - `{1}`, `{2}` stehen für das, was das Spiel einsetzt: einen Namen, eine Waffe, eine Zahl. `{1#}` ist immer eine Zahl. Verwende jeden dieser Platzhalter in deinem Text, in der Reihenfolge, die dein Satz braucht. In der Übersetzung schreibst du statt `{1#}` einfach `{1}`.
 - Was eingesetzt wird, wird ebenfalls übersetzt, wenn es einen eigenen Eintrag hat.
+- Ein Eintrag hat nur eine Übersetzung, ohne Formen für verschiedene Zahlen. Manche Texte haben je einen Eintrag für Einzahl und Mehrzahl (`{1#} more kill`, `{1#} more kills`). Gibt es nur einen, formuliere so, dass der Text zu jeder Zahl passt.
 - Manche Texte zeigt das Spiel in Großbuchstaben. Dafür brauchst du keinen zweiten Eintrag.
 - Ein langer Text ohne eigenen Eintrag, etwa ein Brief nach Hause, wird aus den Einträgen für seine Zeilen oder Sätze zusammengesetzt. Hat einer seiner Sätze keinen Eintrag, bleibt der ganze Absatz auf Englisch.
 - `\n` ist ein Zeilenumbruch. Setze ihn dort, wo sich der Text gut liest: Die Textfelder des Spiels wachsen nicht mit.
@@ -72,7 +73,7 @@ Auf Deutsch:
 "mods.installed_tab.selected": { "one": "{count} Mod ausgewählt", "other": "{count} Mods ausgewählt" }
 ```
 
-Manche Sprachen brauchen weitere Formen (`zero`, `two`, `few`, `many`): Ergänze die Formen, die deine Sprache verwendet, und behalte `other`. Die [Pluralregeln des CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (Seite auf Englisch) führen sie für jede Sprache auf.
+Manche Sprachen brauchen weitere Formen (`zero`, `two`, `few`, `many`): Ergänze die Formen, die deine Sprache verwendet, und behalte `other`. Die [Pluralregeln des CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (Seite auf Englisch) führen sie für jede Sprache auf. Formen, die deine Sprache nicht verwendet, kannst du auch entfernen. Sonst musst du dafür nichts ändern: In keiner Datei steht eine Anzahl von Zeilen oder Formen.
 
 > **Für Deutsch:** `one` und `other` genügen, genau wie im Englischen. `one` gilt nur für 1, für 0 wird `other` verwendet („0 Mods ausgewählt“).
 

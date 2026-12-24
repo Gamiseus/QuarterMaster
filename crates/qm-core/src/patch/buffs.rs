@@ -17,14 +17,41 @@ use qm_schema::faction::vanilla::BUFF_NUMBERS_FEATURE;
 pub const BUFFS_FEATURE: &str = "buffs";
 
 /// (id, target, pattern, payload, times): a bullet's damage, once worked out and before it is
-/// dealt, is stopped by a plate when `__qm_plate_stop` (buffs_runtime.lua) says so.
+/// dealt, is stopped by a plate when `__qm_plate_stop` (buffs_runtime.lua) says so. `qmStopped`
+/// tells the rest of `soldierHit` (`STOPPED_SITES`).
 pub const PLATE_SITE: (&str, &str, &str, &str, usize) = (
     "qm_buffs_plates",
     "includes/urb_engine.lua",
     r"(\n[ \t]*)player\.deployedTroops\[idz\]\.damageDealt = player\.deployedTroops\[idz\]\.damageDealt \+ damage",
-    "${1}if __qm_plate_stop(player.deployedTroops[tgt], player.deployedTroops[idz]) then damage = 0 end${1}player.deployedTroops[idz].damageDealt = player.deployedTroops[idz].damageDealt + damage",
+    "${1}local qmStopped = __qm_plate_stop(player.deployedTroops[tgt], player.deployedTroops[idz]) if qmStopped then damage = 0 end${1}player.deployedTroops[idz].damageDealt = player.deployedTroops[idz].damageDealt + damage",
     1,
 );
+
+/// What else the game does to a man it hit, whatever the damage: an incendiary bullet can set him
+/// alight, a frangible one makes him bleed, an anti-tank rifle kills. Not with a stopped bullet.
+pub const STOPPED_SITES: [(&str, &str, &str, &str, usize); 3] = [
+    (
+        "qm_buffs_stopped_fire",
+        "includes/urb_engine.lua",
+        r"if\((randNbr\(100\) < player\.deployedTroops\[idz\]\.incineration or \(player\.gameType == 1 and [^\n]*)\) then",
+        "if(not qmStopped and (${1})) then",
+        1,
+    ),
+    (
+        "qm_buffs_stopped_bleed",
+        "includes/urb_engine.lua",
+        r"if\(player\.deployedTroops\[idz\]\.ammoType == 7\) then(\s+local clone_sfx33\s+clone_sfx33 = frangibleImpact:clone\(\))",
+        "if(not qmStopped and player.deployedTroops[idz].ammoType == 7) then${1}",
+        1,
+    ),
+    (
+        "qm_buffs_stopped_at_rifle",
+        "includes/urb_engine.lua",
+        r#"if\((\(randNbr\(100\) <= \(player\.diff \+ 1\) \* 10 and player\.deployedTroops\[tgt\]\.faction == "allied"\) or player\.deployedTroops\[tgt\]\.faction == "axis")\) then(\s+local gibs)"#,
+        "if(not qmStopped and (${1})) then${2}",
+        1,
+    ),
+];
 
 /// Whether a loaded mod asks for the numbers, or an active faction's buffs use `stat`.
 pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction], stat: &str) -> bool {
@@ -58,6 +85,12 @@ pub fn build_buff_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Pat
             PLATE_SITE,
             "QuarterMaster Buffs: a plate stops a bullet before its damage",
         ));
+        sites.extend(STOPPED_SITES.map(|s| {
+            (
+                s,
+                "QuarterMaster Buffs: a stopped bullet neither burns, bleeds nor kills",
+            )
+        }));
     }
     sites
         .into_iter()
@@ -108,7 +141,7 @@ mod tests {
             ..ModMeta::default()
         };
         let patches = build_buff_patches(&[meta], &[]);
-        assert_eq!(patches.len(), 3);
+        assert_eq!(patches.len(), 6);
         let Patch::Regex(p) = &patches[2] else {
             panic!("a regex patch")
         };
@@ -117,9 +150,16 @@ mod tests {
         let mut rope = crop::Rope::from(text.as_str());
         let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
         assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
+        for p in &patches[3..] {
+            let Patch::Regex(p) = p else {
+                panic!("a regex patch")
+            };
+            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
+            assert_eq!(entry.matched_count, 1, "{:?}: {:?}", p.id, entry.warnings);
+        }
         let out = rope.to_string();
         let at = out
-            .find("if __qm_plate_stop(player.deployedTroops[tgt], player.deployedTroops[idz]) then damage = 0 end")
+            .find("local qmStopped = __qm_plate_stop(player.deployedTroops[tgt], player.deployedTroops[idz]) if qmStopped then damage = 0 end")
             .expect("the hook");
         let start = out[..at]
             .rfind("function soldierHit(")
@@ -138,6 +178,15 @@ mod tests {
             out[at..].contains("player.deployedTroops[tgt].damageRecieved = player.deployedTroops[tgt].damageRecieved + damage"),
             "before the damage is taken"
         );
+        // What the game does whatever the damage, in the same function.
+        let rest = &out[at..at + out[at..].find("\nfunction ").expect("a next function")];
+        for guarded in [
+            "if(not qmStopped and (randNbr(100) < player.deployedTroops[idz].incineration or ",
+            "if(not qmStopped and player.deployedTroops[idz].ammoType == 7) then",
+            "if(not qmStopped and ((randNbr(100) <= (player.diff + 1) * 10",
+        ] {
+            assert!(rest.contains(guarded), "{guarded}");
+        }
         assert!(build_buff_patches(&[ModMeta::default()], &[]).is_empty());
         let buffs = ModMeta {
             features: [BUFFS_FEATURE.to_string()].into_iter().collect(),

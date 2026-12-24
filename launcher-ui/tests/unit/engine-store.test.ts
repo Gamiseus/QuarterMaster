@@ -55,6 +55,7 @@ vi.mock("../../src/lib/bindings", () => ({
 import { commands } from "../../src/lib/bindings";
 import { app } from "../../src/lib/stores/app.svelte";
 import { CHECK_DELAY_MS, engine } from "../../src/lib/stores/engine.svelte";
+import { structures } from "../../src/lib/stores/structures.svelte";
 import { studio } from "../../src/lib/stores/studio.svelte";
 
 const template = {
@@ -165,6 +166,17 @@ describe("engine store", () => {
     expect(engine.pendingLeave).toBeNull();
     expect(engine.activeFile?.text).toBe("a = 1\n");
     expect(engine.hasUnsaved).toBe(false);
+  });
+
+  it("drops an unsaved structure profile with the rest", async () => {
+    await openMod();
+    const saved = { key: "church", floor_standing: null, floor_fortified: null, zones: [] };
+    structures.saved = saved;
+    structures.profile = { ...saved, floor_standing: 40 };
+    expect(engine.hasUnsaved).toBe(true);
+    engine.discardAll();
+    expect(engine.hasUnsaved).toBe(false);
+    expect(structures.profile?.floor_standing).toBeNull();
   });
 
   it("a patch from the Patches tab opens in the studio, matched with or without the mod's prefix", async () => {

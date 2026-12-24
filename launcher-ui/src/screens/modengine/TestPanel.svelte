@@ -66,26 +66,28 @@
   let restoreAsked = $state(false);
   let restoring = $state(false);
   let restored = $state(false);
-  let ran = false;
 
-  // When a test ends, find the save backup it made.
+  // When the test ends, the save backup it made.
   $effect(() => {
-    if (stage !== "idle") {
-      ran = true;
-      return;
-    }
-    if (!ran) return;
-    ran = false;
-    untrack(() => void findBackup());
+    const id = engine.testRun;
+    backup = null;
+    if (id && stage === "idle") untrack(() => void findBackup(id));
   });
 
-  async function findBackup() {
+  // The names of the mod's modules, for the links of their log lines.
+  $effect(() => {
+    const folder = engine.folder;
+    if (folder && studio.folder !== folder) untrack(() => void studio.load(folder).catch(() => {}));
+  });
+
+  /** Only while the test is the profile's last run: a later one's progress is not the test's. */
+  async function findBackup(id: string) {
     const profileId = app.settings?.active_profile_id;
     if (!profileId) return;
-    const runs = await call(commands.runsList(profileId)).catch(() => []);
-    const tests = runs.filter((r) => r.trial?.label.startsWith("Test of ") && r.trial.save_slot_id && r.trial.save_backup_id);
-    const last = tests.sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.trial;
-    backup = last?.save_slot_id && last.save_backup_id ? { slot: last.save_slot_id, id: last.save_backup_id } : null;
+    const last = (await call(commands.runsList(profileId)).catch(() => []))[0];
+    if (last?.run_id !== id || engine.testRun !== id || game.isBusy) return;
+    const { save_slot_id: slot, save_backup_id: made } = last.trial ?? {};
+    backup = slot && made ? { slot, id: made } : null;
     restored = false;
     restoreAsked = false;
   }

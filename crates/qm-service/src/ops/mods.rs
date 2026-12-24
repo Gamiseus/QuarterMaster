@@ -127,20 +127,22 @@ impl Service {
         Ok(ModSummary::new(&m, enabled))
     }
 
-    /// Merge `values` into the active profile's mod settings (mirrored to the save folder).
+    /// Merge `values` into the active profile's mod settings (mirrored to the save folder). Gives
+    /// what is stored: an option set back to its default is no longer in it.
     pub fn mod_config_set(
         &self,
         id: &str,
         values: HashMap<String, ConfigValue>,
     ) -> QmResult<HashMap<String, ConfigValue>> {
         self.ensure_not_running()?;
-        self.installed_mod(id)?;
+        let schema = self.installed_mod(id)?.config_schema;
         let mut store = self.load_mod_settings()?;
-        let entry = store.mods.entry(id.to_string()).or_default();
-        entry.extend(values);
-        let out = entry.clone();
+        store.mods.entry(id.to_string()).or_default().extend(values);
+        if let Some(s) = &schema {
+            store.drop_defaults(id, s);
+        }
         self.save_mod_settings(&store)?;
-        Ok(out)
+        Ok(store.mods.get(id).cloned().unwrap_or_default())
     }
 
     pub fn mod_config_reset(
@@ -152,8 +154,7 @@ impl Service {
         let schema = self.installed_mod(id)?.config_schema;
         let mut store = self.load_mod_settings()?;
         match (mode, schema) {
-            (ConfigResetMode::Defaults, Some(s)) => store.reset_mod_to_defaults(id, &s),
-            (ConfigResetMode::Defaults, None) => {
+            (ConfigResetMode::Defaults, _) => {
                 store.mods.remove(id);
             }
             (ConfigResetMode::Safe, Some(s)) => store.safe_reset_mod(id, &s),

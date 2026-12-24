@@ -13,14 +13,14 @@
 //! off, give it a priority, order it, anchor it on other code, or order its block at a shared
 //! line (D55). An entry applies only when
 //! the compat mod `requires` every mod it refers to (D12). A profile fix on the same patch
-//! wins over it, and it wins over the author (D13). Among compat mods the later one in loader
-//! order wins each change. Every entry is reported, applied or not.
+//! wins over it, and it wins over the author (D13). Among compat mods the later one in the
+//! load order wins each change. Every entry is reported, applied or not.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::handshake::OverrideReport;
+use crate::handshake::{LoadOrderPlan, OverrideReport};
 use crate::lenient::{lenient_list, Lenient};
 use crate::patch::anchor::{mod_label, Rung, SiteKey};
 use crate::patch::edits::{ApplyAs, HunkKey};
@@ -28,7 +28,7 @@ use crate::patch::fingerprint::PatchFingerprintLite;
 use crate::patch::linemap::Side;
 use crate::patch::order::{self, OrderRule};
 use crate::patch::plan::{
-    check_hunk, order_name, Fingerprints, FpMode, HunkSkip, ModGraph, RawLoad,
+    check_hunk, mod_load_order, order_name, Fingerprints, FpMode, HunkSkip, ModGraph, RawLoad,
 };
 use crate::patch::stack::{RuleSource, StackRuleSpec};
 use crate::patch::Priority;
@@ -217,8 +217,12 @@ pub struct AssetChoiceLayer {
 }
 
 /// Builds the asset choice layer. `chosen` holds the group and slot keys the profile made a
-/// choice for. Among compat mods the later one in loader order wins a file. Pure.
-pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoiceLayer {
+/// choice for. Among compat mods the later one in the load order wins a file. Pure.
+pub fn asset_choice_layer(
+    raw: &RawLoad,
+    chosen: &BTreeSet<String>,
+    plan: Option<&LoadOrderPlan>,
+) -> AssetChoiceLayer {
     let mut out = AssetChoiceLayer::default();
     if raw.asset_choices.is_empty() {
         return out;
@@ -240,7 +244,7 @@ pub fn asset_choice_layer(raw: &RawLoad, chosen: &BTreeSet<String>) -> AssetChoi
     let mut by_key: HashMap<String, usize> = HashMap::new();
     // (report index, entry), for the entries that passed every check.
     let mut live: Vec<(usize, String, &AssetChoiceEntry)> = Vec::new();
-    for (mod_ix, entry) in &raw.asset_choices {
+    for (mod_ix, entry) in in_load_order(raw, &raw.asset_choices, plan) {
         let mod_ix = *mod_ix as usize;
         let from = raw
             .mods
@@ -388,6 +392,8 @@ pub(crate) struct CompatAnchors {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CompatEdit {
     pub disable: bool,
+    /// The compat mods that turn the patch off.
+    pub off_by: Vec<String>,
     pub priority: Option<Priority>,
     pub anchors: Option<CompatAnchors>,
     pub apply_as: Option<ApplyAs>,
@@ -452,10 +458,26 @@ enum Found {
     Ambiguous(usize),
 }
 
+/// The mods' entries in the load order the launcher shows (`plan::mod_load_order`).
+fn in_load_order<'a, T>(
+    raw: &RawLoad,
+    entries: &'a [(u32, T)],
+    plan: Option<&LoadOrderPlan>,
+) -> Vec<&'a (u32, T)> {
+    let order = mod_load_order(raw, plan);
+    let mut out: Vec<&(u32, T)> = entries.iter().collect();
+    out.sort_by_key(|(m, _)| order.iter().position(|&i| i == *m as usize));
+    out
+}
+
 /// Builds the compat layer from every loaded mod's overrides. Pure; fingerprints are
 /// computed only for the patches an entry with a fingerprint names, or for its target mod's
 /// patches when the name finds none.
-pub(crate) fn compat_layer(raw: &RawLoad, touch: &ProfileTouch) -> CompatLayer {
+pub(crate) fn compat_layer(
+    raw: &RawLoad,
+    touch: &ProfileTouch,
+    plan: Option<&LoadOrderPlan>,
+) -> CompatLayer {
     let mut out = CompatLayer::default();
     if raw.overrides.is_empty() {
         return out;
@@ -469,7 +491,10 @@ pub(crate) fn compat_layer(raw: &RawLoad, touch: &ProfileTouch) -> CompatLayer {
 
     // Per report, the entry it is about, so reports keep the entries' order.
     let mut ranks: Vec<usize> = Vec::new();
-    for (n, (mod_ix, entry)) in raw.overrides.iter().enumerate() {
+    for (n, (mod_ix, entry)) in in_load_order(raw, &raw.overrides, plan)
+        .into_iter()
+        .enumerate()
+    {
         ranks.resize(out.reports.len(), n.saturating_sub(1));
         let mod_ix = *mod_ix as usize;
         let from = raw
@@ -741,6 +766,9 @@ fn finish(raw: &RawLoad, k: usize, l: &Live, winners: &Winners, out: &mut Compat
         let edit = out.edits.entry(t).or_default();
         if applied(DISABLE) {
             edit.disable = true;
+            if !edit.off_by.contains(&l.from) {
+                edit.off_by.push(l.from.clone());
+            }
         }
         // Per patch: a later entry may have won on some of this entry's patches only.
         if winners.priority.get(&t) == Some(&k) {
@@ -759,6 +787,7 @@ fn finish(raw: &RawLoad, k: usize, l: &Live, winners: &Winners, out: &mut Compat
                 source: RuleSource::Compat {
                     mod_id: l.from.clone(),
                 },
+                seq: u32::try_from(k).unwrap_or(u32::MAX),
             });
         }
         // Skipped changes add up across compat mods, as disables do.

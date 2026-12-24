@@ -2,7 +2,7 @@
   "$id": "https://gamiseus.github.io/schemas/sounds.schema.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "A mod's sound lines, beside qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+  "description": "A mod's sound lines, with or without a qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
   "properties": {
     "sound_lines": {
       "additionalProperties": {

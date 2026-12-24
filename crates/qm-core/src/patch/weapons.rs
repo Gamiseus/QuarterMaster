@@ -172,6 +172,16 @@ pub const SITES: &[Site] = &[
         keys: &["night_sight"],
     },
     Site {
+        // Mazocore's day and night has a check of its own.
+        id: "qm_weapons_night_sight_mazocore",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/mazocoreDayNight.lua",
+        pattern: r#"soldier\.weapon\.tag~="irstg44""#,
+        payload: r#"not __qm_wk_night_sight(soldier.weapon)"#,
+        times: 1,
+        keys: &["night_sight"],
+    },
+    Site {
         id: "qm_weapons_pellets",
         name: "QuarterMaster Weapons: a shotgun's spread (pellets)",
         target: "includes/urb_engine.lua",
@@ -293,6 +303,27 @@ pub const SITES: &[Site] = &[
         keys: &["prone"],
     },
     Site {
+        // Each frame he stands still with a readied AT rifle the game lays him down: not with
+        // prone = false, and not while a magazine reloads.
+        id: "qm_weapons_prone_ready",
+        name: "QuarterMaster Weapons: a readied pick-up keeps him prone (prone, ammo)",
+        target: "includes/ai.lua",
+        pattern: r#"if\(player\.deployedTroops\[i\]\.primarySwap ~= "" and player\.deployedTroops\[i\]\.pinned == 0"#,
+        payload: r#"if(__qm_wk_prone_ready(player.deployedTroops[i]) and player.deployedTroops[i].pinned == 0"#,
+        times: 1,
+        keys: &["prone", "ammo", "when_empty", PICKUP_KEY],
+    },
+    Site {
+        // The player readies an AT rifle: the game has laid him down just before.
+        id: "qm_weapons_prone_readied",
+        name: "QuarterMaster Weapons: he readies a pick-up standing (prone)",
+        target: "main.lua",
+        pattern: r#"(\n[ \t]*)(player\.deployedTroops\[ii\]\.primarySwap = player\.deployedTroops\[ii\]\.weapon\.tag\s+weaponCreator\(player\.deployedTroops\[ii\]\.weapon, "(?:boysRifle|pz39)"\))"#,
+        payload: r#"${1}${2}${1}if(not __qm_wk_prone(player.deployedTroops[ii])) then player.deployedTroops[ii].state = "idle" end"#,
+        times: 2,
+        keys: &["prone"],
+    },
+    Site {
         id: "qm_weapons_prone_fire_player",
         name: "QuarterMaster Weapons: the firing frame of a prone weapon (prone)",
         target: "includes/urb_engine.lua",
@@ -369,11 +400,41 @@ pub const SITES: &[Site] = &[
         keys: &["ranged", "charge"],
     },
     Site {
+        // infantryVsVehicle, after the grenades and launchers he may use instead: he leaves the
+        // vehicle alone.
+        id: "qm_weapons_melee_vehicle",
+        name: "QuarterMaster Weapons: a hand-to-hand weapon is never aimed at a vehicle (ranged)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)else(\s+-- then aim\s+dude\.aim = 1\s+dude\.reloading = 0\s+-- change the state for the soldier)"#,
+        payload: r#"${1}elseif(__qm_wk_leaves_vehicle(dude)) then${1}else${2}"#,
+        times: 1,
+        keys: &["ranged"],
+    },
+    Site {
         // The reload's first step, where the game starts it after the last round.
         id: "qm_weapons_reload_start",
         name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
         target: "includes/urb_engine.lua",
         pattern: r#"(player\.deployedTroops\[idz\]\.state = "reload1"\s+player\.deployedTroops\[idz\]\.aim = 0\s+player\.deployedTroops\[idz\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[idz])"#,
+        times: 1,
+        keys: &["reload_time"],
+    },
+    Site {
+        // The first step after the last round went at a vehicle, and with an empty gun taken up.
+        id: "qm_weapons_reload_start_ai",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/ai.lua",
+        pattern: r#"((player\.deployedTroops\[idz\]|soldier)\.state = "reload"\.\.[^\n]+\s+[^\n]+\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${3} * __qm_wk_reload(${2})"#,
+        times: 3,
+        keys: &["reload_time"],
+    },
+    Site {
+        id: "qm_weapons_reload_start_empty",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(player\.deployedTroops\[idz\]\.state = "reload"\.\.[^\n]+\s+player\.deployedTroops\[idz\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
         payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[idz])"#,
         times: 1,
         keys: &["reload_time"],
@@ -423,11 +484,17 @@ pub const ERA_FEATURE: &str = "era_weapons";
 /// The weapon keys of `era_weapons` that need hooks.
 pub const ERA_KEYS: [&str; 4] = ["ranged", "charge", "reload_time", "muzzle_smoke"];
 
+/// Stands for a weapon with `replaces_pickup`, whatever behaviour it has.
+const PICKUP_KEY: &str = "replaces_pickup";
+
 /// The behaviour keys a faction's weapons set.
 fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
     let mut keys = BTreeSet::new();
     for lf in active {
         for w in &lf.faction.weapons {
+            if w.replaces_pickup.is_some() {
+                keys.insert(PICKUP_KEY);
+            }
             let v = serde_json::to_value(&w.behaviour).unwrap_or_default();
             if let Some(map) = v.as_object() {
                 for site in SITES {

@@ -673,6 +673,50 @@ fn the_later_compat_mod_wins_each_change() {
     assert_eq!(t.patches[a].0.extra().changed_by, ["fixpack"]);
 }
 
+/// "Later" is the load order the launcher shows, not the folder's name: the profile's list, or
+/// `load_priority` and what each mod loads after.
+#[test]
+fn the_later_compat_mod_is_the_later_in_the_load_order() {
+    let world = |az: serde_json::Value| {
+        let tmp = tempfile::TempDir::new().unwrap();
+        base(tmp.path(), none(), "");
+        let own = |p: i32| format!("[[overrides]]\npatch = \"base:x_lua:1\"\npriority = {p}\n");
+        add_mod(tmp.path(), "aa", "aa", az, &own(11));
+        add_mod(tmp.path(), "zz", "zz", req(&["base"]), &own(22));
+        tmp
+    };
+    let prio = |mods: &Path| {
+        let t = load(mods);
+        t.patches[ix(&t, "base:x_lua:1")].1
+    };
+    let tmp = world(req(&["base"]));
+    assert_eq!(prio(tmp.path()), 22);
+    plan(
+        tmp.path(),
+        serde_json::json!({"profile_id": "p", "generated_at": "t", "enabled_mods": ["base", "zz", "aa"]}),
+    );
+    assert_eq!(prio(tmp.path()), 11);
+    // Without a plan: aa loads after zz.
+    let tmp = world(serde_json::json!({"requires": {"base": "*"}, "load_after": ["zz"]}));
+    assert_eq!(prio(tmp.path()), 11);
+}
+
+/// A patch a compat mod turned off names that mod; one the profile turned off is the player's.
+#[test]
+fn a_patch_turned_off_says_by_whom() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    base(tmp.path(), none(), "");
+    add_mod(tmp.path(), "zfix", "fixpack", req(&["base"]), DISABLE_A);
+    let why = |mods: &Path| record(&run(&load(mods)), "base:x_lua:1").warnings.clone();
+    assert_eq!(why(tmp.path()), ["Turned off by Fixpack"]);
+    plan(
+        tmp.path(),
+        serde_json::json!({"profile_id": "p", "generated_at": "t", "enabled_mods": ["base", "fixpack"],
+            "disabled_patches": ["base:x_lua:1"]}),
+    );
+    assert_eq!(why(tmp.path()), ["Disabled by user in profile"]);
+}
+
 #[test]
 fn overrides_toml_reads_back() {
     use qm_core::lenient::Lenient;

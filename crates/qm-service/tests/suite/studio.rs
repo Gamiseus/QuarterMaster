@@ -306,6 +306,34 @@ name = \"includes/hud\"
         .contains("[[module]]"));
 }
 
+/// A module patch with no name or no file would keep the whole qm.toml from loading.
+#[test]
+fn a_module_patch_needs_a_name_and_a_file() {
+    let fx = support::Fixture::new();
+    let dir = mod_dir(&fx);
+    fs::create_dir_all(dir.join("qm")).unwrap();
+    fs::write(
+        dir.join("qm/hud.toml"),
+        "[manifest]\nversion = \"1.0.0\"\n\n[[module]]\nid = \"radio:hud\"\nsource = \"hud.lua\"\nname = \"includes/hud\"\n",
+    )
+    .unwrap();
+    let svc = service(&fx.paths);
+    let hud = svc.studio_patches("Radio").unwrap().patches[0].clone();
+    let before = fs::read_to_string(dir.join("qm/hud.toml")).unwrap();
+    let mut unnamed = hud.draft.clone();
+    unnamed.name = " ".into();
+    let mut no_file = hud.draft.clone();
+    no_file.source = Vec::new();
+    for (draft, what) in [(unnamed, "name"), (no_file, "Lua file")] {
+        let e = svc
+            .studio_save("Radio", &draft, Some(&hud.at), Some(&hud.hash))
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::InvalidInput);
+        assert!(e.message.contains(what), "{}", e.message);
+    }
+    assert_eq!(fs::read_to_string(dir.join("qm/hud.toml")).unwrap(), before);
+}
+
 /// The active profile's result for main.lua: another mod's patch run by the engine.
 fn seed_other_mod(svc: &Service, fx: &support::Fixture) {
     let stage = fx.paths.root_dir.join("other-stage");

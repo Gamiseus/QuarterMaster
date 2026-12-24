@@ -7,7 +7,7 @@
 -- changes or takes out the game's, weights the offer, and gives an ability what it does: an
 -- ordnance called in on a clicked spot, a vehicle sent in, a buff for the whole squad, or Lua.
 --   QM.Abilities.define(id, { name, text, icon = "<image>", weight = 1, cooldown = 1800,
---     ordnance = "<ordnance id>" | vehicle = "sherman", minutes = 3 | buff = "<buff>", time,
+--     ordnance = "<ordnance id>" | vehicle = "sherman", minutes = 3 | buff = "<buff>" or a table of one, time,
 --     sound, announce, per_rarity = { shots, minutes, cooldown, time, reveal, heal, soldiers },
 --     use = function(slot, rarity) return true end,
 --     reveal = seconds, heal = { amount = "full" | n, radius = 150, at = "click" | place | "all" },
@@ -83,6 +83,12 @@ do
         if src[k] ~= nil then d[k] = src[k] end
       end
       if d.weight ~= nil then d.weight = tonumber(d.weight) end
+      -- A buff written in place gets a name, as a skill's does.
+      if type(src.buff) == "table" then
+        local B = _G.QM and _G.QM.Buffs
+        local b = B and B.define("ability:" .. tostring(d.id), src.buff)
+        d.buff = b and b.id or nil
+      end
       if type(src.place) == "table" then
         local M = _G.QM and _G.QM.Map
         d.place = M and M.prepare and M.prepare(src.place, d.id) or src.place
@@ -409,7 +415,9 @@ do
       end
       if type(d.heal) == "table" then
         local hx, hy = x, y
-        if hx == nil and d.heal.at ~= "all" then hx, hy = place(d.heal.at) end
+        -- The clicked spot is the heal's only when it asks for it: another effect may want one too.
+        local at = d.heal.at
+        if at ~= "all" and (hx == nil or (at ~= nil and at ~= "click")) then hx, hy = place(at) end
         local amount = d.heal.amount
         if amount ~= nil and amount ~= "full" then amount = grown(d, "heal", tonumber(amount) or 0, rarity) end
         if A.heal(d.heal, hx, hy, amount) > 0 then did = true end
@@ -528,8 +536,9 @@ do
       return true
     end
 
-    -- A game ability given uses and nothing else: the game's own runs, refused once they are
-    -- used up. A use is counted when its timer starts (some start only after their click).
+    -- A game ability with no effect of a mod's: the game's own runs, refused once its uses are
+    -- used up. When its timer starts (some start only after their click) the use is counted and
+    -- its cooldown, sound and announce are put on.
     local function watch_game_uses(n, g)
       local name = "performPlayerSkill" .. n
       local cur = rawget(_G, name)
@@ -545,6 +554,10 @@ do
       A.watching = true
     end
 
+    local function own_cooldown(g)
+      return tonumber(g.cooldown) or (type(g.per_rarity) == "table" and tonumber(g.per_rarity.cooldown))
+    end
+
     -- Once a frame in a battle: a game ability's timer that has just started is one use.
     function A.watch()
       local p = _G.player
@@ -555,6 +568,13 @@ do
         local was = A.timers[slot]
         local g = A.game[tonumber(skill.id)]
         if was ~= nil and was <= 0 and t > 0 and g and g.orig then
+          if g.announce and type(anounceStuff) == "function" then anounceStuff(g.announce) end
+          local sound = g.sound and rawget(_G, g.sound)
+          if sound and sound.clone then sound:clone():play() end
+          if own_cooldown(g) then
+            t = math.max(0, grown(g, "cooldown", tonumber(g.cooldown) or t, skill.rarity))
+            skill.timer = t
+          end
           if tonumber(g.uses) then count_use(g) end
           pay(g)
         end
@@ -582,7 +602,7 @@ do
           local f = function(slot) return A.perform(d, slot) end
           A.ours[f] = true
           _G["performPlayerSkill" .. n] = f
-        elseif tonumber(g.uses) or g.cost then
+        elseif tonumber(g.uses) or g.cost or own_cooldown(g) or g.sound or g.announce then
           watch_game_uses(n, g)
         end
       end
@@ -672,8 +692,10 @@ do
       E.on("battle_start", function()
         if A.active then A.apply() A.wrap() end
         A.tidy()
-        -- Uses are a battle's: a new one starts with all of them.
-        if type(_G.player) == "table" then player.qmAbilityUses = nil end
+        -- Uses are a battle's: a new one starts with all of them, one left and gone back to goes
+        -- on. The game's clock may have counted a new battle's first second by now.
+        local p = _G.player
+        if type(p) == "table" and (tonumber(p.missionTime) or 0) <= 1 then p.qmAbilityUses = nil end
         A.timers = nil
       end, "qm:abilities")
       if type(E.tick) == "function" and not A.tickWrapped then

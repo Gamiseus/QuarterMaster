@@ -59,6 +59,7 @@ do
     C.GAME_NUMBER = {}
     for i, name in ipairs(C.GAME) do C.GAME_NUMBER[name] = i end
     C.FIRST = 100000
+    C.NONE = C.FIRST - 1   -- an empty card, for a draw with fewer than three to draw from
     C.PLACES = { start = true, front = true, enemy = true, anywhere = true }
 
     local function number_for(id)
@@ -318,9 +319,17 @@ do
       return nil
     end
 
+    local function empty_card()
+      if rawget(_G, "cond" .. C.NONE) then return end
+      _G["conditionTitle_" .. C.NONE], _G["conditionText_" .. C.NONE] = "", ""
+      local ok, img = pcall(function() return love.graphics.newImage(love.image.newImageData(100, 100)) end)
+      _G["cond" .. C.NONE] = ok and img or rawget(_G, "cond1")
+    end
+
     -- Puts every condition where the game looks. The game loads its images in love.load,
     -- after mods' code first runs, so this runs again later.
     function C.apply()
+      empty_card()
       keep_game_icons("cond", #C.GAME)
       for n, g in pairs(C.game) do
         if g.title then _G["conditionTitle_" .. n] = g.title end
@@ -349,7 +358,7 @@ do
       local bc = _G.player and player.bc
       for i = 1, 3 do
         local n = type(bc) == "table" and type(bc[i]) == "table" and tonumber(bc[i].id) or nil
-        if n then
+        if n and n ~= C.NONE then
           local d = C.byNumber[n]
           out[#out + 1] = { id = d and d.id or C.GAME[n] or n, number = n, def = d or C.game[n] }
         end
@@ -399,9 +408,21 @@ do
       -- Always drawn here, ahead of the rest: game conditions a mod changed, then new ones, in
       -- the order they were made.
       local always = {}
+      -- What a condition weighs here: 0 where it is not to be drawn ("always" ones were before).
+      local function weighs(d)
+        if d and d.remove then return 0 end
+        local h = here(d)
+        if h == nil then return 0 elseif type(h) == "number" then return h end
+        return (d and d.weight) or 1
+      end
+      -- One the game's rules turn into another is out where that other is.
+      local function turns_into_none(n)
+        local m = rule(n)
+        return m ~= n and here(C.game[m]) ~= "always" and weighs(C.game[m]) <= 0
+      end
       for n = 1, #C.GAME do
         local d = C.game[n]
-        if d and not d.remove and here(d) == "always" then always[#always + 1] = n end
+        if d and not d.remove and here(d) == "always" and not turns_into_none(n) then always[#always + 1] = n end
       end
       for _, id in ipairs(C.order) do
         local d = C.defs[id]
@@ -442,10 +463,8 @@ do
         for _ = 1, 80 do
           local pool, total = {}, 0
           local function add(n, d)
-            local w = (d and d.weight) or 1
-            if d and d.remove then w = 0 end
-            local h = here(d)
-            if h == nil or h == "always" then w = 0 elseif type(h) == "number" then w = h end
+            local w = here(d) == "always" and 0 or weighs(d)
+            if turns_into_none(n) then w = 0 end
             if w > 0 and not used[n] and not blocked[n] and not clashes(n) then pool[#pool + 1] = { n, w } total = total + w end
           end
           for n = 1, #C.GAME do add(n, C.game[n]) end
@@ -623,7 +642,7 @@ do
       local I = _G.QM and _G.QM.Images
       if not I then return end
       I.release("conditions")
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         I.hold_all("conditions", I.LAYERS.conditions, e.def and e.def.sprites)
       end
     end
@@ -631,7 +650,7 @@ do
     local function hold_swaps()
       local V = _G.QM and _G.QM.Vehicles
       if not V or not V.swap then return end
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         local d = e.def
         for tag, to in pairs(d and d.vehicle_swap or {}) do
           if C.swapped[tag] == nil then C.swapped[tag] = V.swaps[tag] or false end
@@ -651,7 +670,7 @@ do
 
     -- Held buffs: a drawn condition's buffs for each side.
     local function holder(dude, out)
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         local d = C.byNumber[e.number] or C.game[e.number]
         if d and d.buffs then
           local b = d.buffs[dude.faction] or d.buffs.both
@@ -668,8 +687,8 @@ do
         local r = orig(...)
         C.apply()
         local picks = C.draw()
-        if type(_G.player) == "table" and type(player.bc) == "table" and #picks == 3 then
-          for i = 1, 3 do player.bc[i] = { id = picks[i] } end
+        if type(_G.player) == "table" and type(player.bc) == "table" then
+          for i = 1, 3 do player.bc[i] = { id = picks[i] or C.NONE } end
         end
         C.refresh()
         return r
@@ -677,7 +696,7 @@ do
       if type(rawget(_G, "checkBc")) == "function" then
         wrap("checkBc", function(orig) return function(nbr, ...)
           if orig(nbr, ...) then return true end
-          return C.likes[nbr] == true
+          return C.likes[nbr] == true and in_campaign(_G.player)
         end end)
       end
       if type(rawget(_G, "checkViolence")) == "function" then
@@ -847,7 +866,8 @@ do
       end
     end
 
-    -- A save from when a mod's condition was loaded: drawn again while that mod is not.
+    -- A save from when a mod's condition was loaded, or an empty card's from when a mod took the
+    -- game's out: drawn again while that mod is not.
     function C.tidy()
       local p = _G.player
       if type(p) ~= "table" or type(p.bc) ~= "table" then return end
@@ -858,11 +878,17 @@ do
       for i = 1, 3 do
         local b = p.bc[i]
         local n = type(b) == "table" and tonumber(b.id)
-        if n and n >= C.FIRST and not C.byNumber[n] then
+        if n and (n >= C.FIRST and not C.byNumber[n] or n == C.NONE and not C.active) then
           for _ = 1, 50 do
             local m = random(#C.GAME)
-            if not used[m] then b.id = m used[m] = true break end
+            local g = C.game[m]
+            if not used[m] and not (g and (g.remove or (g.weight or 1) <= 0)) then
+              b.id = m
+              used[m] = true
+              break
+            end
           end
+          if b.id == n then b.id = C.NONE end
         end
       end
       C.refresh()
@@ -873,7 +899,9 @@ do
       E.on("battle_start", function()
         if C.active then C.apply() C.wrap() end
         C.tidy()
-        if C.active then C.hold() C.start() end
+        if C.active then C.hold() C.start() return end
+        -- No mod changes a condition: a mod that listens still hears of the game's.
+        for _, e in ipairs(held()) do E.emit("condition_start", e.id, e.number) end
       end, "qm:conditions")
       E.on("battle_end", function() C.gen = (C.gen or 0) + 1 end, "qm:conditions")
       E.on("game_loaded", function()

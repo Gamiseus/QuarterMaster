@@ -674,7 +674,9 @@ fn catalog_entry(e: &IndexEntry) -> CatalogEntry {
     }
 }
 
-/// The latest release and the index's other releases of `e`, newest version first.
+/// The latest release and the index's other releases of `e`, newest version first. A repository
+/// of several mods attaches all of them to every release, so a version can come several times:
+/// only its newest release is listed (the index names them newest first).
 fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
     let mut out = vec![CatalogVersion {
         version: e.latest_version.clone(),
@@ -685,7 +687,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
         skipped: qm_core::features::gate_error_for(&e.id, e.min_qm.as_deref(), &e.qm_features),
     }];
     for v in &e.versions {
-        if out.iter().any(|o| o.download_url == v.download_url) {
+        if out.iter().any(|o| o.version == v.version) {
             continue;
         }
         out.push(CatalogVersion {
@@ -985,6 +987,28 @@ mod tests {
                 ("1.5.0", false)
             ]
         );
+    }
+
+    #[test]
+    fn a_version_attached_to_several_releases_is_listed_once() {
+        let mut e = with_versions();
+        let again = |version: &str, tag: &str| qm_schema::IndexVersion {
+            version: version.into(),
+            download_url: format!("https://github.com/a/b/releases/download/{tag}/m.zip"),
+            ..e.versions[2].clone()
+        };
+        let older = [
+            again("1.6.0", "d3"),
+            again("1.5.0", "d2"),
+            again("1.5.0", "d1"),
+        ];
+        e.versions.extend(older);
+        let list = catalog_versions(&e);
+        let got: Vec<&str> = list.iter().map(|v| v.version.as_str()).collect();
+        assert_eq!(got, ["1.7.0-beta.2", "1.7.0-beta.1", "1.6.0", "1.5.0"]);
+        // The newest release of each.
+        assert_eq!(list[2].download_url, e.download_url);
+        assert!(list[3].download_url.ends_with("/v1.5.0/m.zip"));
     }
 
     #[test]

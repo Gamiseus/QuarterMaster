@@ -155,6 +155,7 @@ fn rig_with(toml: &str, plan: Option<&str>) -> Rig {
         },
         loadbuffer,
         lua_vars: Arc::new(RwLock::new(table.vars.clone())),
+        set_vars: Arc::clone(&table.set_vars),
         runtime: Arc::new(RwLock::new(Runtime::new(table))),
         dump_all: AtomicBool::new(false),
         debug: false,
@@ -726,6 +727,40 @@ fn reload_replaces_prepared() {
         Some(second),
         "and used as it is"
     );
+}
+
+/// `qm.set_var` reaches the payloads of files loaded after it; a reload reads the mods' new
+/// `[vars]` and keeps what was set.
+#[test]
+fn set_vars_reach_payloads_and_a_reload() {
+    let toml = |a: &str| {
+        format!(
+            "{}\n[vars]\nA = \"{a}\"\nB = \"{a}\"\n",
+            MOD_TOML
+                .replace("MOD_MARK main", "A={{qm:A}} B={{qm:B}}")
+                .replace("MOD_MARK other", "A={{qm:A}} B={{qm:B}} C={{qm:C}}")
+        )
+    };
+    let r = rig_with(&toml("file"), None);
+    let var = |name: &str| r.qm.lua_vars.read().unwrap().get(name).cloned();
+    let (_, main) = r.load("@main.lua", MAIN);
+    assert!(main.unwrap().contains("-- A=file B=file"));
+    r.qm.set_var("B".into(), "set".into());
+    r.qm.set_var("C".into(), "new".into());
+    let (_, other) = r.load("@includes/other.lua", OTHER);
+    assert!(other.unwrap().contains("-- A=file B=set C=new"));
+
+    std::fs::write(r.mods.join("ModA").join("qm.toml"), toml("edited")).unwrap();
+    r.qm.reload().unwrap();
+    assert_eq!(var("A").as_deref(), Some("edited"));
+    assert_eq!(var("B").as_deref(), Some("set"));
+    let (_, other) = r.load("@includes/other.lua", OTHER);
+    assert!(other.unwrap().contains("-- A=edited B=set C=new"));
+
+    assert_eq!(r.qm.remove_var("B").as_deref(), Some("set"));
+    assert_eq!(var("B"), None);
+    let (_, other) = r.load("@includes/other.lua", OTHER);
+    assert!(other.unwrap().contains("-- A=edited B=edited C=new"));
 }
 
 #[test]

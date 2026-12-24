@@ -382,7 +382,7 @@ impl Service {
         // A gun fixed in the hull: the turret's image, and those in it, turn with the body.
         let (turrets, overlays, fixed_gun, read_notes) =
             written_lists(&dir, tag, side.as_str(), var.map(|v| v.id.as_str()));
-        let fixed_gun = game_turret && fixed_gun;
+        let fixed_gun = vanilla::TURRET_GUN_VEHICLES.contains(&tag) && fixed_gun;
         if game_turret {
             order.push(("Turret", "turret", "always"));
         }

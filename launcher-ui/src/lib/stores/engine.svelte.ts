@@ -68,6 +68,8 @@ class EngineStore {
   view = $state<"files" | "studio" | "sprites" | "vehicles" | "structures" | "maps" | "release">("files");
   /** What a test of the open workspace mod would run. */
   testPlan = $state<EngineTestPlan | null>(null);
+  /** The run id of the last test: its save backup is the one that can be put back. */
+  testRun = $state<string | null>(null);
   /** The test run's log panel is shown. */
   showTest = $state(false);
   /** A request to show a line of a file; the editor pane carries it out. */
@@ -134,6 +136,7 @@ class EngineStore {
   discardAll(): void {
     studio.closeDraft();
     sprites.discard();
+    structures.discard();
     vehicleEdits.discard();
     mapEdits.discard();
     for (const f of this.files) {
@@ -501,9 +504,12 @@ class EngineStore {
     const folder = this.folder;
     if (!folder) return;
     if (!(await this.confirmLeave())) return;
+    this.testRun = null;
     const status = await call(commands.engineTestLaunch(folder), { expect: ["invalid_input", "conflict"] });
     game.started(status);
     this.showTest = true;
+    const runs = status.profile_id ? await call(commands.runsList(status.profile_id)).catch(() => []) : [];
+    this.testRun = runs[0]?.run_id ?? null;
   }
 
   async reveal(): Promise<void> {
@@ -518,6 +524,7 @@ class EngineStore {
     if (e.type !== "workspace_changed") return;
     sprites.handle(e);
     structures.handle(e);
+    mapEdits.handle(e);
     if (this.folder !== e.folder) {
       // Another mod changed: only the list may differ (a new mod.json, a new folder).
       this.load().catch(() => {});

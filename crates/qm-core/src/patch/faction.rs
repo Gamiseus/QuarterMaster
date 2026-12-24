@@ -176,7 +176,7 @@ pub(crate) fn lua_quote(s: &str) -> String {
     out
 }
 
-fn lua_path(p: &Path) -> String {
+pub(crate) fn lua_path(p: &Path) -> String {
     dunce::simplified(p).to_string_lossy().replace('\\', "/")
 }
 
@@ -463,6 +463,24 @@ pub fn build_faction_patches_with(
             "function addParticle(particle, typez, x, y, rotationz)",
             InsertPosition::After,
             MAGAZINE_PAYLOAD.to_string(),
+        ));
+    }
+
+    // Standardization turns every Springfield still in hand into an M1 after it has asked
+    // nonStandard: not one the faction's [standard_issue] calls standard.
+    if active
+        .iter()
+        .any(|lf| lf.faction.replaces == Side::Allied && lf.faction.standard_issue.is_some())
+    {
+        patches.push(with_times(
+            regex_patch(
+                "qm_factions_keeps_springfield",
+                "Faction standard issue: the Springfield",
+                "includes/bcChecks.lua",
+                r#"if\((player\.deployedTroops\[i\])\.weapon\.tag == "springfield"\) then"#,
+                r#"if(${1}.weapon.tag == "springfield" and not (__qm_keeps_springfield and __qm_keeps_springfield(${1}))) then"#,
+            ),
+            1,
         ));
     }
 

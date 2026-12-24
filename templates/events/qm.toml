@@ -3,11 +3,11 @@
 # events.lua is loaded with the game and answers events with QM.Events (a battle starting, a new
 # wave, a save, a load, a vehicle arriving, kills, promotions, the battle's result), changes the
 # vehicles the game sends with QM.Vehicles and adds a fog condition. [vehicles] makes every
-# vehicle tougher, Axis vehicles glance off more hits, horse carts become Opel trucks, the
-# M20 leaves a wreck of its own (a placeholder image), half-tracks carry grunts who get out at
+# vehicle tougher, more anti-tank explosions glance off Axis vehicles, horse carts
+# become Opel trucks, the M20 leaves a wreck of its own (a placeholder image), half-tracks carry grunts who get out at
 # the front, and the Opel's riflemen get out as SS.
-# mod.json lists "events", "vehicles", "conditions", "combat_events", "vehicle_wrecks" and
-# "civilians" in qm_features.
+# mod.json lists "events", "vehicles", "conditions", "condition_keys", "combat_events",
+# "vehicle_wrecks", "civilians" and "soldier_events" in qm_features.
 # Change first: what each handler does.
 # Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#game-events-qmevents
 

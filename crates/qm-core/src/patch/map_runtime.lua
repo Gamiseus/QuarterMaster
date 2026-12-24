@@ -15,7 +15,7 @@
 --     aura = { buff, radius, targets = "allies" | "enemies" | "all" }: the buff held by every
 --     soldier of the side (side, "allied" unless given) near it while it stands.
 --   QM.Map.objects({ object, placed, id, near = { x, y, r }, list }) -> { { entry, list } ... }
---   QM.Map.remove(entry)   the object and its cover gone
+--   QM.Map.remove(entry)   the object gone, with its cover and what its builder put down with it
 --   QM.Map.footprint(entry, list) -> { x0, y0, x1, y1 }, the box it is drawn in
 --   QM.Map.turn(entry, quarters)   turns a placed object and all its builder put down with it
 --     (cover, clutter) quarters of a turn clockwise about the middle of its box; a quarter or
@@ -154,6 +154,8 @@ do
       if B and B.objects_changed then B.objects_changed() end
     end
     M.LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField", "fire" }
+    -- Every list a builder's pieces are marked in (qmGroup).
+    M.GROUP_LISTS = { "placeables", "deco", "buildings", "rocks", "groundType", "mineField", "fire", "forest", "leaves", "lootables" }
 
     -- QuarterMaster's builders, by a catalogue entry's maker: (x, y), as the game's take theirs.
     M.MAKERS = {}
@@ -489,9 +491,24 @@ do
       return def.image
     end
 
-    local function lengths(p)
+    -- The lists as a builder finds them, and how many of their entries it left: some builders
+    -- clear what is round them, so its own start after those, not after the count from before.
+    local function entries(p)
+      local was = {}
+      for _, l in ipairs(M.LISTS) do
+        local copy = {}
+        for i, e in ipairs(type(p[l]) == "table" and p[l] or {}) do copy[i] = e end
+        was[l] = copy
+      end
+      return was
+    end
+    local function kept_of(p, was)
       local n = {}
-      for _, l in ipairs(M.LISTS) do n[l] = type(p[l]) == "table" and #p[l] or 0 end
+      for _, l in ipairs(M.LISTS) do
+        local list, k = type(p[l]) == "table" and p[l] or {}, 0
+        for _, e in ipairs(was[l]) do if list[k + 1] == e then k = k + 1 end end
+        n[l] = k
+      end
       return n
     end
 
@@ -570,6 +587,7 @@ do
       local kept = {}
       for _, l in ipairs(M.MOVE_LISTS) do kept[l] = p[l] p[l] = {} end
       local g0 = #p.groundType
+      local v0 = type(p.deployedVehicles) == "table" and #p.deployedVehicles or 0
       local ok, err
       if def.args == "1" then ok, err = pcall(fn, 1) else ok, err = pcall(fn) end
       local fresh = {}
@@ -577,6 +595,7 @@ do
       local e = ok and main_of(def, fresh[def.list], 0) or nil
       if not e then
         for i = #p.groundType, g0 + 1, -1 do table.remove(p.groundType, i) end
+        for i = type(p.deployedVehicles) == "table" and #p.deployedVehicles or 0, v0 + 1, -1 do table.remove(p.deployedVehicles, i) end
         warn(object .. ": " .. (ok and "the game's builder made nothing" or tostring(err)))
         return nil
       end
@@ -602,6 +621,11 @@ do
           if type(g.midpoint) == "number" and g.midpoint ~= 0 then g.midpoint = g.midpoint + dx end
           g.qmGroup = group
         end
+      end
+      -- The gun some bunkers get stands in the bunker.
+      for i = v0 + 1, type(p.deployedVehicles) == "table" and #p.deployedVehicles or 0 do
+        shift(p.deployedVehicles[i], dx, dy)
+        p.deployedVehicles[i].qmGroup = group
       end
       if b then
         b = { b[1] + dx, b[2] + dy, b[3] + dx, b[4] + dy }
@@ -637,13 +661,14 @@ do
       elseif def.build or def.maker then
         local fn = def.maker and M.MAKERS[def.maker] or rawget(_G, def.build)
         if type(fn) ~= "function" then warn(object .. ": the game has no " .. tostring(def.build or def.maker)) return nil end
-        local before = lengths(p)
+        local was = entries(p)
         local ok, err
         if def.args == "1xy" then ok, err = pcall(fn, 1, x, y)
         elseif def.args == "xyb" then ok, err = pcall(fn, x, y, "b")
         elseif def.args == "x" then ok, err = pcall(fn, x)
         else ok, err = pcall(fn, x, y, def.maker and opts or nil) end
         if not ok then warn(object .. ": " .. tostring(err)) return nil end
+        local before = kept_of(p, was)
         for _, l in ipairs(M.LISTS) do
           local list = p[l]
           if type(list) == "table" then
@@ -709,7 +734,9 @@ do
         e.qmArt = M.image_name(opts.image, opts.image_key, base)
       end
       if opts.destroyed ~= nil then e.qmDestroyed = M.image_name(opts.destroyed, opts.destroyed_key, def.destroyed or base) end
-      if type(opts.aura) == "table" and opts.aura.buff then
+      if type(opts.aura) == "table" and opts.aura.buff ~= nil and type(opts.aura.buff) ~= "string" then
+        warn(object .. ": aura.buff is a buff's name (QM.Buffs.define makes one), not a " .. type(opts.aura.buff) .. "; the aura is left out")
+      elseif type(opts.aura) == "table" and opts.aura.buff then
         e.qmAura = { buff = opts.aura.buff, radius = tonumber(opts.aura.radius) or 150,
           targets = opts.aura.targets or "allies", side = opts.side or "allied" }
         if _G.QM.Buffs and _G.QM.Buffs.placed_auras_used then _G.QM.Buffs.placed_auras_used() end
@@ -753,12 +780,12 @@ do
       local p = rawget(_G, "player")
       if type(p) ~= "table" or type(e) ~= "table" then return false end
       local group, gone = e.qmGroup, false
-      for _, l in ipairs(M.LISTS) do
+      for _, l in ipairs(M.GROUP_LISTS) do
         local list = p[l]
         if type(list) == "table" then
           for i = #list, 1, -1 do
             local x = list[i]
-            if x == e or (group ~= nil and type(x) == "table" and x.qmGroup == group and l == "groundType") then
+            if x == e or (group ~= nil and type(x) == "table" and x.qmGroup == group) then
               table.remove(list, i)
               gone = true
             end
@@ -770,20 +797,20 @@ do
       return gone
     end
 
-    -- An object with everything its builder put down with it (a placement taken back).
+    -- An object with everything its builder put down with it (a placement taken back), a
+    -- bunker's gun too.
     local function undo(e)
       local p = rawget(_G, "player")
       if type(p) ~= "table" then return end
       local group = e.qmGroup
-      for _, l in ipairs(M.LISTS) do
-        local list = p[l]
-        if type(list) == "table" then
-          for i = #list, 1, -1 do
-            local x = list[i]
-            if x == e or (group ~= nil and type(x) == "table" and x.qmGroup == group) then table.remove(list, i) end
-          end
+      local function take(list)
+        for i = type(list) == "table" and #list or 0, 1, -1 do
+          local x = list[i]
+          if x == e or (group ~= nil and type(x) == "table" and x.qmGroup == group) then table.remove(list, i) end
         end
       end
+      for _, l in ipairs(M.GROUP_LISTS) do take(p[l]) end
+      take(p.deployedVehicles)
       changed()
     end
     M.undo = undo
@@ -871,6 +898,9 @@ do
             end
           end
         end
+      end
+      for _, v in ipairs(group ~= nil and type(p.deployedVehicles) == "table" and p.deployedVehicles or {}) do
+        if v.qmGroup == group then v.x, v.y = pt(v.x, v.y) end
       end
       if e.qmBox then
         local x0, y0, x1, y1 = box(e.qmBox[1], e.qmBox[2], e.qmBox[3], e.qmBox[4])
@@ -975,6 +1005,15 @@ do
       local bx, by = spot(pl.at or ctx.at, ctx)
       local spread = tonumber(pl.spread) or (count > 1 and 150 or 0)
       local gap = tonumber(pl.gap) or length_of(def)
+      -- A named place's height is a roll: moved so the whole of a line stands on the map, or
+      -- from its top edge as much as there is room for.
+      local at = pl.at or ctx.at
+      if pl.line and type(at) ~= "table" and at ~= "click" then
+        local Mt = _G.QM and _G.QM.Maps
+        local H = Mt and Mt.size and Mt.size().height or 720
+        local reach = ((count - 1) * gap + length_of(def)) / 2
+        by = math.max(reach, math.min(H - reach, by))
+      end
       local opts = { image = pl.qmImage or pl.image, image_key = pl.qmImageKey, destroyed = pl.qmDestroyedImage or pl.destroyed,
         destroyed_key = pl.qmDestroyedKey, size = pl.size, rotation = pl.rotation, cover = pl.cover,
         aura = pl.aura, side = pl.side or ctx.side, id = ctx.id, time = pl.time, spreads = pl.spreads }
@@ -1080,7 +1119,8 @@ do
     -- The game's destruction (it destroys every standing object, tree and building in a blast):
     -- one with a destroyed image of its own leaves it, on the deco the game leaves where it
     -- stood, or on one laid for it where the game leaves only flying debris (sandbags, piles,
-    -- barrel walls). A bunker that the game rebuilds as its next stage leaves nothing.
+    -- barrel walls). A bunker that the game rebuilds as its next stage leaves nothing. The wreck
+    -- of one drawn with an image of its own keeps that image's name (qmWas), for QM.Structures.
     function M.wrap()
       if M.wrapped or type(rawget(_G, "destruction")) ~= "function" then return end
       M.wrapped = true
@@ -1091,7 +1131,7 @@ do
           nd = #p.deco
           for _, l in ipairs({ "placeables", "forest", "buildings" }) do
             for _, e in ipairs(type(p[l]) == "table" and p[l] or {}) do
-              if type(e) == "table" and e.qmDestroyed then ours[#ours + 1] = { e, l } end
+              if type(e) == "table" and (e.qmDestroyed or e.qmArt) then ours[#ours + 1] = { e, l } end
             end
           end
         end
@@ -1107,15 +1147,15 @@ do
             local left = false
             for i = nd + 1, #p.deco do
               local d = p.deco[i]
-              if type(d) == "table" and d.x == e.x and d.y == e.y and d.qmArt == nil then
-                d.qmArt, left = e.qmDestroyed, true
+              if type(d) == "table" and d.x == e.x and d.y == e.y and d.qmArt == nil and d.qmWas == nil then
+                d.qmArt, d.qmWas, left = e.qmDestroyed, e.qmArt, true
                 break
               end
             end
-            if not left and list ~= "buildings" then
+            if not left and e.qmDestroyed and list ~= "buildings" then
               local def = M.OBJECTS[M.object_of(e) or ""] or {}
               p.deco[#p.deco + 1] = { name = def.destroyed or M.DEBRIS, x = e.x, y = e.y, size = e.size or 10,
-                rotation = e.rotation or 0, qmArt = e.qmDestroyed }
+                rotation = e.rotation or 0, qmArt = e.qmDestroyed, qmWas = e.qmArt }
             end
           end
         end
@@ -1207,12 +1247,19 @@ do
     end
 
     -- Battle start: each mod's [map] objects, once a battle (a save loaded into a battle keeps
-    -- the ones it has).
+    -- the ones it has). A Mazocore run keeps which mods had theirs: the ones behind the squad are
+    -- taken off its map, so none left there doesn't mean none were put down.
     function M.battle_start()
       if #M.mods == 0 then return end
+      local run = type(player.mazocore) == "table" and player.mazocore or nil
       for _, m in ipairs(M.mods) do
         local id = "map:" .. tostring(m.id)
-        if #M.objects({ placed = id }) == 0 then M.place_list(m.place, { id = id, by = "allied", side = "allied" }) end
+        local had = run and type(run.qmPlaced) == "table" and run.qmPlaced[id]
+        if run then
+          run.qmPlaced = type(run.qmPlaced) == "table" and run.qmPlaced or {}
+          run.qmPlaced[id] = true
+        end
+        if not had and #M.objects({ placed = id }) == 0 then M.place_list(m.place, { id = id, by = "allied", side = "allied" }) end
       end
     end
 
@@ -1293,7 +1340,8 @@ do
           if type(e) == "table" and e.qmAura then B.placed_auras_used() break end
         end
       end
-      for _, o in ipairs(M.objects({ placed = true })) do
+      -- A map group's pieces too, which aren't marked as placed.
+      for _, o in ipairs(M.objects()) do
         if o.entry.qmArt or o.entry.qmDestroyed then M.wrap() break end
       end
       if M.any_variants then M.wrap() end

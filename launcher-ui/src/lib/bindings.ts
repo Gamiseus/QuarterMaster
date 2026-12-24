@@ -760,6 +760,22 @@ async saveRestore(id: string, backupId: string) : Promise<Result<null, QmError>>
     else return { status: "error", error: e  as any };
 }
 },
+async savePutBackOffer() : Promise<Result<SavePutBackOffer | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_put_back_offer") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async savePutBackAnswer(offer: SavePutBackOffer, putBack: boolean) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_put_back_answer", { offer, putBack }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async saveDeleteBackup(id: string, backupId: string) : Promise<Result<null, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("save_delete_backup", { id, backupId }) };
@@ -2841,7 +2857,11 @@ export type EngineWriteRequest = { path: string; text: string;
  * The hash the file had when it was opened; `None` for a new file or an overwrite.
  */
 expected_hash: string | null; crlf: boolean; bom: boolean }
-export type ErrorKind = "not_found" | "invalid_input" | "conflict" | "game_running" | "io" | "network" | "integrity" | "cancelled" | "internal"
+export type ErrorKind = "not_found" | "invalid_input" | "conflict" | "game_running" | "io" | "network" | "integrity" | "cancelled" | 
+/**
+ * The save could not be backed up before a launch without mods; the player is asked.
+ */
+"backup_failed" | "internal"
 /**
  * One enabled faction that replaces a side.
  */
@@ -3605,7 +3625,11 @@ export type LaunchRequest = { profile_id: string; method: LaunchMethod | null;
  * mods" after a plan error, D16). The DLL still runs with its built-in edits, and the
  * profile and its save slot stay active.
  */
-without_mods?: boolean }
+without_mods?: boolean; 
+/**
+ * Launch without mods although the save could not be backed up (the player was asked).
+ */
+without_backup?: boolean }
 export type LauncherUpdateInfo = { current_version: string; latest_version: string; update_available: boolean; opt_in_prereleases: boolean; 
 /**
  * The tag of the latest release (`v1.9.0`); empty until a check found one.
@@ -5001,7 +5025,11 @@ crashes: string[]; outcome: RunOutcome;
 /**
  * The first crash's error, the load problem, or why the outcome is unknown.
  */
-message: string | null; trial: TrialInfo | null }
+message: string | null; trial: TrialInfo | null; 
+/**
+ * Set for a run without mods, until the player has said whether the save goes back.
+ */
+save_backup?: RunSaveBackup | null }
 /**
  * How a run ended.
  */
@@ -5031,6 +5059,10 @@ export type RunOutcome =
  * newer launcher wrote.
  */
 "unknown"
+/**
+ * The save slot a run used and the backup made just before it.
+ */
+export type RunSaveBackup = { slot_id: string; backup_id: string }
 /**
  * One rung of a patch's anchor ladder.
  */
@@ -5169,6 +5201,10 @@ locked_vanilla?: boolean;
  * The built-in Vanilla slot.
  */
 builtin?: boolean; created_at: string; last_played_at: string | null; active_mods_fingerprint?: Partial<{ [key in string]: string }>; backups?: SaveBackupEntry[] }
+/**
+ * The last launch ran without the profile's mods: the save can go back to its backup.
+ */
+export type SavePutBackOffer = { profile_id: string; run_id: string; slot_id: string; backup_id: string }
 /**
  * Embedded `_qm_meta` mod fingerprint stamped into `saveMNB3.lua` / `saveMNB2.lua` on save.
  */

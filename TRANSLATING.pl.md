@@ -71,12 +71,12 @@ Niektóre komunikaty zmieniają się w zależności od liczby. Po angielsku:
 Po polsku:
 
 ```json
-"mods.installed_tab.selected": { "one": "Wybrano {count} mod", "few": "Wybrano {count} mody", "many": "Wybrano {count} modów", "other": "Wybrano {count} moda" }
+"mods.installed_tab.selected": { "one": "Wybrano {count} mod", "few": "Wybrano {count} mody", "many": "Wybrano {count} modów", "other": "Wybrano {count} modów" }
 ```
 
-Różne języki potrzebują różnych form (`zero`, `two`, `few`, `many`): dodaj te, których używa twój, i zachowaj `other`. Formy dla każdego języka podają [zasady liczby mnogiej CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (strona po angielsku).
+Różne języki potrzebują różnych form (`zero`, `two`, `few`, `many`): dodaj te, których używa twój, i zachowaj `other`. Formy dla każdego języka podają [zasady liczby mnogiej CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (strona po angielsku). Możesz też usunąć formy, których twój język nie używa. Niczego więcej nie trzeba zmieniać: w żadnym pliku nie ma licznika linijek ani form.
 
-> **Dla polskiego:** potrzebne są `one` (tylko 1), `few` (2–4, 22–24, 32–34…), `many` (0, 5–21, 25–31…) i `other` (ułamki).
+> **Dla polskiego:** potrzebne są `one` (tylko 1), `few` (2–4, 22–24, 32–34…), `many` (0, 5–21, 25–31…) i `other` (ułamki). Launcher liczy tylko w liczbach całkowitych, więc `other` pojawia się jedynie wtedy, gdy brakuje innej formy: po prostu skopiuj do niej tekst z `many`.
 
 Klucze zaczynające się od `qm.` to komunikaty, które QuarterMaster wypisuje podczas sprawdzania modów i działania gry. Jest ich dużo, a wiele z nich widzą tylko autorzy modów. Przetłumacz te, które chcesz. Ich znaczniki to numery, `{1}` i `{2}`. Gdy taki komunikat zmieni się po angielsku, zmienia się też jego klucz, a stare tłumaczenie przepada.
 

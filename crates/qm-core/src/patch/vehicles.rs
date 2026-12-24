@@ -780,6 +780,29 @@ vehicleCleanup()
 V.swap("bike", "r35")
 spawnBike()
 check(player.deployedVehicles[#player.deployedVehicles].tag == "bike", "an r35 needs a spot: no swap")
+check(V.get("bike").swap.r35 == 1 and V.get("kubel") == nil, "get: a swap alone, and nothing set")
+
+-- One the game holds back: nothing comes, and the game's next lines have a vehicle of their own.
+do
+  local last = player.deployedVehicles[#player.deployedVehicles]
+  local kubel, tiger = spawnKubel, spawnTiger
+  spawnPuma = function() end
+  V.swap("bike", "puma")
+  n = #player.deployedVehicles
+  spawnBike()
+  local v = player.deployedVehicles[#player.deployedVehicles]
+  check(v ~= last and #player.deployedVehicles == n + 1 and v.qmGone, "held back: one for the game to change")
+  vehicleCleanup()
+  check(#player.deployedVehicles == n and player.deployedVehicles[n] == last, "and gone by the next cleanup")
+  check(V.spawn("bike", 500, 300) == nil, "spawn: none came")
+  vehicleCleanup()
+  -- A Tiger sent early sends a bike of its own: one bike, not one for the other without end.
+  spawnTiger = function() spawnBike() end
+  V.swap("bike", "tiger")
+  spawnBike()
+  check(#player.deployedVehicles == n + 1 and player.deployedVehicles[n + 1].tag == "bike" and not player.deployedVehicles[n + 1].qmGone, "a held back Tiger is a bike")
+  spawnKubel, spawnTiger = kubel, tiger
+end
 
 -- spawn(), and qm.toml through QM.Data.
 V.swap("bike", nil)

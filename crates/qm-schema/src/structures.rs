@@ -434,6 +434,11 @@ fn check_zone(at: &str, z: &ZoneDef, diags: &mut Vec<ManifestDiagnostic>) {
             "soldiers can't stand in a zone that blocks movement, so it can't give cover or resist; put them on a cover zone beside it, where a soldier stands".into(),
         );
     }
+    if mv && z.cover.unwrap_or(0.0) <= 0.0 && z.resist.unwrap_or(0.0) > 0.0 {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{at}: resist does nothing without cover; give the zone a cover too"
+        )));
+    }
     if sight && mv && z.cover.unwrap_or(0.0) <= 0.0 && z.resist.unwrap_or(0.0) <= 0.0 {
         // Doors and openings say where the way in is, for a mod that reads them.
         if !matches!(kind, "door" | "opening" | "window") {
@@ -466,7 +471,7 @@ pub fn structures_schema() -> serde_json::Value {
             "move": { "type": "boolean", "description": "true: soldiers can pass; false: they can't. Wins over the kind; not for a cover zone, which soldiers always walk. QuarterMaster only reports it; a mod that moves soldiers enforces it." },
             "cover": num("Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Once the structure is fortified, a zone that also holds while it stands gives at least 75, as the game does. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it."),
             "facing": { "type": "string", "enum": ZONE_FACINGS, "description": "Which shooters the cover holds against: all (the default), out or in (from the structure's middle), left or right of a line (from its first point to its second)." },
-            "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in."),
+            "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. It does nothing without the zone's own cover. Only on a zone soldiers can stand in."),
             "when": { "oneOf": [states.clone(), { "type": "array", "items": states }], "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set. For cover of its own once fortified, give a zone for standing and one for fortified." }
         }
     });
@@ -553,6 +558,17 @@ when = "destroyed"
         let z = &kept["church"].zones;
         assert_eq!(z[0].passes(), (false, false));
         assert_eq!(z[1].passes(), (true, false));
+        // resist alone.
+        let mut d = Vec::new();
+        check_structures(
+            "structures.toml",
+            &parse("[[barn.zones]]\nresist = 20\nbox = [0, 0, 40, 40]\n"),
+            &mut d,
+        );
+        assert!(
+            d.len() == 1 && d[0].message.contains("resist does nothing without cover"),
+            "{d:?}"
+        );
         assert_eq!(z[2].passes(), (true, true));
         assert_eq!(z[3].passes(), (true, false));
     }

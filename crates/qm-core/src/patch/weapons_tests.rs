@@ -71,6 +71,23 @@ fn hooks_fit_the_games_code() {
     );
     assert!(urb.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedTroops[tgt])) then elseif(dicez < baseBonus) then"));
     assert!(ai.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedVehicles[tgt])) then elseif(randNbr(100) < baseBonus) then"));
+    assert!(ai.contains("if(__qm_wk_prone_ready(player.deployedTroops[i]) and player.deployedTroops[i].pinned == 0 and player.deployedTroops[i].weapon.jammed == 0) then"));
+    assert_eq!(
+        files["main.lua"]
+            .matches("if(not __qm_wk_prone(player.deployedTroops[ii])) then player.deployedTroops[ii].state = \"idle\" end")
+            .count(),
+        2,
+        "readied standing, both AT rifles"
+    );
+    assert!(!files["includes/mazocoreDayNight.lua"].contains("irstg44"));
+    // Every first step of a reload is timed by reload_time, but for a new battle's own.
+    assert_eq!(ai.matches("* __qm_wk_reload(").count(), 12);
+    assert_eq!(urb.matches("* __qm_wk_reload(").count(), 2);
+    let aims = ai
+        .find("elseif(__qm_wk_leaves_vehicle(dude)) then")
+        .expect("the vehicle branch");
+    assert!(aims > ai.find("function infantryVsVehicle(dude)").unwrap());
+    assert!(aims < ai.find("function truckAI(truck)").unwrap());
     let prone = regex::Regex::new(r#"\.bipod == 1 or [\w.\[\]]+\.primarySwap ~= """#).unwrap();
     assert!(!prone.is_match(&ai), "no prone check left");
     assert_eq!(ai.matches("__qm_wk_prone(").count(), 5, "every prone check");
@@ -218,11 +235,20 @@ check(texts[#texts] == "1 rounds left", "rounds left shown")
 check(__qm_wk_fires(u, {{ x = 500, y = 0 }}) and u.weapon.qmRounds == 0, "the last round")
 check(player.particles[#player.particles].targetx <= 100, "no farther than the ordnance's range")
 check(not __qm_wk_fires(u, {{ x = 50, y = 0 }}), "out of rounds: bullets")
--- Saved empty in an earlier session's first battle: full in this session's.
-local saved = {{ weapon = {{ tag = "ugl", class = "", ammo = 29, qmRoundsTag = "ugl", qmRoundsBattle = 0, qmRounds = 0 }}, x = 0, y = 0, rotation = 0, skill = 60 }}
+-- A battle taken up again after a restart: the runtime starts over, the save keeps the count.
+local W0, hooks = QM.Weapons, {{}}
+for k, v in pairs(_G) do if type(k) == "string" and k:find("^__qm_wk_") then hooks[k] = v end end
+QM.Weapons = nil
+dofile([[{runtime}]])
+QM.Weapons.set("ugl", {{ fires = "rg", fires_ammo = 2 }})
+check(QM.Weapons.rounds(u.weapon) == 0, "the rounds he had left: " .. tostring(QM.Weapons.rounds(u.weapon)))
+QM.Weapons = W0
+for k, v in pairs(hooks) do _G[k] = v end
+-- Counted by the clock, as QuarterMaster did before: full.
+local saved = {{ weapon = {{ tag = "ugl", class = "", ammo = 29, qmRoundsTag = "ugl", qmRoundsBattle = 1766000000, qmRounds = 0 }}, x = 0, y = 0, rotation = 0, skill = 60 }}
 check(__qm_wk_fires(saved, {{ x = 50, y = 0 }}) and saved.weapon.qmRounds == 1, "full again after a restart")
-local was = W.battle
-check(mapReset() == "reset" and W.battle == was + 1, "a new battle is counted")
+local was = player.qmBattle
+check(mapReset() == "reset" and player.qmBattle > was, "a new battle is counted")
 check(__qm_wk_fires(u, {{ x = 50, y = 0 }}) and u.weapon.qmRounds == 1, "full again in a new battle")
 u.weapon.tag = "m1"
 check(W.rounds(u.weapon) == nil, "another gun has no rounds")
@@ -241,6 +267,21 @@ check(not __qm_wk_prone(s), "prone = false keeps a picked-up one standing")
 s.bipod = 1
 check(__qm_wk_prone(s), "a bipod still lies down")
 W.clear("boysRifle")
+
+-- Standing still with a readied pick-up: the game's stays down; prone = false stands; a
+-- magazine on its way in is left to its reload.
+local r = {{ weapon = {{ tag = "boysRifle", class = "atRifle", ammo = 0 }}, primarySwap = "m1", bipod = 0 }}
+check(__qm_wk_prone_ready(r), "the game's lies down, whatever its magazine says")
+W.set("boysRifle", {{ prone = false }})
+check(not __qm_wk_prone_ready(r), "prone = false: he stands")
+W.clear("boysRifle")
+W.set("ptrd", {{ kind = "at_rifle" }})
+r.weapon = {{ tag = "ptrd", class = "atRifle", ammo = 0 }}
+check(not __qm_wk_prone_ready(r), "an empty magazine reloads")
+r.weapon.ammo = 1
+check(__qm_wk_prone_ready(r), "then he lies down again")
+r.primarySwap = ""
+check(not __qm_wk_prone_ready(r), "his own gun is not a pick-up")
 
 -- Melee: added to damage and the rolls; a range rolls a whole number in it.
 W.set("m44", {{ melee_damage = {{ 10, 50 }}, melee_skill = 15, melee_defense = 5 }})

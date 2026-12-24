@@ -263,7 +263,14 @@ fn before_stacks_and_their_inversion() {
         (StackMode::Dependencies, ["gcore", "tactical_overhaul"]),
         (StackMode::LoadOrder, ["tactical_overhaul", "gcore"]),
     ] {
-        let (table, t) = run_case("before_stack_inverted", mode, "includes/urb_engine.lua");
+        let mut table = load_case("before_stack_inverted", mode);
+        // TO loads after GCore, so its patches run after GCore's; taken away here, as for
+        // patches with a priority of their own.
+        assert_eq!(table.patches[table.ordered().order[0]].0.mod_id(), Some("gcore"));
+        for (p, _, _) in &mut table.patches {
+            p.extra_mut().after_mods.clear();
+        }
+        let (table, t) = run_table(table, "before_stack_inverted", "includes/urb_engine.lua");
         assert_eq!(chain_of(&table, &t, music, Side::Before), want, "{mode:?}");
         let moves = &record(&t, "gcore:includes_urb_engine_lua:33").stack_moves;
         if mode == StackMode::Dependencies {
@@ -282,6 +289,29 @@ fn before_stacks_and_their_inversion() {
         } else {
             assert!(moves.is_empty(), "{mode:?}");
         }
+    }
+}
+
+#[test]
+fn a_copy_keeps_the_order_of_its_sources() {
+    use CopyPosition::{Append, Prepend};
+    for (position, want) in [
+        (Prepend, "one\ntwo\nthree\ngame\n"),
+        (Append, "game\n\none\ntwo\nthree"),
+    ] {
+        let mut patch: qm_core::patch::Patch = serde_json::from_value(serde_json::json!({
+            "copy": {"target": "x.lua", "position": position, "payload": "three"}
+        }))
+        .unwrap();
+        if let qm_core::patch::Patch::Copy(c) = &mut patch {
+            c.contents = vec!["one".to_string(), "two".to_string()];
+        }
+        let table = PatchTable {
+            patches: vec![(patch, 0, "m/qm.toml".into())],
+            ..PatchTable::default()
+        };
+        let (text, _, _) = table.apply_patches_offline("x.lua", "game\n").unwrap();
+        assert_eq!(text, want, "{position:?}");
     }
 }
 

@@ -6,9 +6,14 @@
 --   QM.Damage.off(owner)         takes an owner's away
 --   QM.Damage.deal(soldier, amount[, source])  wounds him through the same handlers, dead or down
 --                                as the game has it at 10 health or less; returns what he took
+--   QM.Damage.kill(soldier[, source])  kills him whatever his health: the handlers are asked as
+--                                about any lethal wound. True when he dies of it; false when they
+--                                let less through, which he loses, or when he is dead already
+--                                (source.by and source.weapon, or its kind, are the killer and
+--                                weapon soldier_killed names)
 --   source: kind ("shot", "vehicle_gun", "melee", "blast", "mine", "fire", "bleed", "wire", "gas",
 --     "fall", "backblast", or a mod's own), by (the soldier or vehicle that did it, when the game
---     knows), weapon (its weapon's tag, or the explosion's), explosion (the game's entry, with
+--     knows; the combat events' hooks tell whose a blast was), weapon (its weapon's tag, or the explosion's), explosion (the game's entry, with
 --     its x and y), lethal (true: he dies of it whatever his health; anything less and he lives
 --     with what is left)
 -- The hooks are in damage.rs, one for each place the game takes health from a soldier on the
@@ -57,6 +62,12 @@ do
 
     local function weapon_of(by) return type(by) == "table" and (type(by.weapon) == "table" and by.weapon.tag or by.tag) or nil end
 
+    -- Whose explosion is going off.
+    local function blast_by()
+      local C = _G.QM.Events and _G.QM.Events.combat
+      return C and C.cause and C.cause.killer or nil
+    end
+
     -- The game's hooks: what the soldier takes instead of amount. by: who or what did it.
     function __qm_hurt(soldier, amount, kind, by)
       if #M.handlers == 0 or type(soldier) ~= "table" or not num(amount) or amount <= 0 then return amount end
@@ -67,8 +78,7 @@ do
         source.by, source.weapon = by, weapon_of(by)
       elseif kind == "blast" then
         source.explosion, source.weapon = by, type(by) == "table" and by.tag or nil
-        local C = _G.QM.Events and _G.QM.Events.combat
-        source.by = C and C.cause and C.cause.killer or nil
+        source.by = blast_by()
       elseif kind == "bleed" and in_gas then source.kind = "gas"
       else source.by, source.weapon = by, weapon_of(by) end
       return ask(soldier, amount, source)
@@ -79,12 +89,33 @@ do
     function __qm_kill(soldier, kind, by)
       if #M.handlers == 0 or type(soldier) ~= "table" or soldier.dead == 1 then return true end
       local health = num(soldier.health) or 0
-      local source = { kind = kind, lethal = true, by = kind ~= "blast" and by or nil,
+      local source = { kind = kind, lethal = true, by = kind ~= "blast" and by or kind == "blast" and blast_by() or nil,
         explosion = kind == "blast" and by or nil, weapon = kind == "blast" and type(by) == "table" and by.tag or weapon_of(by) }
       local left = ask(soldier, math.max(200, health * 2), source)
       if left >= health then return true end
       soldier.health = health - left
       return false
+    end
+
+    -- Takes amount from him, dead or down as the game has it at 10 health or less. While a mod
+    -- listens for the combat events, the source is the cause they name. dies: a kill, which one
+    -- already down (called) dies of too.
+    local function take(soldier, amount, source, dies)
+      local by = source.by
+      local function wound()
+        soldier.health = (num(soldier.health) or 0) - amount
+        local up = (soldier.called or 0) == 0
+        if soldier.health <= 10 and (up or dies) and soldier.dead ~= 1 then
+          local loot, death = rawget(_G, "dropLoot"), rawget(_G, "death")
+          if up and type(loot) == "function" then pcall(loot, soldier) end
+          -- The game's second argument is the soldier who killed him.
+          if type(death) == "function" then pcall(death, soldier, type(by) == "table" and type(by.weapon) == "table" and by.id or nil) end
+        end
+      end
+      local C = _G.QM.Events and _G.QM.Events.combat
+      if not (C and C.installed) then return wound() end
+      local weapon = source.weapon or (source.kind ~= "other" and source.kind or nil)
+      C.watch(C.newCause(by, weapon), { soldier }, wound)
     end
 
     function M.deal(soldier, amount, source)
@@ -93,13 +124,22 @@ do
       source.kind = source.kind or "other"
       amount = ask(soldier, amount, source)
       if amount <= 0 then return 0 end
-      soldier.health = (num(soldier.health) or 0) - amount
-      if soldier.health <= 10 and (soldier.called or 0) == 0 and soldier.dead ~= 1 then
-        local loot, death = rawget(_G, "dropLoot"), rawget(_G, "death")
-        if type(loot) == "function" then pcall(loot, soldier) end
-        if type(death) == "function" then pcall(death, soldier) end
-      end
+      take(soldier, amount, source)
       return amount
+    end
+
+    function M.kill(soldier, source)
+      if type(soldier) ~= "table" or soldier.dead == 1 then return false end
+      source = type(source) == "table" and source or {}
+      -- The handlers get the caller's own table, which he may use again for a wound that isn't one.
+      local lethal = source.lethal
+      source.kind, source.lethal = source.kind or "other", true
+      local health = num(soldier.health) or 0
+      local left = ask(soldier, math.max(200, health * 2), source)
+      source.lethal = lethal
+      local dies = left >= health
+      if dies or left > 0 then take(soldier, math.min(left, health), source, dies) end
+      return dies
     end
 
     -- Two of the game's functions share their lines with others: which one runs is noted.
@@ -111,6 +151,11 @@ do
     function M.install()
       if M.installed or type(rawget(_G, "soldierHit2")) ~= "function" then return end
       M.installed = true
+      local C = _G.QM.Events and _G.QM.Events.combat
+      if C then
+        C.wanted = true
+        C.install()
+      end
       wrap("soldierHit2", function(game) return function(...)
         in_vehicle_gun = true
         game(...)

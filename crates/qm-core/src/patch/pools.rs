@@ -183,6 +183,17 @@ roll = 1
 check(getRandomGruntGun() == "mosin" or getRandomGruntGun() == "ptrd", "only")
 check(not P.edit("nope", {{}}), "not a pool")
 
+-- A supply depot's gun crate draws the scoped G43 too, also from an edited pool.
+getRandomGermGun = function(source) return source == "gunCrate" and "scopedG43" or "k98" end
+P.edit("axis", {{ weights = {{ g98 = 3 }} }})
+local function draws(...)
+  local seen = {{}}
+  for i = 1, 30 do roll = i seen[getRandomGermGun(...)] = true end
+  return seen
+end
+check(draws("gunCrate").scopedG43 and draws("gunCrate").k98, "with weights, the crate's scoped G43")
+check(not draws().scopedG43, "and none elsewhere")
+
 -- qm.toml tables through QM.Data.
 QM.Data.apply("example_mod", {{ pools = {{ loot = {{ add = {{ "loot_dagger" }} }} }} }})
 check(count(lootTable, "loot_dagger") == 1, "[pools] from qm.toml")
@@ -235,6 +246,7 @@ local font = setmetatable({{}}, {{ __index = fontMethods }})
 love = {{ graphics = {{
   print = function(t) drawn = t end,
   printf = function(t) drawn = t end,
+  newText = function(f, t) drawn = t return f end,
   getFont = function() return font end,
 }} }}
 dofile([[{data}]])
@@ -251,6 +263,9 @@ love.graphics.printf({{ {{1, 1, 1}}, "Berlin" }}, 0, 0, 100)
 check(type(drawn) == "table" and drawn[2] == "Moscow", "a coloured text, whole")
 love.graphics.print("Berlin Wall")
 check(drawn == "Berlin Wall", "whole only replaces the whole text")
+check(love.graphics.newText(font, {{ {{1, 1, 1}}, "DDAY + 2" }}) == font and drawn[2] == "DAY 2", "a text object holds the replaced text")
+love.graphics.newText(font)
+check(drawn == nil, "an empty one stays empty")
 check(font:getWidth("DDAY + 1") == #"DAY 1", "a font measures the replaced text")
 S.remove("DDAY + ")
 love.graphics.print("DDAY + 4")

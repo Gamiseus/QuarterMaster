@@ -1,0 +1,31 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: loads wounds.lua, which changes wounds and gives some of its own. [bodies] makes
+# the sergeant a bigger target.
+# mod.json lists "damage_hook" for QM.Damage, "events" and "combat_events" for soldier_killed,
+# and "bodies" for [bodies].
+# Change first: who wears the vest and what it lets through, in wounds.lua.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#wounds-qmdamage
+
+[manifest]
+version = "1.0.0"
+
+[[module]]
+id = "example_mod:wounds_module"
+source = "wounds.lua"
+name = "includes/example_mod_wounds"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[pattern]]
+id = "example_mod:wounds_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_wounds"'
+
+# A big sergeant: easier to hit, less helped by cover, and blasts reach him further out.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#a-soldiers-size-bodies-and-qmbodies
+[bodies.sarge]
+hit_chance = 1.3          # 1.3 times the chance that a shot at him hits
+cover_scale = 0.8         # cover does a fifth less for him
+radius = 6                # blasts reach him 6 pixels further out

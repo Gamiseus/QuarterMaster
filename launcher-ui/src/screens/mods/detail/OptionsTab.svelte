@@ -121,6 +121,8 @@
             bind:value={() => String(f.value), (v) => v !== undefined && set(f.key, selectValue(f, v))}
             disabled={!canMutate || busy || isLocked(f, fields)}
           />
+        {:else if f.kind === "heading"}
+          <span class="group-label">{f.label}</span>
         {:else}
           <div class="readonly">
             <span class="qm-muted">{f.label}</span>

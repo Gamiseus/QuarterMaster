@@ -463,3 +463,137 @@ fn a_save_folder_file_that_does_not_read_is_never_copied_into_the_profile() {
             .join("saveModSettings.lua");
     assert_eq!(range_in(&profile_copy), Some(ConfigValue::Number(400.0)));
 }
+
+// ---- only what the player changed is stored ----
+
+/// Installs `opts` `version`, whose switch `ahead` and number `range` start at these values.
+fn install_opts(c: &Ctx, version: &str, ahead: bool, range: u32, policy: Option<&str>) {
+    let dir = c.fx.tmp.path().join(format!("opts-{version}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = serde_json::json!({ "id": "opts", "name": "Opts", "version": version });
+    std::fs::write(dir.join("mod.json"), manifest.to_string()).unwrap();
+    std::fs::write(
+        dir.join("qm.toml"),
+        format!("[manifest]\nversion = \"{version}\"\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        format!(
+            "[[options]]\nid = \"ahead\"\nlabel = \"Ahead\"\ntype = \"checkbox\"\ndefault = {ahead}\n\n\
+             [[options]]\nid = \"range\"\nlabel = \"Range\"\ntype = \"slider\"\nmin = 0\nmax = 900\ndefault = {range}\n"
+        ),
+    )
+    .unwrap();
+    c.fx.paths
+        .import_mod_from_path_with_options(&dir, None, false, None, policy.map(String::from))
+        .unwrap();
+    warm(&c.svc);
+}
+
+fn settings_of(c: &Ctx, profile: &str) -> std::path::PathBuf {
+    c.fx.paths
+        .profiles_dir
+        .join(profile)
+        .join("saveModSettings.lua")
+}
+
+fn stored(path: &std::path::Path) -> Vec<(String, ConfigValue)> {
+    let mut store = ModSettingsStore::from_path(path).unwrap();
+    let mut out: Vec<_> = store
+        .mods
+        .remove("opts")
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A settings file as QuarterMaster wrote it before 3.3.0: every option, changed or not.
+fn write_all(path: &std::path::Path, ahead: bool, range: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!("local _={{}}\n_[1]={{ahead={ahead},range={range}}}\nreturn {{opts=_[1]}}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_option_set_back_to_its_default_is_no_longer_stored() {
+    let c = ctx();
+    install_opts(&c, "1.0.0", false, 400, None);
+    let set = |k: &str, v: ConfigValue| {
+        c.svc
+            .mod_config_set("opts", HashMap::from([(k.to_string(), v)]))
+            .unwrap()
+    };
+    assert_eq!(set("ahead", ConfigValue::Bool(true)).len(), 1);
+    assert_eq!(set("range", ConfigValue::Number(650.0)).len(), 2);
+    let left = set("ahead", ConfigValue::Bool(false));
+    assert_eq!(left.keys().collect::<Vec<_>>(), ["range"]);
+    let only_range = vec![("range".to_string(), ConfigValue::Number(650.0))];
+    assert_eq!(stored(&settings_of(&c, "default")), only_range);
+    assert_eq!(
+        stored(&c.fx.save_dir.join("saveModSettings.lua")),
+        only_range
+    );
+    let left = c
+        .svc
+        .mod_config_reset("opts", qm_service::ConfigResetMode::Defaults)
+        .unwrap();
+    assert!(left.is_empty());
+    assert!(stored(&settings_of(&c, "default")).is_empty());
+}
+
+#[test]
+fn an_update_brings_its_new_default_to_options_left_alone() {
+    let c = ctx();
+    install_opts(&c, "1.0.0", false, 400, None);
+    // The active profile changed the range; the other one nothing. Neither has run the game since.
+    let mut other = c.fx.paths.get_profile("default").unwrap();
+    other.id = "other".into();
+    other.name = "Other".into();
+    c.fx.paths.save_profile(&other).unwrap();
+    write_all(&settings_of(&c, "default"), false, 650);
+    write_all(&settings_of(&c, "other"), false, 400);
+
+    install_opts(&c, "1.1.0", true, 500, None);
+    let only_range = vec![("range".to_string(), ConfigValue::Number(650.0))];
+    assert_eq!(stored(&settings_of(&c, "default")), only_range);
+    assert_eq!(
+        stored(&c.fx.save_dir.join("saveModSettings.lua")),
+        only_range
+    );
+    assert!(stored(&settings_of(&c, "other")).is_empty());
+
+    // They differ in the range alone: 650 against the new default.
+    let diff = c.fx.paths.diff_profiles("default", "other").unwrap();
+    let range = ("opts", "range", "650", "500");
+    let range = (
+        range.0.into(),
+        range.1.into(),
+        range.2.into(),
+        range.3.into(),
+    );
+    assert_eq!(diff.setting_diffs, [range]);
+}
+
+#[test]
+fn a_pinned_profile_is_measured_by_its_own_versions_defaults() {
+    let c = ctx();
+    install_opts(&c, "1.0.0", false, 400, None);
+    let mut pinned = c.fx.paths.get_profile("default").unwrap();
+    pinned.id = "pinned".into();
+    pinned.enabled_mods.push("opts".into());
+    c.fx.paths.save_profile(&pinned).unwrap();
+    install_opts(&c, "1.1.0", true, 500, Some("alongside"));
+    // In 1.0.0, on is a change and 400 is not; 1.1.0's defaults say the opposite.
+    write_all(&settings_of(&c, "pinned"), true, 400);
+    install_opts(&c, "1.2.0", true, 600, Some("alongside"));
+    assert_eq!(
+        stored(&settings_of(&c, "pinned")),
+        [("ahead".to_string(), ConfigValue::Bool(true))]
+    );
+}

@@ -9,7 +9,7 @@
   ],
   "description": "Groups in a map type, without Lua: woods of oaks and pines in patches, kept off the roads, with rocks and bushes round the oaks, and hay bales and fences along the edges.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "map_types",
     "map_groups",

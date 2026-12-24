@@ -12,6 +12,7 @@
 --   QM.Spawns.list(), QM.Spawns.remove(id)
 --   area: { from, to, top, bottom } (its sides, as a map group's area; the whole map unless
 --       set), { x, y, radius }, or either's keys beside the rest.
+-- In Mazocore a spawn zone sends nothing once its ground is behind the squad.
 -- Defined before a battle, both hold in every battle after; defined in one, from then on.
 -- qm.toml's [[spawn_zones]] come through QM.Data. A map type's areas, and its groups' pieces,
 -- carry the same as zone, spawns, garrison and objective: a battle starts those it finds on its
@@ -359,6 +360,24 @@ do
       return n
     end
 
+    -- Mazocore's ground comes and goes as the squad advances: a side left out of the area is the
+    -- map's as it is now, and true when the zone's ground is all behind the squad.
+    local function behind(z)
+      local p = game()
+      local m = p and p.mazocore
+      if type(m) ~= "table" or z.def ~= S.defs[z.id] then return false end
+      local s, t = z.shape, type(z.def.area) == "table" and z.def.area or z.def
+      if s.box and type(t.box) ~= "table" then
+        if not tonumber(t.from) then s.box[1] = tonumber(m.floor) or 0 end
+        if not tonumber(t.to) then s.box[3] = tonumber(p.endLine) or size().length end
+      end
+      local rear
+      for _, d in ipairs(list_of("deployedTroops")) do
+        if squad(d) then rear = math.min(rear or d.x, d.x) end
+      end
+      return rear ~= nil and (s.box and s.box[3] or s.x + s.r) < rear
+    end
+
     -- A spot in the zone its rules allow: nobody of the squad within clear, none who sees it
     -- (unseen), off the screen (off_screen).
     local function good_spot(z)
@@ -448,7 +467,7 @@ do
     end
     function S.run(id)
       local z = find(S.live, id)
-      if not z then return {}, {} end
+      if not z or behind(z) then return {}, {} end
       return spawn(z, spot_in(z.shape))
     end
 
@@ -464,7 +483,7 @@ do
           if tonumber(def.total) then room = math.min(room, tonumber(def.total) - st.made) end
           if not standing(z) then
             table.remove(S.live, i)
-          elseif room > 0 and not (z.zone and Z.owner(z.zone) ~= (def.side or "axis")) and rnd(0, 100) < (tonumber(def.chance) or 100) then
+          elseif room > 0 and not behind(z) and not (z.zone and Z.owner(z.zone) ~= (def.side or "axis")) and rnd(0, 100) < (tonumber(def.chance) or 100) then
             local x, y = good_spot(z)
             if x then spawn(z, x, y, room) else st.due = t + math.min(every, 5) end
           end

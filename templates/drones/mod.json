@@ -9,7 +9,7 @@
   ],
   "description": "Drones without Lua: a drone that circles a clicked spot and dives on the nearest vehicle, a drone on the radio operators' fourth skill that drops grenades, and the enemy's diving drones over the squad all through a battle.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance_tables",
     "loiter_ordnance",

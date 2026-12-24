@@ -192,12 +192,29 @@ do
       local pick, held = d.pick, d.held
       local b = pick and M.BUILDERS[pick.builder]
       local mt = map_type(pick)
+      -- Snow: the builder's entry, else a map type's own, else the last entry that holds and says,
+      -- else [campaign].
+      local function snow_now()
+        local snow = pick and pick.snow
+        if snow == nil and pick and mt and mt.snow ~= nil then snow = mt.snow end
+        if snow == nil then
+          for _, e in ipairs(held) do
+            if e.builder == nil and e.snow ~= nil then snow = e.snow end
+          end
+        end
+        if snow == nil then
+          for _, src in ipairs(M.sources) do
+            if src.snow ~= nil then snow = src.snow end
+          end
+        end
+        return snow
+      end
       local r
       if mt then
         -- A map type: built from the game's pieces; the game's map sounds go by its start.
         local s = mt.start and M.BUILDERS[mt.start]
         p.shuffledMap = s and s[2] or 48
-        local ok, err = pcall(_G.QM.Maps.build, mt)
+        local ok, err = pcall(_G.QM.Maps.build, mt, nil, snow_now())
         if ok and err then
           r = {}
           p.qmMap = mt.id
@@ -218,21 +235,9 @@ do
         pick = nil
       end
       if step == 1 and p.qmMap and p.qmMap ~= "beach" then p.landed = 1 end
-      p.qmMapStep = step
-      -- Snow: the builder's entry, else the last entry that holds and says, else [campaign].
-      local snow = pick and pick.snow
-      -- A map type's own snow comes before the other entries' and [campaign]'s.
-      if snow == nil and pick and mt and mt.snow ~= nil then snow = mt.snow end
-      if snow == nil then
-        for _, e in ipairs(held) do
-          if e.builder == nil and e.snow ~= nil then snow = e.snow end
-        end
-      end
-      if snow == nil then
-        for _, src in ipairs(M.sources) do
-          if src.snow ~= nil then snow = src.snow end
-        end
-      end
+      -- With no mod's entries yet (a listener alone put this in), the field may be built again.
+      if #M.sources > 0 then p.qmMapStep = step end
+      local snow = snow_now()
       local Mp = _G.QM.Maps
       if Mp and Mp.snow then Mp.snow(p, snow) elseif snow ~= nil then p.snowDay = snow and 1 or 0 end
       local ids = {}
@@ -442,7 +447,7 @@ do
         return D and D.image and D.image(file)
       end
       local s = { owner = owner, maps = convert(owner, t, image) }
-      if t.snow ~= nil then s.snow = t.snow and true or false end
+      if t.snow ~= nil then s.snow = t.snow == "patchy" and "patchy" or t.snow and true or false end
       local length, days = tonumber(t.length), tonumber(t.days)
       if length and length >= 2 then s.length = math.floor(length) end
       if days and days >= 1 then s.days = math.floor(days) end
@@ -482,6 +487,13 @@ do
 
     local E = _G.QM.Events
     if E and type(E.on) == "function" then
+      -- map_built comes from the wrapper, so a mod that only listens puts it in.
+      local on = E.on
+      E.on = function(name, fn, owner)
+        local id = on(name, fn, owner)
+        if name == "map_built" then M.install() end
+        return id
+      end
       -- A save's map: its images again.
       E.on("game_loaded", function()
         local p = rawget(_G, "player")

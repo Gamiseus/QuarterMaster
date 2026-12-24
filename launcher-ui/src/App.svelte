@@ -5,6 +5,7 @@
   import BlockingBanner from "./components/BlockingBanner.svelte";
   import GameRunningBanner from "./components/GameRunningBanner.svelte";
   import PreLaunchDialog from "./components/PreLaunchDialog.svelte";
+  import PutBackDialog from "./components/PutBackDialog.svelte";
   import ConflictResolver from "./screens/mods/patches/ConflictResolver.svelte";
   import JournalUndoDialog from "./screens/mods/patches/JournalUndoDialog.svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -116,6 +117,7 @@
       </main>
     </div>
     <PreLaunchDialog />
+    <PutBackDialog />
     <ConflictResolver />
     <JournalUndoDialog />
     <LegacyDataDialog />

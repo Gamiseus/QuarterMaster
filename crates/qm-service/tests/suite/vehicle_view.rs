@@ -462,6 +462,29 @@ fn turrets_run_against_their_markers_as_the_game_runs_them() {
         .unwrap();
     assert_eq!(run.why["cupola"], "It takes soldiers only.");
     assert!(run.game_why.is_none());
+
+    // The game's turret aims at a vehicle with the gunner in only (at a soldier the driver
+    // will do), and its main gun locks on one to its left, never on one to its right.
+    let at = |x: f64, gunner: bool| {
+        let mut req = request(vec![marker(Some("turret"), x, 0.0)]);
+        req.vehicles = true;
+        req.gunner = gunner;
+        req.seconds = 5.0;
+        svc.engine_vehicle_turrets_run("Tanks", "sherman", req)
+            .unwrap()
+    };
+    let run = at(-300.0, false);
+    near(run.frames.last().unwrap().turret, 0.0, "no gunner, no aim");
+    assert_eq!(
+        run.game_why.as_deref(),
+        Some("The game's turret aims at a vehicle only with its gunner in.")
+    );
+    let left = at(-300.0, true);
+    near(left.frames.last().unwrap().turret, 85.94, "turned left");
+    assert!(left.frames.last().unwrap().locked && left.game_why.is_none());
+    let right = at(300.0, true);
+    near(right.frames.last().unwrap().turret, -94.06, "turned right");
+    assert!(!right.frames.iter().any(|f| f.locked));
 }
 
 /// Without the game's Lua the run is refused with what to do.

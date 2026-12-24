@@ -273,6 +273,9 @@ fn read_run(text: &str, turrets: &[VehicleTurret], step: f64) -> TurretRun {
             "G" => {
                 run.game_why = Some(match rest {
                     "crew" => "The game's turret takes no aim with no driver or gunner in.".into(),
+                    "gunner" => {
+                        "The game's turret aims at a vehicle only with its gunner in.".into()
+                    }
                     _ => "The game's turret does not turn: on this vehicle it needs its gunner in."
                         .into(),
                 });
@@ -383,6 +386,7 @@ mod tests {
             .join(" ")
             .replace("player.deployedVehicles[i]", "veh")
             .replace("player.deployedTroops[tgt]", "tgt")
+            .replace("player.deployedVehicles[tgt]", "tgt")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -398,7 +402,7 @@ mod tests {
     }
 
     /// The game's turret code in vehicle_run.lua is the game's: turretManned, the aim at a
-    /// soldier (urb_engine.lua) and the turn each frame (ai.lua, vehicleUpdate), read from the
+    /// soldier and at a vehicle (urb_engine.lua) and the turn each frame (ai.lua, vehicleUpdate), read from the
     /// decompile by where each starts and ends.
     #[test]
     fn the_game_copies_match_the_decompile() {
@@ -424,6 +428,19 @@ mod tests {
             .position(|l| l.trim() == "math.deg(veh.turretCurrentAngle)")
             .unwrap();
         assert_eq!(copy_of("aim"), norm(&u[s..=e]));
+        let s = u
+            .iter()
+            .position(|l| l.starts_with("function vehicleVsVehicle(veh,tgt)"))
+            .unwrap();
+        let s = s + u[s..]
+            .iter()
+            .position(|l| l.contains("if(veh.turret == 1 and (veh.gunner > 0"))
+            .unwrap();
+        let e = s + u[s..]
+            .iter()
+            .position(|l| l.contains("if the angle is right"))
+            .unwrap();
+        assert_eq!(copy_of("aim vehicle"), norm(&u[s..e]));
         let s = u
             .iter()
             .position(|l| l.starts_with("function turretConeOfVision(watcher, watchee, fov)"))

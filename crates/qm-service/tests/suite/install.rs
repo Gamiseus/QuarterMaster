@@ -177,6 +177,7 @@ fn launch_refused_while_install_runs() {
             profile_id: "default".into(),
             method: None,
             without_mods: false,
+            without_backup: false,
         })
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Conflict);

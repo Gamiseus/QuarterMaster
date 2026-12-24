@@ -84,8 +84,7 @@ impl CopyPatch {
             return None;
         }
 
-        // Contents, then payload (if defined). Each prepend goes on top of the ones before it,
-        // each append below them.
+        // Contents, then payload (if defined), in that order, for a prepend as for an append.
         let payloads: Vec<&str> = self
             .contents
             .iter()
@@ -135,11 +134,8 @@ impl CopyPatch {
         for content in &payloads {
             match self.position {
                 CopyPosition::Prepend => {
-                    let mut piece = String::with_capacity(content.len() + 1 + text.len());
-                    piece.push_str(content);
-                    piece.push('\n');
-                    piece.push_str(&text);
-                    text = piece;
+                    text.push_str(content);
+                    text.push('\n');
                 }
                 // Inside the frame (whole lines just above the footer), or moved in a stack.
                 CopyPosition::Append if framed.is_some() || moved.is_some() => {

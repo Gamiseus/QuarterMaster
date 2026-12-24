@@ -114,7 +114,7 @@ do
             local n = number_of(k)
             if n then
               if v == "always" then c.sectors[n] = "always"
-              elseif tonumber(v) then c.sectors[n] = tonumber(v)
+              elseif tonumber(v) then c.sectors[n] = tonumber(v) > 0 and tonumber(v) or nil   -- 0: never there
               else c.sectors[n] = true end
             end
           end

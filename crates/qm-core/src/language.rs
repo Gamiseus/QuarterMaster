@@ -821,7 +821,7 @@ pub fn ready(
     )
 }
 
-/// A mod's own translation, `languages/<code>.json` in its folder. A broken one is named and
+/// A mod's own translation, `languages/<code>.json` in its folder or zip. A broken one is named and
 /// left out; the mod still loads.
 fn mod_entries(
     id: &str,
@@ -829,15 +829,25 @@ fn mod_entries(
     code: &str,
     left_out: &mut Vec<String>,
 ) -> Option<Vec<Entry>> {
-    let path = base.join("languages").join(format!("{code}.json"));
-    let size = fs::metadata(&path).ok()?.len();
     let name = format!("{id}: languages/{code}.json");
-    let read = if size > MAX_JSON_BYTES {
-        Err(format!("{name} is too big"))
+    let too_big = || Err(format!("{name} is too big"));
+    let text = if base.is_file() {
+        let file = format!("languages/{code}.json");
+        match crate::patch::loader::read_zip_mod_file(base, &file)? {
+            Ok(t) if t.len() as u64 > MAX_JSON_BYTES => too_big(),
+            read => read
+                .map(|t| t.trim_start_matches('\u{feff}').to_string())
+                .map_err(|e| format!("{name}: {e}")),
+        }
     } else {
-        read_text(&path, &name).and_then(|t| read_entries(&t, &name, left_out))
+        let path = base.join("languages").join(format!("{code}.json"));
+        if fs::metadata(&path).ok()?.len() > MAX_JSON_BYTES {
+            too_big()
+        } else {
+            read_text(&path, &name)
+        }
     };
-    match read {
+    match text.and_then(|t| read_entries(&t, &name, left_out)) {
         Ok(entries) => Some(entries),
         Err(e) => {
             left_out.push(e);

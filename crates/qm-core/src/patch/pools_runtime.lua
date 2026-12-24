@@ -23,7 +23,8 @@ do
     -- functions that open a crate, so it is read each time).
     P.ITEM = { loot = "lootTable", ammo_loot = "ammoLoot", supply = false }
 
-    -- Weapon pools: the game's function and its weapons (v0.5.3b, urb_engine.lua).
+    -- Weapon pools: the game's function and its weapons (urb_engine.lua); crate is the weapon
+    -- it adds for a supply depot's gun crate (it is called with "gunCrate").
     P.WEAPON = {
       allied = { fn = "getRandomAlliedGun", list = {"shotgun", "m3", "bar", "sten", "chauchat", "mas36", "stenMKVI", "tommy", "vicker", "m1919", "bren", "m2Carbine", "m2CarbineA1", "m1CarbinePara", "scopedEnfield", "scopedGarand", "scopedSpringfield", "1917", "t22", "t20", "m1941", "matchGarand", "m1Carbine", "m1", "springfield"} },
       allied_sniper = { fn = "getRandomAlliedSniper", list = {"scopedEnfield", "scopedGarand", "scopedSpringfield", "1917"} },
@@ -31,7 +32,7 @@ do
       para = { fn = "getRandomParaGun", list = {"shotgun", "m3", "sten", "stenMKVI", "tommy", "bar", "m1CarbinePara", "scopedGarand", "m1Carbine", "m1"} },
       resistance = { fn = "getRandomResistanceGun", list = {"shotgun", "sten", "bren", "1917", "mas36", "chauchat", "m1Carbine", "scopedEnfield", "mp40", "k98", "g98"} },
       smg = { fn = "getRandomSMG", list = {"m3", "sten", "stenMKVI", "tommy"} },
-      axis = { fn = "getRandomGermGun", list = {"k98", "scopedK98", "g43", "mg42", "mg34", "mp40", "stg44", "fg42", "ppsh41", "m38", "g33", "svt40", "vg15", "irstg44", "zb26", "g98"} },
+      axis = { fn = "getRandomGermGun", list = {"k98", "scopedK98", "g43", "mg42", "mg34", "mp40", "stg44", "fg42", "ppsh41", "m38", "g33", "svt40", "vg15", "irstg44", "zb26", "g98"}, crate = "scopedG43" },
       axis_crew = { fn = "getRandomGermCrewGun", list = {"k98", "mp40", "stg44", "ppsh41", "m38", "vg15"} },
     }
 
@@ -104,12 +105,17 @@ do
       wrap_game(w.fn, function(orig) return function(...)
         local e = P.edits[name]
         if not e then return orig(...) end
+        local base = w.list
+        if w.crate and (...) == "gunCrate" then
+          base = { w.crate }
+          for _, t in ipairs(w.list) do base[#base + 1] = t end
+        end
         if e.only or next(e.weights) ~= nil then
-          local list = P.apply(name, w.list)
+          local list = P.apply(name, base)
           return list[rand(#list)]
         end
         local kept = 0
-        for _, t in ipairs(w.list) do if not e.remove[t] then kept = kept + 1 end end
+        for _, t in ipairs(base) do if not e.remove[t] then kept = kept + 1 end end
         local added = #e.add
         if added > 0 and rand(added + kept) <= added then return e.add[rand(added)] end
         for _ = 1, 8 do
@@ -117,7 +123,7 @@ do
           if not ok then break end
           if tag ~= nil and not e.remove[tag] then return tag end
         end
-        local list = P.apply(name, w.list)
+        local list = P.apply(name, base)
         return list[rand(#list)]
       end end)
     end

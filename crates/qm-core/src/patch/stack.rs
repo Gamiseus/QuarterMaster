@@ -23,6 +23,7 @@
 )]
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 
 use crop::Rope;
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,9 @@ pub struct StackRuleSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub above: Option<String>,
     pub source: RuleSource,
+    /// The rule's place among the rules of its kind of source: of two that cannot both hold,
+    /// the later stays.
+    pub seq: u32,
 }
 
 /// A stack rule bound in `prepare`, held by both patches it names, so it holds whichever runs
@@ -151,6 +155,8 @@ pub struct StackRuleBound {
     pub site: Option<SiteKey>,
     pub side: Option<Side>,
     pub source: RuleSource,
+    /// `StackRuleSpec::seq`; a patch's rules are sorted by it.
+    pub seq: u32,
 }
 
 /// The key of 0-based line `u` of a buffer for a stack rule: the context of the line alone,
@@ -194,7 +200,7 @@ pub struct SlotRule {
 
 /// `stack_slot` with stack rules (D55, D56). The rules act last and win over the mode rule
 /// and the dependency guard; the slot moves the least it must. Of two rules that cannot both
-/// hold, the stronger (lower rank, then earlier) stays and the other is returned as
+/// hold, the stronger (lower rank, then later) stays and the other is returned as
 /// overridden (indexes into `rules`). A rule that holds names the reason, `Rule(i)`.
 pub fn stack_slot_ruled(
     mode: StackMode,
@@ -233,7 +239,7 @@ pub fn stack_slot_with(
     let base = stack_slot_hinted(mode, side, kind, me, owners, depends_on, hints);
     let k = owners.len();
     let mut order: Vec<usize> = (0..rules.len()).collect();
-    order.sort_by_key(|&i| rules.get(i).map_or(u8::MAX, |r| r.rank));
+    order.sort_by_key(|&i| (rules.get(i).map_or(u8::MAX, |r| r.rank), Reverse(i)));
     let (mut lo, mut hi) = (0usize, k);
     let mut held: Vec<(usize, usize, usize)> = Vec::new();
     let mut overridden = Vec::new();

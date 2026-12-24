@@ -97,6 +97,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             save_clone,
             save_backup,
             save_restore,
+            save_put_back_offer,
+            save_put_back_answer,
             save_delete_backup,
             game_status,
             game_launch,

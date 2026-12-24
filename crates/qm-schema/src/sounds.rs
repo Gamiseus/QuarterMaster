@@ -96,7 +96,7 @@ pub fn sounds_schema() -> serde_json::Value {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "$id": "https://gamiseus.github.io/schemas/sounds.schema.json",
         "title": "sounds.toml",
-        "description": "A mod's sound lines, beside qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+        "description": "A mod's sound lines, with or without a qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
         "type": "object",
         "additionalProperties": false,
         "properties": {

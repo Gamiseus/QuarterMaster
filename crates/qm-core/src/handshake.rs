@@ -104,6 +104,9 @@ pub struct Diagnostics {
     pub hooks: Vec<String>,
 }
 
+/// Arguments of the game that turn every mod off, as does `QM_DISABLE_MODS=1`.
+pub const NO_MODS_ARGS: [&str; 4] = ["--vanilla", "-v", "--disable-mods", "-d"];
+
 /// Whether the game was started with `-name` or `--name`, or with the environment variable
 /// `env` set to 1. `args` is the game's command line.
 pub fn launch_flag(args: &[String], name: &str, env: &str) -> bool {

@@ -1065,3 +1065,54 @@ fn a_file_named_after_a_variable_loaded_from_another_file_is_reported() {
     };
     result.unwrap();
 }
+
+/// An image in the wrong one of `sprites`, `ui` and `cheevos` replaces nothing, and the log says
+/// which folder it belongs in.
+#[test]
+fn an_image_in_the_wrong_folder_is_reported() {
+    let temp = TempDir::new().unwrap();
+    let mod_dir = temp.path().to_string_lossy().replace('\\', "/");
+    std::fs::create_dir_all(temp.path().join("assets/sprites")).unwrap();
+    for name in ["button", "crest"] {
+        std::fs::write(temp.path().join(format!("assets/sprites/{name}.png")), "mine").unwrap();
+    }
+    let setup = r#"
+        printed = {}
+        print = function(s) printed[#printed + 1] = tostring(s) end
+        love = {
+            graphics = {
+                newImage = function(src)
+                    return { type = "image", src = type(src) == "table" and src.bytes or src,
+                        getWidth = function() return 10 end, getHeight = function() return 8 end }
+                end,
+            },
+            filesystem = {
+                newFileData = function(bytes, name) return { name = name, bytes = bytes } end,
+            },
+        }
+    "#;
+    let game = r#"
+        button = love.graphics.newImage("ui/button.png")
+        crestImage = love.graphics.newImage("ui/crest.png")
+    "#;
+    let check = format!(
+        r#"
+        for _, name in ipairs({{ "button", "crest" }}) do
+            _G.__qm_auto_asset("{mod_dir}", "assets/sprites/" .. name .. ".png", "sprites", name, "png", "")
+            local said = table.concat(printed, "\n")
+            assert(said:find("assets/sprites/" .. name .. ".png replaces nothing", 1, true), said)
+            assert(said:find("Name the file assets/ui/" .. name .. ".png", 1, true), said)
+        end
+        assert(button.src == "ui/button.png" and crestImage.src == "ui/crest.png", "the game's are kept")
+        "#
+    );
+    let Some(result) = run_chunks(&[
+        ("setup", setup),
+        ("prelude", STEAM_SAFETY_PAYLOAD),
+        ("game", game),
+        ("check", &check),
+    ]) else {
+        return;
+    };
+    result.unwrap();
+}

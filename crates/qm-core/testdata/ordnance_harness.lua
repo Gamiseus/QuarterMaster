@@ -318,6 +318,9 @@ function insideBuilding() return false end
 function underCamNet() return false end
 function underTree() return false end
 noUnderTreeTxt = "not under a tree"
+local gameTicks = 0
+function delayUpdate(dt) gameTicks = gameTicks + 1 end
+function mapReset() end
 local mortar = G.register({ id = "example_mod:mortar", kind = "mortar", explosion = "hvyExplosion", shots = 4,
   spread = 50, skill = { class = "rifle", slot = 3 }, replaces_mortar = "axis" })
 eq(mortar and mortar.kind, "mortar", "a mortar needs no sprite")
@@ -356,9 +359,6 @@ eq(floated, "not under a tree", "and the game's message")
 function underTree() return false end
 
 -- Artillery: a barrage on a spot, with the game's delayed actions' clock.
-local gameTicks = 0
-function delayUpdate(dt) gameTicks = gameTicks + 1 end
-function mapReset() end
 player.delayedAction = {}
 local function incoming(x, y)
   player.delayedAction[#player.delayedAction + 1] = { action = "createExplosion", arg1 = "artyExplosion", arg2 = x, arg3 = y }
@@ -650,6 +650,12 @@ if arg[4] then
   local icon, isSprite = S.icon("light", 1)
   eq(icon, factionIcon, "a faction grenade on a game slot shows the slot's icon")
   eq(isSprite, nil, "drawn at icon size")
+  -- Also with another unlock than the slot's, and an icon of the ordnance's own.
+  local got, gicon = S.get("light", 1), { getWidth = function() return 46 end, getHeight = function() return 46 end }
+  local was_unlock, was_icon = got.unlock, got.ordnance.icon
+  got.unlock, got.own, got.ordnance.icon = 2, true, gicon
+  eq(S.icon("light", 1), factionIcon, "the slot's icon, not the ordnance's")
+  got.unlock, got.own, got.ordnance.icon = was_unlock, was_unlock ~= 1, was_icon
   -- A faction's [[skills]] entry with sprite_icon: the ordnance's sprite, on the blank button.
   R.load_skills({ id = "red_army", root = "mods/RedArmy", skills = {
     { class = "rifle", slot = 2, ordnance = "red_army:limonka", sprite_icon = true } } })

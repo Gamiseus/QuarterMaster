@@ -1075,6 +1075,11 @@ fn grenades_and_explosions() {
     assert!(warnings(&check_faction(&odd, dir.path()))
         .iter()
         .any(|m| m.contains("shots and spread are for a mortar")));
+    // A guided round called in: shots is how many.
+    let guided = format!("{odd}kind = \"rifle\"\nguided = true\n");
+    let r = check_faction(&guided, dir.path());
+    assert!(!warnings(&r).iter().any(|m| m.contains("shots")), "{r:?}");
+    assert_eq!(r.faction.unwrap().ordnance[0].shots, Some(3));
 
     // Air strikes and drops: their own plane, a drop's contents and no explosion, the bombing
     // and strafing swaps apart.
@@ -3295,6 +3300,19 @@ reinforce = { soldiers = [] }
     .unwrap();
     assert_eq!((g.game, g.uses), (Some(8), Some(1)));
     assert!(diags.is_empty(), "{diags:?}");
+    // What reaches the game's own ability, and what does not.
+    let own: BTreeMap<String, AbilityDef> = toml::from_str(
+        "[sherman]\ncooldown = 600\nsound = \"buffSound\"\nannounce = \"Armor\"\nper_rarity = { cooldown = -60 }\n[mortars]\nper_rarity = { shots = 2 }\n[westpointer]\ncooldown = 60\n",
+    )
+    .unwrap();
+    let mut notes = Vec::new();
+    for (k, a) in &own {
+        assert!(resolve_ability(&format!("abilities.{k}"), k, a, &mut notes).is_some());
+    }
+    let notes: Vec<&str> = notes.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].contains("abilities.mortars.per_rarity.shots does nothing here"));
+    assert!(notes[1].contains("abilities.westpointer.cooldown does nothing here"));
     assert!(resolve_ability("abilities.bad", "bad", &abilities["bad"], &mut diags).is_none());
     assert!(resolve_ability("abilities.none", "none", &abilities["none"], &mut diags).is_none());
     let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
@@ -3404,6 +3422,16 @@ weight = 2
     assert_eq!(c.loot[0].at, "start");
     assert_eq!(f.conditions["replacements"].game, Some(7));
     assert_eq!(f.conditions["barrage"].weight, Some(2.0));
+    let like_warned = |text: &str| {
+        let r = check_faction(text, dir.path());
+        r.diagnostics
+            .iter()
+            .any(|d| d.message.contains("like does nothing on one of the game's"))
+    };
+    assert!(!like_warned(&ok));
+    assert!(like_warned(
+        &ok.replace("weight = 2", "like = \"rainy_day\"")
+    ));
 
     let bad = format!(
         "{HEADER}
@@ -4358,7 +4386,7 @@ fn auras_and_held_by_are_checked() {
 [lead]
 pin_resist = 15
 aura = { radius = 150, targets = "squad", self = false }
-held_by = { classes = ["officer"], ranks = [2, 3, "recruit"], units = ["para"], side = "allied" }
+held_by = { classes = ["officer"], ranks = [2, 4, "recruit"], units = ["para"], side = "allied" }
 [radio]
 skill_bonus = 5
 aura = { radius = 100 }
@@ -4366,7 +4394,7 @@ held_by = { vehicles = ["sherman", "bradley"] }
 [bad]
 pin_resist = 1
 aura = { radius = 0, targets = "friends" }
-held_by = { classes = ["pilot"], units = ["marines"], ranks = [4, "general"], side = "red" }
+held_by = { classes = ["pilot"], units = ["marines"], ranks = [5, "general"], side = "red" }
 [nobody]
 pin_resist = 1
 held_by = {}
@@ -4392,7 +4420,7 @@ held_by = { vehicles = ["sherman"] }
         "buffs.bad.aura.targets: \"friends\" is not one of allies, enemies, squad, all, objects.",
         "buffs.bad.held_by.classes: \"pilot\" is not a class",
         "buffs.bad.held_by.units: \"marines\" is not a unit",
-        "buffs.bad.held_by.ranks: 4 is not a rank",
+        "buffs.bad.held_by.ranks: 5 is not a rank",
         "buffs.bad.held_by.ranks: \"general\" is not a rank",
         "buffs.bad.held_by.side: \"red\" is not a side",
         "buffs.nobody.held_by names no one",
@@ -4595,6 +4623,9 @@ cover = 20
 [[place]]
 object = "crate"
 aura = { buff = { wings = 1 } }
+[[place]]
+object = "barn"
+cover = 20
 "#,
     )
     .unwrap();
@@ -4604,7 +4635,8 @@ aura = { buff = { wings = 1 } }
         "map.place[0].object: \"tank\" is not one of the game's map objects (",
         "map.place[1]: give an object (one of the game's map objects) or an image.",
         "map.place[2].image: a building is drawn as its floor and roof",
-        "map.place[3].destroyed: the game never destroys a decal (deco)",
+        "map.place[11].cover: a barn keeps the cover the game gives it",
+        "map.place[3].destroyed: only a standing object leaves an image of the mod's when it is destroyed; a decal (deco)",
         "map.place[4].count: at least 1.",
         "map.place[4].at: one of start, front, enemy, anywhere, squad, line, or [x, y].",
         "map.place[4].size: more than 0.",
@@ -5180,7 +5212,7 @@ objective = { kind = "reach", target = { object = "car", count = 2, at = "squad"
         "conditions.c.objective.target: destroy needs an object to destroy",
         "conditions.d.objective.minutes: a timer needs the minutes",
         "conditions.e.objective.seconds: clear needs the seconds the spot is kept clear",
-        "conditions.f.objective.target.object: the game never destroys a trench",
+        "conditions.f.objective.target.object: a trench",
         "conditions.g.objective: an escort is a soldier (unit) or a vehicle, not both",
         "conditions.h.objective.vehicle: \"tiger\" is an Axis vehicle",
         "conditions.i.objective.unit: \"no_such_unit\" is not one of the player's side's units",
@@ -5265,6 +5297,11 @@ units = [{ unit = "jager", count = [16, 20] }, { unit = "base", class = "sniper"
 "#,
     );
     assert!(errs(&ok).is_empty() && warns(&ok).is_empty(), "{ok:?}");
+    let placed = check(
+        "[[waves]]\nwave = 40\nvehicles = [{ tag = \"tiger\" }, { tag = \"r35\" }, { tag = \"armoredCannon\" }]\n",
+    );
+    assert_eq!(warns(&placed).len(), 2, "{placed:?}");
+    assert!(warns(&placed)[0].starts_with("waves[0].vehicles[1].tag: \"r35\" needs a place"));
     let bad = check(
         r#"[[waves]]
 wave = 0
@@ -6624,6 +6661,86 @@ name = \"x\"
     );
 }
 
+/// Both editor schemas take every sector of the game's, by number and name, wherever a `where`
+/// block stands, and every map builder in a `[campaign]` entry.
+#[test]
+fn json_schemas_know_every_sector_and_builder() {
+    fn walk<'a>(
+        v: &'a serde_json::Value,
+        key: &str,
+        path: &str,
+        out: &mut Vec<(String, &'a serde_json::Value)>,
+    ) {
+        if let Some(map) = v.as_object() {
+            for (k, x) in map {
+                let at = format!("{path}/{k}");
+                if k == key {
+                    out.push((at.clone(), x));
+                }
+                walk(x, key, &at, out);
+            }
+        }
+        for (i, x) in v.as_array().into_iter().flatten().enumerate() {
+            walk(x, key, &format!("{path}/{i}"), out);
+        }
+    }
+    let faction: serde_json::Value = serde_json::from_str(FACTION_JSON_SCHEMA).unwrap();
+    let qm = crate::manifest::generate_qm_toml_schema();
+    let last = vanilla::SECTORS.len();
+    let sectors: Vec<&str> = vanilla::SECTORS.iter().map(|s| s.0).collect();
+    let builders: Vec<&str> = vanilla::MAP_BUILDERS.iter().map(|b| b.0).collect();
+    for (name, schema) in [("faction", &faction), ("qm", &qm)] {
+        let found = |key: &str| {
+            let mut out = Vec::new();
+            walk(schema, key, name, &mut out);
+            assert!(!out.is_empty(), "{name}: no {key}");
+            out
+        };
+        let listed = |at: &str, items: &serde_json::Value| {
+            assert_eq!(items["oneOf"][0]["maximum"], last, "{at}");
+            assert_eq!(items["oneOf"][1]["enum"], serde_json::json!(sectors), "{at}");
+        };
+        for (at, v) in found("not_in") {
+            listed(&at, &v["items"]);
+        }
+        for (at, v) in found("sectors") {
+            listed(&at, &v["oneOf"][0]["items"]);
+            let pattern = v["oneOf"][1]["propertyNames"]["pattern"].as_str().unwrap();
+            let re = regex::Regex::new(pattern).unwrap();
+            for n in 1..=last {
+                assert!(re.is_match(&n.to_string()), "{at}: {n}");
+            }
+            for s in &sectors {
+                assert!(re.is_match(s), "{at}: {s}");
+            }
+            for bad in ["0".to_string(), (last + 1).to_string(), "elsewhere".into()] {
+                assert!(!re.is_match(&bad), "{at}: {bad}");
+            }
+        }
+        for (at, v) in found("builder") {
+            assert_eq!(v["anyOf"][0]["enum"], serde_json::json!(builders), "{at}");
+            // A map type's key too, another mod's with its id in front, as the loader takes them.
+            let re = regex::Regex::new(v["anyOf"][1]["pattern"].as_str().unwrap()).unwrap();
+            for good in ["old_town", "other_mod:old_town"] {
+                assert!(re.is_match(good), "{at}: {good}");
+            }
+            for bad in ["old town", "other_mod:", ":old_town"] {
+                assert!(!re.is_match(bad), "{at}: {bad}");
+            }
+        }
+        for (at, v) in found("description") {
+            let text = v.as_str().unwrap_or_default();
+            assert!(
+                !text.contains("by number 1 to ")
+                    || text.contains(&format!("by number 1 to {last} ")),
+                "{at}: {text}"
+            );
+        }
+    }
+    let text = qm["properties"]["campaign"]["description"].as_str().unwrap();
+    assert!(text.contains(&builders.join(", ")), "{text}");
+}
+
 /// The editor schema's `[[faction]]` block and half take the keys the loader reads there.
 #[test]
 fn json_schema_knows_the_blocks() {
@@ -6781,6 +6898,11 @@ fn vanilla_sounds_match_the_decompile() {
         r#"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*love\.audio\.newSource\(\s*"([^"]+)""#,
     )
     .unwrap();
+    // mnbMusic: a function gives the path, the usual one last on its first line.
+    let given = regex::Regex::new(
+        r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*love\.audio\.newSource\(\s*\w+\.(\w+)\(",
+    )
+    .unwrap();
     let looped = regex::Regex::new(
         r#"_G\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\.\.\s*([A-Za-z_]\w*)\s*\]\s*=\s*love\.audio\.newSource\(\s*"([^"]*)""#,
     )
@@ -6843,6 +6965,18 @@ fn vanilla_sounds_match_the_decompile() {
                     m[1].to_string(),
                     (folder_of(&m[2]), stem, false),
                 );
+                continue;
+            }
+            if let Some(m) = given.captures(line) {
+                let head = format!(".{}(", &m[2]);
+                let path = texts.iter().flat_map(|(_, l)| l.windows(2)).find_map(|w| {
+                    (w[0].starts_with("function ") && w[0].contains(&head))
+                        .then(|| w[1].rsplit('\'').nth(1).unwrap_or("").to_string())
+                });
+                let path = path.expect("the function that gives the path");
+                let base = path.rsplit('/').next().unwrap_or("");
+                let stem = base.rsplit_once('.').map_or(base, |(s, _)| s).to_string();
+                add(&mut members, m[1].to_string(), (folder_of(&path), stem, false));
                 continue;
             }
             let Some(m) = looped.captures(line) else {
@@ -6992,9 +7126,95 @@ fn vanilla_sounds_match_the_decompile() {
         vanilla::game_sound("alliedHurt").unwrap().rolled,
         [10, 30, 35]
     );
+    assert!(vanilla::is_game_sound("mnbMusic"));
     assert!(vanilla::is_game_sound("contact35") && !vanilla::is_game_sound("contact36"));
     assert!(vanilla::is_game_sound("rainSound") && !vanilla::is_game_sound("rainSound1"));
     assert_eq!(vanilla::near_sounds("Contact").first(), Some(&"contact"));
+}
+
+/// Names and ranks of the Germans, sounds the game does not have, and vehicle numbers the game
+/// never goes by: each a warning, and nothing for the ones that work.
+#[test]
+fn what_changes_nothing_is_a_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.wav"), "a").unwrap();
+    let head = "schema = 1\nid = \"example_army\"\nname = \"Example Army\"\n";
+    let body = r#"
+[sounds]
+contact = "a.wav"
+contact3 = "a.wav"
+rainSond = "a.wav"
+exampleShot = "a.wav"
+[[weapons]]
+reskin = "m1"
+name = "Example Rifle"
+sound = "exampleShot"
+[names]
+last = ["Vogel"]
+[ranks]
+soldier = ["One"]
+[[vehicles]]
+reskin = "tiger"
+call_signs = ["Brunhilde"]
+stats = { coax_damage = 5, coax_max_burst = 5, max_morale = 97 }
+scale = { max_passengers = 2 }
+"#;
+    let r = check_faction(&format!("{head}replaces = \"axis\"\n{body}"), dir.path());
+    assert!(errors(&r).is_empty(), "{:?}", errors(&r));
+    let w = warnings(&r);
+    for want in [
+        "names: on the Axis side",
+        "ranks.soldier: the game shows",
+        "sounds.contact: the game has 35 sounds",
+        "sounds.rainSond: the game has no sound rainSond",
+        "stats.coax_damage: no effect",
+        "scale.max_passengers: no effect",
+    ] {
+        assert!(w.iter().any(|m| m.contains(want)), "{want}: {w:?}");
+    }
+    for not in ["sounds.contact3:", "exampleShot", "coax_max_burst:", "max_morale", "call signs"] {
+        assert!(!w.iter().any(|m| m.contains(not)), "{not}: {w:?}");
+    }
+    let f = r.faction.unwrap();
+    assert_eq!(f.weapons[0].name.as_deref(), Some("Example Rifle"));
+    assert_eq!(f.vehicles[0].call_signs, ["Brunhilde"]);
+    assert!(f.vehicles[0].spawner.is_none());
+
+    let r = check_faction(&format!("{head}replaces = \"allied\"\n{body}"), dir.path());
+    let w = warnings(&r);
+    assert!(
+        !w.iter()
+            .any(|m| m.starts_with("names") || m.starts_with("ranks")),
+        "{w:?}"
+    );
+}
+
+/// `WEAPONS` counts what the game's code compares a weapon's tag with.
+#[test]
+fn weapon_checks_fit_the_games_code() {
+    let base = crate::dev_decompile!();
+    if !base.join("main.lua").is_file() {
+        eprintln!("skipping: decompiled game sources not found");
+        return;
+    }
+    let mut code = std::fs::read_to_string(base.join("main.lua")).unwrap();
+    for e in std::fs::read_dir(base.join("includes")).unwrap().flatten() {
+        if e.path().extension().is_some_and(|x| x == "lua") {
+            code.push('\n');
+            code.push_str(&String::from_utf8_lossy(&std::fs::read(e.path()).unwrap()));
+        }
+    }
+    let code: Vec<&str> = code
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("--"))
+        .collect();
+    let code = code.join("\n");
+    for (tag, n) in vanilla::WEAPONS {
+        // A soldier's weapon, and in a letter the weapon that killed him.
+        let check = format!(r#"(?:weapon\.tag|w\.weapon) *[=~]= *"{tag}""#);
+        let found = regex::Regex::new(&check).unwrap().find_iter(&code).count();
+        assert_eq!(found, *n, "{tag}");
+    }
 }
 
 #[test]

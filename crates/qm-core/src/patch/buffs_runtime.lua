@@ -9,9 +9,10 @@
 --   QM.Buffs.give(soldier, name, { time = n })   a buff now (the game's own names work too)
 --   QM.Buffs.remove(soldier, name), QM.Buffs.has(soldier, name)
 --   QM.Buffs.near(soldier, name, radius, "allies" | "enemies" | "squad" | "all")  every soldier near him
---   QM.Buffs.class(class, name, side)            held by every soldier of a class
+--   QM.Buffs.class(class, name, side)            held by every soldier of a class: one buff per
+--                                                class and side; without side, both sides'
 -- Two keys on a buff decide who holds it and whom it reaches:
---   held_by = { classes = {..}, units = {..}, ranks = {0..3, "recruit"}, vehicles = {..},
+--   held_by = { classes = {..}, units = {..}, ranks = {0..4, "recruit"}, vehicles = {..},
 --               side = "allied" | "axis" }       held while he matches every list given
 --   aura = { radius = n, targets = "allies" | "enemies" | "squad" | "all", self = false }
 --                                                whoever holds it gives it to those in range
@@ -120,6 +121,8 @@ do
         local g = B.GAME[fields.like]
         if g then
           for k, v in pairs(g) do if k == "time" then d.time = v else d.stats[k] = v end end
+          -- Its aim bonus is no number: the game gives it to whoever has a buff of that name.
+          if fields.like == "hold fast" then d.hold_fast, B.holds_fast = true, true end
         else
           warn(name .. ": like = " .. tostring(fields.like) .. " is not one of the game's buffs")
         end
@@ -233,6 +236,7 @@ do
         buff[B.STATS[k] or B.NUMBERS[k]] = B.FLAGS[k] and v or v * times
       end
       buff.qmTimes = times
+      buff.qmHoldFast = d.hold_fast
       return buff
     end
 
@@ -338,9 +342,16 @@ do
       return n
     end
 
-    -- Held buffs: a class's (B.classes), and a weapon's (its QM.Weapons behaviour's buff).
+    -- Held buffs: a class's (B.classes: a side's own, else any), and a weapon's (its QM.Weapons
+    -- behaviour's buff).
     function B.class(class, name, side)
-      B.classes[class] = name and { buff = name, side = side } or nil
+      if side == nil then
+        B.classes[class] = name and { any = name } or nil
+      else
+        local c = B.classes[class] or {}
+        c[side] = name or false
+        B.classes[class] = c
+      end
       B.wrap()
     end
 
@@ -372,7 +383,9 @@ do
     local function wanted(dude)
       local out = {}
       local c = dude.spec and B.classes[dude.spec]
-      if c and (c.side == nil or c.side == dude.faction) then out[c.buff] = true end
+      local cb = c and c[dude.faction]
+      if c and cb == nil then cb = c.any end
+      if cb then out[cb] = true end
       local W = _G.QM and _G.QM.Weapons
       local wb = W and W.of and W.of(dude.weapon)
       if wb and wb.buff then out[wb.buff] = true end
@@ -728,6 +741,15 @@ do
         if not B.warned[name] then warn("a map group names the buff " .. tostring(name) .. ", which there is not") B.warned[name] = true end
         return false
       end
+      -- Kept with the map in the save: only building the map calls this, not loading it.
+      local p = rawget(_G, "player")
+      if type(p) == "table" then
+        local list = type(p.qmGroupBuffs) == "table" and p.qmGroupBuffs or {}
+        p.qmGroupBuffs = list
+        local kept = false
+        for _, e in ipairs(list) do if e.buff == name and e.group == group then kept = true break end end
+        if not kept then list[#list + 1] = { buff = name, group = group } end
+      end
       d.held_by = d.held_by or {}
       d.held_by.groups = d.held_by.groups or {}
       if not d.held_by.groups[group] then
@@ -739,6 +761,14 @@ do
         B.wrap()
       end
       return true
+    end
+
+    -- After a load: the buffs the map's groups gave.
+    local function groups_again()
+      local p = rawget(_G, "player")
+      for _, e in ipairs(type(p) == "table" and type(p.qmGroupBuffs) == "table" and p.qmGroupBuffs or {}) do
+        if B.defs[e.buff] then B.held_by_group(e.buff, e.group) end
+      end
     end
 
     -- Per buff an object holds: its holders, in cells of the aura's radius. Rebuilt when the
@@ -893,7 +923,8 @@ do
           local h = d.held_by
           if h and h.vehicles then
             for _, v in ipairs(type(p.deployedVehicles) == "table" and p.deployedVehicles or {}) do
-              if type(v) == "table" and (v.dead or 0) == 0 and h.vehicles[v.tag] then srcs[#srcs + 1] = v end
+              if type(v) == "table" and (v.dead or 0) == 0 and h.vehicles[v.tag]
+                and (h.side == nil or h.side == v.faction) then srcs[#srcs + 1] = v end
             end
           end
           local r2 = d.aura.radius * d.aura.radius
@@ -1126,6 +1157,15 @@ do
         B.wrap_numbers()
         B.wrap_more()
       end
+      if B.holds_fast and not B.wrapped_tag and type(rawget(_G, "hasBuffByTag")) == "function" then
+        B.wrapped_tag = true
+        wrap_game("hasBuffByTag", function(game) return function(tag, dude, ...)
+          if tag == "hold fast" then
+            for _, b in ipairs(dude.buff) do if b.qmHoldFast then return true end end
+          end
+          return game(tag, dude, ...)
+        end end)
+      end
       if not B.wrapped_buffer then
         local orig = rawget(_G, "buffer")
         if type(orig) == "function" then
@@ -1153,7 +1193,9 @@ do
 
     -- A mod loaded before the game's buff functions: wrap them once a battle starts.
     if _G.QM.Events and type(_G.QM.Events.on) == "function" then
+      _G.QM.Events.on("game_loaded", groups_again, "qm:buffs")
       _G.QM.Events.on("battle_start", function()
+        groups_again()
         if next(B.defs) or next(B.classes) then B.wrap() end
         -- Nothing holds them now: a removed mod's held and lasting buffs would stay on for good.
         if not B.wrapped_update then

@@ -247,7 +247,9 @@ function R.load_frames(f)
         local ruled = f.sprite_sizes and f.sprite_sizes[name]
         local rule
         if own[name] and not ruled then
-          rule = game and R.own_size_rule(img, game)
+          -- A frame the game has none of (tank_crew's): in the box of the one it stands in for.
+          local box = game or stood
+          rule = box and R.own_size_rule(img, box)
         elseif worn[name] and not ruled then
           rule = game and R.worn_rule(boxes[worn[name]], game)
         end
@@ -418,12 +420,19 @@ function R.wrap_ranks()
 end
 
 -- [resources]: each <faction id>:<key> (and the key alone when no other resource has it); a
--- soldier resource is kept by the faction's own side's soldiers unless it names a side.
+-- soldier resource is kept by the faction's own side's soldiers unless it names a side, or by
+-- both sides' when the file holds both.
 function R.load_resources(f)
   if type(f.resources) ~= "table" or next(f.resources) == nil then return end
   local M = _G.QM and _G.QM.Resources
   if not M then R.log("this QuarterMaster has no QM.Resources; the faction's resources are left out") return end
-  M.load(f.id, f.resources, f.replaces)
+  local other = R.factions[f.replaces == "axis" and "allied" or "axis"]
+  M.load(f.id, f.resources, not (other and other.mod_id == f.mod_id) and f.replaces or nil)
+end
+
+-- [bodies]: a unit's size in play, on the faction's own side unless an entry names one.
+function R.load_bodies(f)
+  if next(f.bodies or {}) then _G.QM.Bodies.load(f.id, f.bodies, f.replaces) end
 end
 
 -- [buffs]: defined with QM.Buffs before the weapons and skills that give them; a class's buff
@@ -475,6 +484,11 @@ function R.load_weapons(f)
   for _, w in ipairs(f.weapons or {}) do
     local tag = w.tag
     local def = { mode = w.mode, based_on = w.based_on, stats = w.stats or {}, faction = f.id }
+    if w.name then
+      -- The game's list of names: the squad screen's title, ground loot and letters.
+      local ok, names = pcall(require, "includes/weaponNames")
+      if ok and type(names) == "table" then names[tag] = w.name end
+    end
     -- Behaviour ([weapon_kinds] and the weapon's own keys, already merged): QM.Weapons keeps it
     -- by tag, and the weapon hooks in the game's code read it there.
     local b = w.behaviour
@@ -681,14 +695,16 @@ function R.load_vehicles(f)
       end
     end
     if v.name then R.vehicle_names[v.tag] = v.name end
-    -- Numbers, deflection and swap: QM.Vehicles sets them as the vehicle spawns.
+    -- Numbers, deflection and swap: QM.Vehicles sets them as the vehicle spawns. So it does the
+    -- call signs of a vehicle the game gives none.
     local VQ = _G.QM and _G.QM.Vehicles
+    local call_signs = not v.spawner and v.call_signs and #v.call_signs > 0 and v.call_signs or nil
     if VQ and (v.stats or v.scale or v.deflect or v.deflect_behind or v.swap or v.overlays or v.fires
-      or v.turrets or v.dismounts or v.fixed_gun ~= nil) then
+      or v.turrets or v.dismounts or v.fixed_gun ~= nil or call_signs) then
       VQ.set(v.tag, { stats = v.stats, scale = v.scale, deflect = v.deflect,
         deflect_behind = v.deflect_behind, swap = v.swap, overlays = R.overlays(f, v.overlays),
         fires = v.fires, muzzle = v.muzzle, turrets = R.turrets(f, v.turrets), dismounts = v.dismounts,
-        fixed_gun = v.fixed_gun })
+        fixed_gun = v.fixed_gun, call_signs = call_signs })
     end
     if v.spawner and v.call_signs and #v.call_signs > 0 then
       R.wrap_spawner(v.spawner, v.tag, v.call_signs)
@@ -947,6 +963,14 @@ function R.wrap_standard_issue(f)
   local keep = {}
   for _, t in ipairs(si.keep or {}) do keep[t] = true end
   local by_class = si.classes or {}
+  local function standard(dude, tag)
+    local cls = (f.classes or {})[dude.spec] or {}
+    if keep[tag] or tag == cls.start_weapon or tag == (by_class[dude.spec] or si.default) then return true end
+    for _, t in ipairs(cls.unlocks or {}) do if t == tag then return true end end
+    return false
+  end
+  -- The game then turns every Springfield still in hand into an M1: it asks this first.
+  _G.__qm_keeps_springfield = function(dude) return standard(dude, "springfield") end
   R.wrap("nonStandard", function(orig) return function(gun, ...)
     local p = rawget(_G, "player")
     if type(gun) ~= "table" or type(p) ~= "table" or (tonumber(p.bcModStandard) or 0) <= 0 then return orig(gun, ...) end
@@ -955,10 +979,8 @@ function R.wrap_standard_issue(f)
     local dude
     for _, d in ipairs(p.deployedTroops or {}) do if d.weapon == gun then dude = d break end end
     if not dude or dude.spec == "intel" then return orig(gun, ...) end
-    local cls = (f.classes or {})[dude.spec] or {}
     local issue = by_class[dude.spec] or si.default
-    if keep[gun.tag] or gun.tag == issue or gun.tag == cls.start_weapon then return false end
-    for _, t in ipairs(cls.unlocks or {}) do if t == gun.tag then return false end end
+    if standard(dude, gun.tag) then return false end
     if not issue then return orig(gun, ...) end
     -- Given here, and called standard, so the game doesn't hand out its own on top.
     _G.weaponCreator(gun, issue)
@@ -1118,8 +1140,30 @@ function R.load_unit_art(f)
         if img then images[frame] = img end
       end
       local art = "qmart:" .. f.id .. ":" .. ua.unit .. ":" .. v.id
+      local first = (ua.tags or {})[1]
       for _, tag in ipairs(ua.tags or {}) do
-        A.variant(tag, v.id, { art = art, weight = v.weight, where = v["where"], images = images,
+        -- An image has one size. Where this unit's own frame has another box than the unit's the
+        -- frame was made for, it wears a second image, drawn as large as the first (R.worn_rule).
+        local name, own, sizes = art, images, {}
+        if tag ~= first and A.unit_frame then
+          for frame, img in pairs(images) do
+            local made = A.unit_frame({ first }, "_" .. frame)
+            local ok, w, h = pcall(function() return made:getWidth(), made:getHeight() end)
+            local rule = ok and R.worn_rule({ w, h }, A.unit_frame({ tag }, "_" .. frame))
+            local again = rule and R.image(f.root, v.frames[frame])
+            if again then
+              if name == art then
+                name, own = art .. ":" .. tag, {}
+                for k, x in pairs(images) do own[k] = x end
+              end
+              own[frame], sizes[name .. "_" .. frame] = again, rule
+            end
+          end
+        end
+        if next(sizes) and type(_G.__qm_sprite_rules) == "function" then
+          _G.__qm_sprite_rules("faction:" .. f.id, sizes, f.mod_id)
+        end
+        A.variant(tag, v.id, { art = name, weight = v.weight, where = v["where"], images = own,
           hold = v.hold, owner = f.id })
       end
     end
@@ -1266,33 +1310,21 @@ function R.wrap_vehicles()
   end, "qm:faction")
 end
 
+-- on_soldier_created(soldier, unit, side): every new soldier of a side any faction holds, once
+-- the game has finished making him, so his unit and numbers are his own.
 function R.wrap_soldiers()
   local wants = false
   for _, h in ipairs(R.hooks) do
     if type(h.on_soldier_created) == "function" then wants = true end
   end
-  if not wants then return end
-  if R.factions.allied then
-    if type(rawget(_G, "createAlliedSoldier")) == "function" then
-      R.wrap("createAlliedSoldier", function(orig) return function(dude, ...)
-        local result = orig(dude, ...)
-        R.call_hooks("on_soldier_created", dude, R.variant_of("allied", dude) or "base", "allied")
-        return result
-      end end)
+  local E = _G.QM and _G.QM.Events
+  if not wants or not E or type(E.on) ~= "function" then return end
+  E.on("soldier_spawned", function(dude)
+    local side = dude.faction
+    if R.factions[side] and R.VARIANTS[side] then
+      R.call_hooks("on_soldier_created", dude, dude.qmUnit or R.variant_of(side, dude) or "base", side)
     end
-  end
-  if R.factions.axis then
-    if type(rawget(_G, "spawnAxisTroops")) == "function" then
-      R.wrap("spawnAxisTroops", function(orig) return function(...)
-        local result = orig(...)
-        local troops = type(player) == "table" and player.deployedTroops
-        local dude = troops and troops[#troops]
-        local variant = R.variant_of("axis", dude)
-        if variant then R.call_hooks("on_soldier_created", dude, variant, "axis") end
-        return result
-      end end)
-    end
-  end
+  end, "qm:faction")
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1516,6 +1548,7 @@ function R.apply(data)
       R.try(label .. " text", R.apply_text, f)
       R.try(label .. " strings", R.apply_strings, f)
       R.try(label .. " resources", R.load_resources, f)
+      R.try(label .. " bodies", R.load_bodies, f)
       R.try(label .. " buffs", R.load_buffs, f)
       R.try(label .. " weapons", R.load_weapons, f)
       R.try(label .. " classes", R.load_classes, f)

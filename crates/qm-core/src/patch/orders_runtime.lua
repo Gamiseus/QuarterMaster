@@ -213,7 +213,8 @@ do
     end
     function A.sight_of(who)
       local c = type(who) == "table" and cone_of(who)
-      if not c then return nil end
+      -- As false leaves it: the game's own all-round sight.
+      if not c or c.angle >= 360 and c.near == 0 and c.alert == 0 and c.hear == 0 then return nil end
       return { angle = c.angle, near = c.near, alert = c.alert, hear = c.hear, facing = facing(who), alerted = (alert[who] or -1) > clock }
     end
     -- One who fights, was just hurt or hears a shot near by looks all round for a while.
@@ -557,7 +558,8 @@ do
         tick(num(dt) or 0)
         return (table.unpack or unpack)(r)
       end end)
-      wrap("weaponFiring", function(game) return function(i, ...)
+      -- weaponFiring2: the same at a vehicle.
+      for _, name in ipairs({ "weaponFiring", "weaponFiring2" }) do wrap(name, function(game) return function(i, ...)
         local s = (lists())[i]
         if type(s) == "table" and num(s.x) then
           local kind = type(s.weapon) == "table" and s.weapon.tag
@@ -566,7 +568,7 @@ do
           A.noise(s.x, s.y, s.faction, num(b.noise) or b.suppressed and 150 or nil)
         end
         return game(i, ...)
-      end end)
+      end end) end
       for _, name in ipairs({ "los2", "los3" }) do
         wrap(name, function(game) return function(a, b, ...)
           if seeing and hidden_from(a, b) then return false end

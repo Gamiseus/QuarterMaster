@@ -32,7 +32,7 @@ Un paquete que contenga cualquier otro archivo se rechaza.
 ```json
 {
  "OPTIONS": "OPCIONES",
- "{1#} men lost": "{1} hombres perdidos",
+ "{1#} men lost": "Hombres perdidos: {1}",
  "{1} picked up by {2}": "{2} recoge {1}"
 }
 ```
@@ -40,6 +40,7 @@ Un paquete que contenga cualquier otro archivo se rechaza.
 - El inglés tiene que quedarse exactamente como está. Es lo que permite encontrar el texto del juego, y siempre entero: una traducción del texto inglés `mine` nunca afecta a `a bounding mine`.
 - `{1}`, `{2}` representan lo que el juego inserta: un nombre, un arma, un número. `{1#}` siempre es un número. Úsalos todos en tu texto, en el orden que necesite tu frase. En la traducción, `{1#}` se escribe simplemente `{1}`.
 - Lo que se inserta también se traduce si tiene su propia entrada.
+- Una entrada tiene una sola traducción, sin formas para distintos números. Algunos textos tienen una entrada para el singular y otra para el plural (`{1#} more kill`, `{1#} more kills`). Si solo hay una, redacta el texto de modo que valga para cualquier número, como en el ejemplo de arriba.
 - El juego muestra algunos textos en mayúsculas. No necesitas una segunda entrada para ellos.
 - Un texto largo sin entrada propia, como una carta a casa, se compone con las entradas de sus líneas o de sus frases. Si una de sus frases no tiene entrada, todo ese párrafo se queda en inglés.
 - `\n` es un salto de línea. Ponlo donde el texto se lea bien: los recuadros del juego no crecen.
@@ -72,7 +73,7 @@ En español:
 "mods.installed_tab.selected": { "one": "{count} mod seleccionado", "other": "{count} mods seleccionados" }
 ```
 
-Algunos idiomas necesitan otras formas (`zero`, `two`, `few`, `many`): añade las que use el tuyo y conserva `other`. Las [reglas de plural del CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (página en inglés) las indican para cada idioma.
+Algunos idiomas necesitan otras formas (`zero`, `two`, `few`, `many`): añade las que use el tuyo y conserva `other`. Las [reglas de plural del CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (página en inglés) las indican para cada idioma. También puedes quitar las formas que tu idioma no use. No hay que cambiar nada más: ningún archivo lleva la cuenta de líneas o formas.
 
 > **Para el español:** bastan `one` y `other`, como en inglés. `one` solo se usa para 1; para 0 se usa `other` («0 mods seleccionados»). `many` solo sirve para millones exactos; si falta, se muestra `other`.
 

@@ -17,13 +17,20 @@ pub const WINDOW_MOD_ID: &str = "qm_game_window";
 const WINDOW_MOD_VERSION: &str = "1.0.0";
 /// The folder of the full game dump inside the workspace mods folder (never read as a mod).
 pub const GAME_DUMP_DIR: &str = "_game_dump";
-const UNLINKED_PREFIX: &str = "unlinked-mods-";
+/// The names of the copies of a real `Mods` folder, before the date: made when the game folder is
+/// cleaned, and at launch.
+const COPY_PREFIXES: [&str; 2] = ["unlinked-mods-", "pre-qm-mods-"];
 /// Largest picture a readme shows from the mod's folder.
 const MAX_README_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 /// Largest file a preview reads.
 const MAX_VIEW_BYTES: u64 = 12 * 1024 * 1024;
 const MOD_COLOURS: std::ops::RangeInclusive<u8> = 1..=8;
 const WINDOW_SIZE: std::ops::RangeInclusive<u32> = 320..=16384;
+
+/// The date in a copy's folder name, or None when it is not a copy of a `Mods` folder.
+fn copy_date(name: &str) -> Option<&str> {
+    COPY_PREFIXES.iter().find_map(|p| name.strip_prefix(p))
+}
 
 /// A copy the launcher made of a real `Mods` folder it found in the game folder before
 /// linking its own there.
@@ -277,9 +284,7 @@ impl Service {
             .filter(|e| e.path().is_dir())
             .filter_map(|e| {
                 let name = e.file_name().to_str()?.to_string();
-                if !name.starts_with(UNLINKED_PREFIX) {
-                    return None;
-                }
+                copy_date(&name)?;
                 let (size_bytes, file_count) = dir_size(&e.path());
                 let mut contents: Vec<String> = std::fs::read_dir(e.path())
                     .map(|rd| {
@@ -305,13 +310,13 @@ impl Service {
                 })
             })
             .collect();
-        out.sort_by(|a, b| b.name.cmp(&a.name));
+        out.sort_by(|a, b| copy_date(&b.name).cmp(&copy_date(&a.name)));
         out
     }
 
     /// Deletes one copy for good. Only a folder the list shows can be named.
     pub fn leftover_backup_delete(&self, name: &str) -> QmResult<()> {
-        if !is_plain_id(name) || !name.starts_with(UNLINKED_PREFIX) {
+        if !is_plain_id(name) || copy_date(name).is_none() {
             return Err(invalid(format!("'{name}' is not a copy of a Mods folder.")));
         }
         let dir = self.paths().backups_dir.join(name);

@@ -138,6 +138,12 @@ describe("clampNumber", () => {
 describe("submenus and show_if", () => {
   const keys = (fs: { key: string }[]) => fs.map((f) => f.key);
 
+  it("a separator is a heading and holds no value", () => {
+    const fields = buildForm(schema([opt("head", { option_type: "separator", default: true }), opt("a")]), { head: true });
+    expect(fields[0]).toMatchObject({ kind: "heading", value: null });
+    expect(diffValues(fields, {})).toEqual({ a: false });
+  });
+
   it("a submenu is a group holding the options that name it, and no value", () => {
     const fields = buildForm(
       schema([

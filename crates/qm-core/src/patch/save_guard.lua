@@ -14,7 +14,7 @@ do
   if fs and fs.load and fs.write and not _G.QM.saveGuard then
     local guard = { used = {} }
     _G.QM.saveGuard = guard
-    local origLoad, origWrite, origInfo, origRemove = fs.load, fs.write, fs.getInfo, fs.remove
+    local origLoad, origWrite, origInfo, origRemove, origRead = fs.load, fs.write, fs.getInfo, fs.remove, fs.read
 
     -- The files that hold a save, and so get a ".prev" copy.
     local ROTATED = { ["saveMNB3.lua"] = true, ["saveMNB2.lua"] = true, ["saveMNBclassic.lua"] = true,
@@ -88,6 +88,14 @@ do
       end
     end
 
+    -- The game's profileStore reads its saves with this: the text of the copy getInfo told of.
+    if origRead then
+      fs.read = function(name, ...)
+        if onlyPrev(name) then return origRead(name .. ".prev", ...) end
+        return origRead(name, ...)
+      end
+    end
+
     fs.load = function(name, ...)
       if not guarded(name) or not (exists(name) or onlyPrev(name)) then
         return origLoad(name, ...)
@@ -127,15 +135,15 @@ do
 
     -- Whether the file on disk starts like a save (and not with zero bytes or nothing).
     local function looksLikeSave(name)
-      if not exists(name) or not fs.read then return false end
-      local ok, head = pcall(fs.read, name, 32)
+      if not exists(name) or not origRead then return false end
+      local ok, head = pcall(origRead, name, 32)
       return ok and type(head) == "string" and head:find("^%s*[%a_]") ~= nil
     end
 
     fs.write = function(name, ...)
       if ROTATED[name] and looksLikeSave(name) then
         if not move(name, name .. ".prev") then
-          local ok, all = pcall(fs.read, name)
+          local ok, all = pcall(origRead, name)
           if ok and type(all) == "string" then pcall(origWrite, name .. ".prev", all) end
         end
       end

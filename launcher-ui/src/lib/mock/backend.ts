@@ -1,5 +1,6 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emitMock } from "../events";
+import { catalogFixture } from "./catalog";
 import { mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
 import { handlers as app } from "./handlers/app";
 import { handlers as diagnostics } from "./handlers/diagnostics";
@@ -53,6 +54,11 @@ function applyInit(): void {
   if (init.newerInstalled) {
     const hud = fixtureMods.find((m) => m.id === "tactical-hud");
     if (hud) hud.version = "2.1.0";
+  }
+  if (init.hudCompassSkipped) {
+    const { all = null, old = null } = init.hudCompassSkipped;
+    const hud = catalogFixture.find((c) => c.manifest.id === "hud-compass");
+    for (const v of hud?.entry.versions ?? []) v.skipped = all ?? (v.version === "1.3.0" ? old : null);
   }
   if (init.twoVersions) {
     const gcore = fixtureMods.find((m) => m.id === "gcore");

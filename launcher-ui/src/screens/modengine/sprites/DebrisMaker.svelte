@@ -12,9 +12,9 @@
     url: string | null;
     name: string;
     path: string | null;
-    /** The game image it replaces (`shermanBody`), to guess the vehicle. */
+    /** The game global it is shown as (`shermanBody`), to guess the vehicle. */
     global: string | null;
-    /** Where that is written: "qm" for an image under assets/ in place of the game's. */
+    /** "qm" for an image under assets/ in place of the game's own; null for a new image. */
     target: string | null;
   }
 

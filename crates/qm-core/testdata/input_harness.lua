@@ -79,6 +79,33 @@ check(got == "1", "a number pad key picks a group, got " .. tostring(got))
 input.setBindingSlot("pause", 1, "p", true)
 love.keypressed("p")
 check(got == "space", "a key put in place of Space pauses, got " .. tostring(got))
+-- A control group on a new key: with Ctrl it assigns the group, as the game's own key does.
+input.setBindingSlot("group_1", 1, "q", false)
+love.keypressed("q")
+check(got == "1", "the group's new key picks it, got " .. tostring(got))
+local wasDown = input.origIsDown
+input.origIsDown = function(k) return k == "lctrl" end
+love.keypressed("q")
+check(got == "1", "with Ctrl too, so the game assigns it, got " .. tostring(got))
+love.keypressed("2")
+check(got == "2", "a group left on its key goes to the game as before, got " .. tostring(got))
+love.keypressed("w")
+check(got == "w", "another key with Ctrl is the game's, got " .. tostring(got))
+input.setBindingSlot("group_3", 2, "mouse4", false)
+got = nil
+love.mousepressed(1, 1, 4)
+check(got == "3", "a mouse button too, got " .. tostring(got))
+input.origIsDown = wasDown
+-- Rebound keys of a mod that is off stay in the file when another key is changed.
+do
+  local file
+  package.loaded["includes/ser"] = function(t) file = t return "return {}" end
+  love.filesystem = { write = noop }
+  input.savedKeybinds = { off_mod_act = { primary = "f9", secondary = "" }, squad_halt = { primary = "z", secondary = "" } }
+  input.setBindingSlot("deselect", 1, "x", false)
+  check(file.off_mod_act and file.off_mod_act.primary == "f9", "a mod that is off keeps its key")
+  check(file.deselect and file.deselect.primary == "x" and file.squad_halt == nil, "an action that is there is written as it stands")
+end
 -- The keys held down are asked the same way.
 local down = love.keyboard.isDown
 love.keyboard.isDown = function(...) return down(...) end

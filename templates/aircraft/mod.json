@@ -9,7 +9,7 @@
   ],
   "description": "Aircraft that land, without Lua: a medical aircraft that heals the soldiers around a clicked spot and leaves a medic, a transport that sets down with six paratroopers, and a supply aircraft that brings two crates to the front through a battle.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance_tables",
     "aircraft_ordnance",

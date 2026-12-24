@@ -8,8 +8,10 @@
 --   QM.Maps.add(owner, types)        every type of a table, as qm.toml's [map_types] gives them
 --   QM.Maps.classic(owner, list)     [map] types = { { type, weight } }; type "game" is the game's
 --   QM.Maps.find(name[, owner])      a type by its full id, or by its key among owner's, then any
---   QM.Maps.plan(t, seed, length)    where the roads, buildings and rooftops go (no game calls)
---   QM.Maps.build(t[, seed])         the map, on the lists mapReset just emptied
+--   QM.Maps.plan(t, seed, length[, taken]) where the roads, buildings and rooftops go (no game
+--                                    calls); taken: boxes the buildings keep off
+--   QM.Maps.build(t[, seed[, snow]]) the map, on the lists mapReset just emptied (snow: the
+--                                    battle's, over the type's own)
 --   QM.Maps.type()                   the type of the map now, or nil
 --   QM.Maps.rooftops()               the rooftops of the map now: { x, y, object }
 --   QM.Maps.crossings()              where its roads cross: { x, y }
@@ -84,12 +86,13 @@ do
     function M.height_of(t)
       return math.max(720, math.min(65535, math.floor(tonumber(type(t) == "table" and t.height) or 720)))
     end
-    function M.plan(t, seed, length)
+    function M.plan(t, seed, length, taken)
       local R = M.rng(seed)
       local L = math.floor(tonumber(length) or tonumber(t.length) or M.LENGTH)
       local H = M.height_of(t)
       local out = { roads = {}, buildings = {}, rooftops = {}, crossings = {}, lots = {}, dropped = 0 }
       local rects = {}
+      for i, b in ipairs(taken or {}) do rects[i] = b end
       local from   -- { list, index }: the map type's entry a road or building comes from
       local function road_ok(x)
         for _, r in ipairs(out.roads) do
@@ -381,7 +384,7 @@ do
           Map.prepare(one, full .. ":rooftops")
         end
       end
-      if type(d.groups) == "table" and M.Groups then M.Groups.prepare(d) end
+      if (type(d.groups) == "table" or type(d.fixed) == "table") and M.Groups then M.Groups.prepare(d) end
       if M.types[full] == nil then M.list[#M.list + 1] = full end
       M.types[full] = d
       M.install()
@@ -709,15 +712,35 @@ do
     end
     M.banded = banded
 
-    function M.build(t, seed)
+    -- The game's hedges, which pull trees and rocks into a line whatever stands there: one pulled
+    -- into a building goes back to where it was.
+    local function hedges(p, H, n)
+      local was = {}
+      for _, l in ipairs({ "forest", "rocks" }) do
+        for _, o in ipairs(p[l]) do was[o] = o.x end
+      end
+      banded(p, H, "createHedge", n)
+      local Map = _G.QM.Map
+      for _, b in ipairs(Map and Map.occupied and Map.occupied() or {}) do
+        if b[2] == "building" then
+          local c = b[1]
+          for o, x in pairs(was) do
+            if o.x ~= x and o.x > c[1] and o.x < c[3] and o.y > c[2] and o.y < c[4] then o.x = x end
+          end
+        end
+      end
+    end
+
+    function M.build(t, seed, snow)
       if type(t) == "string" then t = M.find(t) end
       local p = rawget(_G, "player")
       if type(t) ~= "table" or type(p) ~= "table" then return false end
       for _, l in ipairs({ "groundType", "deco", "placeables", "buildings", "forest", "rocks", "leaves", "bgPatch", "road", "lootables" }) do
         if type(p[l]) ~= "table" then p[l] = {} end
       end
+      if snow == nil then snow = t.snow end
       seed = math.floor(tonumber(seed) or dice(2147483646))
-      p.qmAreas, p.qmRidges = nil, nil
+      p.qmAreas, p.qmRidges, p.qmGroupBuffs = nil, nil, nil
       local saved
       if love and love.math and love.math.getRandomState then
         saved = love.math.getRandomState()
@@ -746,7 +769,14 @@ do
         p.bgPatch[#p.bgPatch + 1] = { x = dice(L + 200), y = dice(H), rotation = math.rad(dice(360)), name = "bg" .. dice(6), scale = dice(3) }
       end
       if (tonumber(g.mud) or 0) > 0 then banded(p, H, "createMud", capped("mud", g.mud, L, H)) end
-      local plan = M.plan(t, seed, L)
+      -- The buildings the start's builder put down, which the type's keep off.
+      local taken = {}
+      if type(t.start) == "string" and _G.QM.Map then
+        for _, o in ipairs(_G.QM.Map.occupied()) do
+          if o[2] == "building" then taken[#taken + 1] = o[1] end
+        end
+      end
+      local plan = M.plan(t, seed, L, taken)
       if plan.dropped > 0 then warn(t.id .. ": " .. plan.dropped .. " buildings did not fit") end
       for _, r in ipairs(plan.roads) do
         if r.along then lay_along(p, r.kind, r.x, r.y, r.length) else lay_road(p, r.kind, r.x, H) end
@@ -791,7 +821,7 @@ do
       end
       if (tonumber(t.trees) or 0) > 0 then banded(p, H, "createTree", capped("trees", t.trees, L, H)) end
       if (tonumber(t.rocks) or 0) > 0 then banded(p, H, "createRock", capped("rocks", t.rocks, L, H)) end
-      if (tonumber(t.hedges) or 0) > 0 then banded(p, H, "createHedge", capped("hedges", t.hedges, L, H)) end
+      if (tonumber(t.hedges) or 0) > 0 then hedges(p, H, capped("hedges", t.hedges, L, H)) end
       for _, k in ipairs({ { "leaves", "createLeave" }, { "flowers", "createFlower" }, { "plants", "createPlant" } }) do
         if (tonumber(g[k[1]]) or 0) > 0 then banded(p, H, k[2], capped(k[1], g[k[1]], L, H)) end
       end
@@ -855,11 +885,13 @@ do
         end
       end
       if dropped > 0 then warn(t.id .. ": " .. dropped .. " objects found no room") end
+      -- Known before the groups, whose looks go by it; M.snow clears the ground after them.
+      if snow == true or snow == "patchy" then p.snowDay = 1 elseif snow == false then p.snowDay = 0 end
       -- Groups, after the type's own keys and on random numbers of their own.
       if (type(t.groups) == "table" or type(t.fixed) == "table" or type(t.areas) == "table") and M.Groups then M.Groups.build(t, seed, t.owner) end
       -- Deco to the end, so the game's check for an empty far end keeps the length.
       p.deco[#p.deco + 1] = { name = "dirt1", x = L + 300, y = 360, size = 2, rotation = 0 }
-      M.snow(p, t.snow)
+      M.snow(p, snow)
       p.qmMapType, p.qmMapSeed = t.id, seed
       if saved then love.math.setRandomState(saved) end
       hold(t)
@@ -972,7 +1004,7 @@ do
           if ok and err then return end
           warn(d.id .. ": " .. tostring(err) .. "; the game's field instead")
         end
-        if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges = nil, nil, nil, nil, nil, nil, nil end
+        if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges, p.qmGroupBuffs = nil, nil, nil, nil, nil, nil, nil, nil end
         hold(nil)
         return game(...)
       end)
@@ -981,7 +1013,7 @@ do
       if type(rawget(_G, "generateBiome")) == "function" then
         wrap("generateBiome", function(game, ...)
           local p = rawget(_G, "player")
-          if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges = nil, nil, nil, nil, nil, nil, nil end
+          if type(p) == "table" then p.qmMapType, p.qmRooftops, p.qmCrossings, p.qmLots, p.qmRoadsAlong, p.qmAreas, p.qmRidges, p.qmGroupBuffs = nil, nil, nil, nil, nil, nil, nil, nil end
           hold(nil)
           return game(...)
         end)

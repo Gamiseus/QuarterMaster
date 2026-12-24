@@ -90,6 +90,18 @@ describe("completion lists", () => {
     expect(tomlKeysFor("qm/extra.toml", "[[patches]]\n[patches.module]\n", 29).map((s) => s.label)).toContain("source");
   });
 
+  it("offers the keys of a table named by the mod, of a list of tables, and of a shared definition", () => {
+    const keys = (file: string, header: string) => tomlKeysFor(file, `${header}\n`, header.length + 1).map((s) => s.label);
+    expect.soft(keys("qm.toml", "[abilities.fire_by_rank]")).toEqual(expect.arrayContaining(["name", "cooldown"]));
+    expect.soft(keys("qm.toml", "[vehicles.sherman]")).toContain("stats");
+    expect.soft(keys("qm.toml", '[sprites."art/new.hut"]')).toContain("draw_size");
+    expect.soft(keys("qm.toml", "[[explosions]]")).toEqual(expect.arrayContaining(["id", "based_on"]));
+    expect.soft(keys("faction.toml", "[[weapons]]")).toEqual(expect.arrayContaining(["tag", "based_on"]));
+    expect.soft(keys("faction.toml", "[[vehicles]]")).toContain("reskin");
+    expect.soft(keys("structures.toml", '[["art/hut.png".zones]]')).toContain("kind");
+    expect.soft(factionKeys("vehicles.sherman").every((s, i, all) => all.findIndex((x) => x.label === s.label) === i)).toBe(true);
+  });
+
   it("offers QuarterMaster's Lua API, the game's names and keywords by prefix", () => {
     const symbols: EngineSymbol[] = [
       { name: "spawnUnit", kind: "function", signature: "function(kind, x)", file: "includes/units.lua", line: 4 },
@@ -125,6 +137,13 @@ describe("completion sources", () => {
     expect(target?.apply).toBe("target = ");
     expect(await run("qm.toml", '[[patches]]\n[patches.pattern]\nname = "ta')).toBeNull();
     expect(run("other.toml", "ta")).toBeUndefined();
+  });
+
+  it("completes the keys of structures.toml and sounds.toml", async () => {
+    const labels = async (path: string, doc: string) => (await run(path, doc))?.options.map((o) => o.label);
+    expect.soft(await labels("structures.toml", "[church]\nzo")).toContain("zones");
+    expect.soft(await labels("structures.toml", "[[church.zones]]\nki")).toContain("kind");
+    expect.soft(await labels("sounds.toml", "[sound_lines.spotted]\nfi")).toContain("files");
   });
 
   it("completes manifest keys in a quoted key of mod.json", async () => {

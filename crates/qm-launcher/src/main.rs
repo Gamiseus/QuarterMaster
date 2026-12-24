@@ -68,6 +68,7 @@ fn launch_windowless(paths: QuarterMasterPaths, profile: &str) -> i32 {
         profile_id: profile.to_string(),
         method: None,
         without_mods: false,
+        without_backup: false,
     };
     if let Err(e) = svc.game_launch(req) {
         log::warn!("--launch {profile}: {}", e.message);

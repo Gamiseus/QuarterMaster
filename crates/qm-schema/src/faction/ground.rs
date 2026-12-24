@@ -212,6 +212,25 @@ fn check_group(
             );
         }
     }
+    for (i, v) in vehicles.iter().enumerate() {
+        let what = if vanilla::vehicle_spawn(&v.tag).is_none() {
+            "is not a vehicle the game spawns, so none comes"
+        } else if vanilla::vehicle_side(&v.tag) == Some(super::Side::Allied) {
+            continue;
+        } else {
+            "is the enemy's and comes as an enemy"
+        };
+        let mut own = vanilla::vehicles(super::Side::Allied).to_vec();
+        own.retain(|t| vanilla::vehicle_spawn(t).is_some());
+        warn(
+            diags,
+            format!(
+                "{at}.vehicles[{i}].tag: \"{}\" {what}. The player's side has {}.",
+                v.tag,
+                own.join(", ")
+            ),
+        );
+    }
 }
 
 /// `zone = { name, owner, take, need, radius, show, taken_text, lost_text }`.
@@ -686,14 +705,14 @@ fn orders_schema() -> serde_json::Value {
             "pause": { "type": "number", "minimum": 0, "description": "Seconds they stop at each spot (3)." },
             "contact": { "enum": ORDER_CONTACTS, "description": "On meeting an enemy: engage (the game's own AI has them until it is over, the default), hold (they stand and fight), fall_back (they make room first) or ignore." },
             "calm": { "type": "number", "minimum": 0, "description": "Seconds without an enemy before they go on with the patrol (6)." },
-            "hear": { "type": "number", "minimum": 0, "description": "They go and look at the enemy's shots and explosions within this many pixels (unset: they don't)." },
+            "hear": { "type": "number", "minimum": 0, "description": "They go and look at the enemy's shots, and at any explosion, within this many pixels (unset: they don't)." },
             "retreat": { "type": "number", "minimum": 0, "maximum": 100, "description": "A soldier with less health than this, in 100, goes back to where he came in and stays (unset: he doesn't)." },
             "morale": { "type": "number", "minimum": 0, "description": "The same for one whose morale falls below this." },
             "sight": { "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 10, "maximum": 360 }, { "type": "object", "additionalProperties": false, "properties": {
                 "angle": { "type": "number", "minimum": 10, "maximum": 360, "description": "How wide they see, in degrees (110)." },
                 "near": { "type": "number", "minimum": 0, "description": "Pixels within which they notice anyone, behind them too (60)." },
                 "alert": { "type": "number", "minimum": 0, "description": "Seconds they look all round after a fight, a wound or a shot near by (8)." },
-                "hear": { "type": "number", "minimum": 0, "description": "How near a shot has to be for that, in pixels (500)." } } }], "description": "They see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game." },
+                "hear": { "type": "number", "minimum": 0, "description": "How near a shot has to be for that, in pixels (500)." } } }], "description": "The soldiers see only what is ahead of them: true, how wide in degrees, or a table. Unset, all round, as in the game." },
             "track": { "oneOf": [{ "type": "boolean" }, { "type": "number", "minimum": 0 }], "description": "They follow the enemy's prints they come on (QM.AI.tracks makes them): true (within 60 pixels) or how near." } } }
     ], "description": "hold (stay where they came in, fighting), attack (go to the nearest enemy), patrol (walk between spots of their own area together), or a table with a patrol in full. Left out, the game's own AI has them." })
 }
@@ -791,17 +810,17 @@ pub(crate) fn schema_defs(
             "take": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds a side has to be alone in it to take it (15)." },
             "need": { "type": "integer", "minimum": 1, "description": "How many of its soldiers that takes (1)." },
             "radius": radius("its ground is"),
-            "show": { "type": "boolean", "description": "Drawn on the map, with a line on screen as it changes hands (true)." },
+            "show": { "type": "boolean", "description": "Drawn on the map, with a line on screen when the player's side takes or loses it (true)." },
             "taken_text": { "type": "string", "description": "The line on screen when the squad's side takes it (its name and \"taken\")." },
             "lost_text": { "type": "string", "description": "The line on screen when the squad's side loses it (its name and \"lost\")." },
             "retake": { "oneOf": [{ "type": "boolean" }, { "type": "integer", "minimum": 1 }, { "type": "object", "additionalProperties": false, "properties": {
                 "count": { "type": "integer", "minimum": 1, "description": "How many are on their way at once (4)." },
                 "delay": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds after it is lost before they go, and between tries (20)." },
-                "within": { "type": "number", "exclusiveMinimum": 0, "description": "Only soldiers within this many pixels go (2500)." } } }], "description": "The side it began with (the enemy when nobody had it) sends soldiers to win it back once it is lost: true, how many, or how. zone_retake(id, side, count) is sent as they go." } } }),
+                "within": { "type": "number", "exclusiveMinimum": 0, "description": "Only soldiers within this many pixels go (2500)." } } }], "description": "The side it began with (the enemy when nobody had it) sends AI-led soldiers already on the map to win it back whenever it does not hold it: true, how many, or how. zone_retake(id, side, count) is sent as they go." } } }),
         ),
         (
             "map_spawns",
-            serde_json::json!({ "type": "object", "additionalProperties": false, "description": "Enemy groups that come out of it while the battle goes on: a piece's stop when it is destroyed, and beside a zone they come only while the enemy holds it. zone_spawned(id, soldiers, vehicles) is sent for each. Needs \"spawn_zones\" in qm_features.", "properties": spawns }),
+            serde_json::json!({ "type": "object", "additionalProperties": false, "description": "Enemy groups that come out of it while the battle goes on: a piece's stop when it is destroyed, and beside a zone they come only while their side holds it. zone_spawned(id, soldiers, vehicles) is sent for each. Needs \"spawn_zones\" in qm_features.", "properties": spawns }),
         ),
         (
             "map_garrison",
@@ -910,6 +929,12 @@ mod tests {
         ] {
             assert!(bad.contains(want), "{want}: {bad}");
         }
+        let cars = areas(
+            "[[areas]]\nname = \"a\"\nspawns = { side = \"allied\", vehicles = [{ tag = \"sherman\" }, { tag = \"shermann\" }, { tag = \"tiger\" }] }\n",
+        );
+        assert_eq!(cars.len(), 2, "{cars:?}");
+        assert!(cars[0].contains("vehicles[1].tag: \"shermann\" is not a vehicle"));
+        assert!(cars[1].contains("vehicles[2].tag: \"tiger\" is the enemy's"));
     }
 
     #[test]

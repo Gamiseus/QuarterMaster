@@ -115,6 +115,7 @@ impl Ctx {
             profile_id: id.into(),
             method,
             without_mods: false,
+            without_backup: false,
         })
     }
 
@@ -540,6 +541,7 @@ fn launch_without_mods(c: &Ctx) -> qm_service::QmResult<qm_service::game::GameSt
         profile_id: "default".into(),
         method: Some(LaunchMethod::DirectExe),
         without_mods: true,
+        without_backup: false,
     })
 }
 
@@ -607,6 +609,165 @@ fn bad_plan_blocks_a_normal_launch_but_not_one_without_mods() {
     assert!(c.dll_present());
     assert!(!c.mods().join("probe").exists());
     assert_eq!(plan(&c, "default")["enabled_mods"], serde_json::json!([]));
+    c.probe.exit(FAKE_PID);
+    c.wait_for(is_idle);
+}
+
+/// Every way to start a profile that has mods without them backs up the save slot, with the
+/// automatic backups off too, and offers to put the save back once the game has closed.
+#[test]
+fn a_launch_without_mods_backs_up_the_save_and_offers_it_back() {
+    let argument = |c: &Ctx| {
+        let mut p = c.fx.paths.get_profile("default").unwrap();
+        p.custom_launch_args = vec!["--disable-mods".into()];
+        c.fx.paths.save_profile(&p).unwrap();
+        c.launch(Some(LaunchMethod::DirectExe))
+    };
+    let not_installed = |c: &Ctx| {
+        let mut p = c.fx.paths.get_profile("default").unwrap();
+        p.enabled_mods = vec!["gone".into()];
+        c.fx.paths.save_profile(&p).unwrap();
+        c.launch(None)
+    };
+    type Start<'a> = &'a dyn Fn(&Ctx) -> qm_service::QmResult<qm_service::game::GameStatus>;
+    let ways: [(&str, Start); 3] = [
+        ("without_mods", &launch_without_mods),
+        ("a launch argument", &argument),
+        ("no enabled mod installed", &not_installed),
+    ];
+    for (way, start) in ways {
+        let c = Ctx::new();
+        let mut s = c.fx.paths.load_settings();
+        s.auto_backup_saves = false;
+        c.fx.paths.save_settings(&s).unwrap();
+        let save = c.fx.save_dir.join("saveMNB3.lua");
+        for put_back in [true, false] {
+            std::fs::write(&save, "with mods").unwrap();
+            c.sink.clear();
+            let st = start(&c).unwrap();
+            c.probe.set_running(Some(FAKE_PID));
+            assert!(!st.is_modded, "{way}");
+            assert_eq!(c.svc.save_put_back_offer(), None, "{way}: the game runs");
+            std::fs::write(&save, "without mods").unwrap();
+            c.probe.exit(FAKE_PID);
+            c.wait_for(is_idle);
+            let offer = c.svc.save_put_back_offer().expect(way);
+            c.svc.save_put_back_answer(&offer, put_back).unwrap();
+            let now = std::fs::read_to_string(&save).unwrap();
+            let expected = if put_back {
+                "with mods"
+            } else {
+                "without mods"
+            };
+            assert_eq!(now, expected, "{way}");
+            assert_eq!(c.svc.save_put_back_offer(), None, "{way}: asked once");
+            let labels = c.slot().backups;
+            assert!(
+                labels
+                    .iter()
+                    .any(|b| b.id == offer.backup_id && b.label == "Before a launch without mods"),
+                "{way}: {labels:?}"
+            );
+        }
+    }
+    // Neither the Vanilla profile nor a launch with mods is one of them.
+    let c = Ctx::new();
+    for profile in ["vanilla", "default"] {
+        c.sink.clear();
+        c.launch_profile(profile, None).unwrap();
+        c.probe.set_running(Some(FAKE_PID));
+        c.probe.exit(FAKE_PID);
+        c.wait_for(is_idle);
+        assert_eq!(c.svc.save_put_back_offer(), None, "{profile}");
+    }
+}
+
+/// Another profile played the same slot after the launch without mods: putting the backup back
+/// would undo that, so nothing is offered.
+#[test]
+fn the_save_is_not_offered_back_once_another_profile_played_the_slot() {
+    let c = Ctx::new();
+    let play = |profile: &str, without_mods: bool| {
+        c.sink.clear();
+        if without_mods {
+            launch_without_mods(&c).unwrap();
+        } else {
+            c.launch_profile(profile, None).unwrap();
+        }
+        c.probe.set_running(Some(FAKE_PID));
+        c.probe.exit(FAKE_PID);
+        c.wait_for(is_idle);
+    };
+    let mut other = c.fx.paths.get_profile("default").unwrap();
+    other.id = "other".into();
+    other.name = "Other".into();
+    c.fx.paths.save_profile(&other).unwrap();
+    std::fs::write(c.fx.save_dir.join("saveMNB3.lua"), "with mods").unwrap();
+    play("default", true);
+    assert!(c.svc.save_put_back_offer().is_some());
+    play("other", false);
+    let mut s = c.fx.paths.load_settings();
+    s.active_profile_id = "default".into();
+    c.fx.paths.save_settings(&s).unwrap();
+    assert_eq!(c.svc.save_put_back_offer(), None);
+}
+
+#[test]
+fn a_launch_without_mods_asks_when_the_save_cannot_be_backed_up() {
+    let c = Ctx::new();
+    // A file where the backups folder goes: the backup cannot be made.
+    let backups = c.fx.paths.saves_dir.join(c.slot().id).join("backups");
+    let _ = std::fs::remove_dir_all(&backups);
+    std::fs::create_dir_all(backups.parent().unwrap()).unwrap();
+    std::fs::write(&backups, "not a folder").unwrap();
+    let err = launch_without_mods(&c).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::BackupFailed);
+    assert!(!c.mods_present() && c.fx.paths.list_runs("default").is_empty());
+    assert_eq!(c.svc.game_status().stage, GameStage::Idle);
+    // The player went on.
+    let st = c
+        .svc
+        .game_launch(LaunchRequest {
+            profile_id: "default".into(),
+            method: None,
+            without_mods: true,
+            without_backup: true,
+        })
+        .unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert_eq!(st.stage, GameStage::Running { pid: FAKE_PID });
+    c.probe.exit(FAKE_PID);
+    c.wait_for(is_idle);
+    assert_eq!(c.svc.save_put_back_offer(), None);
+}
+
+/// A Mod Engine test is a test run with a backup, also when no other mod is on.
+#[test]
+fn an_engine_test_with_no_other_mod_on_backs_up_the_save() {
+    let c = Ctx::new();
+    let mut s = c.fx.paths.load_settings();
+    s.auto_backup_saves = false;
+    c.fx.paths.save_settings(&s).unwrap();
+    let dir = s.workspace_mods_dir.unwrap().join("Probe");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mod.json"),
+        r#"{"id": "probe", "name": "Probe", "version": "1.0.0"}"#,
+    )
+    .unwrap();
+    assert!(c
+        .svc
+        .engine_test_plan("Probe")
+        .unwrap()
+        .turned_off
+        .is_empty());
+    let st = c.svc.engine_test_launch("Probe").unwrap();
+    c.probe.set_running(Some(FAKE_PID));
+    assert!(st.is_modded && c.mods().join("probe").exists());
+    let trial = c.fx.paths.last_run("default").unwrap().trial.unwrap();
+    assert_eq!(trial.label, "Test of Probe");
+    let backup = trial.save_backup_id.expect("the test backed up the save");
+    assert!(c.slot().backups.iter().any(|b| b.id == backup));
     c.probe.exit(FAKE_PID);
     c.wait_for(is_idle);
 }
@@ -1960,6 +2121,7 @@ fn a_run_without_mods_marks_its_plan_until_the_profiles_own_is_staged_again() {
             profile_id: "default".into(),
             method: Some(LaunchMethod::DirectExe),
             without_mods: true,
+            without_backup: false,
         })
         .unwrap();
     c.probe.set_running(Some(FAKE_PID));
@@ -1983,6 +2145,7 @@ fn a_run_without_mods_of_vanilla_leaves_no_mark() {
             profile_id: "vanilla".into(),
             method: Some(LaunchMethod::DirectExe),
             without_mods: true,
+            without_backup: false,
         })
         .unwrap();
     c.probe.set_running(Some(FAKE_PID));

@@ -76,6 +76,8 @@ export interface MockInit {
   /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
   restore?: "ok" | "integrity";
+  /** The last launch ran without the profile's mods and nobody has said whether the save goes back. */
+  putBack?: boolean;
   /** Adds SoundSwap, an asset-only mod, to the library and the active profile. */
   assetMod?: boolean;
   /** The asset ledger lists overlaps: two sound mods and a faction on the same files. */
@@ -139,6 +141,8 @@ export interface MockInit {
   twoVersions?: boolean;
   /** Tactical HUD installed at 2.1.0, newer than the catalog's 2.0.1. */
   newerInstalled?: boolean;
+  /** Browse as one QuarterMaster sees it: `all` is why it loads no version of HUD Compass, else `old` why not 1.3.0. */
+  hudCompassSkipped?: { all?: string; old?: string };
   /** A newer QuarterMaster (9.9.0) is out. */
   launcherUpdate?: boolean;
   /** The game folder holds a manual install: three mods, one unreadable folder and an old winmm.dll. */

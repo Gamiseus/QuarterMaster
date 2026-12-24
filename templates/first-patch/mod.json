@@ -9,5 +9,5 @@
   ],
   "description": "One pattern patch: a line of the game's code found, and your code put after it.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0"
 }

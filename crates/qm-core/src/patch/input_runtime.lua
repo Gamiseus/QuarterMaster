@@ -282,6 +282,10 @@ function input.saveCurrentKeybinds()
   if not ser then return end
 
   local dataToSave = {}
+  -- Keys of mods that are off stay in the file.
+  for id, saved in pairs(input.savedKeybinds) do
+    if not input.actionMap[id] then dataToSave[id] = saved end
+  end
   for _, act in ipairs(input.actions) do
     local isDifferent = false
     if act.primaryKey ~= act.defaultPrimary or act.secondaryKey ~= act.defaultSecondary then
@@ -840,6 +844,21 @@ local function finalizeCapture()
   playClickSound()
 end
 
+-- With Ctrl held a control group's key assigns the group. The game's own key for the group this key
+-- picks, or nil.
+local function groupKey(key, isCtrl, isShift, isAlt)
+  if not isCtrl then return nil end
+  for _, act in ipairs(input.actions) do
+    if act.id:match("^group_%d$") then
+      if (act.primaryKey and input.matchesInput(act.primaryKey, key, false, isShift, isAlt))
+        or (act.secondaryKey and input.matchesInput(act.secondaryKey, key, false, isShift, isAlt)) then
+        return act.vanillaKey
+      end
+    end
+  end
+  return nil
+end
+
 function input.handleKeyPressed(key)
   local origIsDown = input.origIsDown or (love and love.keyboard and love.keyboard.isDown)
   local origKeyPressed = input.origKeyPressed
@@ -921,6 +940,7 @@ function input.handleKeyPressed(key)
     end
   end
 
+  translatedKey = translatedKey or groupKey(key, isCtrl, isShift, isAlt)
   if translatedKey then
     if origKeyPressed then
       origKeyPressed(translatedKey)
@@ -1035,6 +1055,12 @@ function input.handleMousePressed(x, y, button, ...)
           input.origKeyPressed(act.vanillaKey)
         end
       end
+    end
+
+    local group = not consumed and groupKey(btnKey, isCtrl, isShift, isAlt)
+    if group and input.origKeyPressed then
+      consumed = true
+      input.origKeyPressed(group)
     end
 
     if consumed then return end

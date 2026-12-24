@@ -1007,6 +1007,9 @@ fn a_release_out_before_the_index_names_it_is_offered() {
     let card = catalog.catalog.iter().find(|e| e.id == "alpha").unwrap();
     assert_eq!(card.latest_version.as_deref(), Some("1.1.0"));
     assert!(!card.installed_newer);
+    // The release the index names is still one to pick.
+    let picks: Vec<&str> = card.versions.iter().map(|v| v.version.as_str()).collect();
+    assert_eq!(picks, ["1.1.0", "1.0.0"]);
     let gamma = catalog.catalog.iter().find(|e| e.id == "gamma").unwrap();
     assert!(
         gamma.installed_newer,

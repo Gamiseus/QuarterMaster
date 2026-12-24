@@ -915,7 +915,17 @@ end end)
 package.loaded["includes/sessionServices"] = {{ install = function()
   local v = vehicleUpdate
   vehicleUpdate = function(...) note("game:mazocore") return v(...) end
+  trenchAI = function() note("game:commander") end
+  menu_mazocoreButton = function() note("game:open") end
 end }}
+function trenchAI() note("game:old trenchAI") end
+trenchAI()
+assert(table.concat(log, ",") == "game:old trenchAI")
+-- Mods wrap both before love.load ends.
+for _, name in ipairs({{ "trenchAI", "menu_mazocoreButton" }}) do
+  local seen = _G[name]
+  _G[name] = function(...) note("mod:" .. name) return seen(...) end
+end
 love.load = function() package.loaded["includes/sessionServices"].install() end
 local heard = {{}}
 QM = QM or {{}}
@@ -941,6 +951,11 @@ love.load()
 log = {{}}
 vehicleUpdate()
 assert(table.concat(log, ",") == "qm,game:mazocore,game:vehicleUpdate", table.concat(log, ","))
+-- What the game replaces outright keeps the mod's wrapper, which goes on to the game's newest.
+log = {{}}
+trenchAI()
+menu_mazocoreButton()
+assert(table.concat(log, ",") == "mod:trenchAI,game:commander,mod:menu_mazocoreButton,game:open", table.concat(log, ","))
 for _, s in ipairs(said) do assert(not s:find("was replaced"), s) end
 return "ok"
 "#,
@@ -1867,6 +1882,10 @@ assert(QM.Sprites.setSize(top_big, 30, 60) and top_big:getHeight() == 60)
 assert(QM.Sprites.matchSize(top_big, top_m1) and top_big:getWidth() == 100)
 QM.Sprites.reset(top_big)
 assert(top_big:getWidth() == 300)
+QM.Sprites.reset(reloaded)
+local again = love.graphics.newImage("sprites/side_m1.png")
+local aw = QM.Sprites.rawSize(again)
+assert(again:getWidth() == aw and QM.Sprites.transformOf(again) == nil, "after a reset a file loaded again has its own size too")
 assert(QM.Sprites.setSize(top_big, 0, 5) == false and QM.Sprites.setSize({{}}, 5, 5) == false, "bad input is refused")
 return "ok"
 "#
@@ -2066,17 +2085,10 @@ assert(love.errorhandler == game_handler and love.quit == game_quit and love.loa
         assert_eq!(run_footer(&c, setup, "", checks), Ok(Some("ok".into())));
     }
 
-    /// The save guard against a stub `love.filesystem` over a real folder. As in LÖVE,
-    /// loading a file that does not compile raises an error instead of returning one.
-    #[test]
-    fn the_save_guard_survives_damaged_saves_and_keeps_the_previous_copy() {
-        let Some(c) = compiler() else {
-            eprintln!("lua51.dll not found; skipped");
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_string_lossy().replace('\\', "/");
-        let stubs = format!(
+    /// A stub `love.filesystem` over a real folder. As in LÖVE, loading a file that does not
+    /// compile raises an error instead of returning one.
+    fn save_folder_stubs(root: &str) -> String {
+        format!(
             r#"
 local DIR = "{root}"
 local function path(name) return DIR .. "/" .. name end
@@ -2117,7 +2129,19 @@ player = {{ wave = 7 }}
 local printed = {{}}
 print = function(s) printed[#printed + 1] = tostring(s) end
 "#
-        );
+        )
+    }
+
+    /// The save guard over a real folder.
+    #[test]
+    fn the_save_guard_survives_damaged_saves_and_keeps_the_previous_copy() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        let stubs = save_folder_stubs(&root);
         let checks = r#"
 local fs = love.filesystem
 local function save(n) return "local _={}\nreturn {wave=" .. n .. "}" end
@@ -2188,6 +2212,8 @@ assert(slurp("saveMNB2.lua.prev") == save(3))
 assert(fs.getInfo("saveMNB2.lua") ~= nil and fs.getInfo("nothing.lua") == nil)
 assert(fs.load("saveMNB2.lua")().wave == 3)
 assert(has("saveMNB2.lua could not be loaded: the file is missing"))
+assert(fs.read("saveMNB2.lua") == save(3) and fs.read("saveMNB2.lua", 5) == "local", "read gives the copy's text")
+assert(fs.read("nothing.lua") == nil and fs.read("other.lua") == "this is not lua")
 
 -- Other files are written as before, and get no copy.
 fs.write("saveModSettings.lua", "return {}")
@@ -2211,6 +2237,61 @@ return "ok"
         // no longer carries its own.
         assert!(crate::patch::loader::STEAM_SAFETY_PAYLOAD.contains("QM.saveGuard"));
         assert!(!crate::patch::menu::MENU_RUNTIME.contains("origFsLoad"));
+    }
+
+    /// The game's own profileStore.lua over the save guard: a save whose last write was lost,
+    /// with only its previous copy there, or the store's backups too, loads and saves on.
+    #[test]
+    fn the_games_profile_store_reads_the_guards_previous_copy() {
+        let Some(c) = compiler() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let includes = qm_schema::dev_decompile!().join("includes");
+        if !includes.join("profileStore.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        let checks = format!(
+            r#"
+for _, name in ipairs({{ "ser", "particlePersistence" }}) do
+  package.loaded["includes/" .. name] = dofile("{includes}/" .. name .. ".lua")
+end
+local SLOT = "saveMNB3.lua"
+local function profile(gainz, revision)
+  return {{ rank = 1, dayz = 1, gainz = gainz, saveRevision = revision, deployedTroops = {{}}, deployedVehicles = {{}}, particles = {{}}, forest = {{}} }}
+end
+local serialize = package.loaded["includes/ser"]
+local function try(what, files, gainz)
+  for _, tail in ipairs({{ "", ".prev", ".bak", ".bak2", ".pending" }}) do
+    os.remove(path(SLOT .. tail))
+    if files[tail] then put(SLOT .. tail, serialize(files[tail])) end
+  end
+  local Store = dofile("{includes}/profileStore.lua")
+  local got, why = Store.load(SLOT)
+  assert(got and got.gainz == gainz, what .. ": loaded " .. tostring(got and got.gainz or why))
+  for step = 1, 2 do
+    got.gainz = 100 + step
+    assert(Store.save(SLOT, got), what .. ": " .. tostring(Store.notice))
+    assert(dofile(path(SLOT)).gainz == 100 + step, what .. ": the save is on the disk")
+  end
+  assert(dofile("{includes}/profileStore.lua").load(SLOT).gainz == 102, what .. ": and loads")
+end
+try("only .prev", {{ [".prev"] = profile(20, 5) }}, 20)
+try(".prev and .bak", {{ [".prev"] = profile(20, 5), [".bak"] = profile(19, 4) }}, 20)
+try(".prev and .pending", {{ [".prev"] = profile(20, 5), [".pending"] = profile(21, 6) }}, 21)
+return "ok"
+"#,
+            includes = includes.to_string_lossy().replace('\\', "/")
+        );
+        let chunk = format!(
+            "{}\n{}\n{checks}",
+            save_folder_stubs(&root),
+            include_str!("patch/save_guard.lua")
+        );
+        assert_eq!(c.run_chunk("profile_store", &chunk), Ok(Some("ok".into())));
     }
 
     /// The game's side of a crash-evidence test: `diag_runtime.lua` with a stub `qm` whose

@@ -669,7 +669,7 @@ pub struct MapPieces {
     pub start: Option<String>,
     pub middle: Option<String>,
     pub ending: Option<String>,
-    /// Laid where a bending line turns.
+    /// Laid over each bend of more than 8 degrees.
     pub bend: Option<String>,
 }
 
@@ -822,7 +822,7 @@ pub struct MapBuildings {
     pub cross_streets: bool,
     /// blocks: how many columns of buildings stand side by side, `gap` apart, before a street.
     pub section: Option<i64>,
-    /// rows and blocks: the chance in 100 that a building's place is left an empty lot.
+    /// The chance in 100 that a building's place is left an empty lot.
     pub vacant: Option<i64>,
 }
 
@@ -1364,6 +1364,56 @@ pub fn map_type_files(t: &MapTypeDef) -> Vec<String> {
     out
 }
 
+/// The groups a member names for its rubble or spawns when destroyed: placed round destroyed
+/// pieces, as children are.
+fn member_wrecks<'a>(m: &'a MapMember, out: &mut Vec<&'a str>) {
+    out.extend(
+        (m.state.as_ref())
+            .and_then(|s| s.rubble.as_ref())
+            .map(|r| r.group.as_str()),
+    );
+    out.extend(m.on_destroyed.as_ref().and_then(|od| od.spawn.as_deref()));
+}
+
+fn round_wrecks<'a>(groups: &'a BTreeMap<String, MapGroupDef>, out: &mut Vec<&'a str>) {
+    for g in groups.values() {
+        out.extend(
+            (g.state.as_ref())
+                .and_then(|s| s.rubble.as_ref())
+                .map(|r| r.group.as_str()),
+        );
+        for m in &g.members {
+            member_wrecks(m, out);
+        }
+        round_wrecks(&g.children, out);
+    }
+}
+
+/// Members of a group along a line that can't stand there. The map type still loads: they are
+/// put down as crates.
+fn check_along_members(
+    at: &str,
+    groups: &BTreeMap<String, MapGroupDef>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) {
+    for (name, g) in groups {
+        let at = format!("{at}.{name}");
+        for (i, m) in g.members.iter().enumerate() {
+            let flat = matches!(m.layer.as_deref(), Some("ground" | "flat" | "over"))
+                || (m.layer.is_none()
+                    && matches!(m.as_.as_deref(), Some("tree" | "decal" | "ground")));
+            if g.along.is_some()
+                && (m.tree.is_some() || m.rock.is_some() || m.prefab.is_some() || flat)
+            {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.members[{i}]: only an object, or an image that stands as one, goes along a line. Put a tree, a rock, a decal or a prefab in a group of its own, with near to keep it by the line."
+                )));
+            }
+        }
+        check_along_members(&format!("{at}.children"), &g.children, diags);
+    }
+}
+
 /// A map type's groups, checked: names, members, numbers and the groups near-rules name.
 #[allow(clippy::too_many_arguments)]
 fn check_groups(
@@ -1374,6 +1424,7 @@ fn check_groups(
     child: bool,
     depth: usize,
     height: f64,
+    round_wrecks: &[&str],
     diags: &mut Vec<ManifestDiagnostic>,
 ) {
     let err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
@@ -1382,18 +1433,6 @@ fn check_groups(
     let warn = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
         diags.push(ManifestDiagnostic::warning(m));
     };
-    // Groups another names for its rubble or a member spawns when destroyed: placed round
-    // destroyed pieces, as children are.
-    let rubble: Vec<&str> = groups
-        .values()
-        .flat_map(|g| std::iter::once(&g.state).chain(g.members.iter().map(|m| &m.state)))
-        .filter_map(|s| s.as_ref()?.rubble.as_ref().map(|r| r.group.as_str()))
-        .chain(groups.values().flat_map(|g| {
-            g.members
-                .iter()
-                .filter_map(|m| m.on_destroyed.as_ref()?.spawn.as_deref())
-        }))
-        .collect();
     for (name, g) in groups {
         let at = format!("{at}.{name}");
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -2167,7 +2206,7 @@ fn check_groups(
             }
         }
         if !child
-            && !rubble.contains(&name.as_str())
+            && !round_wrecks.contains(&name.as_str())
             && (g.per_parent.is_some() || g.parent_distance.is_some() || g.on_parent.is_some())
         {
             warn(
@@ -2257,6 +2296,7 @@ fn check_groups(
             true,
             depth + 1,
             height,
+            round_wrecks,
             diags,
         );
     }
@@ -2388,7 +2428,7 @@ pub fn map_type_features(t: &MapTypeDef) -> Vec<&'static str> {
 }
 
 /// One map type, checked; `at` names it in the messages and `exists` says whether a file is
-/// in the mod. False when it has an error (it is left out).
+/// in the mod. False when it has an error that leaves it out.
 pub fn check_map_type(
     at: &str,
     t: &MapTypeDef,
@@ -2672,6 +2712,9 @@ pub fn check_map_type(
     if let Some(rt) = &t.rooftops {
         check_rooftops(&format!("{at}.rooftops"), rt, exists, diags);
     }
+    // The streets between blocks are roads too.
+    let streets = (t.buildings.iter())
+        .any(|b| b.layout.as_deref() == Some("blocks") && b.street.as_deref() != Some("none"));
     let mut objects = 0i64;
     for (i, o) in t.objects.iter().enumerate() {
         let at = format!("{at}.objects[{i}]");
@@ -2682,7 +2725,7 @@ pub fn check_map_type(
             );
         }
         let _ = check_place_entry(&at, o, PlaceOn::Map, diags);
-        if o.on_roads == Some(true) && t.roads.is_empty() {
+        if o.on_roads == Some(true) && t.roads.is_empty() && !streets {
             warn(
                 diags,
                 format!("{at}.on_roads: this map type has no roads; these objects are left out."),
@@ -2699,7 +2742,20 @@ pub fn check_map_type(
         objects += i64::from(o.count.unwrap_or(1));
     }
     super::ground::check_areas(at, &t.areas, length as f64, height as f64, diags);
+    let mut wrecks = Vec::new();
+    round_wrecks(&t.groups, &mut wrecks);
+    for f in &t.fixed {
+        member_wrecks(&f.member, &mut wrecks);
+    }
     if !t.fixed.is_empty() {
+        fn all_groups(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
+            for (n, g) in groups {
+                out.push(n.clone());
+                all_groups(&g.children, out);
+            }
+        }
+        let mut group_names = Vec::new();
+        all_groups(&t.groups, &mut group_names);
         // Each checked as a member is; its place on the map.
         // A slot a group fills has no piece of its own: its group's members are checked there.
         let own: Vec<usize> = (0..t.fixed.len())
@@ -2714,11 +2770,12 @@ pub fn check_map_type(
         check_groups(
             at,
             &one,
-            &["fixed".to_string()],
+            &group_names,
             exists,
             false,
             1,
             height as f64,
+            &wrecks,
             diags,
         );
         for d in &mut diags[from..] {
@@ -2731,14 +2788,6 @@ pub fn check_map_type(
                 }
             }
         }
-        fn all_groups(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
-            for (n, g) in groups {
-                out.push(n.clone());
-                all_groups(&g.children, out);
-            }
-        }
-        let mut group_names = Vec::new();
-        all_groups(&t.groups, &mut group_names);
         let names: Vec<&str> = t.fixed.iter().filter_map(|f| f.name.as_deref()).collect();
         for (i, f) in t.fixed.iter().enumerate() {
             if f.y < 0.0 || f.y > height as f64 || f.x < 0.0 || f.x > length as f64 {
@@ -2848,6 +2897,7 @@ pub fn check_map_type(
             false,
             1,
             height as f64,
+            &wrecks,
             diags,
         ); // Every piece is kept in the save: about how many a battle on it lays.
         fn pieces(groups: &BTreeMap<String, MapGroupDef>, parents: f64, length: f64) -> f64 {
@@ -2894,6 +2944,7 @@ pub fn check_map_type(
     let ok = !diags[before..]
         .iter()
         .any(|d| d.severity == DiagnosticSeverity::Error);
+    check_along_members(&format!("{at}.groups"), &t.groups, diags);
     if ok && buildings > 0 {
         let worst = CHECK_SEEDS
             .iter()
@@ -3135,6 +3186,67 @@ objects = [{ object = "car", at = "start" }]
         assert!(
             d.iter().any(|d| d.message.contains("fit on some maps")),
             "{d:?}"
+        );
+    }
+
+    /// Streets between blocks are roads for on_roads.
+    #[test]
+    fn objects_stand_on_the_streets_of_blocks() {
+        for (street, warned) in [("", false), (", street = \"none\"", true)] {
+            let t = ty(&format!("buildings = [{{ object = \"barn\", layout = \"blocks\", count = 4{street} }}]\nobjects = [{{ object = \"car\", on_roads = true }}]\n"));
+            let mut d = Vec::new();
+            check_map_type("m", &t, &|_| true, &mut d);
+            assert_eq!(
+                d.iter().any(|d| d.message.contains("no roads")),
+                warned,
+                "{street}: {d:?}"
+            );
+        }
+    }
+
+    /// What can't stand along a line is an error; the map type is kept.
+    #[test]
+    fn only_objects_stand_along_a_line() {
+        let t = ty(r#"
+[groups.lane]
+span = "along"
+road = true
+[groups.houses]
+along = { group = "lane" }
+members = [{ object = "barn" }, { image = "crate1" }, { tree = 3 }, { rock = 1 }, { image = "dirt1", as = "decal" }, { image = "bg1", layer = "ground" }, { prefab = [{ rock = 1 }] }]
+"#);
+        let mut d = Vec::new();
+        assert!(check_map_type("m", &t, &|_| true, &mut d), "{d:?}");
+        let at: Vec<&str> = d
+            .iter()
+            .filter(|d| d.severity == DiagnosticSeverity::Error)
+            .map(|d| d.message.split(':').next().unwrap())
+            .collect();
+        let want: Vec<String> = (2..7)
+            .map(|i| format!("m.groups.houses.members[{i}]"))
+            .collect();
+        assert_eq!(at, want, "{d:?}");
+    }
+
+    /// A fixed placement names the map type's groups for its rubble and what it spawns; they go
+    /// round its wreck as children do.
+    #[test]
+    fn a_fixed_placement_names_groups() {
+        let t = ty(r#"
+fixed = [{ object = "car", x = 900, y = 300, state = { destroyed = 50, rubble = { group = "bits" } }, on_destroyed = { spawn = "junk" } }, { object = "car", x = 1900, y = 300, on_destroyed = { spawn = "none_such" } }]
+[groups.bits]
+members = [{ rock = 1 }]
+per_parent = 3
+[groups.junk]
+members = [{ rock = 2 }]
+per_parent = 3
+"#);
+        let mut d = Vec::new();
+        check_map_type("m", &t, &|_| true, &mut d);
+        let all: Vec<&str> = d.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            all,
+            ["m.fixed[1].on_destroyed.spawn: \"none_such\" is no group of this map type."]
         );
     }
 

@@ -148,6 +148,7 @@ do
   -- What is on the page this frame: the draws in order, and each clickable thing (its id, box,
   -- what a click does and its hint), for the game's buttons, the keyboard and the draw alike.
   local ops, items
+  local rowHint   -- the hint of a row under the mouse that is no button itself
 
   local function paint(fn) ops[#ops + 1] = fn end
   local function hit(id, x, y, w, h, run, hint, draw)
@@ -244,6 +245,40 @@ do
       paint(function()
         local s, f = fit(valueLabel(opt, value), controlW - 76, 18)
         text(s, cx + 38, y + (h - f:getHeight()) / 2, controlW - 76, f, locked and UI.muted or white, "center")
+      end)
+    elseif kind == "slider" then
+      -- One step is `step` (1) from `min`; the arrows stop at the ends.
+      local lo, hi, by = tonumber(opt.min), tonumber(opt.max), tonumber(opt.step) or 1
+      if by <= 0 then by = 1 end
+      local now = tonumber(value) or lo or 0
+      local from = lo or 0
+      local function to(d)
+        local at = (now - from) / by
+        at = d > 0 and math.floor(at + 1e-6) + 1 or math.ceil(at - 1e-6) - 1
+        -- As written in ten digits: 0.1 three times is 0.3.
+        local v = tonumber(string.format("%.10g", from + at * by))
+        return clamp(v, lo or -math.huge, hi or math.huge)
+      end
+      paint(function() base(nil) end)
+      local cx = x + w - controlW - 6
+      if not locked then
+        button(id .. "-prev", cx, y + 6, 32, h - 12, "<", to(-1) < now and function() set(to(-1)) end or nil, hint)
+        button(id .. "-next", cx + controlW - 32, y + 6, 32, h - 12, ">", to(1) > now and function() set(to(1)) end or nil, hint)
+      end
+      paint(function()
+        local s, f = fit(string.format("%.10g", now), controlW - 76, 18)
+        text(s, cx + 38, y + (h - f:getHeight()) / 2 - (lo and hi and 3 or 0), controlW - 76, f, locked and UI.muted or white, "center")
+        if lo and hi and hi > lo then
+          UI.rect(cx + 38, y + h - 12, controlW - 76, 4, UI.ink)
+          UI.rect(cx + 38, y + h - 12, (controlW - 76) * clamp((now - lo) / (hi - lo), 0, 1), 4, locked and UI.muted or UI.brass)
+        end
+      end)
+    elseif kind == "separator" then
+      paint(function()
+        local s, f = fit(tostring(opt.label or opt.id):upper(), w - 24, 18)
+        text(s, x + 12, y + h - f:getHeight() - 8, w - 24, f, UI.brass)
+        UI.rect(x, y + h - 4, w, 2, UI.edge)
+        if opt.description and UI.inside(x, y, w, h) then rowHint = opt.description end
       end)
     elseif kind == "button" then
       paint(function() base(nil) end)
@@ -374,7 +409,7 @@ do
       hit("qmm-card-" .. k, x, y, w, h, function()
         click()
         mouseOverText = ""
-        if c.onClick then pcall(c.onClick) end
+        if c.onClick then menu.call(c.modId or "global", "card " .. tostring(c.id), false, c.onClick) end
       end, c.description or c.subtitle or c.title, function(it)
         local hot = hovered(it)
         UI.panel(x, y, w, h)
@@ -462,8 +497,16 @@ do
       local y = 280 + (r - 1) * 36
       paint(function()
         UI.rect(50, y, 1180, 32, row, 200)
-        local s, f = fit(tostring(act.name or act.id), 360, 17)
-        text(s, 60, y + (32 - f:getHeight()) / 2, 360, f, UI.cream)
+        local about = act.description
+        if about == "" then about = nil end
+        local s, f = fit(tostring(act.name or act.id), 360, about and 15 or 17)
+        text(s, 60, about and y - 1 or y + (32 - f:getHeight()) / 2, 360, f, UI.cream)
+        if about then
+          -- Cut to the row here, whole in the hint.
+          local d, df = fit(about, 360, 12, true)
+          text(d, 60, y + 17, 360, df, UI.muted)
+          if UI.inside(50, y, 540, 32) then rowHint = about end
+        end
         local c, cf = fit(tostring(act.category or ""):upper(), 150, 13, true)
         text(c, 430, y + (32 - cf:getHeight()) / 2, 150, cf, UI.muted)
       end)
@@ -721,13 +764,14 @@ do
     if P.guide then return game.draw(focus) end
     build()
     local hint
+    rowHint = nil
     for _, op in ipairs(ops) do op() end
     for _, it in ipairs(items) do
       if it.id == focus then UI.frame(it.x - 3, it.y - 3, it.w + 6, it.h + 6, UI.brass) end
       if not hint and it.hint and hovered(it) then hint = it.hint end
     end
     if not (input and input.pendingConflict) then
-      UI.hint(hint or "Mods are installed and turned on in QuarterMaster, outside the game.")
+      UI.hint(hint or rowHint or "Mods are installed and turned on in QuarterMaster, outside the game.")
     end
   end
 

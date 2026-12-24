@@ -9,7 +9,7 @@
   ],
   "description": "Sound lines: two files for all 35 of the game's contact calls, one call for two of its sets, and the crate jokes silenced. No code.",
   "category": "Audio",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "sound_lines"
   ]

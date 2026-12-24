@@ -545,6 +545,17 @@ fn stack_slot_ruled_table() {
             reason: Some(R::Rule(1)),
             overridden: &[0],
         },
+        // Two of the same rank that contradict: the later stays.
+        RuledRow {
+            mode: Legacy,
+            side: Side::After,
+            me: GDUMPER,
+            chain: &[TO, GSE],
+            rules: vec![above(0, 0), below(0, 0)],
+            slot: 1,
+            reason: Some(R::Rule(1)),
+            overridden: &[0],
+        },
         // Two that both hold: the tighter bound decides.
         RuledRow {
             mode: Legacy,

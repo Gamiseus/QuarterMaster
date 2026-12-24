@@ -206,6 +206,14 @@ pub fn check_cost(
             )));
             continue;
         }
+        // Written in full: `<mod id>:<key>`, this file's own.
+        if name
+            .split_once(':')
+            .is_some_and(|(id, key)| own.contains_key(key) && owner.is_none_or(|o| o == id))
+        {
+            out.insert(name.clone(), *n);
+            continue;
+        }
         match own.get(name) {
             Some(d) if d.scope() != on.scope() => {
                 diags.push(ManifestDiagnostic::error(if on.scope() == "commander" {
@@ -247,7 +255,7 @@ pub fn resources_schema(description: &str) -> serde_json::Value {
                 "max": { "type": "number", "exclusiveMinimum": 0, "description": "The most there can be (100 unless set)." },
                 "start": { "type": "number", "minimum": 0, "description": "How much a soldier, or the commander, starts a battle with: max unless set." },
                 "regen": { "type": "number", "description": "Added each second; below 0, taken away." },
-                "shown": { "enum": RESOURCE_SHOWN, "description": "\"bar\" (the default): under each of the player's soldiers and over his health in the row of faces, the commander's above the abilities; \"none\": not drawn." },
+                "shown": { "enum": RESOURCE_SHOWN, "description": "\"bar\" (the default): under each soldier the player controls and over his health in the row of faces, the commander's above the abilities; \"none\": not drawn." },
                 "colour": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "The bar's colour: [r, g, b], each 0 to 255." },
                 "scope": { "enum": RESOURCE_SCOPES, "description": "\"soldier\" (the default): each soldier keeps his own; \"commander\": one amount, the player's, which abilities cost." },
                 "side": { "enum": RESOURCE_SIDES, "description": "A soldier resource: kept by the soldiers of this side only." },
@@ -324,6 +332,10 @@ shown = "dial"
             &mut diags,
         );
         assert!(c.is_empty());
+        let full = [("example_mod:command".to_string(), 1.0)].into();
+        let mut quiet = Vec::new();
+        check_cost("x", &full, CostOn::Commander, &ok, None, &mut quiet);
+        assert!(quiet.is_empty(), "a full id is this file's too: {quiet:?}");
         assert!(diags
             .iter()
             .any(|d| d.message.contains("scope = \"commander\"")));

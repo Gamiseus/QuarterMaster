@@ -64,6 +64,41 @@ test("a beta can be picked from a mod's versions on Browse", async ({ page }) =>
   if (process.env.QM_PREVIEW_AFTER) await page.screenshot({ path: process.env.QM_PREVIEW_AFTER });
 });
 
+test("Browse says in a sentence why a mod is not loaded, once for all its versions", async ({ page }) => {
+  const why = "is for Mud and Blood before 1.0 and can be removed: 1.0 keeps saves small itself, and a battle saved with SaveGuard 1.0.1 or older does not load there";
+  await page.addInitScript((all) => (window.__qmMockInit = { hudCompassSkipped: { all } }), why);
+  await page.goto("/");
+  await expect(page.getByRole("row", { name: "GCore" })).toBeVisible();
+  await page.getByRole("tab", { name: "Browse" }).click();
+  const card = page.getByRole("article", { name: "HUD Compass" });
+  await expect(card.getByText(`HUD Compass ${why}.`, { exact: true })).toBeVisible();
+  if (process.env.QM_PREVIEW_SKIP) {
+    await page.setViewportSize({ width: 2000, height: 1088 });
+    await page.screenshot({ path: `${process.env.QM_PREVIEW_SKIP}-card.png` });
+  }
+  await card.getByRole("button", { name: "Versions" }).click();
+  const dialog = page.getByRole("dialog", { name: "HUD Compass: versions" });
+  await expect(dialog.getByText(why)).toHaveCount(1);
+  // The rows keep their dates.
+  await expect(dialog.getByRole("listitem").nth(2)).toContainText("30 Aug 2026");
+  if (process.env.QM_PREVIEW_SKIP) await page.screenshot({ path: `${process.env.QM_PREVIEW_SKIP}-all.png` });
+});
+
+test("a version this QuarterMaster cannot load says so under its row", async ({ page }) => {
+  const old = "needs QuarterMaster 99.0.0 or newer (this is 3.3.0)";
+  await page.addInitScript((o) => (window.__qmMockInit = { hudCompassSkipped: { old: o } }), old);
+  await page.goto("/");
+  await expect(page.getByRole("row", { name: "GCore" })).toBeVisible();
+  await page.getByRole("tab", { name: "Browse" }).click();
+  const card = page.getByRole("article", { name: "HUD Compass" });
+  await expect(card.getByText(old)).toHaveCount(0);
+  await card.getByRole("button", { name: "Versions" }).click();
+  const row = page.getByRole("dialog", { name: "HUD Compass: versions" }).getByRole("listitem").nth(2);
+  await expect(row).toContainText(`HUD Compass 1.3.0 ${old}.`);
+  await expect(row).toContainText("30 Aug 2026");
+  if (process.env.QM_PREVIEW_SKIP) await page.screenshot({ path: `${process.env.QM_PREVIEW_SKIP}-one.png` });
+});
+
 test("Browse asks before putting an older version in place of a newer one", async ({ page }) => {
   await page.addInitScript(() => (window.__qmMockInit = { newerInstalled: true }));
   await page.goto("/");

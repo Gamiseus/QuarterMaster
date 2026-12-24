@@ -115,6 +115,63 @@ fn profile_rule_overrides_author_rule() {
     assert!(r.cycles.is_empty());
 }
 
+/// The patches of a mod that loads after another run after that mod's, whatever the priorities;
+/// every rule and priority of a patch's own is stronger, and says nothing about it.
+#[test]
+fn the_mods_load_order_is_the_weakest_rule() {
+    let lead = |id: &str, prio| {
+        let mut p = pat("base", id, &[], &[]);
+        p.extra_mut().leads_mods = true;
+        entry(p, prio)
+    };
+    let late = |id: &str, before: &[&str]| {
+        let mut p = pat("addon", id, before, &[]);
+        p.extra_mut().after_mods = vec!["base".to_string()];
+        entry(p, 10)
+    };
+    let patches = vec![
+        late("late", &[]),
+        entry(pat("other", "free", &[], &[]), 50),
+        lead("lead", 80),
+        // A priority of its own: neither mark is set.
+        entry(pat("base", "own", &[], &[]), 90),
+    ];
+    let r = order_patches(&patches, &[]);
+    assert_eq!(names(&patches, &r), ["free", "lead", "late", "own"]);
+
+    // The patch's own `before` wins, straight or through a third patch.
+    for (before, middle) in [("base:lead", &[][..]), ("other:mid", &["base:lead"][..])] {
+        let patches = vec![
+            late("late", &[before]),
+            lead("lead", 80),
+            entry(pat("other", "mid", middle, &[]), 50),
+        ];
+        let r = order_patches(&patches, &[]);
+        let got = names(&patches, &r);
+        let at = |id: &str| got.iter().position(|n| n == id);
+        assert!(at("late") < at("lead"), "{before}: {got:?}");
+        assert!(r.cycles.is_empty() && r.overridden_rules.is_empty(), "{r:?}");
+        assert!(r.messages.iter().all(|(l, _)| *l > log::Level::Warn), "{r:?}");
+    }
+}
+
+/// Two compat mods that contradict each other: the later one's rule holds.
+#[test]
+fn the_later_compat_rule_wins() {
+    let patches = vec![
+        entry(pat("m", "a", &[], &[]), 10),
+        entry(pat("m", "b", &[], &[]), 20),
+    ];
+    let first = (rule("m:a", &["m:b"], &[]), "fix_one".to_string());
+    let later = (rule("m:b", &["m:a"], &[]), "fix_two".to_string());
+    let r = order_patches_with(&patches, &[], &[first.clone(), later.clone()], &[]);
+    assert_eq!(names(&patches, &r), ["b", "a"]);
+    assert_eq!(r.overridden_rules, ["m:a before m:b replaced by fix_two"]);
+    assert!(r.cycles.is_empty());
+    let r = order_patches_with(&patches, &[], &[later, first], &[]);
+    assert_eq!(names(&patches, &r), ["a", "b"]);
+}
+
 #[test]
 fn unknown_ids_ignored_with_warning() {
     let patches = vec![

@@ -7,6 +7,7 @@ import {
   type SaveBackupEntry,
   type SaveCleanup,
   type SaveComparison,
+  type SavePutBackOffer,
   type SaveSlotSummary,
   type SaveSummary,
   type SpriteKind,
@@ -21,6 +22,8 @@ class SavesStore {
   /** The slot open on the Saves screen; null means the active slot. */
   selected = $state<string | null>(null);
   detail = new SvelteMap<string, SaveDetail>();
+  /** The last launch ran without the profile's mods: its save can go back to the backup. */
+  putBack = $state<SavePutBackOffer | null>(null);
   #seq = 0;
   #detailSeq = new Map<string, number>();
   #lastDetailSeq = 0;
@@ -82,6 +85,16 @@ class SavesStore {
 
   async restore(id: string, backupId: string): Promise<void> {
     await call(commands.saveRestore(id, backupId));
+  }
+
+  async checkPutBack(): Promise<void> {
+    this.putBack = await call(commands.savePutBackOffer());
+  }
+
+  async answerPutBack(putBack: boolean): Promise<void> {
+    if (!this.putBack) return;
+    await call(commands.savePutBackAnswer(this.putBack, putBack));
+    this.putBack = null;
   }
 
   async deleteBackup(id: string, backupId: string): Promise<void> {
@@ -175,6 +188,7 @@ class SavesStore {
     this.#seq++;
     this.list = null;
     this.selected = null;
+    this.putBack = null;
     this.#detailSeq.clear();
     this.detail.clear();
     this.ribbons = null;

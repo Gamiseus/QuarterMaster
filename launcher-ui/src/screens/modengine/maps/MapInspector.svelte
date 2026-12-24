@@ -91,6 +91,15 @@
       </Menu>
     </div>
   </header>
+  {#if mapEdits.changedOnDisk}
+    <Callout tone="warn" title={t("modengine.editor_pane.changed_on_disk")}>
+      {t("modengine.maps_editor.changed_text", { name: mapEdits.key })}
+      {#snippet action()}
+        <Button size="sm" onclick={() => void mapEdits.reload()}>{t("modengine.editor_pane.reload")}</Button>
+        <Button size="sm" variant="ghost" onclick={() => void mapEdits.save(true)}>{t("modengine.editor_pane.keep_mine")}</Button>
+      {/snippet}
+    </Callout>
+  {/if}
   {#if mapEdits.error}<Callout tone="danger" title={t("modengine.maps_editor.problem")}>{qm(mapEdits.error) ?? mapEdits.error}</Callout>{/if}
   {#if mapEdits.message}<p class="note" role="status">{qm(mapEdits.message) ?? mapEdits.message}</p>{/if}
   {#each mapEdits.warnings as w, i (i)}<p class="note warn">{qm(w) ?? w}</p>{/each}

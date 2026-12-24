@@ -5,8 +5,8 @@
 --   QM.Save.clear(mod_id)             removes all of them
 -- Values are numbers, strings, booleans and tables of them (keys strings or numbers), as the
 -- game's save writer keeps them. Each mod's data is the save's root key mod_save_<mod_id>, so
--- it goes and comes with the save the player loads, a new profile starts without it, and the
--- game ignores it when the mod is off. The save stamp lists it under the mod, so the launcher
+-- it goes and comes with the save the player loads, a new profile starts without it, as does a
+-- career the player resets, and the game ignores it when the mod is off. The save stamp lists it under the mod, so the launcher
 -- shows what a removed mod left and can take it out.
 do
   _G.QM = _G.QM or {}
@@ -76,7 +76,8 @@ do
       checkId(mod_id)
       checkKey(mod_id, key, "the key")
       local t = store(mod_id, false)
-      return t and clone(t[key]) or nil
+      if not t then return nil end
+      return clone(t[key])
     end
 
     function S.set(mod_id, key, value)
@@ -114,6 +115,34 @@ do
         end
       end
       return out
+    end
+
+    -- The player's own resets (Reset Campaign, Reset both, the campaign menu's R) make the career
+    -- anew in the same table, which keeps what mods put there: it goes first. Resetting Classic
+    -- deletes its save.
+    S.RESETS = { "op_resetCampaingButton", "op_resetBothButton", "debugReset" }
+    function S.install()
+      if S.installed or type(rawget(_G, "op_resetBothButton")) ~= "function" then return end
+      S.installed = true
+      for _, name in ipairs(S.RESETS) do
+        local make = function(orig) return function(...)
+          local p = rawget(_G, "player")
+          for _, key in pairs(S.keys(p)) do p[key] = nil end
+          return orig(...)
+        end end
+        local w = rawget(_G, "__qm_wrap")
+        if type(rawget(_G, name)) ~= "function" then -- not in this game
+        elseif type(w) == "function" then w(name, make)
+        else rawset(_G, name, make(rawget(_G, name))) end
+      end
+    end
+    local E = _G.QM.Events
+    if E and type(E.tick) == "function" then
+      local tick = E.tick
+      E.tick = function(...)
+        S.install()
+        return tick(...)
+      end
     end
   end
 end

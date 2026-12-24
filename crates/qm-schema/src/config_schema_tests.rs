@@ -453,3 +453,51 @@ placeholder = "A name"
         "name"
     );
 }
+
+#[test]
+fn only_what_the_player_changed_is_stored() {
+    let toml = r#"
+[[options]]
+id = "a"
+label = "A"
+default = true
+
+[[options]]
+id = "b"
+label = "B"
+default = true
+
+[[options]]
+id = "n"
+label = "N"
+type = "slider"
+min = 0
+max = 10
+default = 5
+
+[[options]]
+id = "bare"
+label = "No default"
+type = "text"
+"#;
+    let schema = ModConfigSchema::from_toml_str(toml).unwrap();
+    let old = "return {m={a=true,b=1,n=7,bare=\"x\",gone=3},other={a=true}}";
+    let mut store = ModSettingsStore::from_lua_str(old).unwrap();
+    assert!(store.drop_defaults("m", &schema));
+    let mut left: Vec<&str> = store.mods["m"].keys().map(String::as_str).collect();
+    left.sort();
+    // b is a switch stored as 1; an option without a default or not in the config stays.
+    assert_eq!(left, ["bare", "gone", "n"]);
+    assert_eq!(store.mods["other"].len(), 1);
+    assert!(!store.drop_defaults("m", &schema));
+    assert!(!store.drop_defaults("absent", &schema));
+
+    // The safe reset keeps valid choices and stores no defaults.
+    let entry = store.mods.get_mut("m").unwrap();
+    entry.insert("n".into(), ConfigValue::Number(50.0));
+    entry.insert("a".into(), ConfigValue::Bool(false));
+    store.safe_reset_mod("m", &schema);
+    let mut left: Vec<&str> = store.mods["m"].keys().map(String::as_str).collect();
+    left.sort();
+    assert_eq!(left, ["a", "bare"]);
+}

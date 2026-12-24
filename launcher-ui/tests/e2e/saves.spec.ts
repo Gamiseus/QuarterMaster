@@ -139,3 +139,14 @@ test("a mod's QM.Save data is listed in the dossier and removed on request", asy
   await expect(list).not.toContainText("field_diary");
   await expect(list).toContainText("gcore");
 });
+
+test("after a launch without the profile's mods the save can go back", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__qmMockInit = { putBack: true };
+  });
+  await page.goto("/");
+  const dialog = page.getByRole("dialog", { name: "Put the save back?" });
+  await expect(dialog).toContainText("was backed up before the last launch");
+  await dialog.getByRole("button", { name: "Put the save back" }).click();
+  await expect(dialog).toHaveCount(0);
+});

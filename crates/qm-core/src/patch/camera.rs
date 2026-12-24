@@ -439,7 +439,7 @@ pub const TALL: &[Site] = &[
     (
         "qm_tall_trench_comes",
         "includes/trench.lua",
-        r#"\brandNbr\((720|700)\)(\+10)?"#,
+        r#"\brandNbr\((720|700)\)((?:\+10)?)"#,
         r#"__qm_y(${1})${2}"#,
         29,
     ),
@@ -547,7 +547,7 @@ mod tests {
         };
         let mut files: BTreeMap<&str, String> = BTreeMap::new();
         let mut wrong = Vec::new();
-        for (p, (id, target, _, _, times)) in build_camera_patches(&[meta])
+        for (p, (id, target, pattern, _, times)) in build_camera_patches(&[meta])
             .iter()
             .zip(CAMERA.iter().chain(TALL))
         {
@@ -557,6 +557,14 @@ mod tests {
             let text = files.entry(target).or_insert_with(|| {
                 String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned()
             });
+            // A group that is not there is a warning in the log at each match.
+            let all_there = regex::Regex::new(pattern)
+                .unwrap()
+                .captures_iter(text)
+                .all(|c| c.iter().all(|g| g.is_some()));
+            if !all_there {
+                wrong.push(format!("{id}: an empty group"));
+            }
             let mut rope = crop::Rope::from(text.as_str());
             let found = p
                 .apply(target, &mut rope, Path::new("test"))

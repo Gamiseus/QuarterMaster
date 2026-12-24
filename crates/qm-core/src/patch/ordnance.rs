@@ -178,6 +178,17 @@ pub const MENU_SITES: [(&str, &str, &str, &str, usize); 6] = [
     ),
 ];
 
+/// (id, target, pattern, payload, times): the game asks by tag whether an explosion hurts a man
+/// (or an animal) under the same roof as it; one of a mod's own based on frag or rifle_grenade
+/// does as those do (`__qm_blast_indoors`, ordnance_runtime.lua).
+pub const INDOOR_SITE: (&str, &str, &str, &str, usize) = (
+    "qm_explosions_indoors",
+    "includes/urb_engine.lua",
+    r#"\(explo\.tag == "mineExplosion" or explo\.tag == "rifleGrenadeExplosion"\)"#,
+    r#"(explo.tag == "mineExplosion" or explo.tag == "rifleGrenadeExplosion" or __qm_blast_indoors(explo))"#,
+    2,
+);
+
 /// The hooks, when any loaded mod lists the feature or an active faction has ordnance or
 /// explosions; nothing otherwise.
 pub fn build_ordnance_patches(mods: &[ModMeta], faction_ordnance: bool) -> Vec<Patch> {
@@ -202,6 +213,14 @@ pub fn build_ordnance_patches(mods: &[ModMeta], faction_ordnance: bool) -> Vec<P
             }
             patch
         })
+        .chain(std::iter::once(crate::patch::faction::regex_patch_times(
+            INDOOR_SITE.0,
+            "QuarterMaster Explosions: an explosion under the same roof",
+            INDOOR_SITE.1,
+            INDOOR_SITE.2,
+            INDOOR_SITE.3,
+            INDOOR_SITE.4,
+        )))
         .collect()
 }
 
@@ -323,13 +342,14 @@ pub fn build_guided_patches(mods: &[ModMeta], faction_guided: bool) -> Vec<Patch
 }
 
 /// (id, target, pattern, payload, times): where the game draws its planes, aircraft that land
-/// (`QM.Air`) are drawn first. They fly on the ordnance queue's `delayUpdate` wrap, which the
+/// (`QM.Air`) are drawn first. The camera's hook may stand before the loop already, on the same
+/// line, so nothing before `for` is asked for. They fly on the ordnance queue's `delayUpdate` wrap, which the
 /// game calls right after `planeUpdate`, so they need no other hook.
 pub const AIR_SITE: (&str, &str, &str, &str, usize) = (
     "qm_ordnance_aircraft",
     "includes/drawFiles.lua",
-    r"(\r?\n)([ \t]*)(--planes\r?\n[ \t]*for i=1, #player\.planes, 1 do)",
-    "${1}${2}if __qm_air_draw then __qm_air_draw() end${1}${2}${3}",
+    r"(for i=1, #player\.planes, 1 do)",
+    "if __qm_air_draw then __qm_air_draw() end ${1}",
     1,
 );
 
@@ -442,7 +462,37 @@ mod tests {
             .find("if __qm_air_draw then __qm_air_draw() end")
             .unwrap();
         let planes = out.find("--planes").unwrap();
-        assert!(hook < planes && out[hook..planes].lines().count() == 2);
+        let lp = out.find("for i=1, #player.planes, 1 do").unwrap();
+        assert!(planes < hook && hook < lp && out[hook..lp].lines().count() == 1);
+    }
+
+    /// With the camera's hooks in the file before it, the aircraft hook still matches, and the
+    /// aircraft are drawn after the camera has gone back to the map.
+    #[test]
+    fn the_aircraft_hook_fits_beside_the_cameras() {
+        let target = AIR_SITE.1;
+        let Ok(bytes) = std::fs::read(qm_schema::dev_decompile!().join(target)) else {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        };
+        let mods = [meta(&["aircraft_ordnance", "camera"])];
+        let mut patches = crate::patch::camera::build_camera_patches(&mods);
+        patches.extend(build_air_patches(&mods, false));
+        let mut rope = crop::Rope::from(String::from_utf8_lossy(&bytes).as_ref());
+        for p in &patches {
+            let Patch::Regex(p) = p else {
+                panic!("a regex patch")
+            };
+            if matches!(&p.target, crate::patch::Target::Single(t) if t == target) {
+                let entry = p
+                    .apply(target, &mut rope, std::path::Path::new("test"))
+                    .unwrap();
+                assert_eq!(entry.matched_count, p.times.unwrap(), "{:?}", p.id);
+            }
+        }
+        assert!(rope.to_string().contains(
+            "__qm_flat(false) if __qm_air_draw then __qm_air_draw() end for i=1, #player.planes, 1 do"
+        ));
     }
 
     /// Each vehicle damage hook matches the game's code as many times as it says.
@@ -805,6 +855,17 @@ mod tests {
     }
 
     #[test]
+    fn the_indoor_site_matches_the_game() {
+        let (id, target, pattern, _, times) = INDOOR_SITE;
+        let Some(game) = game_file(target) else {
+            eprintln!("decompile/ not found; skipped");
+            return;
+        };
+        let found = regex::Regex::new(pattern).unwrap().find_iter(&game).count();
+        assert_eq!(found, times, "{id}: {target}");
+    }
+
+    #[test]
     fn menu_sites_match_the_game() {
         let root = qm_schema::dev_decompile!();
         if !root.is_dir() {
@@ -823,20 +884,21 @@ mod tests {
         assert!(build_ordnance_patches(&[meta(&["events"])], false).is_empty());
         assert_eq!(
             build_ordnance_patches(&[meta(&["events"])], true).len(),
-            11,
+            12,
             "a faction's ordnance"
         );
         assert_eq!(
             build_ordnance_patches(&[meta(&["skills"])], false).len(),
-            11,
+            12,
             "class skills alone"
         );
         let patches = build_ordnance_patches(&[meta(&[]), meta(&["ordnance"])], false);
-        assert_eq!(patches.len(), 11);
+        assert_eq!(patches.len(), 12);
         let times: Vec<Option<usize>> = patches
             .iter()
             .map(|p| match p {
                 Patch::Pattern(x) => x.times,
+                Patch::Regex(x) => x.times,
                 _ => None,
             })
             .collect();
@@ -853,9 +915,10 @@ mod tests {
                 Some(1),
                 Some(1),
                 Some(1),
-                Some(1)
+                Some(1),
+                Some(2)
             ],
-            "the rifle grenade's two places"
+            "the rifle grenade's two places, and the two of the same roof"
         );
     }
 }

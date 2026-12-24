@@ -472,6 +472,7 @@ fn a_stack_rule_shows_its_fix_and_the_line_key() {
                 source: RuleSource::Profile {
                     fix_id: "fx_1".into(),
                 },
+                seq: 0,
             });
         }
     }

@@ -1,5 +1,5 @@
 import { call, errorText } from "../api";
-import { commands } from "../bindings";
+import { commands, type QmEvent } from "../bindings";
 import { asOther, withShape, type Shape } from "../engine/maparea";
 import {
   History,
@@ -27,6 +27,13 @@ import {
   type PieceRef,
 } from "../engine/mapedit";
 
+/** Whether two JSON texts hold the same, whatever the order of their keys. */
+function sameJson(a: string, b: string): boolean {
+  const sorted = (text: string) =>
+    JSON.stringify(JSON.parse(text), (_, v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v));
+  return sorted(a) === sorted(b);
+}
+
 /** The Maps view's editor: one map type of a workspace mod as JSON, changed in the view and not
  * saved yet, with its undo steps and what the panel shows. Kept while the view is left, so the
  * Mod Engine's unsaved-changes dialog can save or drop it. */
@@ -49,6 +56,11 @@ class MapEditStore {
   length = $state(12600);
   /** Its height as last built: what sliders down the map run to. */
   height = $state(720);
+  /** The map type changed in the file while edits here were not saved: the player is asked. */
+  changedOnDisk = $state(false);
+  /** Bumped when the mod's qm.toml changed on disk, and when the map type was read again for it. */
+  fileRev = $state(0);
+  readRev = $state(0);
   /** The map type's height row, locked each time one opens: a taller map needs a mod to show it. */
   heightLocked = $state(true);
 
@@ -91,6 +103,7 @@ class MapEditStore {
       if (ask !== this.#ask) return;
       this.doc = JSON.parse(d.json) as Obj;
       this.base = JSON.stringify(this.doc);
+      this.changedOnDisk = false;
       this.#history.clear();
       this.#rev++;
       this.sel = same ? existingPath(this.doc, this.sel) : [];
@@ -142,16 +155,57 @@ class MapEditStore {
     this.sel = existingPath(doc, this.sel);
   }
 
-  /** Writes the map type into the mod's qm.toml. */
-  async save(): Promise<boolean> {
+  /** The mod's qm.toml changed on disk: the map type is read again when nothing here is unsaved,
+   * else the player is asked. */
+  handle(e: QmEvent): void {
+    if (e.type !== "workspace_changed" || e.folder !== this.folder || e.path.toLowerCase() !== "qm.toml" || this.saving) return;
+    this.fileRev++;
+    void this.#checkDisk();
+  }
+
+  /** Whether the file still has the map type as read; when it does not, a clean one is read again. */
+  async #checkDisk(): Promise<boolean> {
+    const folder = this.folder;
+    const key = this.key;
+    if (!folder || !key || this.loading) return true;
+    let disk: string;
+    try {
+      disk = (await call(commands.engineMapTypeGet(folder, key), { expect: ["not_found", "invalid_input"] })).json;
+    } catch {
+      // A file with a mistake: the view keeps what it shows, and Save says what is wrong.
+      return true;
+    }
+    if (!this.holds(folder, key) || sameJson(disk, this.base)) return true;
+    if (this.dirty) this.changedOnDisk = true;
+    else {
+      await this.open(folder, key);
+      this.readRev++;
+    }
+    return false;
+  }
+
+  /** Drops the edits for what the file has now. */
+  async reload(): Promise<void> {
+    const folder = this.folder;
+    if (!folder) return;
+    this.discard();
+    await this.open(folder, this.key);
+    this.readRev++;
+  }
+
+  /** Writes the map type into the mod's qm.toml; one changed there since it was read only with
+   * `overwrite`. */
+  async save(overwrite = false): Promise<boolean> {
     const folder = this.folder;
     if (!folder || this.saving) return false;
     this.saving = true;
     this.error = null;
     try {
+      if (!overwrite && !(await this.#checkDisk())) return false;
       const json = this.json;
       const r = await call(commands.engineMapTypeSave(folder, this.key, json, false), { expect: ["invalid_input", "not_found"] });
       this.base = json;
+      this.changedOnDisk = false;
       this.message = r.message;
       this.warnings = r.warnings;
       return true;
@@ -193,6 +247,7 @@ class MapEditStore {
     this.doc = {};
     this.base = "{}";
     this.sel = [];
+    this.changedOnDisk = false;
     this.#history.clear();
     this.#rev++;
     this.loading = false;

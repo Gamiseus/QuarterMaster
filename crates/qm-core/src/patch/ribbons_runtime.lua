@@ -188,7 +188,9 @@ do
     end
 
     -- Every write of a profile goes through the game's serializer (require "includes/ser"), as a
-    -- copy that shares the player's lists; this runs before main.lua takes its copy.
+    -- deep copy; this runs before main.lua takes its copy. The player gets the same as the copy:
+    -- by then the game may have put a ribbon passed on from Classic in player.ribs by its number,
+    -- which reading the save takes out, or emptied the list for a Campaign reset.
     local okSer, ser = pcall(require, "includes/ser")
     if okSer and type(ser) == "function" and package and package.loaded then
       package.loaded["includes/ser"] = function(t, ...)
@@ -196,6 +198,11 @@ do
         R.store(t)
         local ok, out = pcall(ser, t, ...)
         R.restore(t)
+        local p = rawget(_G, "player")
+        if p ~= t and type(p) == "table" and type(p.ribs) == "table" then
+          R.store(p)
+          R.restore(p)
+        end
         if not ok then error(out, 0) end
         return out
       end

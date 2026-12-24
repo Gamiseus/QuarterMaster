@@ -1,0 +1,20 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "The player's soldiers drawn over the enemy's, an arrow over each selected soldier that no roof hides, and sparks where a soldier falls.",
+  "category": "Gameplay",
+  "game_version": ">=1.0",
+  "qm_features": [
+    "short_patches",
+    "draw_layers",
+    "particles",
+    "events",
+    "combat_events"
+  ]
+}

@@ -88,6 +88,46 @@ fn copies_of_unlinked_mods_folders_are_listed_and_deleted() {
     assert!(svc.leftover_backups_list().is_empty());
 }
 
+/// A real `Mods` folder found at launch is copied under another name than one found when the
+/// game folder is cleaned: both are listed, newest first, and can be deleted.
+#[test]
+fn copies_of_a_mods_folder_made_at_launch_are_listed_too() {
+    let fx = support::Fixture::new();
+    let svc = service(&fx.paths);
+    let old = fx.game_dir.join("Mods").join("OldTest");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("a.lua"), "12345").unwrap();
+    let dll = fx.tmp.path().join("test_winmm.dll");
+    std::fs::write(&dll, "dll").unwrap();
+    fx.paths.deploy_profile_to_game("default", &dll).unwrap();
+
+    let list = svc.leftover_backups_list();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0].contents, vec!["OldTest".to_string()]);
+    let launched = list[0].name.clone();
+    for name in [
+        "unlinked-mods-20200101-000000",
+        "unlinked-mods-29990101-000000",
+    ] {
+        std::fs::create_dir_all(fx.paths.backups_dir.join(name)).unwrap();
+    }
+    let names: Vec<String> = svc
+        .leftover_backups_list()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "unlinked-mods-29990101-000000",
+            launched.as_str(),
+            "unlinked-mods-20200101-000000",
+        ]
+    );
+    svc.leftover_backup_delete(&launched).unwrap();
+    assert!(!fx.paths.backups_dir.join(&launched).exists());
+}
+
 #[test]
 fn a_game_file_and_a_mod_file_can_be_viewed() {
     let fx = support::Fixture::new();

@@ -4,10 +4,12 @@
 //! Constraints, weakest first:
 //! 1. the tie-break: priority, then the order the loader produced (mod order, then file order),
 //!    which is exactly the old stable sort by priority;
-//! 2. author `before` / `after` lists on pattern, regex and copy patches;
-//! 3. compat rules from compatibility mods (Phase C D35);
-//! 4. profile rules from `load-order.json` `patch_order`;
-//! 5. required edges: a patch anchored on another patch's code runs after it (§4.5), and a
+//! 2. the mods' load order: the patches of a mod that requires or loads after another run after
+//!    that mod's, unless a patch has a priority of its own (`PatchExtra::after_mods`);
+//! 3. author `before` / `after` lists on pattern, regex and copy patches;
+//! 4. compat rules from compatibility mods (Phase C D35);
+//! 5. profile rules from `load-order.json` `patch_order`;
+//! 6. required edges: a patch anchored on another patch's code runs after it (§4.5), and a
 //!    patch runs after the patches of its own file that its `requires` names (D64).
 //!
 //! An edge is dropped when the reverse edge is strictly stronger, and the drop is reported.
@@ -81,6 +83,8 @@ impl OrderResult {
 /// How strong an order edge is. The derived `Ord` follows the variant order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Strength {
+    /// The mods' load order. A stronger rule beats it without a report.
+    Mod,
     Author,
     Compat,
     Profile,
@@ -94,7 +98,8 @@ pub struct OrderEdge {
     pub from: usize,
     pub to: usize,
     /// The strongest rule that named `to` itself, by id or `mod_id:patch_id` (an author list
-    /// on `to` names it too). `None` when only `mod_id:*` names gave the edge (D54).
+    /// on `to` names it too, whatever names it holds). `None` when only a `mod_id:*` name for
+    /// `to`, or the mods' load order, gave the edge (D54).
     pub explicit: Option<Strength>,
 }
 
@@ -236,7 +241,17 @@ pub fn order_patches_full(
             }
         }
     };
+    // The patches of each mod that a mod loading after it waits for.
+    let mut leading: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, (p, _, _)) in patches.iter().enumerate() {
+        if let Some(m) = p.mod_id().filter(|_| p.extra().leads_mods) {
+            leading.entry(m.to_lowercase()).or_default().push(i);
+        }
+    }
+    for (i, (p, _, _)) in patches.iter().enumerate() {
+        for &j in p.extra().after_mods.iter().filter_map(|m| leading.get(m)).flatten() {
+            add(&mut edges, &mut explicit, j, i, Strength::Mod, false);
+        }
         for name in author_before(p) {
             let named = names_itself(name);
             for j in lookup(name) {
@@ -286,6 +301,22 @@ pub fn order_patches_full(
             }
         }
         for (from, to, named) in pairs {
+            // Of two compat mods that contradict each other, the later in the load order wins.
+            if let Some(m) = compat {
+                let reverse = (to, from);
+                if edges.get(&reverse) == Some(&Strength::Compat)
+                    && compat_of.get(&reverse).is_some_and(|by| by != m)
+                {
+                    edges.remove(&reverse);
+                    explicit.remove(&reverse);
+                    compat_of.remove(&reverse);
+                    result.overridden_rules.push(format!(
+                        "{} before {} replaced by {m}",
+                        name_of(to),
+                        name_of(from)
+                    ));
+                }
+            }
             add(&mut edges, &mut explicit, from, to, strength, named);
             if let Some(m) = compat {
                 compat_of.entry((from, to)).or_insert_with(|| m.clone());
@@ -330,6 +361,9 @@ pub fn order_patches_full(
         .collect();
     for ((a, b), s, r) in contradicted {
         edges.remove(&(a, b));
+        if s == Strength::Mod {
+            continue;
+        }
         let (na, nb) = (name_of(a), name_of(b));
         // `b` runs before `a` because `a` is anchored on `b`, or `a` requires `b`.
         let why = if !rungs_of.contains_key(&(b, a)) && needs.contains(&(b, a)) {
@@ -421,8 +455,14 @@ pub fn order_patches_full(
             }
         }
         let names: Vec<String> = cycle.iter().map(|&i| name_of(i)).collect();
+        // The mods' load order gives way to the patches' own rules: nothing to put right.
+        let gives_way = ws == Strength::Mod;
         result.messages.push((
-            log::Level::Warn,
+            if gives_way {
+                log::Level::Debug
+            } else {
+                log::Level::Warn
+            },
             format!(
                 "Patch order cycle: {}. Dropped the rule that {} runs before {}.",
                 names.join(" -> "),
@@ -430,7 +470,9 @@ pub fn order_patches_full(
                 name_of(weakest.1)
             ),
         ));
-        result.cycles.push(names);
+        if !gives_way {
+            result.cycles.push(names);
+        }
     }
     // A dropped edge is gone from `edges`, so a copy it named stays with the first copies.
     result.edges = edges
@@ -453,7 +495,8 @@ fn is_pattern_or_regex(patches: &[(Patch, Priority, PathBuf)], i: usize) -> bool
 
 /// Per patch: for a copy, the patterns and regexes that explicit edges put before it, directly
 /// or through other explicit edges, by patch index (D54). Empty for every other patch. A
-/// `mod_id:*` name and the priority tie-break never count.
+/// `mod_id:*` name for the copy, the mods' load order and the priority tie-break never count;
+/// a `mod_id:*` name in the copy's own `after` does.
 pub fn copy_preds(
     patches: &[(Patch, Priority, PathBuf)],
     edges: &[OrderEdge],

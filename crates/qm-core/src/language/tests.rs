@@ -655,6 +655,25 @@ fn a_mod_brings_its_own_and_cannot_change_the_games() {
         "{report:?}"
     );
 
+    // A zipped mod brings its own as well, wherever its folder is in the zip.
+    for top in ["", "ModC/"] {
+        use std::io::Write as _;
+        let path = mods.join("ModC.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let file = zip::write::SimpleFileOptions::default();
+        for (name, text) in [
+            ("mod.json", r#"{"id": "modc", "name": "C", "version": "1.0.0"}"#),
+            ("languages/de.json", r#"{"Zip text":"aus der Zip"}"#),
+        ] {
+            zip.start_file(format!("{top}{name}"), file).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let (ready, _) = super::ready(&mods, "de", &[("modc".to_string(), path)]);
+        let packed = String::from_utf8(ready.unwrap().packed).unwrap();
+        assert!(packed.contains("aus der Zip"), "{top}");
+    }
+
     let (none, report) = super::ready(&mods, "fr", &[]);
     assert!(none.is_none());
     assert!(report.error.unwrap().contains("the pack is for de"));

@@ -250,7 +250,11 @@ do
 
     function _G.__qm_wk_can_fire(d)
       local b = of(d.weapon)
-      if b and b.ranged == false then return false end
+      if b and b.ranged == false then
+        -- Aiming at a vehicle already (a save from before, or a gun just swapped): he lets it go.
+        if d.vehicleTarget == 1 then __qm_wk_leaves_vehicle(d) end
+        return false
+      end
       if __qm_wk_charges(d.weapon) then return d.atRifleShot > 0 end
       return d.weapon.ammo > 0
     end
@@ -268,6 +272,17 @@ do
         d.targetx, d.targety = target.x, target.y
         d.aim = 0
       end
+      return true
+    end
+
+    -- The same where the game would aim at a vehicle (infantryVsVehicle, after its grenades and
+    -- launchers): he drops it as his target and goes on.
+    function _G.__qm_wk_leaves_vehicle(d)
+      local b = type(d) == "table" and of(d.weapon)
+      if not (b and b.ranged == false) then return false end
+      d.targetPointer, d.vehicleTarget, d.targetDistance = 0, 0, 99999
+      d.aim, d.currentROF, d.temporaryStop = 0, 0, 0
+      if d.state == "aim" or d.state == "proneAim" then d.state = "idle" end
       return true
     end
 
@@ -455,7 +470,11 @@ do
             d.aim = 1
             local fire = rawget(_G, "weaponFiring")
             if type(fire) == "function" then
+              -- A gunner's shot goes at one of his own list, whatever he aims at: this one.
+              local list = d.targetOpportunities
+              if d.spec == "gunner" then d.targetOpportunities = { e.id } end
               local ok, err = pcall(fire, idz)
+              d.targetOpportunities = list
               if not ok then warn("volley: " .. tostring(err)) end
             end
           end
@@ -478,6 +497,15 @@ do
         return (table.unpack or unpack)(r, 2)
       end
       E.on("battle_end", function() W.muzzle, W.pending = {}, {} end, "qm:weapons")
+      -- A saved battle keeps the smoke's sight-blockers, not when each clears: they go.
+      E.on("game_loaded", function()
+        W.muzzle, W.pending = {}, {}
+        local list = type(player) == "table" and player.losBlockers
+        for i = type(list) == "table" and #list or 0, 1, -1 do
+          if type(list[i]) == "table" and list[i].type == "qmMuzzle" then table.remove(list, i) end
+        end
+        if type(player) == "table" and player.qmBattle then W.watch_battles() end
+      end, "qm:weapons")
     end
 
     function _G.__qm_wk_empty(d)
@@ -567,6 +595,13 @@ do
       return flag(d.weapon, "prone", d.primarySwap ~= "")
     end
 
+    -- Whether he lies down with an AT rifle he readied, asked each frame he stands still: a
+    -- magazine on its way in is left to its reload, as the game's bipod guns.
+    function _G.__qm_wk_prone_ready(d)
+      if d.primarySwap == "" or not flag(d.weapon, "prone", true) then return false end
+      return __qm_wk_charges(d.weapon) or (tonumber(d.weapon.ammo) or 0) > 0
+    end
+
     -- The firing frame: the game keeps a soldier with a bipod set up on his prone frames.
     function _G.__qm_wk_prone_fire(d)
       if d.bipod ~= 0 then return true end
@@ -623,9 +658,12 @@ do
     end
 
     -- Battles, counted: a weapon's own ordnance rounds (fires_ammo) are full again in each one.
-    -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires.
-    -- Started from the clock so a count saved on a weapon in an earlier session never matches.
-    W.battle = os.time()
+    -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires, or as
+    -- a save loads. The count is in the save (player.qmBattle), so a battle taken up again
+    -- goes on with the rounds it had; a career that never fires such a weapon has none.
+    local function battle()
+      return type(player) == "table" and tonumber(player.qmBattle) or 0
+    end
     -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
     -- part back around a mod's function when a mod replaces it later; a plain wrap when the
     -- startup code is not there.
@@ -636,24 +674,24 @@ do
       rawset(_G, name, f)
       return f
     end
-    local function watch_battles()
+    function W.watch_battles()
       if W.watching then return end
       local reset = rawget(_G, "mapReset")
       if type(reset) ~= "function" then return end
       W.watching = true
       wrap_game("mapReset", function(reset) return function(...)
-        W.battle = W.battle + 1
+        if type(player) == "table" and player.qmBattle then player.qmBattle = battle() + 1 end
         return reset(...)
       end end)
     end
 
     -- The rounds left for a weapon's ordnance, or nil when it has no count of its own. Kept on
-    -- the weapon table, full again in a new battle, after a load, or when it becomes another gun.
+    -- the weapon table, full again in a new battle, or when it becomes another gun.
     local function rounds(w, b)
       local full = tonumber(b.fires_ammo)
       if not full then return nil end
-      if w.qmRoundsTag ~= w.tag or w.qmRoundsBattle ~= W.battle or type(w.qmRounds) ~= "number" then
-        w.qmRoundsTag, w.qmRoundsBattle, w.qmRounds = w.tag, W.battle, full
+      if w.qmRoundsTag ~= w.tag or w.qmRoundsBattle ~= battle() or type(w.qmRounds) ~= "number" then
+        w.qmRoundsTag, w.qmRoundsBattle, w.qmRounds = w.tag, battle(), full
       end
       return w.qmRounds
     end
@@ -683,7 +721,8 @@ do
       if chance and randNbr(100) > chance then return false end
       local left = rounds(d.weapon, b)
       if left then
-        watch_battles()
+        W.watch_battles()
+        if type(player) == "table" then player.qmBattle = battle() end
         if left <= 0 then return false end
       end
       local spread = math.max(5, 100 - (tonumber(d.skill) or 50))

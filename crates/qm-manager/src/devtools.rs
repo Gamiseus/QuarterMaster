@@ -1171,20 +1171,103 @@ pub fn short_form_diagnostic(mod_dir: &Path, qm_features: &[String]) -> Option<M
     if qm_features.iter().any(|f| f == "short_patches") {
         return None;
     }
-    let text = fs::read_to_string(mod_dir.join("qm.toml")).ok()?;
-    let doc = text.parse::<toml::Table>().ok()?;
-    let used: Vec<String> = ["pattern", "regex", "copy", "module"]
-        .iter()
-        .filter(|key| doc.get(**key).is_some_and(|v| v.is_array()))
-        .map(|key| format!("[[{key}]]"))
-        .collect();
-    if used.is_empty() {
-        return None;
-    }
+    let (file, used) = patch_file_texts(mod_dir).into_iter().find_map(|(name, text)| {
+        let doc = text.parse::<toml::Table>().ok()?;
+        let used: Vec<String> = ["pattern", "regex", "copy", "module"]
+            .iter()
+            .filter(|key| doc.get(**key).is_some_and(|v| v.is_array()))
+            .map(|key| format!("[[{key}]]"))
+            .collect();
+        (!used.is_empty()).then_some((name, used))
+    })?;
     Some(ManifestDiagnostic::warning(format!(
-        "qm.toml writes patches in the short form ({}). Add \"short_patches\" to \"qm_features\" in mod.json: without it, a QuarterMaster older than 2.0.0 loads the mod with those patches left out.",
+        "{file} writes patches in the short form ({}). Add \"short_patches\" to \"qm_features\" in mod.json: without it, a QuarterMaster older than 2.0.0 loads the mod with those patches left out.",
         used.join(", ")
     )))
+}
+
+/// The features the patches themselves need : anchors, `stack`, `apply_as`, the
+/// parts of `[[overrides]]`, `[[asset_choices]]` and `[sprites]`, in every patch file.
+fn patch_key_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<ManifestDiagnostic> {
+    use qm_core::patch::{Patch, PatchFile};
+    let mut out: Vec<ManifestDiagnostic> = Vec::new();
+    let mut asked: Vec<&str> = Vec::new();
+    for (file, text) in patch_file_texts(mod_dir) {
+        let Ok(pf) = toml::from_str::<PatchFile>(&text) else {
+            continue;
+        };
+        let mut needs: Vec<(&str, &str, &str)> = Vec::new();
+        for p in &pf.patches {
+            let (anchored, stack, regex) = match p {
+                Patch::Pattern(x) => (
+                    !x.anchors.is_empty() || !x.sites.is_empty(),
+                    x.stack.is_some(),
+                    false,
+                ),
+                Patch::Regex(x) => (
+                    !x.anchors.is_empty() || !x.sites.is_empty(),
+                    x.stack.is_some(),
+                    true,
+                ),
+                _ => continue,
+            };
+            if anchored {
+                needs.push(("anchors", "a patch with anchors or sites", "1.6.0"));
+            }
+            if anchored && regex {
+                needs.push(("regex_anchors", "a regex patch with anchors", "1.6.0"));
+            }
+            if stack {
+                needs.push(("stack_hint", "a patch with stack", "1.6.0"));
+            }
+            if matches!(p, Patch::Pattern(x) if x.apply_as.is_some()) {
+                needs.push(("apply_as", "a patch with apply_as", "1.6.0"));
+            }
+        }
+        if !pf.overrides.is_empty() {
+            needs.push(("overrides", "[[overrides]]", "1.6.0"));
+        }
+        for o in pf.overrides.iter().filter_map(|o| o.ok()) {
+            if !o.anchors.is_empty() || !o.sites.is_empty() || o.replace_anchors {
+                needs.push(("anchors", "an override with anchors or sites", "1.6.0"));
+            }
+            if o.apply_as.is_some() {
+                needs.push(("apply_as", "an override with apply_as", "1.6.0"));
+            }
+            if !o.skip_hunks.is_empty() {
+                needs.push(("skip_hunks", "an override with skip_hunks", "1.6.0"));
+            }
+            if o.stack_below.is_some() || o.stack_above.is_some() {
+                let what = "an override with stack_below or stack_above";
+                needs.push(("stack_rules", what, "1.6.0"));
+            }
+        }
+        if !pf.asset_choices.is_empty() {
+            needs.push(("asset_choices", "[[asset_choices]]", "1.8.0"));
+        }
+        // A rule with variants alone needs map_variants.
+        if pf.sprites.values().any(|r| {
+            r.size.is_some()
+                || r.scale.is_some()
+                || r.like.is_some()
+                || r.offset.is_some()
+                || r.rotate.is_some()
+                || r.flip.is_some()
+                || r.draw_size.is_some()
+        }) {
+            needs.push(("sprite_sizes", "[sprites]", "1.8.0"));
+        }
+        for (feature, what, since) in needs {
+            if asked.contains(&feature) || qm_features.iter().any(|f| f == feature) {
+                continue;
+            }
+            asked.push(feature);
+            out.push(ManifestDiagnostic::warning(format!(
+                "{file} has {what}. Add \"{feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than {since} ignores it."
+            )));
+        }
+    }
+    out
 }
 
 /// A warning when the mod's options (`config.toml`, `[config]` in `qm.toml` or `config.lua`) use
@@ -1227,6 +1310,61 @@ pub fn text_option_diagnostic(
     Some(ManifestDiagnostic::warning(
         "The mod's options have a text option (type = \"text\"). Add \"config_text\" to \"qm_features\" in mod.json: without it, a QuarterMaster older than 2.5.0 cannot read the mod's options.".to_string(),
     ))
+}
+
+/// The game's own settings (`player.option_<name>`) and `maxWave`, which it hands on to a battle the
+/// way an option's value goes there.
+const GAME_OPTIONS: [&str; 9] = [
+    "floatyText",
+    "fps",
+    "fullScreen",
+    "maxDecals",
+    "maxParticles",
+    "music",
+    "textCues",
+    "volume",
+    "maxWave",
+];
+
+/// A warning for each of the mod's options whose value goes to one of the game's own settings: it is
+/// kept as `player.option_<id>`, and under the id's camelCase and its aliases.
+pub fn game_option_diagnostics(mod_dir: &Path) -> Vec<ManifestDiagnostic> {
+    use qm_schema::ConfigOptionType::{Button, Separator, Submenu};
+    let Some(schema) = qm_schema::ModConfigSchema::from_mod_dir(mod_dir)
+        .ok()
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for o in &schema.options {
+        // These hold no value.
+        if matches!(o.option_type, Button | Separator | Submenu) {
+            continue;
+        }
+        let mut camel = String::new();
+        for part in o.id.split('_') {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(c) if !camel.is_empty() => camel.extend(c.to_uppercase().chain(chars)),
+                _ => camel.push_str(part),
+            }
+        }
+        let written = [&o.id, &camel].into_iter().chain(&o.aliases);
+        let hit = written.map(String::as_str).find(|n| GAME_OPTIONS.contains(n));
+        if let Some(name) = hit {
+            let id = &o.id;
+            let key = if name == "maxWave" {
+                "mnb3Tomnb2_"
+            } else {
+                "player.option_"
+            };
+            out.push(ManifestDiagnostic::warning(format!(
+                "The mod's option \"{id}\" overwrites a value of the game's own ({key}{name}). Give it a name of its own, such as \"example_mod_{id}\"."
+            )));
+        }
+    }
+    out
 }
 
 /// A `qm.toml` `[sprites.<name>]` rule's `variants` and `weight`: checked as a faction's are,
@@ -1358,6 +1496,79 @@ fn toml_uses_object_buffs(v: &toml::Value) -> bool {
 }
 
 pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<ManifestDiagnostic> {
+    let files = patch_file_texts(mod_dir);
+    let check = |text: Option<&str>| toml_feature_diagnostics(mod_dir, qm_features, text);
+    if matches!(files.as_slice(), [] | [_]) && files.iter().all(|(name, _)| name == "qm.toml") {
+        return check(files.first().map(|(_, text)| text.as_str()));
+    }
+    // Several files: checked as one, since what one names may stand in another. Each file's own
+    // findings then say which file a finding is about.
+    let mut out = check(Some(&joined_patch_files(&files)));
+    let mut own: Vec<(&str, Vec<String>)> = files
+        .iter()
+        .map(|(name, text)| {
+            let found = check(Some(text));
+            (name.as_str(), found.into_iter().map(|d| d.message).collect())
+        })
+        .collect();
+    let places = |m: &str| m.replace(|c: char| c.is_ascii_digit(), "");
+    for d in out.iter_mut().filter(|d| d.message.contains("qm.toml")) {
+        let mut take = |same: &dyn Fn(&str) -> bool| {
+            own.iter_mut().find_map(|(name, found)| {
+                let at = found.iter().position(|m| same(m))?;
+                Some(found.remove(at).replace("qm.toml", name))
+            })
+        };
+        // An entry's number counts from the first file, so it may differ in its own file.
+        d.message = take(&|m| m == d.message)
+            .or_else(|| take(&|m| places(m) == places(&d.message)))
+            .unwrap_or_else(|| d.message.replace("qm.toml", "the patch files"));
+    }
+    out
+}
+
+/// The mod's patch files (`qm.toml`, then `qm/*.toml`) by their path in the mod, with their text.
+fn patch_file_texts(mod_dir: &Path) -> Vec<(String, String)> {
+    qm_core::patch::loader::dir_patch_files(mod_dir)
+        .iter()
+        .filter_map(|p| {
+            let name = p.strip_prefix(mod_dir).unwrap_or(p).to_string_lossy();
+            Some((name.replace('\\', "/"), fs::read_to_string(p).ok()?))
+        })
+        .collect()
+}
+
+/// The patch files' tables as one file: lists one after the other, tables key by key.
+fn joined_patch_files(files: &[(String, String)]) -> String {
+    let mut all = toml::Table::new();
+    for (_, text) in files {
+        let Ok(doc) = toml::from_str::<toml::Table>(text) else {
+            continue;
+        };
+        for (key, value) in doc {
+            match (all.get_mut(&key), value) {
+                (Some(toml::Value::Table(old)), toml::Value::Table(new)) => old.extend(new),
+                (Some(toml::Value::Array(old)), toml::Value::Array(new)) => old.extend(new),
+                (_, value) => {
+                    all.insert(key, value);
+                }
+            }
+        }
+    }
+    toml::to_string(&all).unwrap_or_default()
+}
+
+/// The findings of `lua_feature_diagnostics` with `patches` as the text of `qm.toml`.
+fn toml_feature_diagnostics(
+    mod_dir: &Path,
+    qm_features: &[String],
+    patches: Option<&str>,
+) -> Vec<ManifestDiagnostic> {
+    let patch_text = || patches.map(str::to_string).ok_or(());
+    let toml_text = |file: &str| match file {
+        "qm.toml" => patch_text(),
+        other => fs::read_to_string(mod_dir.join(other)).map_err(|_| ()),
+    };
     let lua: Vec<String> = walkdir::WalkDir::new(mod_dir)
         .into_iter()
         .filter_map(|e| e.ok())
@@ -1456,6 +1667,21 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             v.get("frames")
                 .and_then(|f| f.as_table())
                 .is_some_and(|f| f.keys().any(|k| k.eq_ignore_ascii_case("bailout")))
+                || v.get("folder")
+                    .and_then(|f| f.as_str())
+                    .and_then(|f| fs::read_dir(mod_dir.join(f)).ok())
+                    .is_some_and(|files| {
+                        files.flatten().any(|e| {
+                            let p = e.path();
+                            p.file_stem()
+                                .is_some_and(|s| s.eq_ignore_ascii_case("bailout"))
+                                && p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+                                    qm_schema::faction::vanilla::IMAGE_EXTS
+                                        .iter()
+                                        .any(|i| x.eq_ignore_ascii_case(i))
+                                })
+                        })
+                    })
         };
         frames(t)
             || t.get("variants")
@@ -1466,6 +1692,22 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         u.iter().any(|(k, v)| {
             qm_schema::faction::vanilla::CREW_UNITS.contains(&k.as_str()) || bailout(v)
         })
+    }) || faction.as_ref().is_some_and(|f| {
+        // A class's look, with the frame or for tank_crew.
+        sides(f)
+            .iter()
+            .filter_map(|h| h.get("classes").and_then(|c| c.as_table()))
+            .flat_map(|c| c.values())
+            .any(|c| {
+                bailout(c)
+                    || c.get("units")
+                        .and_then(|u| u.as_array())
+                        .is_some_and(|u| {
+                            u.iter().filter_map(|x| x.as_str()).any(|x| {
+                                qm_schema::faction::vanilla::CREW_UNITS.contains(&x)
+                            })
+                        })
+            })
     });
     if crew_art && !listed(crews) {
         out.push(ManifestDiagnostic::warning(
@@ -1489,11 +1731,11 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // [[ordnance]] reskins of the game's grenades.
     let tables = |key: &str| -> Vec<toml::Value> {
         faction
-            .as_ref()
-            .and_then(|f| f.get(key))
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default()
+            .iter()
+            .flat_map(|f| sides(f))
+            .filter_map(|h| h.get(key).and_then(|v| v.as_array()).cloned())
+            .flatten()
+            .collect()
     };
     let ordnance = tables("ordnance");
     if ordnance.iter().any(|o| o.get("reskin").is_some()) && !listed("grenade_reskins") {
@@ -1680,12 +1922,14 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ),
         (
             tables("vehicles").iter().any(|v| {
-                ["stats", "scale", "deflect", "deflect_behind", "swap"]
+                ["stats", "scale", "deflect", "deflect_behind", "swap", "dismounts"]
                     .iter()
                     .any(|k| v.get(*k).is_some())
-            }),
+            }) || tables("vehicle_variants")
+                .iter()
+                .any(|v| v.get("dismounts").is_some()),
             "vehicles",
-            "faction.toml has a vehicle with stats, scale, deflect, deflect_behind or swap",
+            "faction.toml has a vehicle with stats, scale, deflect, deflect_behind, swap or dismounts",
         ),
         (
             tables("ordnance").iter().any(|o| {
@@ -1778,7 +2022,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [sprites.<name>] rules that move, turn or mirror an image.
-    let placed = fs::read_to_string(mod_dir.join("qm.toml"))
+    let placed = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("sprites").and_then(|s| s.as_table()).cloned())
@@ -1790,7 +2034,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             })
         });
     // qm.toml [sprites.<name>]: a name the game doesn't have, unless the rule says new.
-    if let Some(rules) = fs::read_to_string(mod_dir.join("qm.toml"))
+    if let Some(rules) = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("sprites").and_then(|s| s.as_table()).cloned())
@@ -1847,7 +2091,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // qm.toml [pools]: checked as a faction's are, and they need item_pools.
-    let qm_pools = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_pools = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("pools").cloned());
@@ -1874,7 +2118,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [strings].
-    let qm_strings = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_strings = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("strings").cloned());
@@ -1903,7 +2147,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [buffs].
-    let qm_buffs = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_buffs = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("buffs").cloned());
@@ -1930,7 +2174,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [vehicles].
-    let qm_doc = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_doc = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
     let qm_vehicles = qm_doc.as_ref().and_then(|q| q.get("vehicles").cloned());
@@ -2061,7 +2305,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [perks].
-    let qm_perks = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_perks = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("perks").cloned());
@@ -2087,7 +2331,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [abilities].
-    let qm_abilities = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_abilities = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("abilities").cloned());
@@ -2101,6 +2345,13 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
                         message: format!("qm.toml: {}", d.message),
                         ..d
                     });
+                }
+                for (key, a) in &table {
+                    if let Some(d) = a.ordnance.as_deref().and_then(|o| {
+                        not_called_in(patches, &format!("abilities.{key}.ordnance"), "an ability", o)
+                    }) {
+                        out.push(d);
+                    }
                 }
                 if table.values().any(|a| a.ordnance.is_some()) && !listed("ordnance") {
                     out.push(ManifestDiagnostic::warning(
@@ -2120,7 +2371,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [conditions].
-    let qm_conditions = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_conditions = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("conditions").cloned());
@@ -2134,6 +2385,16 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
                         message: format!("qm.toml: {}", d.message),
                         ..d
                     });
+                }
+                for (key, c) in &table {
+                    for (i, o) in c.ordnance.iter().enumerate() {
+                        out.extend(not_called_in(
+                            patches,
+                            &format!("conditions.{key}.ordnance[{i}]"),
+                            "a condition",
+                            &o.id,
+                        ));
+                    }
                 }
                 if table.values().any(|c| !c.ordnance.is_empty()) && !listed("ordnance") {
                     out.push(ManifestDiagnostic::warning(
@@ -2153,9 +2414,12 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         }
     }
     // qm.toml [map], and every place list: the files they name, and the feature.
-    let qm_whole = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_whole = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
+    if let Some(q) = &qm_whole {
+        out.extend(faction_tables_in_qm_toml(q));
+    }
     // Map types ([map_types]): checked, their files in the mod, and the feature listed. Their
     // keys are what [map] types and [campaign]'s builders may name.
     let map_types_feature = qm_schema::faction::vanilla::MAP_TYPES_FEATURE;
@@ -2331,6 +2595,16 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
                 )));
             }
         }
+        let effect = entries.iter().any(|o| {
+            o.get("explosion")
+                .and_then(|e| e.as_str())
+                .is_some_and(|e| qm_schema::faction::vanilla::GAME_EFFECTS.contains(&e))
+        });
+        if effect && !listed("ordnance_effects") {
+            out.push(ManifestDiagnostic::warning(
+                "qm.toml has an [[ordnance]] explosion that is one of the game's grenade effects. Add \"ordnance_effects\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.2.2 does not know them.".to_string(),
+            ));
+        }
         let loiter = qm_schema::faction::vanilla::LOITER_FEATURE;
         if entries
             .iter()
@@ -2442,6 +2716,25 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             out.push(ManifestDiagnostic::warning(
                 "faction.toml has a condition with a where block. Add \"campaign_where\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 cannot read it and would leave the whole faction out.".to_string(),
             ));
+        }
+        // The other tables that take one; a file whose conditions were named above is asked once.
+        for (file, doc) in [
+            ("qm.toml", qm_table.as_ref()),
+            ("faction.toml", faction.as_ref()),
+        ] {
+            let tables: Vec<String> = doc
+                .and_then(|d| d.as_table())
+                .into_iter()
+                .flatten()
+                .filter(|(_, v)| toml_has_key(v, &["where"]))
+                .map(|(k, _)| format!("[{k}]"))
+                .collect();
+            if !tables.is_empty() && !has_where(doc) {
+                out.push(ManifestDiagnostic::warning(format!(
+                    "{file} has a where block in {}. Add \"campaign_where\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 reads no where blocks.",
+                    tables.join(", ")
+                )));
+            }
         }
     }
     // Call-ins through the battle and the places squad and line, in qm.toml and a faction.
@@ -2566,7 +2859,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // Sound lines: [sound_lines] in qm.toml (checked here, with its files) or faction.toml, a
     // sounds.toml (checked by the directory lint), or QM.Sounds in the Lua.
     let sound = qm_schema::sounds::SOUND_LINES_FEATURE;
-    let qm_lines = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_lines = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|q| q.get("sound_lines").cloned());
@@ -2758,12 +3051,14 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         ));
     }
     // impact is an impact grenade's key too; an impact explosion is solid_shot's or a weapon's.
+    // The soldier_fired event comes with combat_events too.
+    let fired = uses("soldier_fired") && !listed("combat_events");
     let era_lua = ERA_KEYS[..5].iter().any(|k| uses(&format!("{k} =")))
         || uses("solid_shot")
-        || uses("soldier_fired")
+        || fired
         || uses("Weapons.volley");
     if era_lua
-        && (uses("QM.Weapons") || uses("QM.Explosions") || uses("soldier_fired"))
+        && (uses("QM.Weapons") || uses("QM.Explosions") || fired)
         && !listed("era_weapons")
     {
         out.push(ManifestDiagnostic::warning(
@@ -2789,6 +3084,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         "soldier_killed",
         "vehicle_destroyed",
         "promoted",
+        "skill_level",
         "battle_won",
         "battle_lost",
     ]
@@ -2796,7 +3092,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     .any(|e| uses(&format!("\"{e}\"")) || uses(&format!("'{e}'")));
     if combat && !listed("combat_events") {
         out.push(ManifestDiagnostic::warning(
-            "The mod's Lua listens for a combat event (soldier_killed, vehicle_destroyed, promoted, battle_won or battle_lost). Add \"combat_events\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 never sends them, and the handlers would wait for nothing.".to_string(),
+            "The mod's Lua listens for a combat event (soldier_killed, vehicle_destroyed, promoted, skill_level, battle_won or battle_lost). Add \"combat_events\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 never sends them, and the handlers would wait for nothing.".to_string(),
         ));
     }
     if uses("QM.Ribbons") && !listed("ribbons") {
@@ -2822,7 +3118,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         .filter(|n| *n != "morale_per_second")
         .collect();
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .is_some_and(|v| toml_has_key(&v, &qm_numbers))
@@ -2841,7 +3137,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // move_bonus and burst_bonus, anywhere a buff is written or in the Lua: their hooks.
     let move_burst = ["move_bonus", "burst_bonus"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .is_some_and(|v| toml_has_key(&v, &move_burst))
@@ -2860,7 +3156,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // Auras and held_by, anywhere a buff is written or in the Lua.
     let reach = ["aura", "held_by"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .is_some_and(|v| toml_has_key_outside_place(&v, &reach))
@@ -2875,7 +3171,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     }
     // Buffs on objects: in a buff written in qm.toml or faction.toml, or the Lua's own words.
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .is_some_and(|v| toml_uses_object_buffs(&v))
@@ -2895,15 +3191,21 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
         )));
     }
     // Map type groups, in qm.toml.
-    let groups = fs::read_to_string(mod_dir.join("qm.toml"))
+    let groups = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|v| v.get("map_types").and_then(|m| m.as_table()).cloned())
-        .is_some_and(|types| types.values().any(|t| t.get("groups").is_some()));
+        .is_some_and(|types| {
+            types.values().any(|t| {
+                ["groups", "fixed", "areas"]
+                    .iter()
+                    .any(|k| t.get(k).is_some())
+            })
+        });
     let groups_feature = qm_schema::faction::vanilla::MAP_GROUPS_FEATURE;
     if groups && !listed(groups_feature) {
         out.push(ManifestDiagnostic::warning(format!(
-            "The mod's map types have groups. Add \"{groups_feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.6.0 does not know them and leaves the whole map type out."
+            "The mod's map types have groups, fixed or areas. Add \"{groups_feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.6.0 does not know them and leaves the whole map type out."
         )));
     }
     // Particle and decal layers.
@@ -2920,24 +3222,38 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             )));
         }
     }
+    let layers = qm_schema::faction::vanilla::DRAW_LAYERS_FEATURE;
     let draw_layers = [
         qm_schema::faction::vanilla::PARTICLES_FEATURE,
         qm_schema::faction::vanilla::DECALS_FEATURE,
+        layers,
     ];
-    if uses("QM.Draw") && !draw_layers.iter().any(|f| listed(f)) {
+    let takes =
+        |l: &str| uses(&format!("QM.Draw.take(\"{l}\"")) || uses(&format!("QM.Draw.take('{l}'"));
+    if !listed(layers)
+        && (uses("QM.Draw.at(")
+            || uses("QM.Draw.run(")
+            || ["soldiers", "animals", "vehicles", "planes"]
+                .into_iter()
+                .any(takes))
+    {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua takes the soldiers, animals, vehicles or planes with QM.Draw, or uses QM.Draw.at or QM.Draw.run. Add \"{layers}\" to \"qm_features\" in mod.json: QuarterMaster adds their hooks only for a mod that lists it, and versions before 3.3.0 do not have them."
+        )));
+    } else if uses("QM.Draw") && !draw_layers.iter().any(|f| listed(f)) {
         out.push(ManifestDiagnostic::warning(
-            "The mod's Lua uses QM.Draw. Add \"particles\" or \"decals\" (or both) to \"qm_features\" in mod.json, for the layers it takes: QuarterMaster wraps the game's loops only for a mod that lists them.".to_string(),
+            "The mod's Lua uses QM.Draw. Add \"particles\", \"decals\" or \"draw_layers\" to \"qm_features\" in mod.json, for the layers it takes: QuarterMaster wraps the game's loops only for a mod that lists them.".to_string(),
         ));
     }
     // Obstacles: QM.Obstacles in the Lua, or a group's mark with obstacle.
-    let marks = fs::read_to_string(mod_dir.join("qm.toml"))
+    let marks = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
         .and_then(|v| v.get("map_types").cloned())
         .is_some_and(|v| toml_has_key(&v, &["obstacle"]));
     let obstacles = qm_schema::faction::vanilla::OBSTACLES_FEATURE;
     // Zones and spawn zones: on a map type's areas and pieces, in [[spawn_zones]] or the Lua.
-    let qm_toml = fs::read_to_string(mod_dir.join("qm.toml"))
+    let qm_toml = patch_text()
         .ok()
         .and_then(|t| toml::from_str::<toml::Value>(&t).ok());
     let map_types = qm_toml.as_ref().and_then(|v| v.get("map_types"));
@@ -3007,7 +3323,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // A condition's game numbers, darkness and blocks, in qm.toml, faction.toml or the Lua.
     let cond_keys = ["bc_mods", "darkness", "blocks"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .and_then(|v| v.get("conditions").cloned())
@@ -3024,7 +3340,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     }
     // A condition's objective, in qm.toml, faction.toml or the Lua.
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .and_then(|v| v.get("conditions").cloned())
@@ -3039,7 +3355,7 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
     // An ability's reveal, heal, reinforce and uses.
     let ability_keys = ["reveal", "heal", "reinforce", "uses"];
     let in_toml = ["qm.toml", "faction.toml"].iter().any(|f| {
-        fs::read_to_string(mod_dir.join(f))
+        toml_text(f)
             .ok()
             .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
             .and_then(|v| v.get("abilities").cloned())
@@ -3199,10 +3515,36 @@ pub fn lua_feature_diagnostics(mod_dir: &Path, qm_features: &[String]) -> Vec<Ma
             "The mod has a map taller than the game's 720. The generator fills all of it, but a battle stays in the top 720 unless a mod moves the camera and the fighting down, or \"{tall}\" in \"qm_features\" has QuarterMaster do it (3.1.0)."
         )));
     }
+    // QM.Maps is another module.
+    let uses_map = regex::Regex::new(r"\bQM\.Map\b")
+        .map(|r| lua.iter().any(|t| r.is_match(t)))
+        .unwrap_or(false);
+    if uses_map && !listed("placed_objects") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Map. Add \"placed_objects\" to \"qm_features\" in mod.json: QuarterMaster draws a placed object's own image only for a mod that lists it, and one older than 2.4.0 has no QM.Map.".to_string(),
+        ));
+    }
+    if uses("QM.Sprites") && !listed("sprite_sizes") {
+        out.push(ManifestDiagnostic::warning(
+            "The mod's Lua uses QM.Sprites. Add \"sprite_sizes\" to \"qm_features\" in mod.json: a QuarterMaster older than 1.8.0 has no QM.Sprites.".to_string(),
+        ));
+    }
     let ui = qm_schema::faction::vanilla::UI_FEATURE;
     if uses("QM.UI") && !listed(ui) {
         out.push(ManifestDiagnostic::warning(format!(
             "The mod's Lua uses QM.UI. Add \"{ui}\" to \"qm_features\" in mod.json: a QuarterMaster older than 3.2.0 has no QM.UI."
+        )));
+    }
+    out.extend(body_diagnostics(
+        qm_toml.as_ref(),
+        faction.as_ref(),
+        &listed,
+        uses("QM.Bodies"),
+    ));
+    let mod_files = qm_schema::faction::vanilla::MOD_FILES_FEATURE;
+    if uses("QM.Files") && !listed(mod_files) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "The mod's Lua uses QM.Files. Add \"{mod_files}\" to \"qm_features\" in mod.json: versions of QuarterMaster before 3.3.0 have no QM.Files."
         )));
     }
     let camera = qm_schema::faction::vanilla::CAMERA_FEATURE;
@@ -3418,6 +3760,83 @@ fn costs_in(
     out
 }
 
+/// The tables only a faction.toml has: in qm.toml nothing reads them.
+const FACTION_ONLY_TABLES: &[&str] = &[
+    "units",
+    "weapons",
+    "weapon_kinds",
+    "spawn_swap",
+    "standard_issue",
+    "classes",
+    "names",
+    "voices",
+    "text",
+    "sounds",
+    "vehicle_variants",
+    "launchers",
+    "skills",
+    "ranks",
+    "intro",
+    "allied",
+    "axis",
+    "faction",
+];
+
+/// A faction's tables written in qm.toml, each a warning.
+fn faction_tables_in_qm_toml(qm: &toml::Value) -> Vec<ManifestDiagnostic> {
+    FACTION_ONLY_TABLES
+        .iter()
+        .filter_map(|t| {
+            let shown = match qm.get(*t)? {
+                toml::Value::Array(_) => format!("[[{t}]]"),
+                _ => format!("[{t}]"),
+            };
+            let instead = match *t {
+                "weapons" | "weapon_kinds" => " or change weapons from Lua with QM.Weapons.set",
+                "skills" => " or use QM.Skills.set in Lua",
+                "sounds" => " or put the sound files in assets/",
+                _ => "",
+            };
+            Some(ManifestDiagnostic::warning(format!(
+                "qm.toml: {shown} does nothing here: it is a faction's table. Put it in faction.toml{instead}."
+            )))
+        })
+        .collect()
+}
+
+/// The error for something that calls in an [[ordnance]] of these patch files that can't be called in
+/// (a mortar, a grenade that isn't guided), as a faction's gets.
+fn not_called_in(
+    patches: Option<&str>,
+    at: &str,
+    who: &str,
+    id: &str,
+) -> Option<ManifestDiagnostic> {
+    let qm: toml::Value = toml::from_str(patches?).ok()?;
+    let entry = qm
+        .get("ordnance")?
+        .as_array()?
+        .iter()
+        .find(|o| o.get("id").and_then(|i| i.as_str()) == Some(id))?;
+    let kind = entry
+        .get("kind")
+        .and_then(|k| k.as_str())
+        .unwrap_or("thrown");
+    let guided = entry
+        .get("guided")
+        .is_some_and(|g| g.as_bool() != Some(false));
+    let called = match kind {
+        "artillery" | "airstrike" | "drop" | "loiter" | "lands" => true,
+        "thrown" | "rifle" | "launcher" => guided,
+        _ => false,
+    };
+    (!called).then(|| {
+        ManifestDiagnostic::error(format!(
+            "qm.toml: {at}: \"{id}\" is a {kind} ordnance; {who} calls in artillery, an air strike, a drop, a drone or an aircraft, or fires a guided round."
+        ))
+    })
+}
+
 /// `[resources]` and the costs and drains that name them, in qm.toml and faction.toml (a
 /// faction's own are checked with the faction too), and the `resources` feature.
 pub fn resource_diagnostics(
@@ -3493,6 +3912,48 @@ pub fn resource_diagnostics(
                 "{first}. Add \"{feature}\" to \"qm_features\" in mod.json: a QuarterMaster older than 2.4.0 has no resources (and would leave a faction that uses them out)."
             )));
         }
+    }
+    out
+}
+
+/// `[bodies]` in qm.toml (a faction's own is checked with the faction), and the `bodies` feature.
+pub fn body_diagnostics(
+    qm: Option<&toml::Value>,
+    faction: Option<&toml::Value>,
+    listed: &dyn Fn(&str) -> bool,
+    lua_uses: bool,
+) -> Vec<ManifestDiagnostic> {
+    use qm_schema::faction::bodies::{check_bodies, BodyDef};
+    let feature = qm_schema::faction::vanilla::BODIES_FEATURE;
+    let mut out = Vec::new();
+    let table = qm.and_then(|q| q.get("bodies"));
+    if let Some(t) = table {
+        match t
+            .clone()
+            .try_into::<std::collections::BTreeMap<String, BodyDef>>()
+        {
+            Ok(defs) => {
+                check_bodies("qm.toml: bodies", &defs, &mut out);
+            }
+            Err(e) => out.push(ManifestDiagnostic::error(format!(
+                "qm.toml [bodies]: {}",
+                e.to_string().trim_end()
+            ))),
+        }
+    }
+    let first = if table.is_some() {
+        "qm.toml has [bodies]"
+    } else if faction.is_some_and(|f| f.get("bodies").is_some()) {
+        "faction.toml has [bodies]"
+    } else if lua_uses {
+        "The mod's Lua uses QM.Bodies"
+    } else {
+        return out;
+    };
+    if !listed(feature) {
+        out.push(ManifestDiagnostic::warning(format!(
+            "{first}. Add \"{feature}\" to \"qm_features\" in mod.json: QuarterMaster adds the hooks for a soldier's size only for a mod that lists it. Versions before 3.3.0 do not have them, and leave out a faction with [bodies]."
+        )));
     }
     out
 }
@@ -3732,12 +4193,31 @@ pub fn lint_mod_directory(
         mod_dir,
         &installed.manifest.qm_features,
     ));
+    diagnostics.extend(game_option_diagnostics(mod_dir));
     diagnostics.extend(unused_manifest_priority(mod_dir, &installed.manifest));
     diagnostics.extend(translation_diagnostics(mod_dir));
     diagnostics.extend(lua_feature_diagnostics(
         mod_dir,
         &installed.manifest.qm_features,
     ));
+    diagnostics.extend(patch_key_diagnostics(
+        mod_dir,
+        &installed.manifest.qm_features,
+    ));
+    // A key the loader ignores. A file it cannot read at all fails the load below.
+    for (file, text) in patch_file_texts(mod_dir) {
+        diagnostics.extend(
+            qm_core::patch::loader::check_patch_text(&text)
+                .into_iter()
+                .filter(|p| !p.is_error)
+                .map(|p| ManifestDiagnostic::warning(format!("{file}: {}", p.message))),
+        );
+    }
+    if let Some(e) = qm_schema::ModConfigSchema::mistake_in(mod_dir) {
+        diagnostics.push(ManifestDiagnostic::error(format!(
+            "{e}. None of the mod's options, keys and menu entries are there until this is corrected."
+        )));
+    }
 
     // Load patches via a temporary parent structure or directly parse `qm.toml`
     let temp = tempfile::Builder::new()
@@ -3757,6 +4237,14 @@ pub fn lint_mod_directory(
     let mut matched_patches = 0usize;
     let mut zero_match_patches = Vec::new();
     let mut patch_count = 0usize;
+    // Which file of qm/ a patch is in; qm.toml is the usual place.
+    let in_file = |rec: &qm_core::handshake::PatchExecutionRecord| {
+        let path = rec.source_file.replace('\\', "/");
+        match path.split_once('/') {
+            Some((_, file)) if file.starts_with("qm/") => format!(" It is in {file}."),
+            _ => String::new(),
+        }
+    };
 
     match PatchTable::load_strict(temp.path()) {
         Ok(table) => {
@@ -3768,8 +4256,11 @@ pub fn lint_mod_directory(
                     continue;
                 }
                 if let Some(vanilla_src) = vanilla_files.get(clean) {
-                    if let Ok((_, _, records)) = table.apply_prepared(&prepared, clean, vanilla_src)
-                    {
+                    let applied = table.apply_prepared(&prepared, clean, vanilla_src);
+                    if let Err(e) = &applied {
+                        diagnostics.push(ManifestDiagnostic::error(format!("{e}.")));
+                    }
+                    if let Ok((_, _, records)) = applied {
                         for rec in records {
                             if rec.status == PatchOutcomeStatus::Applied {
                                 matched_patches += 1;
@@ -3779,8 +4270,16 @@ pub fn lint_mod_directory(
                                     rec.patch_id, rec.patch_name, rec.target_file
                                 ));
                                 diagnostics.push(ManifestDiagnostic::error(format!(
-                                    "Patch '{}' ({}) had 0 matches on '{}'.",
-                                    rec.patch_name, rec.patch_id, rec.target_file
+                                    "Patch '{}' ({}) had 0 matches on '{}'.{}",
+                                    rec.patch_name, rec.patch_id, rec.target_file, in_file(&rec)
+                                )));
+                            } else if let Some(times) = rec
+                                .expected_count
+                                .filter(|&n| rec.matched_count > 0 && n != rec.matched_count)
+                            {
+                                diagnostics.push(ManifestDiagnostic::warning(format!(
+                                    "Patch '{}' ({}): matches on '{}': {}, times: {times}. Set times to the number of places you mean, or change the pattern.{}",
+                                    rec.patch_name, rec.patch_id, rec.target_file, rec.matched_count, in_file(&rec)
                                 )));
                             }
                         }
@@ -3820,6 +4319,56 @@ pub fn lint_mod_directory(
         zero_match_patches,
         security_report: installed.integrity.security_report,
     })
+}
+
+/// Compiles every Lua file of the mod with the game's Lua, for `qm lint` and the Mod Engine's
+/// full check: a file with a mistake is an error, and the report no longer passes.
+pub fn lint_mod_lua(
+    mod_dir: &Path,
+    lua: &qm_core::compile::LuaCompiler,
+    report: &mut ModLintReport,
+) {
+    use qm_core::patch::{Patch, PatchFile};
+    // A copy patch's file may hold `{{qm:name}}`, which is a value by the time the game reads it.
+    let mut copied: Vec<PathBuf> = Vec::new();
+    for (_, text) in patch_file_texts(mod_dir) {
+        for p in toml::from_str::<PatchFile>(&text).map_or(Vec::new(), |f| f.patches) {
+            if let Patch::Copy(c) = p {
+                let sources = c.sources.into_iter().flatten();
+                copied.extend(sources.flat_map(|s| [mod_dir.join(&s), mod_dir.join("qm").join(&s)]));
+            }
+        }
+    }
+    let vars = regex::Regex::new(r"\{\{(?:qm|quartermaster):\w+\}\}").ok();
+    let hidden = |e: &walkdir::DirEntry| {
+        e.depth() > 0 && e.file_name().to_string_lossy().starts_with('.')
+    };
+    for entry in WalkDir::new(mod_dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| !hidden(e))
+        .filter_map(|e| e.ok())
+    {
+        let path = entry.path();
+        if !path.is_file() || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lua")) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(path) else { continue };
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if let Some(vars) = vars.as_ref().filter(|_| copied.iter().any(|c| c == path)) {
+            text = vars.replace_all(&text, "0").into_owned();
+        }
+        let shown = path.strip_prefix(mod_dir).unwrap_or(path).to_string_lossy();
+        let shown = shown.replace('\\', "/");
+        if let Err(e) = lua.compile(&shown, &text) {
+            let line = e.line.map_or(String::new(), |n| format!(", line {n}"));
+            report.passed = false;
+            report.diagnostics.push(ManifestDiagnostic::error(format!(
+                "{shown}{line}: this Lua does not compile: {}",
+                e.message
+            )));
+        }
+    }
 }
 
 /// Templates from before the built-in menu, asset loading and factions. They hooked game
@@ -4324,11 +4873,53 @@ mod tests {
         for f in ["\"obstacles\"", "\"particles\"", "\"decals\""] {
             assert!(d.iter().any(|x| x.message.contains(f)), "{f}: {d:?}");
         }
+        for keys in [
+            "fixed = [{ rock = 1, x = 900, y = 300 }]",
+            "areas = [{ from = 900, to = 950 }]",
+        ] {
+            let m = tempfile::tempdir().unwrap();
+            fs::write(
+                m.path().join("qm.toml"),
+                format!("[map_types.example_town]\n{keys}\n"),
+            )
+            .unwrap();
+            let d = lua_feature_diagnostics(m.path(), &[]);
+            assert!(
+                d.iter().any(|x| x.message.contains("\"map_groups\"")),
+                "{keys}: {d:?}"
+            );
+        }
         let all = ["obstacles", "particles", "decals", "map_groups"].map(String::from);
         let d = lua_feature_diagnostics(m.path(), &all);
         for f in ["\"obstacles\"", "\"particles\"", "\"decals\""] {
             assert!(!d.iter().any(|x| x.message.contains(f)), "{f}: {d:?}");
         }
+    }
+
+    /// QM.Draw's newer layers and places ask for draw_layers, the others for particles or decals.
+    #[test]
+    fn draw_layer_features() {
+        let m = tempfile::tempdir().unwrap();
+        let lint = |lua: &str, listed: &[&str]| {
+            fs::write(m.path().join("main.lua"), lua).unwrap();
+            let listed: Vec<String> = listed.iter().map(|f| f.to_string()).collect();
+            lua_feature_diagnostics(m.path(), &listed)
+        };
+        for lua in [
+            "QM.Draw.take('soldiers', f)",
+            "QM.Draw.take(\"planes\", f)",
+            "QM.Draw.at(\"sky\", f)",
+        ] {
+            let d = lint(lua, &["particles"]);
+            assert!(
+                d.len() == 1 && d[0].message.contains("Add \"draw_layers\""),
+                "{lua}: {d:?}"
+            );
+            assert!(lint(lua, &["draw_layers"]).is_empty(), "{lua}");
+        }
+        let lua = "QM.Draw.take(\"decals\", f)";
+        assert_eq!(lint(lua, &[]).len(), 1);
+        assert!(lint(lua, &["decals"]).is_empty());
     }
 
     /// Zones, spawns and objectives on a map type each ask for their feature, and
@@ -4428,6 +5019,84 @@ wall_pass = 50
             d.iter().all(|x| !x.message.contains("qm_features")),
             "{d:?}"
         );
+    }
+
+    #[test]
+    fn qm_toml_ordnance_it_cannot_use_lint() {
+        let m = tempfile::tempdir().unwrap();
+        fs::write(m.path().join("a.png"), "png").unwrap();
+        fs::write(
+            m.path().join("qm.toml"),
+            "[manifest]
+version = \"1.0.0\"
+
+[[ordnance]]
+id = \"tube\"
+kind = \"mortar\"
+explosion = \"smoke\"
+
+[[ordnance]]
+id = \"atgm\"
+kind = \"rifle\"
+sprite = \"a.png\"
+guided = true
+
+[abilities.tubes]
+name = \"Tubes\"
+ordnance = \"tube\"
+
+[abilities.missile]
+name = \"Missile\"
+ordnance = \"atgm\"
+
+[conditions.shelled]
+title = \"SHELLED\"
+ordnance = [{ id = \"tube\" }]
+
+[[weapons]]
+reskin = \"m1\"
+
+[units.base]
+sprites = \"base\"
+",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &["ordnance_tables".to_string()]);
+        let has = |t: &str| d.iter().any(|x| x.message.contains(t));
+        assert!(
+            has("abilities.tubes.ordnance: \"tube\" is a mortar ordnance"),
+            "{d:?}"
+        );
+        assert!(has("conditions.shelled.ordnance[0]: \"tube\""), "{d:?}");
+        assert!(!has("abilities.missile"), "a guided round is called in");
+        // The ordnance in a file in qm/.
+        let split = tempfile::tempdir().unwrap();
+        fs::write(
+            split.path().join("qm.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n[abilities.tubes]\nname = \"Tubes\"\nordnance = \"tube\"\n",
+        )
+        .unwrap();
+        fs::create_dir(split.path().join("qm")).unwrap();
+        fs::write(
+            split.path().join("qm/guns.toml"),
+            "[manifest]\nversion = \"1.0.0\"\n[[ordnance]]\nid = \"tube\"\nkind = \"mortar\"\n",
+        )
+        .unwrap();
+        let s = lua_feature_diagnostics(split.path(), &["ordnance_tables".to_string()]);
+        assert!(
+            s.iter().any(|x| x
+                .message
+                .contains("abilities.tubes.ordnance: \"tube\" is a mortar ordnance")),
+            "{s:?}"
+        );
+        assert!(has("\"ordnance_effects\""), "{d:?}");
+        for t in ["[[weapons]]", "[units]"] {
+            let w = d
+                .iter()
+                .find(|x| x.message.starts_with(&format!("qm.toml: {t} does nothing")))
+                .unwrap_or_else(|| panic!("{t}: {d:?}"));
+            assert_eq!(w.severity, DiagnosticSeverity::Warning);
+        }
     }
 
     #[test]
@@ -5196,6 +5865,39 @@ where = { steps = [5, 30] }
         assert!(lua_feature_diagnostics(m.path(), &with)
             .iter()
             .all(|x| !x.message.contains("campaign_where")));
+        // Every other table with one, at any depth.
+        fs::write(
+            m.path().join("qm.toml"),
+            "[manifest]
+version = \"1.0.0\"
+
+[[waves]]
+where = { sectors = [\"aachen\"] }
+units = { grunt = 1 }
+
+[[map.place]]
+object = \"sandbag\"
+looks = [{ file = \"a.png\", where = { steps = [1, 5] } }]
+",
+        )
+        .unwrap();
+        fs::write(
+            m.path().join("faction.toml"),
+            "[[campaign.maps]]
+where = { steps = [5, 30] }
+",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &[]);
+        for want in [
+            "qm.toml has a where block in [map], [waves]. Add \"campaign_where\"",
+            "faction.toml has a where block in [campaign]. Add \"campaign_where\"",
+        ] {
+            assert!(
+                d.iter().any(|x| x.message.starts_with(want)),
+                "{want}: {d:?}"
+            );
+        }
     }
 
     #[test]
@@ -5350,6 +6052,44 @@ vehicle_damage = { tiger = 0.5 }
         assert!(lua_feature_diagnostics(m.path(), &with)
             .iter()
             .all(|x| !x.message.contains("ordnance_vehicle_damage")));
+    }
+
+    #[test]
+    fn crew_looks_and_dismounts_lint() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("looks")).unwrap();
+        fs::write(dir.path().join("looks/bailout.png"), "png").unwrap();
+        let asks = |toml: &str, feature: &str| {
+            fs::write(dir.path().join("faction.toml"), toml).unwrap();
+            let ask = format!("Add \"{feature}\" to");
+            let count = |listed: &[String]| {
+                lua_feature_diagnostics(dir.path(), listed)
+                    .iter()
+                    .filter(|d| d.message.contains(&ask))
+                    .count()
+            };
+            assert_eq!(count(&[feature.to_string()]), 0, "listed: {toml}");
+            count(&[]) == 1
+        };
+        for toml in [
+            "[units.base]\nfolder = \"looks\"\n",
+            "[[units.base.variants]]\nid = \"a\"\nfolder = \"looks\"\n",
+            "[classes.medic]\nfolder = \"looks\"\n",
+            "[classes.medic.frames]\nbailout = \"looks/bailout.png\"\n",
+            "[classes.medic]\nunits = [\"tank_crew\"]\n",
+        ] {
+            assert!(asks(toml, "crews"), "{toml}");
+        }
+        assert!(!asks("[classes.medic]\nunits = [\"para\"]\n", "crews"));
+        let riders = "reskin = \"opel\"\ndismounts = { unit = \"ss\" }\n";
+        for toml in [
+            format!("[[vehicles]]\n{riders}"),
+            format!("[[axis.vehicles]]\n{riders}"),
+            "[[vehicle_variants]]\nof = \"opel\"\ndismounts = { unit = \"ss\" }\n".to_string(),
+        ] {
+            assert!(asks(&toml, "vehicles"), "{toml}");
+        }
+        assert!(!asks("[[vehicles]]\nreskin = \"opel\"\nname = \"Truck\"\n", "vehicles"));
     }
 
     #[test]
@@ -5768,6 +6508,39 @@ label = "Flag"
     }
 
     #[test]
+    fn lint_warns_when_an_option_overwrites_a_setting_of_the_games() {
+        let config = "[[options]]\nid = \"music\"\nlabel = \"Music\"\n\n[[options]]\nid = \"text_cues\"\nlabel = \"Cues\"\n\n[[options]]\nid = \"waves\"\nlabel = \"Waves\"\naliases = [\"maxWave\"]\n\n[[options]]\nid = \"fps\"\nlabel = \"Frames\"\ntype = \"separator\"\n\n[[options]]\nid = \"my_music\"\nlabel = \"My music\"\n";
+        let (_m, r) = linted(&[("qm.toml", EMPTY_TOML), ("config.toml", config)]);
+        let text: Vec<_> = said(&r)
+            .into_iter()
+            .filter(|m| m.contains("overwrites"))
+            .collect();
+        assert_eq!(text.len(), 3, "{text:?}");
+        assert!(text[0].contains("\"music\"") && text[0].contains("(player.option_music)"));
+        assert!(text[1].contains("(player.option_textCues)"));
+        assert!(text[2].contains("\"waves\"") && text[2].contains("(mnb3Tomnb2_maxWave)"));
+
+        // The list is the game's.
+        let base = qm_schema::dev_decompile!();
+        if !base.join("main.lua").is_file() {
+            eprintln!("skipping: decompiled game sources not found");
+            return;
+        }
+        let re = regex::Regex::new(r"\b(?:player\.option_|mnb3Tomnb2_)([A-Za-z]+)").unwrap();
+        let mut game = std::collections::BTreeSet::new();
+        for dir in [base.clone(), base.join("includes")] {
+            for file in fs::read_dir(dir).unwrap().flatten() {
+                if file.path().extension().is_some_and(|e| e == "lua") {
+                    let code = fs::read(file.path()).unwrap();
+                    let code = String::from_utf8_lossy(&code);
+                    game.extend(re.captures_iter(&code).map(|c| c[1].to_string()));
+                }
+            }
+        }
+        assert_eq!(game, GAME_OPTIONS.iter().map(|s| s.to_string()).collect());
+    }
+
+    #[test]
     fn lint_warns_when_a_text_option_is_used_without_its_feature_name() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(
@@ -5903,6 +6676,16 @@ label = "Flag"
         assert_eq!(d.len(), 1);
         assert!(d[0].message.contains("\"mod_save\""), "{}", d[0].message);
         assert!(lua_feature_diagnostics(m.path(), &["mod_save".to_string()]).is_empty());
+        // QM.Files.
+        fs::write(
+            m.path().join("tally.lua"),
+            "local text = QM.Files.read(\"example_mod\", \"names.txt\")\n",
+        )
+        .unwrap();
+        let d = lua_feature_diagnostics(m.path(), &[]);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].message.contains("\"mod_files\""), "{}", d[0].message);
+        assert!(lua_feature_diagnostics(m.path(), &["mod_files".to_string()]).is_empty());
         // QuarterMaster's buff numbers, in qm.toml or the Lua.
         let b = tempfile::tempdir().unwrap();
         fs::write(
@@ -7155,6 +7938,119 @@ id = \"t34\"
         );
     }
 
+    /// A mod folder with these files, and what the full check says of it.
+    fn linted(files: &[(&str, &str)]) -> (tempfile::TempDir, ModLintReport) {
+        let m = tempfile::tempdir().unwrap();
+        for (name, text) in files {
+            let path = m.path().join("Mod").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let game = HashMap::from([("main.lua".to_string(), "one\ntwo\n".to_string())]);
+        let report = lint_mod_directory(&m.path().join("Mod"), &game).unwrap();
+        (m, report)
+    }
+
+    fn said(report: &ModLintReport) -> Vec<&str> {
+        report.diagnostics.iter().map(|d| d.message.as_str()).collect()
+    }
+
+    const EMPTY_TOML: &str = "[manifest]\nversion = \"1.0.0\"\n";
+
+    /// The files in `qm/` are checked as qm.toml is, a finding names its file, and what one file
+    /// names may stand in another.
+    #[test]
+    fn lint_reads_every_patch_file() {
+        let whole = "[manifest]\nversion = \"1.0.0\"\n[resources.grit]\nlabel = \"Grit\"\nmax = 10\nscope = \"commander\"\n";
+        let more = "[manifest]\nversion = \"1.0.0\"\n[strings]\n\"a\" = \"b\"\n[abilities.rush]\nname = \"Rush\"\ncooldown = 5\ncost = { grit = 1 }\n[[pattern]]\ntarget = \"main.lua\"\npattern = \"three\"\nposition = \"after\"\npayload = \"x\"\n";
+        let (_m, r) = linted(&[("qm.toml", whole), ("qm/more.toml", more)]);
+        let text = said(&r);
+        let has = |start: &str| text.iter().any(|m| m.starts_with(start));
+        assert!(has("qm/more.toml has [strings]. Add \"strings\""), "{text:?}");
+        assert!(has("qm/more.toml has [abilities]. Add \"abilities\""), "{text:?}");
+        assert!(has("qm/more.toml writes patches in the short form"), "{text:?}");
+        assert!(!text.iter().any(|m| m.contains("grit")), "{text:?}");
+        assert!(
+            text.iter().any(|m| m.contains("had 0 matches") && m.ends_with("It is in qm/more.toml.")),
+            "{text:?}"
+        );
+    }
+
+    /// The names of the features patches need, and of `QM.Map`, `QM.Sprites` and the events.
+    #[test]
+    fn lint_asks_for_the_features_of_patches() {
+        let toml = "[manifest]\nversion = \"1.0.0\"\n[sprites.top_m1]\nscale = 0.5\n[[patches]]\n[patches.pattern]\ntarget = \"main.lua\"\npattern = \"one\"\nposition = \"at\"\npayload = \"one\\nmore\"\napply_as = \"edits\"\nstack = \"last\"\n[[patches]]\n[patches.regex]\ntarget = \"main.lua\"\npattern = \"two\"\nposition = \"after\"\npayload = \"x\"\nanchors = [{ pattern = \"one\" }]\n[[overrides]]\npatch = \"a:b\"\nstack_below = \"c:d\"\n[[asset_choices]]\nkey = \"sounds/a\"\nwinner = \"a\"\n";
+        let lua = "QM.Map.place({})\nQM.Sprites.setSize(a, 1, 1)\nQM.Events.on(\"skill_level\", f)\n";
+        let (_m, r) = linted(&[("qm.toml", toml), ("lua/a.lua", lua)]);
+        let asked: Vec<&str> = said(&r).into_iter().filter_map(requested_feature).collect();
+        for f in [
+            "anchors", "regex_anchors", "stack_hint", "apply_as", "overrides", "stack_rules",
+            "asset_choices", "sprite_sizes", "placed_objects", "combat_events",
+        ] {
+            assert!(asked.contains(&f), "{f}: {asked:?}");
+        }
+        // QM.Maps is another module, and soldier_fired comes with combat_events.
+        let lua = "QM.Maps.define({})\nQM.Events.on(\"soldier_fired\", f)\n";
+        let m = tempfile::tempdir().unwrap();
+        fs::write(m.path().join("a.lua"), lua).unwrap();
+        let listed = ["combat_events".to_string()];
+        let d = lua_feature_diagnostics(m.path(), &listed);
+        let asked: Vec<&str> = d.iter().filter_map(|d| requested_feature(&d.message)).collect();
+        assert!(!asked.contains(&"placed_objects") && !asked.contains(&"era_weapons"), "{asked:?}");
+    }
+
+    /// A wrong `times`, an ignored key and a config.toml that cannot be read.
+    #[test]
+    fn lint_reports_times_keys_and_config_mistakes() {
+        let toml = "[manifest]\nversion = \"1.0.0\"\n[[patches]]\n[patches.pattern]\nid = \"m:a\"\nname = \"A\"\ntarget = \"main.lua\"\npattern = \"one\"\nposition = \"after\"\npayload = \"x\"\ntimes = 2\nanchors = [{ witin = \"a:b\", pattern = \"two\" }]\n";
+        let config = "name = \"E\"\n\n[[options]]\nid = \"a\"\ntype = \"checkbox\"\n";
+        let (_m, r) = linted(&[("qm.toml", toml), ("config.toml", config)]);
+        let text = said(&r);
+        assert!(!r.passed);
+        assert!(text.contains(&"Patch 'A' (m:a): matches on 'main.lua': 1, times: 2. Set times to the number of places you mean, or change the pattern."), "{text:?}");
+        assert!(text.contains(&"qm.toml: Unknown key `patches.0.pattern.anchors.0.witin`: the loader ignores it."), "{text:?}");
+        assert!(text.iter().any(|m| m.starts_with("config.toml, line 3: missing field `label`")), "{text:?}");
+        // `[config]` in qm.toml is no unknown key, and its mistakes are found too.
+        let own = format!("{EMPTY_TOML}[config]\nname = \"E\"\n[[config.options]]\nid = \"a\"\n");
+        let (_m, r) = linted(&[("qm.toml", &own)]);
+        let text = said(&r);
+        assert_eq!(text.iter().filter(|m| m.contains("config")).count(), 1, "{text:?}");
+        assert!(text.iter().any(|m| m.starts_with("[config] in qm.toml, line 5:")), "{text:?}");
+    }
+
+    /// Every Lua file is compiled with the game's Lua; a copy's file may hold a `[vars]` name.
+    #[test]
+    fn lint_compiles_the_lua_files() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Some(lua) = [qm_schema::dev_game!(), root.join("../../game")]
+            .iter()
+            .find_map(|d| qm_core::compile::LuaCompiler::find(d))
+            .and_then(|p| qm_core::compile::LuaCompiler::load(&p).ok())
+        else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        let toml = format!("{EMPTY_TOML}[vars]\nLIMIT = \"5\"\n[[patches]]\n[patches.copy]\ntarget = \"main.lua\"\nposition = \"append\"\nsources = [\"lua/add.lua\"]\n");
+        let good = [
+            ("qm.toml", toml.as_str()),
+            ("lua/add.lua", "local limit = {{qm:LIMIT}}\n"),
+            ("lua/ok.lua", "return 1\n"),
+        ];
+        let (m, mut r) = linted(&good);
+        assert!(r.passed, "{:?}", said(&r));
+        lint_mod_lua(&m.path().join("Mod"), &lua, &mut r);
+        assert!(r.passed, "{:?}", said(&r));
+        fs::write(m.path().join("Mod/lua/ok.lua"), "return 1\nif x then\n").unwrap();
+        lint_mod_lua(&m.path().join("Mod"), &lua, &mut r);
+        assert!(!r.passed);
+        assert!(
+            said(&r).iter().any(|m| m.starts_with("lua/ok.lua, line 2: this Lua does not compile: ")
+                || m.starts_with("lua/ok.lua, line 3: this Lua does not compile: ")),
+            "{:?}",
+            said(&r)
+        );
+    }
+
     #[test]
     fn lints_and_watches_asset_only_mod() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -7225,6 +8121,33 @@ id = \"t34\"
             !d.iter().any(|x| x.message.contains("Add \"ai_hook\"")),
             "{d:?}"
         );
+    }
+
+    #[test]
+    fn bodies_lint() {
+        let qm: toml::Value =
+            toml::from_str("[bodies.sarge]\nradius = 900\n[bodies.sarg]\nring = 2\n").unwrap();
+        let none = |_: &str| false;
+        let all = |_: &str| true;
+        let text = |d: Vec<ManifestDiagnostic>| -> String {
+            d.into_iter().map(|d| d.message + "\n").collect()
+        };
+        let d = text(body_diagnostics(Some(&qm), None, &none, true));
+        for want in [
+            "qm.toml: bodies.sarge.radius: a number from 0 to 300, not 900",
+            "qm.toml: bodies.sarg: \"sarg\" is not one",
+            "qm.toml has [bodies]. Add \"bodies\"",
+        ] {
+            assert!(d.contains(want), "{want}: {d}");
+        }
+        let typo: toml::Value = toml::from_str("[bodies.sarge]\nsize = 2\n").unwrap();
+        assert!(text(body_diagnostics(Some(&typo), None, &all, false)).contains("`size`"));
+        assert!(
+            text(body_diagnostics(None, Some(&typo), &none, false)).contains("faction.toml has")
+        );
+        assert!(text(body_diagnostics(None, None, &none, true)).contains("uses QM.Bodies"));
+        assert!(body_diagnostics(None, None, &none, false).is_empty());
+        assert!(body_diagnostics(None, Some(&typo), &all, true).is_empty());
     }
 
     #[test]

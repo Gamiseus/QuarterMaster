@@ -221,6 +221,28 @@ fn a_failed_required_patch_skips_the_patch_and_what_needs_it() {
     assert!(!skipped_for_requirement(record(&r, "base")));
 }
 
+/// A wrong count under `on_failure = "warn"` still puts the code in, so what needs it runs.
+#[test]
+fn a_required_patch_with_a_wrong_count_counts_as_applied() {
+    let counted = |policy: OnFailurePolicy| {
+        let mut p = base();
+        if let Patch::Pattern(x) = &mut p {
+            x.times = Some(2);
+            x.on_failure = policy;
+        }
+        table(vec![p, follow(&["core:base"])])
+    };
+    let r = run(&counted(OnFailurePolicy::Warn), A, A_SRC);
+    assert_eq!(record(&r, "base").status, PatchOutcomeStatus::CountMismatch);
+    assert_eq!(record(&r, "follow").status, PatchOutcomeStatus::Applied);
+    assert!(r.text.contains("cfg.speed = 5") && r.text.contains("cfg.extra = true"));
+    // Under skip_patch nothing went in.
+    let r = run(&counted(OnFailurePolicy::SkipPatch), A, A_SRC);
+    let f = record(&r, "follow");
+    assert_eq!(f.status, PatchOutcomeStatus::SkippedByPolicy);
+    assert_eq!(r.text, A_SRC);
+}
+
 #[test]
 fn a_disabled_required_patch_skips_the_patch() {
     let t = table(vec![disabled(base()), follow(&["core:base"])]);

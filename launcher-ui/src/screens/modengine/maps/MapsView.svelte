@@ -133,6 +133,14 @@
     void loadChoices();
   });
 
+  // The mod's qm.toml changed on disk: its map types are listed again, and one read again built.
+  $effect(() => {
+    if (mapEdits.fileRev) untrack(() => void loadChoices());
+  });
+  $effect(() => {
+    if (mapEdits.readRev) untrack(() => void build());
+  });
+
   // The map type picked: read for the editor (edits held for it are kept). Only another map
   // type reads it again; open() reads the store's state, which must not run this again.
   $effect(() => {

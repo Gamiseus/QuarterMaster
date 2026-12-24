@@ -9,7 +9,7 @@
   ],
   "description": "Pattern patches in the three positions, a pattern of two lines, and patches in the short form sorted into groups for the Patches tab.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "short_patches"
   ]

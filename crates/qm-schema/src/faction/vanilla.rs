@@ -293,6 +293,9 @@ pub fn game_ability(name: &str) -> Option<u32> {
         .map(|i| i as u32 + 1)
 }
 
+/// The game's abilities spent before a battle, on a new draw: their buttons in one do nothing.
+pub const BRIEFING_ABILITIES: &[&str] = &["tactical_advantage", "westpointer"];
+
 /// What an ability's numbers grow by for each rarity tier above the first.
 pub const ABILITY_PER_RARITY: &[&str] = &[
     "shots", "minutes", "cooldown", "time", "reveal", "heal", "soldiers",
@@ -468,72 +471,72 @@ pub fn map_builder(name: &str) -> Option<(&'static str, &'static str, u32)> {
 /// The game's battle-condition numbers (`player.bcMod*`) a condition's `bc_mods` sets:
 /// `(name, field, flag, what it does)`. A flag is 1 (on) or 0; every one is 0 after `bcReset`.
 pub const BC_MODS: &[(&str, &str, bool, &str)] = &[
-    ("allies_speed", "bcModAlliesSpeed", false, "Added to the move speed of the player's soldiers (about 50 to 95)."),
+    ("allies_speed", "bcModAlliesSpeed", false, "Added to the move speed of the player's soldiers (85 for most, less the weapon's bulk)."),
     ("axis_speed", "bcModAxisSpeed", false, "Added to the move speed of the Germans."),
     ("allies_detect", "bcModAlliesDetect", false, "Percent more sight range for the Allies."),
     ("axis_detect", "bcModAxisDetect", false, "Percent more sight range for the Germans."),
     ("allies_jam", "bcModAlliesJam", false, "Percent more chance an Allied weapon jams."),
     ("axis_jam", "bcModAxisJam", false, "Percent more chance a German weapon jams."),
-    ("allies_burst_length", "bcModAlliesBurstLength", false, "Percent more rounds in an Allied burst, for weapons with a burst bonus."),
-    ("axis_burst_length", "bcModAxisBurstLength", false, "Percent more rounds in a German burst, for weapons with a burst bonus."),
+    ("allies_burst_length", "bcModAlliesBurstLength", false, "Percent more rounds in an Allied burst, for a soldier with a burst bonus from a buff."),
+    ("axis_burst_length", "bcModAxisBurstLength", false, "Percent more rounds in a German burst, for a soldier with a burst bonus from a buff."),
     ("allies_surprised", "bcModAlliesSurprised", false, "Percent slower Allied reactions."),
     ("axis_surprised", "bcModAxisSurprised", false, "Percent slower German reactions."),
-    ("allies_morale_regen", "bcModAlliesMoraleRegen", false, "Added to the 25% chance an Allied soldier under 50 morale gets a point back."),
-    ("allies_morale_buff", "bcModAlliesMoraleBuff", false, "Added to the Allies' morale as the battle starts."),
-    ("allies_max_health", "bcModAlliesMaxHealth", false, "Added to the most health of the Allied soldiers there as the battle starts."),
-    ("axis_max_health", "bcModAxisMaxHealth", false, "Added to the most health of the Germans there as the battle starts."),
-    ("allies_hp_bonus", "bcModAlliesHpBonus", false, "Added to the health of the Allied soldiers there as the battle starts."),
+    ("allies_morale_regen", "bcModAlliesMoraleRegen", false, "Added to the 24% chance an Allied soldier under 50 morale gets a point back at each check."),
+    ("allies_morale_buff", "bcModAlliesMoraleBuff", false, "Added to the squad's morale as the battle starts."),
+    ("allies_max_health", "bcModAlliesMaxHealth", false, "Added to the most health of the player's soldiers as the battle starts, and their health is refilled to it."),
+    ("axis_max_health", "bcModAxisMaxHealth", false, "Added to the most health of the Germans there as the battle starts, and their health is refilled to it."),
+    ("allies_hp_bonus", "bcModAlliesHpBonus", false, "Added to the squad's health as the battle starts."),
     ("axis_skill", "bcModAxisSkill", false, "Added to the skill of the Germans there as the battle starts."),
-    ("axis_troop_bonus", "bcModAxisTroopBonus", false, "Added to how many Germans the battle keeps on the field (30, or 45 in a full assault)."),
-    ("allies_no_air", "bcModAlliesNoAir", false, "Percent chance an Allied air asset is cancelled; 100 is always."),
+    ("axis_troop_bonus", "bcModAxisTroopBonus", false, "Added to how many Germans the battle starts with (30, or 45 in a full assault)."),
+    ("allies_no_air", "bcModAlliesNoAir", false, "Percent chance an Allied air call is cancelled; 100 is always. The strafing runs of a German counter-attack go by it too."),
     ("axis_no_air", "bcModAxisNoAir", false, "Percent chance a German air attack is cancelled; 100 is always."),
-    ("axis_air_repeat", "bcModAxisAirRepeat", false, "Percent chance a German air attack comes again; above 0, a Luftwaffe squad joins too."),
+    ("axis_air_repeat", "bcModAxisAirRepeat", false, "Percent chance a German strafing run, Stuka or leaflet drop comes again; above 0, a Luftwaffe squad joins too."),
     ("axis_no_gear", "bcModAxisNoGear", false, "Percent chance a new German soldier comes without special gear."),
-    ("allies_traverse", "bcModAlliesTraverse", false, "Each second, this times 3 in 1000 chance an Allied vehicle drives across the front."),
-    ("axis_traverse", "bcModAxisTraverse", false, "Each second, this times 3 in 1000 chance a German vehicle drives across."),
+    ("allies_traverse", "bcModAlliesTraverse", false, "Each second, a chance of 3 times this, less 1, in 1000 that an Allied vehicle crosses the field."),
+    ("axis_traverse", "bcModAxisTraverse", false, "Each second, a chance of 3 times this, less 1, in 1000 that a German vehicle crosses the field."),
     ("arty", "bcModArty", false, "Each second, this in 240 chance of a German barrage somewhere on the field."),
-    ("spawn_fj", "bcModSpawnFJ", false, "Percent chance a German death brings a paratrooper drop at the Allied front."),
-    ("spawn_jagers", "bcModSpawnJagers", false, "Percent chance a German death brings 4 to 8 Jager."),
+    ("spawn_fj", "bcModSpawnFJ", false, "Percent chance a German death brings a paratrooper drop at the Allied front. Above 0, a drop zone may also be placed on the map."),
+    ("spawn_jagers", "bcModSpawnJagers", false, "Percent chance a German death brings 4 to 8 Jager behind the Allied front. In the Campaign, no more come than are left from earlier battles."),
     ("spawn_haltrack_on_death", "bcModSpawnHaltrackOnDeath", false, "Percent chance a German death brings a German halftrack."),
     ("gravy", "bcModGravy", false, "Percent chance a German death brings an Allied Weasel."),
     ("partisan", "bcModPartisan", false, "Percent chance partisans join when an Allied soldier spots an enemy."),
-    ("replacement", "bcModReplacement", false, "How many dead squad members a fresh recruit replaces."),
+    ("replacement", "bcModReplacement", false, "This many dead squad members are each replaced by a recruit at the start line."),
     ("field_increase", "bcModfieldIncrease", false, "Percent longer map."),
-    ("team_cap", "bcModTeamCap", false, "Win with at least this many in the squad for double experience, else half; while above 0, morale losses are doubled."),
+    ("team_cap", "bcModTeamCap", false, "Win with at least this many in the squad for double experience; with fewer it stays as it is. Above 0, a squad member's death costs those near him at least twice the morale."),
     ("time_cap", "bcModTimeCap", false, "Win within this many seconds for double experience, else none."),
-    ("xp_gift", "bcModXpGift", false, "Experience given as the battle starts."),
-    ("extra_item", "bcModExtraItem", false, "More items in supply drops and crates, and one free supply drop."),
-    ("voluntold", "bcModVoluntold", false, "This many of the first soldiers start with less morale and a little experience."),
+    ("xp_gift", "bcModXpGift", false, "Experience given to the commander as the battle starts."),
+    ("extra_item", "bcModExtraItem", false, "More items in supply crates, and one free supply drop within 12 minutes."),
+    ("voluntold", "bcModVoluntold", false, "This many of the first soldiers start with 5 less morale and a little experience."),
     ("master_sniper", "bcModMasterSniper", false, "This many Germans there at the start become elite snipers."),
     ("spear_tip", "bcModSpearTip", false, "This many more Germans in one group."),
     ("rear_gear", "bcModRearGear", false, "This many fewer Germans at the start."),
     ("pak88", "bcMod88", false, "This many 88 guns on the map."),
-    ("pak40", "bcModPak40", false, "This many Pak 40 guns on the map."),
+    ("pak40", "bcModPak40", false, "This many Pak 38 guns on the map (the game's text calls them Pak 38/40)."),
     ("pak36", "bcModPak36", false, "This many Pak 36 guns on the map."),
     ("jeep", "bcModJeep", false, "This many Allied jeeps."),
     ("stuart", "bcModStuart", false, "This many Allied Stuarts."),
     ("mine", "bcModMine", false, "This many minefields."),
     ("uxo", "bcModUXO", false, "This many unexploded shells and their craters."),
-    ("fort", "bcModFort", false, "Sandbag walls added (above 0) or taken away (below 0)."),
-    ("flag_all_enemies", "bcModFlagAllEnemies", false, "The German vehicles are marked for 30 seconds each, and spotter planes fly."),
-    ("night", "bcModNight", true, "Night: dark, half sight range, short muzzle-flash marking, no German counter-attacks."),
+    ("fort", "bcModFort", false, "Above 0: this many sandbag walls added. Below 0, whatever the number: most of the map's sandbags and trenches removed."),
+    ("flag_all_enemies", "bcModFlagAllEnemies", false, "The German vehicles are marked for 30 seconds per point, and spotter planes fly."),
+    ("night", "bcModNight", true, "Night: dark, half sight range (not with the IR StG 44), short muzzle-flash marking, no German counter-attacks."),
     ("rain", "bcModRain", true, "Rain: its particles and sound; small fires may go out."),
     ("dark_clouds", "bcModDarkClouds", true, "Clouds over the field; thunder with rain."),
-    ("blind", "bcModBlind", true, "The briefing hides the battle conditions."),
-    ("assault", "bcModAssault", true, "A full assault: 45 Germans placed near the end line, Allied troops alongside."),
+    ("blind", "bcModBlind", true, "The briefing hides the battle conditions. Set here it usually comes too late: use like = \"no_brief\"."),
+    ("assault", "bcModAssault", true, "A full assault: 45 Germans near the end line, and Allied paratroopers alongside the squad."),
     ("last_stand", "bcModLastStand", true, "The Germans hold near the end line."),
-    ("brandies", "bcModBrandies", true, "Brandenburgers in the Allied lines."),
-    ("escort", "bcModEscort", true, "A new lieutenant to keep alive, for double experience."),
-    ("link", "bcModLink", true, "Link up within 5 minutes for double experience, else none."),
+    ("brandies", "bcModBrandies", true, "Six Brandenburg soldiers in place of the battle's other Germans."),
+    ("escort", "bcModEscort", true, "A new lieutenant to keep alive for double experience, else none."),
+    ("link", "bcModLink", true, "Reach the middle of the map within 5 minutes for double experience, else none."),
     ("supply", "bcModSupply", true, "Carry the supply crate for double experience, else none."),
     ("titan", "bcModTitan", true, "A howitzer duel: two on each side."),
-    ("tiger_fight", "bcModTigerFight", true, "A Tiger, and a Sherman platoon after it."),
-    ("tank_hunter", "bcModTankHunter", true, "A German tank-hunter crew may come when an Allied vehicle fires."),
+    ("tiger_fight", "bcModTigerFight", true, "A Tiger, then a Sherman platoon."),
+    ("tank_hunter", "bcModTankHunter", true, "Each time an Allied vehicle fires, a 2% chance of a German tank-hunter crew."),
     ("maverick", "bcModMaverick", true, "Three free Allied planes."),
-    ("standard", "bcModStandard", true, "Allied weapons other than the M1 and BAR are swapped for them."),
+    ("standard", "bcModStandard", true, "Allied soldiers with captured German weapons or training Springfields get the M1 (gunners the BAR)."),
     ("start_boys", "bcModStartBoys", true, "A Boys anti-tank rifle at the start."),
     ("start_gun_crate", "bcModStartGunCrate", true, "A gun crate at the start."),
-    ("wire_cutter", "bcModWireCutter", true, "Allied soldiers carry wire cutters."),
+    ("wire_cutter", "bcModWireCutter", true, "The player's soldiers carry wire cutters."),
 ];
 
 /// The game's numbers a condition cannot set, and why: `(name, field, why)`.
@@ -670,9 +673,9 @@ pub const WEAPONS: &[(&str, usize)] = &[
     ("zb26", 0),
     ("m1919", 0),
     ("vicker", 0),
-    ("mg42", 0),
-    ("mg15", 0),
-    ("mg34", 0),
+    ("mg42", 1),
+    ("mg15", 1),
+    ("mg34", 1),
     ("tommy", 0),
     ("stenMKVI", 1),
     ("sten", 0),
@@ -680,11 +683,11 @@ pub const WEAPONS: &[(&str, usize)] = &[
     ("johnson", 0),
     ("m3", 0),
     ("m38", 0),
-    ("mp40", 0),
+    ("mp40", 1),
     ("mp41", 0),
     ("ppsh41", 0),
     ("stg44", 0),
-    ("irstg44", 6),
+    ("irstg44", 7),
     ("fg42", 0),
     ("shotgun", 9),
     ("slamShotgun", 1),
@@ -896,6 +899,16 @@ pub const STEADY_MORALE_FEATURE: &str = "steady_morale";
 /// The feature name a mod lists for the menus mods share, `QM.UI` (3.2.0).
 pub const UI_FEATURE: &str = "ui";
 
+/// The feature name a mod lists for `QM.Draw`'s soldiers, animals, vehicles and planes, and for
+/// `QM.Draw.at`: the hooks come only for a mod that lists it (3.3.0).
+pub const DRAW_LAYERS_FEATURE: &str = "draw_layers";
+
+/// The feature name a mod lists for `QM.Files`: the mods in the game and their files (3.3.0).
+pub const MOD_FILES_FEATURE: &str = "mod_files";
+
+/// The feature name a mod lists for `[bodies]` and `QM.Bodies`: a soldier's size in play (3.3.0).
+pub const BODIES_FEATURE: &str = "bodies";
+
 /// The vehicles with a main gun in a turret, which `fixed_gun` can fix in the hull.
 pub const TURRET_GUN_VEHICLES: &[&str] = &[
     "sherman",
@@ -1099,36 +1112,48 @@ pub fn vehicles(side: Side) -> &'static [&'static str] {
 pub const VEHICLE_STATS: &[(&str, &str, &str)] = &[
     ("health", "health", "Hit points; max_health follows unless set."),
     ("max_health", "maxHealth", "Hit points when repaired to full."),
-    ("armor", "armor", "1: soft-skinned (rifle fire can kill the crew); 2: armoured (only anti-tank weapons hurt it)."),
-    ("speed", "speed", "Top speed."),
-    ("pivot_speed", "pivotSpeed", "How fast the hull turns."),
-    ("turret_speed", "turretSpeed", "How fast the turret turns."),
-    ("turret_fov", "turretFOV", "How wide the turret looks for targets, in degrees."),
-    ("vehicle_fov", "vehicleFOV", "How wide the hull looks for targets, in degrees."),
-    ("detect_range", "detectRange", "How far it sees."),
-    ("skill", "skill", "The crew's aim."),
-    ("morale", "morale", "The crew's morale."),
-    ("max_morale", "maxMorale", "The crew's highest morale."),
-    ("reload_time", "reloadTime", "Seconds between main gun shots."),
-    ("at_dam", "atDam", "Main gun damage against vehicles (game: 75; 125 Sherman and Churchill; 150 Tiger and Panther; 175 M10, M5 and Pak 88)."),
-    ("cannon_ammo", "cannonAmmo", "Main gun rounds."),
-    ("coax_damage", "coaxDamage", "Machine-gun damage."),
-    ("coax_max_burst", "coaxMaxBurst", "Rounds in a machine-gun burst."),
+    ("armor", "armor", "1: soft-skinned (rifle fire can kill the crew); 2: armoured (rifle fire does nothing; explosions and anti-tank weapons hurt it)."),
+    ("speed", "speed", "Top speed in pixels a second."),
+    ("pivot_speed", "pivotSpeed", "How fast the hull turns, in radians a second."),
+    ("turret_speed", "turretSpeed", "How fast the turret turns, in radians a second."),
+    ("turret_fov", "turretFOV", "How far to either side of straight ahead the turret looks for soldiers, in degrees (360: all round)."),
+    ("vehicle_fov", "vehicleFOV", "How far to either side of straight ahead the hull looks for soldiers, in degrees (360: all round)."),
+    ("detect_range", "detectRange", "How far it sees, in pixels."),
+    ("skill", "skill", "The crew's aim: about the chance in 100 that a main gun shot hits, before bonuses."),
+    ("morale", "morale", "No effect on a crew."),
+    ("max_morale", "maxMorale", "No effect on a crew."),
+    ("reload_time", "reloadTime", "Least seconds between main gun shots; the game adds up to as much again at random."),
+    ("at_dam", "atDam", "The most a direct hit by the main gun takes off a vehicle, rolled from 1 (game: 75; 125 Sherman and Churchill; 150 Tiger and Panther; 175 M10, M5 and Pak 88)."),
+    ("cannon_ammo", "cannonAmmo", "Main gun rounds. Classic and Trench mode use none up."),
+    ("coax_damage", "coaxDamage", "No effect: the game rolls the same damage whatever it is."),
+    ("coax_max_burst", "coaxMaxBurst", "A machine-gun burst is 3 rounds to this plus 2."),
     ("coax_max_burst_timer", "coaxMaxBurstTimer", "Seconds between machine-gun rounds."),
-    ("coax_current_ammo", "coaxCurrentAmmo", "Machine-gun rounds loaded."),
-    ("coax_max_ammo", "coaxMaxAmmo", "Machine-gun rounds carried."),
-    ("second_turret_damage", "secondTurretDamage", "Second gun damage, on vehicles that have one."),
-    ("second_turret_max_burst", "secondTurretMaxBurst", "Rounds in a second-gun burst."),
-    ("rockets", "rockets", "Rockets loaded, on rocket launchers."),
-    ("max_rockets", "maxRockets", "Rockets in a full load."),
-    ("rockets_rof", "rocketsROF", "Seconds between rockets."),
-    ("operational_timer", "operationalTimer", "Seconds it stays before it leaves (999: it stays)."),
-    ("no_fire_timer", "noFireTimer", "Seconds after it arrives before it may fire."),
-    ("max_passengers", "maxPassengers", "Soldiers it carries."),
+    ("coax_current_ammo", "coaxCurrentAmmo", "Machine-gun rounds loaded as it arrives. Every reload loads 250."),
+    ("coax_max_ammo", "coaxMaxAmmo", "No effect: the machine gun never runs out for good."),
+    ("second_turret_damage", "secondTurretDamage", "No effect: the half-track's second gun sets its own when it is fitted."),
+    ("second_turret_max_burst", "secondTurretMaxBurst", "No effect: the half-track's second gun sets its own when it is fitted."),
+    ("rockets", "rockets", "Rockets loaded, for nebel and landMattress only. A salvo starts only with a full load, so set 0 or max_rockets."),
+    ("max_rockets", "maxRockets", "Rockets in a full load, for nebel and landMattress only."),
+    ("rockets_rof", "rocketsROF", "Seconds between rockets, for nebel and landMattress only."),
+    ("operational_timer", "operationalTimer", "Seconds it stays before it leaves (999: it stays). Classic and Trench mode send none away for it."),
+    ("no_fire_timer", "noFireTimer", "How many of its decisions pass after it arrives before it may fire. It decides every one to two seconds."),
+    ("max_passengers", "maxPassengers", "No effect: the game never checks it. dismounts sets the riders."),
     ("smoke", "smoke", "Smoke grenades it can pop."),
-    ("extinguisher", "extinguisher", "Fire extinguishers."),
+    ("extinguisher", "extinguisher", "No effect: no vehicle uses one."),
     ("small_arms_kill", "qmSmallArmsKill", "Chance in 100 that a rifle or machine-gun hit destroys it outright (game: 25 for the Goliath, 0 for the rest; 100: every hit)."),
-    ("crew_hit", "qmCrewHit", "Chance in 100 that a rifle or machine-gun hit on a soft-skinned vehicle (armor 1) hits its crew, plus the shooter's soft-skin bonus (game: 25; 100: every hit)."),
+    ("crew_hit", "qmCrewHit", "Chance in 100 that a rifle or machine-gun hit on a soft-skinned vehicle (armor 1) hits a crewman or rider (game: 25; 100: every hit). A tenth of the shooter's soft-skin bonus is added. The horse cart never rolls it."),
+];
+
+/// The vehicle numbers the game keeps and never goes by.
+pub const VEHICLE_STATS_WITHOUT_EFFECT: &[&str] = &[
+    "morale",
+    "max_morale",
+    "coax_damage",
+    "coax_max_ammo",
+    "second_turret_damage",
+    "second_turret_max_burst",
+    "max_passengers",
+    "extinguisher",
 ];
 
 /// The vehicle numbers that are chances in 100.
@@ -1351,6 +1376,24 @@ const fn obj(
         destroyed,
     }
 }
+
+/// The objects that keep their builder's cover whatever `cover` says: QM.Map builds them aside
+/// and moves them.
+pub const OWN_COVER: &[&str] = &[
+    "church",
+    "bigHouse",
+    "barn",
+    "farmHouse",
+    "smallHouse",
+    "tinyHouse",
+    "manor",
+    "workshop",
+    "tent",
+    "woodBunker",
+    "concreteBunker",
+    "ruins",
+    "ruinedTower",
+];
 
 /// The game's map objects `place` and `QM.Map.place` put down, read from the game's builders
 /// (`mapBuild.lua`, `createSandBagWall2`) and its `destruction`.

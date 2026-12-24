@@ -16,10 +16,11 @@ const HARNESS: &str = include_str!("map_preview.lua");
 
 /// The Campaign's sectors in order: QuarterMaster's key (`QM.Where`, what `[campaign]`'s
 /// `where = { sectors = [...] }` takes), the game's name, and the first and last
-/// step of the Campaign it is built for (`generateBiome`, by `player.gainz`). Every
-/// step of a sector is built the same (measured: one seed, any step of the sector, the same
-/// draws), so a sector is built as its last step, with all its progress switched on (the
-/// anti-tank guns from step 6, for one).
+/// step of the Campaign it is built for (`generateBiome`, by `player.gainz`). A sector is
+/// built as its last step, with all its progress switched on. Its map type is the same at every
+/// step, but some things go by the step: the anti-tank guns `mapReset` adds from step 6, the
+/// ground of Vire from 50, and the mud and snow of the Hurtgen Forest and the Ardenne from the
+/// sector's third step (`bcChecks.lua`).
 pub const CAMPAIGN_SECTORS: &[(&str, &str, u32, u32)] = &[
     ("omaha_beach", "Omaha Beach", 1, 1),
     ("aure_valley", "Aure Valley", 2, 4),

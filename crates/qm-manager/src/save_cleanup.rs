@@ -8,10 +8,11 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
 
 use qm_core::compile::LuaCompiler;
 use qm_core::handshake::write_file_atomic;
-use qm_schema::{mod_save_field, SaveSummary, SerDocument};
+use qm_schema::{mod_save_field, SaveSummary, SerDocument, MOD_SAVE_PREFIX};
 use serde::{Deserialize, Serialize};
 
 use crate::save_fields::{leftovers, LeftoverFields};
@@ -62,6 +63,14 @@ pub fn leftovers_of(stamped: &BTreeMap<String, Vec<String>>, enabled: &[String])
     )
 }
 
+/// The keys of a save's root table, in file order (None: an entry without one).
+fn root_keys(raw: &str) -> Result<Vec<Option<String>>, String> {
+    Ok(SerDocument::root_entry_spans(raw)?
+        .into_iter()
+        .map(|e| e.key)
+        .collect())
+}
+
 impl QuarterMasterPaths {
     /// The mods enabled in any profile that uses save slot `slot_id`. A value of a mod one
     /// of them still loads is not a leftover.
@@ -77,19 +86,40 @@ impl QuarterMasterPaths {
         mods
     }
 
-    /// The stamp fields of slot `slot_id`'s save (`stamped_fields`); empty without a save.
+    /// The stamp fields of slot `slot_id`'s Campaign, Classic and Mazocore saves
+    /// (`stamped_fields`) together; empty without a stamped save.
     pub fn slot_stamped_fields(
         &self,
         slot_id: &str,
     ) -> Result<BTreeMap<String, Vec<String>>, String> {
-        match self.slot_save_file(slot_id) {
-            Some(file) => {
-                let raw = fs::read_to_string(&file)
-                    .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
-                stamped_fields(&raw)
+        let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (file, raw) in self.game_saves(slot_id)? {
+            let stamped = match stamped_fields(&raw) {
+                // A damaged Classic or Mazocore save does not hide what the Campaign's has.
+                Err(_) if !file.ends_with("saveMNB3.lua") => continue,
+                other => other?,
+            };
+            for (id, fields) in stamped {
+                let known = all.entry(id).or_default();
+                known.extend(fields);
+                known.sort();
+                known.dedup();
             }
-            None => Ok(BTreeMap::new()),
         }
+        Ok(all)
+    }
+
+    /// The slot's saves QuarterMaster stamped or a mod wrote into, with their text.
+    fn game_saves(&self, slot_id: &str) -> Result<Vec<(PathBuf, String)>, String> {
+        let mut saves = Vec::new();
+        for file in self.slot_game_saves(slot_id) {
+            let raw = fs::read_to_string(&file)
+                .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
+            if raw.contains("_qm_meta") || raw.contains(MOD_SAVE_PREFIX) {
+                saves.push((file, raw));
+            }
+        }
+        Ok(saves)
     }
 
     /// Removes `fields` from slot `slot_id`'s save (D86). Every field must be one Clean up
@@ -104,18 +134,16 @@ impl QuarterMasterPaths {
         if fields.is_empty() {
             return Err("No value was chosen to clean up.".to_string());
         }
-        let file = self
-            .slot_save_file(slot_id)
-            .ok_or_else(|| "This save slot has no save file.".to_string())?;
-        let raw = fs::read_to_string(&file)
-            .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
-        let left = leftovers_of(&stamped_fields(&raw)?, &self.slot_enabled_mods(slot_id));
+        let left = leftovers_of(
+            &self.slot_stamped_fields(slot_id)?,
+            &self.slot_enabled_mods(slot_id),
+        );
         if let Some(f) = fields.iter().find(|f| !left.cleanable.contains(f)) {
             return Err(format!(
                 "'{f}' cannot be cleaned up: it is not a value one removed mod alone left in this save."
             ));
         }
-        self.cut_root_fields(slot_id, &file, &raw, fields, compiler)
+        self.cut_root_fields(slot_id, fields, compiler)
     }
 
     /// Removes mod `mod_id`'s `QM.Save` data from slot `slot_id`'s save, whether or not the
@@ -126,26 +154,23 @@ impl QuarterMasterPaths {
         mod_id: &str,
         compiler: Option<&LuaCompiler>,
     ) -> Result<SaveCleanup, String> {
-        let file = self
-            .slot_save_file(slot_id)
-            .ok_or_else(|| "This save slot has no save file.".to_string())?;
-        let raw = fs::read_to_string(&file)
-            .map_err(|e| format!("Failed to read {}: {e}", file.display()))?;
         let field = mod_save_field(mod_id);
-        let summary = SaveSummary::from_ser_str("saveMNB3.lua", &raw)?;
-        if !summary.mod_data.iter().any(|d| d.field == field) {
+        let mut found = false;
+        for (_, raw) in self.game_saves(slot_id)? {
+            found |= root_keys(&raw)?.contains(&Some(field.clone()));
+        }
+        if !found {
             return Err(format!("This save has no data of the mod '{mod_id}'."));
         }
-        self.cut_root_fields(slot_id, &file, &raw, &[field], compiler)
+        self.cut_root_fields(slot_id, &[field], compiler)
     }
 
-    /// The save without the root entries `fields`: a backup first, the entries cut out byte
-    /// for byte, the result parsed again and loaded with the game's Lua, and only then written.
+    /// The slot's saves without the root entries `fields`: a backup first, the entries cut out
+    /// byte for byte, each result parsed again and loaded with the game's Lua, and only when all
+    /// are good written.
     fn cut_root_fields(
         &self,
         slot_id: &str,
-        file: &std::path::Path,
-        raw: &str,
         fields: &[String],
         compiler: Option<&LuaCompiler>,
     ) -> Result<SaveCleanup, String> {
@@ -156,38 +181,54 @@ impl QuarterMasterPaths {
 
         let backup = self.create_save_backup_strict(slot_id, CLEANUP_BACKUP_LABEL)?;
 
-        let keys: Vec<&str> = fields.iter().map(String::as_str).collect();
-        let (text, removed) = SerDocument::remove_root_keys(raw, &keys)?;
+        let mut removed: Vec<String> = Vec::new();
+        let mut cleaned: Vec<(PathBuf, String)> = Vec::new();
+        for (file, raw) in self.game_saves(slot_id)? {
+            let has = root_keys(&raw)?;
+            let keys: Vec<&str> = fields
+                .iter()
+                .filter(|f| has.contains(&Some((*f).clone())))
+                .map(String::as_str)
+                .collect();
+            if keys.is_empty() {
+                continue;
+            }
+            let (text, cut) = SerDocument::remove_root_keys(&raw, &keys)?;
+            // The new text must be the old one without exactly those entries.
+            SerDocument::parse(&text)
+                .map_err(|e| format!("The cleaned save does not parse: {e}"))?;
+            let expected: Vec<Option<String>> = has
+                .into_iter()
+                .filter(|k| !k.as_deref().is_some_and(|k| keys.contains(&k)))
+                .collect();
+            if root_keys(&text)? != expected {
+                return Err(
+                    "The cleaned save lost or kept the wrong values; nothing was changed."
+                        .to_string(),
+                );
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            compiler.compile(&name, &text).map_err(|e| {
+                format!(
+                    "The game's Lua does not load the cleaned save: {}",
+                    e.message
+                )
+            })?;
+            for key in cut {
+                if !removed.contains(&key) {
+                    removed.push(key);
+                }
+            }
+            cleaned.push((file, text));
+        }
         if removed.len() != fields.len() {
             return Err(
                 "Not every chosen value was found in the save; nothing was changed.".to_string(),
             );
         }
-        // The new text must be the old one without exactly those entries.
-        SerDocument::parse(&text).map_err(|e| format!("The cleaned save does not parse: {e}"))?;
-        let keys_of = |t: &str| -> Result<Vec<Option<String>>, String> {
-            Ok(SerDocument::root_entry_spans(t)?
-                .into_iter()
-                .map(|e| e.key)
-                .collect())
-        };
-        let expected: Vec<Option<String>> = keys_of(raw)?
-            .into_iter()
-            .filter(|k| !k.as_deref().is_some_and(|k| keys.contains(&k)))
-            .collect();
-        if keys_of(&text)? != expected {
-            return Err(
-                "The cleaned save lost or kept the wrong values; nothing was changed.".to_string(),
-            );
+        for (file, text) in &cleaned {
+            write_file_atomic(file, text.as_bytes())?;
         }
-        compiler.compile("saveMNB3.lua", &text).map_err(|e| {
-            format!(
-                "The game's Lua does not load the cleaned save: {}",
-                e.message
-            )
-        })?;
-
-        write_file_atomic(file, text.as_bytes())?;
         Ok(SaveCleanup {
             removed,
             backup_id: backup.id,
@@ -331,6 +372,79 @@ return {rank=4,mod_save_gone=_[4],mod_save_kept=_[5],_qm_meta={profile_id=\"p\",
             .clean_save(&id, &["mod_save_gone".to_string()], Some(&lua))
             .unwrap();
         assert_eq!(done.removed, ["mod_save_gone"]);
+    }
+
+    /// Classic and Mazocore have saves of their own, with their own stamp and mod data.
+    #[test]
+    fn mod_data_of_the_classic_and_mazocore_saves_is_shown_and_removed() {
+        const CLASSIC: &str = "local _={}
+_[2]={\"mod_save_gone\"}
+_[1]={gone=_[2]}
+_[3]={wave=2}
+_[4]={best=9}
+return {maxWave=4,mod_save_gone=_[3],mod_save_kept=_[4],_qm_meta={profile_id=\"p\",fields=_[1]},currentWave=9}";
+        const MAZOCORE: &str = "return {mazocore={x=1},mod_save_kept={best=2,runs=1},rank=1}";
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, file) = slot(temp.path());
+        let id = slot_id(&paths);
+        let classic = file.with_file_name("saveMNB2.lua");
+        let mazocore = file.with_file_name("saveMazocore.lua");
+        fs::write(&classic, CLASSIC).unwrap();
+        fs::write(&mazocore, MAZOCORE).unwrap();
+
+        let shown = paths.inspect_save_profile(&id).unwrap();
+        assert_eq!(shown.rank, 4, "the figures are the Campaign's");
+        let data: Vec<(&str, String)> = shown
+            .mod_data
+            .iter()
+            .map(|d| (d.mod_id.as_str(), d.keys.join(",")))
+            .collect();
+        assert_eq!(
+            data,
+            [("gone", "wave".to_string()), ("kept", "best,runs".to_string())]
+        );
+        let left = leftovers_of(
+            &paths.slot_stamped_fields(&id).unwrap(),
+            &paths.slot_enabled_mods(&id),
+        );
+        assert_eq!(left.cleanable, ["gone_a", "gone_b", "mod_save_gone"]);
+
+        let Some(lua) = game_lua() else {
+            eprintln!("lua51.dll not found; skipped");
+            return;
+        };
+        // One clean up across the Campaign's save and Classic's.
+        let done = paths
+            .clean_save(
+                &id,
+                &["gone_b".to_string(), "mod_save_gone".to_string()],
+                Some(&lua),
+            )
+            .unwrap();
+        assert_eq!(done.removed, ["gone_b", "mod_save_gone"]);
+        let read = |f: &std::path::Path| fs::read_to_string(f).unwrap();
+        assert_eq!(read(&file), SAVE.replace("gone_b=_[5],", ""));
+        let without = CLASSIC.replace("mod_save_gone=_[3],", "");
+        assert_eq!(read(&classic), without);
+        let backup = paths
+            .saves_dir
+            .join(&id)
+            .join("backups")
+            .join(&done.backup_id);
+        assert_eq!(read(&backup.join("saveMNB2.lua")), CLASSIC);
+
+        let done = paths.remove_mod_data(&id, "kept", Some(&lua)).unwrap();
+        assert_eq!(done.removed, ["mod_save_kept"]);
+        assert_eq!(read(&classic), without.replace("mod_save_kept=_[4],", ""));
+        assert_eq!(
+            read(&mazocore),
+            MAZOCORE.replace("mod_save_kept={best=2,runs=1},", "")
+        );
+        assert!(paths
+            .inspect_save_profile(&id)
+            .unwrap()
+            .mod_data
+            .is_empty());
     }
 
     #[test]

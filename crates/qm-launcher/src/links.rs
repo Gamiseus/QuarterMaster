@@ -254,6 +254,7 @@ pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
                         profile_id: profile.clone(),
                         method: None,
                         without_mods: false,
+                        without_backup: false,
                     };
                     if let Err(e) = svc.game_launch(req) {
                         log::warn!("--launch {profile}: {}", e.message);

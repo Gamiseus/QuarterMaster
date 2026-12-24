@@ -12,7 +12,7 @@ use qm_manager::{
 use qm_schema::{compare_saves, generate_mod_json_schema, generate_qm_toml_schema};
 use qm_service::ops::modpacks::{ModpackPreview, ModpackSource};
 use qm_service::testing::{NullSink, RecordingSink};
-use qm_service::{GameStage, JobId, LaunchRequest, QmError, QmEvent, Service, Win32Probe};
+use qm_service::{ErrorKind, GameStage, JobId, LaunchRequest, QmError, QmEvent, Service, Win32Probe};
 
 fn print_help() {
     let templates: Vec<String> = qm_manager::templates::templates()
@@ -34,9 +34,10 @@ MAKING A MOD
 {templates}
   lint <mod_dir> [--fix]
         Check one mod before you release it: mod.json, every patch run against the game's
-        own files (a pattern that matches nothing is an error), faction.toml, and a list
-        of what the code can do (run programs, use the network, ...). --fix lists the
-        feature names the mod uses in mod.json's qm_features.
+        own files (a pattern that matches nothing is an error), its Lua compiled with the
+        game's Lua, config.toml, faction.toml, and a list of what the code can do (run
+        programs, use the network, ...). --fix lists the feature names the mod uses in
+        mod.json's qm_features.
   faction check <mod_dir> [--json]
         Check a faction mod's faction.toml and files, and list what it changes.
   language check <folder-or-zip>
@@ -50,24 +51,27 @@ MAKING A MOD
 
 TESTING MODS TOGETHER
   validate [--mod-dir <folder>] [--json]
-        Work out the load order and run every enabled mod's patches together, without the
-        game. Reports patches that fail and conflicts between mods, with suggested fixes.
-        --mod-dir checks a folder of mods instead of the active profile.
+        Work out the load order of a folder of mods and run all their patches together,
+        without the game. Reports patches that fail and conflicts between mods, with
+        suggested fixes. The folder is --mod-dir, else your workspace mods folder when one
+        is set, else the active profile's mods.
   test-patches [--target <file.lua>] [--mod-dir <folder>]
         List, for each game file, the patches that ran on it, in order, with their result.
         --target shows one file only.
   watch [--relaunch]
         Keep watching the workspace mods folder and run validate each time a file is
-        saved. --relaunch also starts the game again. Stop with Ctrl+C.
+        saved. --relaunch also starts the game. One that qm watch started is closed and
+        started again; any other is left alone. Stop with Ctrl+C.
   launch [--profile <id>] [--vanilla] [--steam | --direct]
         Start the game with a profile (default: the active one). --vanilla starts it
-        without mods. Waits until the game closes.
+        without mods, with the save backed up first. Waits until the game closes.
 
 LIBRARY, PROFILES AND SAVES
   status                               Game path and version, installed mods, profiles, recent crashes.
   import <zip-or-folder> [--unmanaged] Copy a mod (or a pack of several) into the library.
                                        --unmanaged accepts a folder with no mod files in it.
   sync-workspace [<folder>]            Copy every mod of the workspace mods folder into the library.
+                                       On the Workspace side the library links to the folder instead.
   verify-library                       Check that no installed mod's files were changed.
   profile list | activate <id> | clone <src> <new_id> [<name>] | diff <a> <b>
   profile export-code <id>             Print a share code (QM2-...) for a profile.
@@ -396,10 +400,11 @@ fn cmd_status(paths: &QuarterMasterPaths) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_launch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
-    let settings = paths.load_settings();
-    let mut profile_id = settings.active_profile_id.clone();
+/// The profile, method and `--vanilla` (without mods) of `qm launch`'s arguments.
+fn launch_args(active: String, args: &[String]) -> (String, Option<LaunchMethod>, bool) {
+    let mut profile_id = active;
     let mut method_override = None;
+    let mut without_mods = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -410,17 +415,58 @@ fn cmd_launch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String>
                     profile_id = val.clone();
                 }
             }
-            "--vanilla" | "-v" => method_override = Some(LaunchMethod::Vanilla),
+            "--vanilla" | "-v" => without_mods = true,
             "--steam" => method_override = Some(LaunchMethod::SteamUrl),
             "--direct" => method_override = Some(LaunchMethod::DirectExe),
             _ => {}
         }
         i += 1;
     }
+    (profile_id, method_override, without_mods)
+}
 
+fn cmd_launch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
+    let active = paths.load_settings().active_profile_id;
+    let (profile_id, method_override, without_mods) = launch_args(active, args);
     let svc = new_service(paths);
-    start_launch(&svc, &profile_id, method_override)?;
-    wait_for_game(&svc)
+    start_launch(&svc, &profile_id, method_override, without_mods)?;
+    let ended = wait_for_game(&svc);
+    offer_to_put_the_save_back(&svc);
+    ended
+}
+
+/// A yes or no question on the console; `None` when nobody is there to answer.
+fn ask(question: &str) -> Option<bool> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return None;
+    }
+    print!("{question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).ok()?;
+    Some(line.trim().eq_ignore_ascii_case("y") || line.trim().eq_ignore_ascii_case("yes"))
+}
+
+/// After a launch without the profile's mods: the save can go back to its backup. With nobody to
+/// ask, the launcher asks the next time it opens.
+fn offer_to_put_the_save_back(svc: &Service) {
+    let Some(offer) = svc.save_put_back_offer() else {
+        return;
+    };
+    println!("The save was backed up before this launch without mods.");
+    let Some(put_back) = ask("Put it back as it was? Progress made in this run is lost.") else {
+        println!(
+            "To put it back: qm save restore {} {}",
+            offer.slot_id, offer.backup_id
+        );
+        return;
+    };
+    match svc.save_put_back_answer(&offer, put_back) {
+        Ok(()) if put_back => println!("The save is back to how it was before the launch."),
+        Ok(()) => {}
+        Err(e) => eprintln!("{}", fmt_err(&e)),
+    }
 }
 
 fn new_service(paths: &QuarterMasterPaths) -> Service {
@@ -432,7 +478,8 @@ fn start_launch(
     svc: &Service,
     profile_id: &str,
     method: Option<LaunchMethod>,
-) -> Result<(), String> {
+    without_mods: bool,
+) -> Result<GameStage, String> {
     // Never recover under a live game; game_status also attaches to a running game.
     if svc.game_status().is_busy() {
         return Err(fmt_err(&QmError::game_running()));
@@ -442,13 +489,23 @@ fn start_launch(
         Ok(None) => {}
         Err(e) => return Err(fmt_err(&e)),
     }
-    svc.game_launch(LaunchRequest {
+    let mut req = LaunchRequest {
         profile_id: profile_id.to_string(),
         method,
-        without_mods: false,
-    })
-    .map(|_| ())
-    .map_err(|e| fmt_err(&e))
+        without_mods,
+        without_backup: false,
+    };
+    let mut started = svc.game_launch(req.clone());
+    if let Err(e) = &started {
+        if e.kind == ErrorKind::BackupFailed {
+            println!("{}", fmt_err(e));
+            if ask("Launch without a backup of the save?") == Some(true) {
+                req.without_backup = true;
+                started = svc.game_launch(req);
+            }
+        }
+    }
+    started.map(|st| st.stage).map_err(|e| fmt_err(&e))
 }
 
 fn fmt_err(e: &QmError) -> String {
@@ -489,20 +546,25 @@ fn wait_for_game(svc: &Service) -> Result<(), String> {
     }
 }
 
-/// Simulates `table`, compiling patched files with the game's `lua51.dll` when it is found.
-fn simulate_with_compile_check(
-    table: &PatchTable,
-    vanilla: &std::collections::HashMap<String, String>,
-    game_exe: Option<&Path>,
-) -> qm_manager::SimulationReport {
-    let lua = game_exe
+/// The game's own Lua (`lua51.dll` beside the exe), when it is there.
+fn game_lua(game_exe: Option<&Path>) -> Option<qm_core::compile::LuaCompiler> {
+    game_exe
         .and_then(Path::parent)
         .and_then(qm_core::compile::LuaCompiler::find)
         .and_then(|p| {
             qm_core::compile::LuaCompiler::load(&p)
                 .map_err(|e| eprintln!("{e}"))
                 .ok()
-        });
+        })
+}
+
+/// Simulates `table`, compiling patched files with the game's `lua51.dll` when it is found.
+fn simulate_with_compile_check(
+    table: &PatchTable,
+    vanilla: &std::collections::HashMap<String, String>,
+    game_exe: Option<&Path>,
+) -> qm_manager::SimulationReport {
+    let lua = game_lua(game_exe);
     simulate_and_analyze_patches_with(
         table,
         vanilla,
@@ -547,21 +609,13 @@ fn cmd_validate(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), Strin
             .join("Mods")
     };
 
-    let installed = paths.list_installed_mods();
-    let manifests: Vec<_> = installed.into_iter().map(|m| m.manifest).collect();
-    let load_order = resolve_load_order(
-        &manifests,
-        &Default::default(),
-        &Default::default(),
-        Some(&game_ver),
-    );
-
     let table = PatchTable::load_strict(&target_mod_dir).map_err(|e| {
         format!(
             "Failed to load patches from {}: {e:#}",
             target_mod_dir.display()
         )
     })?;
+    let load_order = load_order_of(&table, &game_ver);
     let sim =
         simulate_with_compile_check(&table, &vanilla_files, settings.game_exe_path.as_deref());
 
@@ -631,6 +685,39 @@ fn cmd_validate(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), Strin
     print!("{}", conflicts_text(&sim.conflicts));
 
     Ok(())
+}
+
+/// The load order of the mods `table` was read from, with the priorities they got there.
+fn load_order_of(table: &PatchTable, game_ver: &str) -> qm_manager::LoadOrderResolution {
+    use qm_schema::ModManifest;
+    let mut priorities = std::collections::HashMap::new();
+    let manifests: Vec<ModManifest> = table
+        .mods
+        .iter()
+        .map(|m| {
+            let mut manifest =
+                ModManifest::from_path(&m.base.join("mod.json")).unwrap_or_else(|_| {
+                    // A zip, or a folder with no mod.json: what the loader read of it.
+                    let name = m.name.clone().unwrap_or_else(|| m.folder.clone());
+                    let version = m.version.clone().unwrap_or_else(|| "0.0.0".to_string());
+                    let mut out = ModManifest::new(m.id.clone(), name, version);
+                    out.load_priority = m.priority;
+                    let r = &mut out.relationships;
+                    let any = |id: &String| (id.clone(), "*".to_string());
+                    r.requires = m.requires.iter().map(any).collect();
+                    r.load_after = m.load_after.iter().cloned().collect();
+                    r.load_before = m.load_before.iter().cloned().collect();
+                    r.provides = m.provides.iter().cloned().collect();
+                    out
+                });
+            manifest.id = m.id.clone();
+            if manifest.load_priority != m.priority {
+                priorities.insert(m.id.clone(), m.priority);
+            }
+            manifest
+        })
+        .collect();
+    resolve_load_order(&manifests, &priorities, &Default::default(), Some(game_ver))
 }
 
 /// The conflicts section of `test-patches`. Info notes (severity "info": `multi_match`, the
@@ -797,7 +884,12 @@ fn cmd_sync_workspace(paths: &QuarterMasterPaths, args: &[String]) -> Result<(),
         .ok_or_else(|| "Workspace mods directory not specified or detected.".to_string())?;
     let synced = paths.sync_workspace_mods(&dir)?;
     println!(
-        "Synced {} mod(s) from {} into library:",
+        "{} {} mod(s) from {} into library:",
+        if paths.workspace_mode {
+            "Linked"
+        } else {
+            "Synced"
+        },
         synced.len(),
         dir.display()
     );
@@ -1036,6 +1128,10 @@ fn cmd_lint(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> {
     let settings = paths.load_settings();
     let (_gv, vanilla_files) = paths.load_vanilla_lua_files(settings.game_exe_path.as_deref())?;
     let mut report = lint_mod_directory(Path::new(dir), &vanilla_files)?;
+    match game_lua(settings.game_exe_path.as_deref()) {
+        Some(lua) => qm_manager::devtools::lint_mod_lua(Path::new(dir), &lua, &mut report),
+        None => println!("The game's lua51.dll was not found, so the Lua files were not compiled."),
+    }
     if fix {
         qm_service::ops::studio::list_requested_features(Path::new(dir), &mut report.diagnostics)
             .map_err(|e| e.to_string())?;
@@ -1485,9 +1581,12 @@ fn cmd_watch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> 
         return Ok(());
     }
 
-    let relaunch_svc = relaunch.then(|| new_service(paths));
+    let mut game = relaunch.then(|| WatchedGame::new(new_service(paths)));
     loop {
         std::thread::sleep(std::time::Duration::from_secs(2));
+        if let Some(game) = game.as_mut() {
+            game.follow();
+        }
         let res = paths.poll_dev_watch_changes(last_ms);
         if let Some(now_ms) = res["now_epoch_ms"].as_u64() {
             last_ms = now_ms;
@@ -1495,14 +1594,111 @@ fn cmd_watch(paths: &QuarterMasterPaths, args: &[String]) -> Result<(), String> 
         if res["changed"].as_bool() == Some(true) {
             println!("[QM Watch] Change detected: {:?}", res["changed_files"]);
             let _ = cmd_validate(paths, &[]);
-            if relaunch {
+            if let Some(game) = game.as_mut() {
                 let settings = paths.load_settings();
-                if let Some(svc) = relaunch_svc.as_ref() {
-                    if let Err(e) = start_launch(svc, &settings.active_profile_id, None) {
-                        eprintln!("[QM Watch] Relaunch failed: {e}");
-                    }
+                match game.start_again(&settings.active_profile_id, &close_game) {
+                    Ok(note) => println!("[QM Watch] {note}"),
+                    Err(e) => eprintln!("[QM Watch] Relaunch failed: {e}"),
                 }
             }
+        }
+    }
+}
+
+/// The game `qm watch --relaunch` starts: it closes only one it started itself.
+struct WatchedGame {
+    svc: Service,
+    /// Started, but Steam has not shown its process yet.
+    starting: bool,
+    /// The process of the game it started, while that runs.
+    pid: Option<u32>,
+}
+
+impl WatchedGame {
+    fn new(svc: Service) -> Self {
+        WatchedGame {
+            svc,
+            starting: false,
+            pid: None,
+        }
+    }
+
+    /// Takes in how the game it started is doing, and returns the stage.
+    fn follow(&mut self) -> GameStage {
+        let stage = self.svc.game_status().stage;
+        self.note(&stage);
+        stage
+    }
+
+    fn note(&mut self, stage: &GameStage) {
+        match stage {
+            GameStage::Running { pid } if self.starting => {
+                self.pid = Some(*pid);
+                self.starting = false;
+            }
+            GameStage::Running { pid } if self.pid == Some(*pid) => {}
+            GameStage::Deploying | GameStage::WaitingForSteam => {}
+            _ => {
+                self.pid = None;
+                self.starting = false;
+            }
+        }
+    }
+
+    /// Waits up to two minutes until `done` says so of the stage.
+    fn wait(&mut self, done: impl Fn(&Self, &GameStage) -> bool) -> Result<GameStage, String> {
+        for _ in 0..480 {
+            let stage = self.follow();
+            if done(self, &stage) {
+                return Ok(stage);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        Err("The game did not answer in time.".to_string())
+    }
+
+    /// Starts the game, after closing the one started before with `close`. A game started any
+    /// other way is left alone.
+    fn start_again(
+        &mut self,
+        profile_id: &str,
+        close: &dyn Fn(u32),
+    ) -> Result<&'static str, String> {
+        let stage = self.wait(|me, _| !me.starting)?;
+        if let GameStage::Running { pid } = stage {
+            if self.pid != Some(pid) {
+                return Ok("The game that runs was not started by qm watch, so it is left alone. Close it, and the next save starts the game.");
+            }
+            println!("[QM Watch] Closing the game to start it again.");
+            close(pid);
+        }
+        self.wait(|_, stage| matches!(stage, GameStage::Idle | GameStage::Failed { .. }))?;
+        let stage = start_launch(&self.svc, profile_id, None, false)?;
+        self.starting = true;
+        self.note(&stage);
+        Ok("The game starts with the changes.")
+    }
+}
+
+/// Closes the game as its window's close button does, so it saves; after ten seconds by force.
+fn close_game(pid: u32) {
+    use qm_service::process::ProcessProbe;
+    let runs = || Win32Probe.find_game() == Some(pid);
+    for force in [false, true] {
+        if !runs() {
+            return;
+        }
+        let mut kill = std::process::Command::new("taskkill");
+        kill.args(["/PID", &pid.to_string()]);
+        if force {
+            kill.arg("/F");
+        }
+        let _ = kill.stdout(std::process::Stdio::null()).status();
+        for _ in 0..40 {
+            if !runs() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
     }
 }
@@ -1547,6 +1743,92 @@ mod tests {
         }
         assert_eq!(shown("Pack\u{1b}[2J\r\nName", 64), "Pack[2JName");
         assert_eq!(shown("abcdef", 3), "abc...");
+    }
+
+    /// An empty folder of its own under the temp folder.
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("qm-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `qm validate --mod-dir` orders the mods of the folder it checks, a zip's too.
+    #[test]
+    fn validate_orders_the_mods_of_the_folder() {
+        let dir = temp_dir("order");
+        for (id, more) in [
+            ("addon", r#", "load_priority": 10, "relationships": {"requires": {"base": ">=2.0.0"}}"#),
+            ("base", r#", "load_priority": 80"#),
+        ] {
+            let m = dir.join(id);
+            std::fs::create_dir_all(&m).unwrap();
+            let json = format!(r#"{{"id": "{id}", "name": "{id}", "version": "1.0.0"{more}}}"#);
+            std::fs::write(m.join("mod.json"), json).unwrap();
+            let copy = "[manifest]\nversion = \"1.0.0\"\n\n[[copy]]\ntarget = \"main.lua\"\nposition = \"append\"\npayload = \"-- x\"\n";
+            std::fs::write(m.join("qm.toml"), copy).unwrap();
+        }
+        let order = load_order_of(&PatchTable::load_strict(&dir).unwrap(), "1.0");
+        let ids: Vec<&str> = order.ordered_mods.iter().map(|m| m.mod_id.as_str()).collect();
+        assert_eq!(ids, ["base", "addon"]);
+        assert!(
+            order.diagnostics.iter().any(|d| d.kind == "version_mismatch"),
+            "{:?}",
+            order.diagnostics
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `qm watch --relaunch` closes the game it started and starts it again; a game started any
+    /// other way is left alone.
+    #[test]
+    fn relaunch_closes_only_the_game_it_started() {
+        use qm_service::testing::FakeProbe;
+        let dir = temp_dir("relaunch");
+        let game = dir.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("mnb.exe"), b"MZ").unwrap();
+        let paths = QuarterMasterPaths::resolve(Some(&dir.join("data")));
+        paths.ensure_directories();
+        let mut settings = paths.load_settings();
+        settings.game_exe_path = Some(game.join("mnb.exe"));
+        settings.default_launch_method = LaunchMethod::DirectExe;
+        paths.save_settings(&settings).unwrap();
+        let probe = Arc::new(FakeProbe::new());
+        let svc = Service::new(paths, Arc::new(NullSink), probe.clone());
+        let mut watched = WatchedGame::new(svc);
+        let closed = std::cell::RefCell::new(Vec::new());
+        let close = |pid: u32| {
+            closed.borrow_mut().push(pid);
+            probe.exit(pid);
+        };
+
+        // Someone else's game.
+        probe.set_running(Some(7));
+        let said = watched.start_again(&settings.active_profile_id, &close).unwrap();
+        assert!(said.contains("left alone"), "{said}");
+        assert!(closed.borrow().is_empty());
+        probe.exit(7);
+        let over = |s: &GameStage| matches!(s, GameStage::Idle | GameStage::Failed { .. });
+        watched.wait(|_, s| over(s)).unwrap();
+
+        // Its own: started, then closed and started again.
+        for started in 1..=2 {
+            let said = watched.start_again(&settings.active_profile_id, &close).unwrap();
+            assert!(said.contains("with the changes"), "{said}");
+            assert!(watched.pid.is_some());
+            assert_eq!(closed.borrow().len(), started - 1);
+        }
+
+        // Closed by hand, and another one opened: not its own any more.
+        probe.exit(watched.pid.unwrap());
+        watched.wait(|_, s| over(s)).unwrap();
+        probe.set_running(Some(9));
+        let said = watched.start_again(&settings.active_profile_id, &close).unwrap();
+        assert!(said.contains("left alone"), "{said}");
+        assert_eq!(closed.borrow().len(), 1);
+        probe.exit(9);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn conflict(
@@ -1597,6 +1879,20 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Zero broken anchors"), "{text}");
+    }
+
+    #[test]
+    fn launch_vanilla_starts_without_mods_by_any_method() {
+        let args = |list: &[&str]| {
+            let list: Vec<String> = list.iter().map(|a| a.to_string()).collect();
+            launch_args("main".into(), &list)
+        };
+        assert_eq!(args(&[]), ("main".into(), None, false));
+        assert_eq!(args(&["--vanilla"]), ("main".into(), None, true));
+        assert_eq!(
+            args(&["--vanilla", "--profile", "b", "--steam"]),
+            ("b".into(), Some(LaunchMethod::SteamUrl), true)
+        );
     }
 
     #[test]

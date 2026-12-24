@@ -1,0 +1,20 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A vest that halves shots and fragments, a sniper's poison that takes health for ten seconds, and a big sergeant who is easier to hit.",
+  "category": "Gameplay",
+  "game_version": ">=1.0",
+  "qm_features": [
+    "short_patches",
+    "damage_hook",
+    "bodies",
+    "events",
+    "combat_events"
+  ]
+}

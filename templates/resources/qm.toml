@@ -3,7 +3,9 @@
 # The Allies' scouts and snipers carry sniperscopes that run on a battery, every Allied
 # soldier has stamina for a sprint, gunners carry a count of rounds, and the commander spends
 # command points on an air recon. resources.lua gives the sprint and the rounds' cost.
-# mod.json lists "resources" and "events" in qm_features.
+# mod.json lists "resources" for [resources] and the costs, "buffs" and "buff_auras" for the
+# sniperscope, "abilities" and "ability_kinds" for the air recon, and "skills", "weapon_kinds" and
+# "events" for resources.lua.
 # Change first: the numbers of each resource, and what costs what.
 # Wiki: https://gamiseus.github.io/wiki/resources/#resources-resources
 

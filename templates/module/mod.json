@@ -7,7 +7,10 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Your own Lua file, loaded with the game, called every frame and wrapping a game function, and a file of functions added to a game file.",
+  "description": "Your own Lua file, loaded with the game and called every frame, that wraps a game function and reads names from a text file, and a file of functions added to a game file.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0",
+  "qm_features": [
+    "mod_files"
+  ]
 }

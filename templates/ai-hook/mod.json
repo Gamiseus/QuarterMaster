@@ -9,7 +9,7 @@
   ],
   "description": "The Axis fought with QM.AI: snipers that pick out officers and radiomen and stay put, officers who stop to point out the enemy, a rush at the start of each wave, and tanks that hunt Allied vehicles.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ai_hook",
     "events"

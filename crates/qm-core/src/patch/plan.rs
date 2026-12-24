@@ -41,7 +41,7 @@ pub struct PlanReport {
     /// Skipped entries and other notes about the plan (D17).
     pub plan_warnings: Vec<String>,
     /// Notes about the mods: renamed duplicate ids (D29), unreadable mod.json files and mods
-    /// that depend on each other (their blocks keep the legacy order).
+    /// that depend on each other (neither loads after the other).
     pub warnings: Vec<String>,
     /// How plan fixes met the loaded patches: one per entry with a ref (§7.1), and an
     /// adjusted copy whose mod did not load is `Waiting` (D19, D60).
@@ -80,6 +80,8 @@ pub struct ModMeta {
     /// False when mod.json was missing or unreadable and the id fell back to the folder name.
     pub manifest_ok: bool,
     pub loader_index: u32,
+    /// The mod's own priority, the player's included.
+    pub priority: Priority,
     /// The mod's folder or zip file: what `{{qm_hack:patch_dir}}` became in its patches.
     pub base: PathBuf,
     /// mod.json `overrides`: launcher check findings the author silences (D69). The game
@@ -136,6 +138,16 @@ pub struct PatchExtra {
     /// so `*` and `?` in a Lua line are not wildcards.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exact_lines: Option<Vec<String>>,
+    /// The mods (lowercase ids) whose `leads_mods` patches run before this one, from mod.json.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub after_mods: Vec<String>,
+    /// The patches of the mods that load after this one's run after it. Both are left unset on
+    /// a patch with a priority of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub leads_mods: bool,
+    /// The compatibility mods that turned this patch off, when the profile did not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off_by: Vec<String>,
 }
 
 /// One edit of an `at` patch that does not run (D49), bound to the patch as it is now.
@@ -350,7 +362,7 @@ pub fn apply_plan_with(raw: &RawLoad, plan: &PlanLoad, mode: FpMode) -> Applied 
     let graph = ModGraph::build(&raw.mods);
     for (a, b) in graph.mutual_pairs() {
         report.warnings.push(format!(
-            "stack_cycle: '{a}' and '{b}' depend on each other; their blocks keep the legacy order"
+            "stack_cycle: '{a}' and '{b}' depend on each other, so neither loads after the other"
         ));
     }
     Applied {
@@ -1146,8 +1158,8 @@ fn profile_layer<'a>(
 
     // Stack rules (D55): both patches must bind to one patch each; a rule whose other patch
     // is not loaded waits for it.
-    for fix in plan.stack_rules.iter().filter_map(Lenient::ok) {
-        stack_rule_binding(raw, fix, &mut fps, &mut layer, bindings);
+    for (seq, fix) in (0u32..).zip(plan.stack_rules.iter().filter_map(Lenient::ok)) {
+        stack_rule_binding(raw, fix, seq, &mut fps, &mut layer, bindings);
     }
     layer
 }
@@ -1156,6 +1168,7 @@ fn profile_layer<'a>(
 fn stack_rule_binding(
     raw: &RawLoad,
     fix: &StackRuleFix,
+    seq: u32,
     fps: &mut Fingerprints,
     layer: &mut Layer,
     bindings: &mut Vec<FixBinding>,
@@ -1202,6 +1215,7 @@ fn stack_rule_binding(
             source: RuleSource::Profile {
                 fix_id: fix.fix_id.clone(),
             },
+            seq,
         };
         layer.stack_rules.entry(t).or_default().push(spec);
     }
@@ -1228,6 +1242,67 @@ pub(crate) fn order_name(raw: &RawLoad, name: &str, t: usize) -> String {
         .into_iter()
         .find(|n| only_t(n))
         .unwrap_or_else(|| id.to_string())
+}
+
+/// Per loaded mod, the mods whose patches run before its own (lowercase ids): what it requires
+/// or loads after, directly or not. A pair the player's load order has the other way round is
+/// left out, and so are mods that depend on each other.
+fn earlier_mods(raw: &RawLoad, plan: Option<&LoadOrderPlan>) -> Vec<Vec<String>> {
+    let graph = ModGraph::build(&raw.mods);
+    let places: HashMap<String, usize> = raw
+        .mods
+        .iter()
+        .filter_map(|m| Some((m.id.to_lowercase(), plan_place(plan?, m)?)))
+        .collect();
+    raw.mods
+        .iter()
+        .map(|m| {
+            let mine = places.get(&m.id.to_lowercase());
+            graph
+                .deps(&m.id)
+                .into_iter()
+                .filter(|d| !matches!((places.get(d), mine), (Some(d), Some(m)) if d > m))
+                .collect()
+        })
+        .collect()
+}
+
+/// The loaded mods (indexes into `raw.mods`) in the load order the launcher shows: the plan's
+/// order, else by priority with each mod after the ones it requires or loads after.
+pub(crate) fn mod_load_order(raw: &RawLoad, plan: Option<&LoadOrderPlan>) -> Vec<usize> {
+    let earlier = earlier_mods(raw, plan);
+    let key = |i: usize| {
+        let m = raw.mods.get(i);
+        let place = plan.zip(m).and_then(|(p, m)| plan_place(p, m));
+        (
+            place.unwrap_or(usize::MAX),
+            m.map_or(Priority::MAX, |m| m.priority),
+            i,
+        )
+    };
+    let mut left: Vec<usize> = (0..raw.mods.len()).collect();
+    left.sort_by_key(|&i| key(i));
+    let mut out = Vec::with_capacity(left.len());
+    while !left.is_empty() {
+        let waits = |i: usize| {
+            earlier.get(i).is_some_and(|deps| {
+                left.iter()
+                    .filter_map(|&j| raw.mods.get(j))
+                    .any(|m| deps.contains(&m.id.to_lowercase()))
+            })
+        };
+        // Nothing free is only possible in a loop: then the first one goes.
+        let at = left.iter().position(|&i| !waits(i)).unwrap_or(0);
+        out.push(left.remove(at));
+    }
+    out
+}
+
+/// Where the plan's `enabled_mods` lists mod `m`.
+fn plan_place(plan: &LoadOrderPlan, m: &ModMeta) -> Option<usize> {
+    plan.enabled_mods
+        .iter()
+        .position(|e| e.eq_ignore_ascii_case(&m.id) || e.eq_ignore_ascii_case(&m.folder))
 }
 
 /// The patch layers of `apply_plan`, as patches with their vars, in loader order.
@@ -1288,7 +1363,7 @@ fn layer_patches_with(
     bindings: &mut Vec<FixBinding>,
 ) -> Layered {
     let layer = plan.map(|plan| profile_layer(raw, plan, mode, bindings));
-    let mut compat = compat::compat_layer(raw, &profile_touch(raw, layer.as_ref()));
+    let mut compat = compat::compat_layer(raw, &profile_touch(raw, layer.as_ref()), plan);
     // Asset choices of compat mods; the profile's own choice for a file or its group wins.
     let chosen: BTreeSet<String> = plan
         .map(|p| {
@@ -1299,7 +1374,7 @@ fn layer_patches_with(
                 .collect()
         })
         .unwrap_or_default();
-    let asset_layer = compat::asset_choice_layer(raw, &chosen);
+    let asset_layer = compat::asset_choice_layer(raw, &chosen, plan);
     compat.reports.extend(asset_layer.reports);
     let compat_excluded = asset_layer.exclusions;
     // A `Base` copy takes the place of the first patch it replaces (D58); the others, and a
@@ -1312,6 +1387,17 @@ fn layer_patches_with(
             _ => last.push(*glue),
         }
     }
+    let earlier = earlier_mods(raw, plan);
+    let led: BTreeSet<&String> = earlier.iter().flatten().collect();
+    let follow_mods = |patch: &mut Patch, mod_ix: u32| {
+        let ix = mod_ix as usize;
+        let extra = patch.extra_mut();
+        extra.after_mods = earlier.get(ix).cloned().unwrap_or_default();
+        extra.leads_mods = raw
+            .mods
+            .get(ix)
+            .is_some_and(|m| led.contains(&m.id.to_lowercase()));
+    };
     let mut out: Vec<LoadedPatch> = Vec::with_capacity(raw.patches.len());
     for (ix, rp) in raw.patches.iter().enumerate() {
         let keys = plan_keys(&rp.patch);
@@ -1319,14 +1405,17 @@ fn layer_patches_with(
         let patch_id = keys.first().copied().unwrap_or_default();
         let mut patch = rp.patch.clone();
         let mut priority = rp.explicit_priority.unwrap_or(rp.base_priority);
+        let mut own_priority = rp.explicit_priority.is_some();
         // Compat overrides first, so the profile layer below wins (D13).
         if let Some(edit) = compat.edits.get(&ix) {
             if edit.disable {
                 info!("Disabling patch '{patch_id}' per a compatibility mod");
                 patch.set_disabled(true);
+                patch.extra_mut().off_by = edit.off_by.clone();
             }
             if let Some(p) = edit.priority {
                 priority = p;
+                own_priority = true;
             }
             let extra = patch.extra_mut();
             if let Some(a) = &edit.anchors {
@@ -1360,7 +1449,11 @@ fn layer_patches_with(
                 info!("Replacing patch '{patch_id}' with profile glue patch from load-order.json");
                 for glue in at_slot.get(&ix).into_iter().flatten() {
                     let mod_id = rp.patch.mod_id().unwrap_or(GLUE_MOD);
-                    let p = copy_patch(glue, plan, mod_id);
+                    let mut p = copy_patch(glue, plan, mod_id);
+                    // A copy that keeps its base's priority keeps its place too.
+                    if !own_priority && glue.priority == rp.base_priority {
+                        follow_mods(&mut p, rp.mod_ix);
+                    }
                     out.push((p, glue.priority, rp.path.clone(), rp.vars.clone()));
                 }
                 continue;
@@ -1370,6 +1463,7 @@ fn layer_patches_with(
             {
                 info!("Marking disabled patch '{patch_id}' per load-order.json");
                 patch.set_disabled(true);
+                patch.extra_mut().off_by.clear();
             }
             // The first key with a priority wins, through a ref or not (legacy key order).
             let legacy = keys
@@ -1383,6 +1477,7 @@ fn layer_patches_with(
             };
             if let Some((_, p)) = best {
                 priority = p;
+                own_priority = true;
             }
             // The first key with an `apply_as` entry wins, through a ref or not, as for
             // priorities (D46).
@@ -1441,6 +1536,9 @@ fn layer_patches_with(
                 extra.fix_ids.push(fix.fix_id.clone());
             }
         }
+        if !own_priority {
+            follow_mods(&mut patch, rp.mod_ix);
+        }
         // Asset files a choice leaves out are not loaded (D78).
         let mut excluded: Vec<String> = plan
             .zip(patch.mod_id())
@@ -1482,7 +1580,8 @@ fn layer_patches_with(
 
     // Ordnance: the hooks QM.Ordnance and QM.Explosions need, when a mod asks for them.
     // qm.toml's [[ordnance]] (feature ordnance_tables) needs them too.
-    // A commander ability's heal or reinforcements on a clicked spot take the click hook too.
+    // A commander ability's heal, reinforcements or objects on a clicked spot take the click
+    // hook too.
     let faction_ordnance = active.iter().any(|lf| {
         !lf.faction.ordnance.is_empty()
             || !lf.faction.explosions.is_empty()
@@ -1491,11 +1590,15 @@ fn layer_patches_with(
                 .faction
                 .abilities
                 .values()
-                .any(|a| a.heal.is_some() || a.reinforce.is_some())
+                .any(|a| a.heal.is_some() || a.reinforce.is_some() || !a.place.is_empty())
     }) || raw.mods.iter().any(|m| {
         m.features.contains(crate::patch::ordnance::TABLES_FEATURE)
             || m.features
                 .contains(qm_schema::faction::vanilla::ABILITY_KINDS_FEATURE)
+            // An ability's place.
+            || (m.features.contains("abilities")
+                && m.features
+                    .contains(qm_schema::faction::vanilla::PLACED_OBJECTS_FEATURE))
             // An impact explosion registered from Lua (QM.Explosions.register).
             || m.features.contains(crate::patch::weapons::ERA_FEATURE)
     });
@@ -1640,6 +1743,17 @@ fn layer_patches_with(
         ));
     }
 
+    // Bodies: what measures from a soldier's middle asks QM.Bodies. After the damage hooks, one of
+    // which looks for a line these change.
+    for p in crate::patch::bodies::build_body_patches(&raw.mods, &active) {
+        out.push((
+            p,
+            crate::patch::faction::FACTION_PATCH_PRIORITY,
+            PathBuf::from("qm/bodies"),
+            HashMap::new(),
+        ));
+    }
+
     // Obstacles: the game's steering also goes round QM.Obstacles.
     for p in crate::patch::obstacles::build_obstacle_patches(&raw.mods) {
         out.push((
@@ -1650,14 +1764,16 @@ fn layer_patches_with(
         ));
     }
 
-    // Draw layers: the game's particle and decal loops drawn through QM.Draw.
+    // Draw layers: the game's drawing loops through QM.Draw. Some go in after every other patch
+    // (their own priority).
     for p in crate::patch::layers::build_layer_patches(&raw.mods) {
-        out.push((
-            p,
-            crate::patch::faction::FACTION_PATCH_PRIORITY,
-            PathBuf::from("qm/draw"),
-            HashMap::new(),
-        ));
+        let priority = match &p {
+            crate::patch::Patch::Regex(r) => r
+                .priority
+                .unwrap_or(crate::patch::faction::FACTION_PATCH_PRIORITY),
+            _ => crate::patch::faction::FACTION_PATCH_PRIORITY,
+        };
+        out.push((p, priority, PathBuf::from("qm/draw"), HashMap::new()));
     }
 
     // Unit art: a soldier's frames and corpse go through QM.Art.
@@ -2053,6 +2169,70 @@ mod tests {
         let p = dir.join(rel);
         fs::create_dir_all(p.parent().unwrap_or(dir)).unwrap_or_default();
         fs::write(p, text).unwrap_or_default();
+    }
+
+    /// A mod that requires or loads after another runs after it, whatever `load_priority` says.
+    #[test]
+    fn patches_run_in_the_mods_load_order() {
+        let mod_json = |id: &str, prio: i32, rel: &str| {
+            format!(
+                r#"{{"id": "{id}", "name": "{id}", "version": "1.0.0", "load_priority": {prio}, "relationships": {{{rel}}}}}"#
+            )
+        };
+        let toml = |id: &str, extra: &str| {
+            format!("[manifest]\nversion = \"1.0.0\"\n\n[[pattern]]\nid = \"{id}\"\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"after\"\npayload = \"-- {id}\"\n{extra}")
+        };
+        let world = |rel: &str, base_rel: &str, extra: &str| {
+            let temp = TempDir::new().unwrap();
+            write(temp.path(), "addon/mod.json", &mod_json("addon", 10, rel));
+            write(temp.path(), "addon/qm.toml", &toml("late", extra));
+            write(temp.path(), "base/mod.json", &mod_json("base", 80, base_rel));
+            write(temp.path(), "base/qm.toml", &toml("lead", ""));
+            temp
+        };
+        let order = |temp: &TempDir, plan: &PlanLoad| {
+            let raw = load_raw(temp.path(), plan.plan.as_ref()).unwrap();
+            let applied = apply_plan(&raw, plan);
+            let table = PatchTable::from_applied(applied, temp.path().to_path_buf());
+            let ids: Vec<String> = table
+                .ordered()
+                .order
+                .iter()
+                .map(|&i| table.patches[i].0.id().unwrap_or_default().to_string())
+                .collect();
+            (ids, table.plan_report.warnings)
+        };
+        let none = PlanLoad::default();
+        for rel in [
+            r#""requires": {"base": "*"}"#,
+            r#""load_after": ["base"]"#,
+        ] {
+            let temp = world(rel, "", "");
+            assert_eq!(order(&temp, &none).0, ["lead", "late"], "{rel}");
+        }
+        let after = r#""load_after": ["base"]"#;
+        assert_eq!(order(&world("", "", ""), &none).0, ["late", "lead"]);
+        // The patch's own priority, and the player's for it, are stronger.
+        let temp = world(after, "", "priority = 20\n");
+        assert_eq!(order(&temp, &none).0, ["late", "lead"]);
+        let temp = world(after, "", "");
+        let plan = |more: &str, mods: &str| {
+            LoadOrderPlan::parse(&format!(
+                r#"{{"profile_id": "p", "generated_at": "now", "enabled_mods": [{mods}]{more}}}"#
+            ))
+        };
+        let listed = r#""base", "addon""#;
+        assert_eq!(order(&temp, &plan("", listed)).0, ["lead", "late"]);
+        let own = r#", "patch_priorities": {"late": 5}"#;
+        assert_eq!(order(&temp, &plan(own, listed)).0, ["late", "lead"]);
+        // So is the order the player gave the two mods.
+        let turned = plan("", r#""addon", "base""#);
+        assert_eq!(order(&temp, &turned).0, ["late", "lead"]);
+        // A loop counts for neither, with a warning.
+        let temp = world(after, r#""load_after": ["addon"]"#, "");
+        let (ids, warnings) = order(&temp, &none);
+        assert_eq!(ids, ["late", "lead"]);
+        assert!(warnings.iter().any(|w| w.contains("neither loads after")));
     }
 
     const ONE: &str = "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"after\"\npayload = \"-- one\"\n";

@@ -59,7 +59,7 @@ export function completionFor(path: string, symbols: () => EngineSymbol[]): Comp
   if (lang === "lua") return luaSource(symbols);
   if (lang === "toml") {
     const lower = path.toLowerCase();
-    const known = lower === "qm.toml" || lower === "quartermaster.toml" || lower === "faction.toml" || (lower.startsWith("qm/") && lower.endsWith(".toml"));
+    const known = ["qm.toml", "quartermaster.toml", "faction.toml", "structures.toml", "sounds.toml"].includes(lower) || (lower.startsWith("qm/") && lower.endsWith(".toml"));
     return known ? tomlSource(path) : undefined;
   }
   if (path.toLowerCase() === "mod.json") return manifestSource();

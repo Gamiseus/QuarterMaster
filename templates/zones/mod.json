@@ -17,6 +17,7 @@
     "zones",
     "spawn_zones",
     "objectives",
-    "obstacles"
+    "obstacles",
+    "campaign_where"
   ]
 }

@@ -32,7 +32,7 @@ Un pack qui contient un autre fichier que ceux-là est refusé.
 ```json
 {
  "SETTINGS": "PARAMÈTRES",
- "{1#} men lost": "{1} hommes perdus",
+ "{1#} men lost": "Hommes perdus : {1}",
  "{1} picked up by {2}": "{2} ramasse {1}"
 }
 ```
@@ -40,6 +40,7 @@ Un pack qui contient un autre fichier que ceux-là est refusé.
 - Le texte anglais doit rester exactement tel quel. C'est lui qui permet de retrouver le texte du jeu, en entier : une traduction du texte anglais `mine` ne touche jamais `a bounding mine`.
 - `{1}`, `{2}` représentent ce que le jeu insère : un nom, une arme, un nombre. `{1#}` est toujours un nombre. Utilisez chacun d'eux dans votre texte, dans l'ordre qui convient à votre phrase. Dans la traduction, `{1#}` s'écrit simplement `{1}`.
 - Ce que le jeu insère est traduit aussi, si cela a sa propre entrée.
+- Une entrée n'a qu'une traduction, sans formes selon le nombre. Certains textes ont une entrée pour le singulier et une autre pour le pluriel (`{1#} more kill`, `{1#} more kills`). S'il n'y en a qu'une, formulez le texte pour qu'il convienne à tous les nombres, comme dans l'exemple ci-dessus.
 - Le jeu affiche certains textes en majuscules. Ils n'ont pas besoin d'une deuxième entrée.
 - Un long texte sans entrée à lui, comme une lettre à la famille, est assemblé à partir des entrées de ses lignes ou de ses phrases. Si une seule de ses phrases n'a pas d'entrée, tout le paragraphe reste en anglais.
 - `\n` est un retour à la ligne. Placez-le là où la lecture est naturelle : les cadres du jeu ne s'agrandissent pas.
@@ -72,7 +73,7 @@ En français :
 "mods.installed_tab.selected": { "one": "{count} mod sélectionné", "other": "{count} mods sélectionnés" }
 ```
 
-Certaines langues ont besoin d'autres formes (`zero`, `two`, `few`, `many`) : ajoutez celles que la vôtre utilise, et gardez `other`. Les [règles de pluriel du CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (page en anglais) les donnent pour chaque langue.
+Certaines langues ont besoin d'autres formes (`zero`, `two`, `few`, `many`) : ajoutez celles que la vôtre utilise, et gardez `other`. Les [règles de pluriel du CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (page en anglais) les donnent pour chaque langue. Vous pouvez aussi retirer les formes que votre langue n'utilise pas. Rien d'autre n'est à changer : aucun fichier ne contient de nombre de lignes ou de formes à mettre à jour.
 
 > **Pour le français :** `one` et `other` suffisent. `one` sert pour 0 et pour 1 (« 0 mod sélectionné »), donc gardez `{count}` au lieu d'écrire « 1 » ou « un ». `many` ne sert que pour les millions ronds ; sans lui, c'est `other` qui s'affiche.
 

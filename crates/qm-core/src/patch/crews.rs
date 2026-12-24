@@ -52,6 +52,10 @@ pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
                 || f.unit_art
                     .iter()
                     .any(|ua| ua.tags.iter().any(|t| CREW_UNITS.contains(&t.as_str())))
+                || f.class_look_units
+                    .values()
+                    .flatten()
+                    .any(|t| CREW_UNITS.contains(&t.as_str()))
                 || f.frames
                     .values()
                     .chain(f.class_looks.values())
@@ -88,6 +92,21 @@ pub fn build_crew_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Pat
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// A class's look for `tank_crew` needs the marks as a dressed `tank_crew` does.
+    #[test]
+    fn a_class_look_for_tank_crews_wants_them() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("idle.png"), "png").unwrap();
+        let wants = |unit: &str| {
+            let toml = format!(
+                "schema = 1\nid = \"a\"\nname = \"A\"\nreplaces = \"allied\"\n[classes.medic]\nunits = [\"{unit}\"]\nframes = {{ idle = \"idle.png\" }}\n"
+            );
+            std::fs::write(dir.path().join("faction.toml"), toml).unwrap();
+            wanted(&[], &crate::patch::faction::load_mod_faction("a", 0, dir.path()))
+        };
+        assert!(wants("tank_crew") && !wants("para"));
+    }
 
     /// Each hook matches the game's code as often as it says; afterwards every soldier made
     /// with a crew's class or beside the vehicle he leaves is marked.

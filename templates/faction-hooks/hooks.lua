@@ -7,8 +7,9 @@ function H.on_enable(faction)                    -- after the faction is applied
   print(faction.name .. " is active")
 end
 
-function H.on_soldier_created(dude, unit, side)  -- unit is "base", "sarge", ... (the units table of Unit art)
-  if unit == "base" then dude.speed = dude.speed + 5 end
+function H.on_soldier_created(dude, unit, side)  -- each new soldier of a side any faction holds, once the
+                                                  -- game has finished him; unit "base", "para", "officer" ...
+  if side == "allied" then dude.speed = dude.speed + 5 end
 end
 
 function H.on_weapon_created(weapon, tag)        -- after every weapon is built

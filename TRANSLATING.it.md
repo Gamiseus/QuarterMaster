@@ -32,7 +32,7 @@ Un pacchetto che contiene qualsiasi altro file viene rifiutato.
 ```json
 {
  "OPTIONS": "OPZIONI",
- "{1#} men lost": "{1} uomini persi",
+ "{1#} men lost": "Uomini persi: {1}",
  "{1} picked up by {2}": "{2} raccoglie {1}"
 }
 ```
@@ -40,6 +40,7 @@ Un pacchetto che contiene qualsiasi altro file viene rifiutato.
 - L'inglese deve restare esattamente com'è. È così che viene trovato il testo del gioco, sempre per intero: una traduzione del testo inglese `mine` non tocca mai `a bounding mine`.
 - `{1}`, `{2}` stanno per ciò che il gioco inserisce: un nome, un'arma, un numero. `{1#}` è sempre un numero. Usali tutti nel tuo testo, nell'ordine che serve alla frase. Nella traduzione, `{1#}` si scrive semplicemente `{1}`.
 - Anche ciò che viene inserito è tradotto, se ha una voce propria.
+- Una voce ha una sola traduzione, senza forme per numeri diversi. Alcuni testi hanno una voce per il singolare e una per il plurale (`{1#} more kill`, `{1#} more kills`). Se ce n'è una sola, scrivi il testo in modo che vada bene con qualsiasi numero, come nell'esempio qui sopra.
 - Il gioco mostra alcuni testi in maiuscolo. Per quelli non serve una seconda voce.
 - Un testo lungo senza una voce propria, come una lettera a casa, viene composto con le voci delle sue righe o delle sue frasi. Se una delle frasi non ha una voce, tutto il paragrafo resta in inglese.
 - `\n` è un'interruzione di riga. Mettila dove il testo si legge bene: i riquadri del gioco non si allargano.
@@ -72,7 +73,7 @@ In italiano:
 "mods.installed_tab.selected": { "one": "{count} mod selezionata", "other": "{count} mod selezionate" }
 ```
 
-Alcune lingue hanno bisogno di altre forme (`zero`, `two`, `few`, `many`): aggiungi quelle che usa la tua e mantieni `other`. Le [regole del plurale del CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (pagina in inglese) le elencano per ogni lingua.
+Alcune lingue hanno bisogno di altre forme (`zero`, `two`, `few`, `many`): aggiungi quelle che usa la tua e mantieni `other`. Le [regole del plurale del CLDR](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) (pagina in inglese) le elencano per ogni lingua. Puoi anche togliere le forme che la tua lingua non usa. Non c'è altro da cambiare: nessun file contiene un conteggio di righe o forme.
 
 > **Per l'italiano:** bastano `one` e `other`, come in inglese. `one` vale solo per 1; per 0 si usa `other` («0 mod selezionate»). `many` serve solo per i milioni esatti; se manca, viene mostrato `other`.
 

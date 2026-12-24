@@ -32,7 +32,7 @@ function example_mod_resetButton()
 end
 
 local pageNumber = QM.Menu.allocatePage("example_mod", "stats", draw, registerButtons)
--- Open it from anywhere with: menuPage = pageNumber
+-- Open it from any menu with: menuPage = pageNumber
 
 -- The second card in config.toml calls this.
 function ExampleMod.openStats()

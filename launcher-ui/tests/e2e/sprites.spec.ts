@@ -281,6 +281,18 @@ test("the wreck maker draws a wreck the size of a vehicle's and saves it into th
   await expect(page.getByRole("treeitem", { name: "wreck.png" })).toBeVisible();
 });
 
+test("a new image under assets/ is offered a folder of its own, not the game's file names", async ({ page }) => {
+  await boot(page);
+  await openSprites(page, /New Uniforms/);
+  await page.evaluate(() => window.__qmMockEngineWrite!("NewUniforms", "assets/sprites/shermanLateBody.png", "PNG 64x40"));
+  await pickMine(page, "shermanLateBody, 64 x 40");
+  await page.getByRole("button", { name: "Make debris" }).click();
+  await expect(page.getByRole("textbox", { name: "File name before the number" })).toHaveValue("vehicles/sherman/debris");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Make wreck" }).click();
+  await expect(page.getByRole("textbox", { name: "Wreck file" })).toHaveValue("vehicles/sherman/wreck.png");
+});
+
 test("the crater maker draws a crater the game's size and saves it in place of the game's", async ({ page }) => {
   await page.setViewportSize({ width: 2000, height: 1088 });
   await boot(page);

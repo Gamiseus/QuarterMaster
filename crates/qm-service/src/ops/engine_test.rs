@@ -6,7 +6,7 @@ use crate::error::{ErrorKind, QmError, QmResult};
 use crate::game::GameStatus;
 use crate::ops::launch::{LaunchRequest, TrialRequest};
 use crate::service::Service;
-use qm_manager::runs::TrialChanges;
+use qm_manager::runs::{TrialChanges, TrialInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -190,21 +190,28 @@ impl Service {
         if let Some(message) = plan.message.filter(|_| plan.blocked.is_some()) {
             return Err(QmError::new(ErrorKind::InvalidInput, message));
         }
+        let label = format!("Test of {}", plan.mod_name);
         if plan.turned_off.is_empty() {
-            // Nothing else is on: the profile's own launch is the test.
-            let profile_id = self.paths().load_settings().active_profile_id;
-            return self.game_launch(LaunchRequest {
-                profile_id,
+            // Nothing else is on: a trial that leaves nothing out, for its save backup.
+            let launch = LaunchRequest {
+                profile_id: self.paths().load_settings().active_profile_id,
                 method: None,
                 without_mods: false,
-            });
+                without_backup: false,
+            };
+            let trial = TrialInfo {
+                step: 1,
+                label,
+                ..TrialInfo::default()
+            };
+            return self.launch(launch, Some(trial));
         }
         self.game_launch_trial(TrialRequest {
             changes: TrialChanges {
                 disable_mods: plan.turned_off.iter().map(|m| m.id.clone()).collect(),
                 ..TrialChanges::default()
             },
-            label: format!("Test of {}", plan.mod_name),
+            label,
             method: None,
             bisect_id: None,
             step: None,
