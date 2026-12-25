@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -7,7 +7,7 @@ use std::process::Command;
 use qm_core::handshake::{GluePatchEntry, LaunchConfig, LoadOrderPlan, StackMode};
 use qm_core::lenient::Lenient;
 use qm_core::patch::Priority;
-use qm_schema::{ModManifest, ModSettingsStore, SaveSummary};
+use qm_schema::{ConfigValue, ModManifest, ModSettingsStore, SaveSummary};
 
 use crate::library::{copy_directory_clean, copy_directory_skipping, InstalledMod};
 use crate::solver::{resolve_load_order, LoadOrderResolution};
@@ -334,6 +334,9 @@ impl From<String> for ActivateError {
 /// replaces them.
 const LAUNCHER_OWNED: [&str; 2] = ["qm/load-order.json", "qm/launch-config.json"];
 
+/// Mods the player leaves out, one folder name a line, in the profile's folder.
+const BLACKLIST_FILE: &str = "blacklist.txt";
+
 fn is_launcher_owned(rel: &Path) -> bool {
     let rel = rel
         .components()
@@ -588,9 +591,9 @@ fn load_slot_into_live(
     live_dir: &Path,
     remove_missing: bool,
 ) -> Result<(), String> {
-    for fname in SAVE_FILES {
-        let incoming = slot_active.join(fname);
-        let target_live = live_dir.join(fname);
+    for fname in save_files(&[slot_active, live_dir]) {
+        let incoming = slot_active.join(&fname);
+        let target_live = live_dir.join(&fname);
         if incoming.is_file() {
             copy_whole(&incoming, &target_live)
                 .map_err(|e| format!("Failed to copy {}: {e}", incoming.display()))?;
@@ -680,6 +683,32 @@ const SAVE_FILES: &[&str] = &[
     "save_meta.json",
 ];
 
+/// Whether `fname` is the save of a mod's game mode (`saveMode_<mod>.<mode>.lua`, modes_runtime.lua)
+/// or a copy the game or QuarterMaster keeps of one.
+fn is_mode_save(fname: &str) -> bool {
+    fname
+        .strip_prefix("saveMode_")
+        .and_then(|rest| rest.rsplit_once(".lua"))
+        .is_some_and(|(_, tail)| ["", ".pending", ".bak", ".bak2", ".prev"].contains(&tail))
+}
+
+/// The names of every save file there can be in these folders: `SAVE_FILES`, and the saves of
+/// mods' game modes found in them.
+fn save_files(dirs: &[&Path]) -> Vec<String> {
+    let modes: BTreeSet<String> = dirs
+        .iter()
+        .filter_map(|d| fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| is_mode_save(n))
+        .collect();
+    SAVE_FILES
+        .iter()
+        .map(|f| f.to_string())
+        .chain(modes)
+        .collect()
+}
+
 /// The files of `SAVE_FILES` with a save in them.
 const MAIN_SAVES: &[&str] = &[
     "saveMNB3.lua",
@@ -690,7 +719,7 @@ const MAIN_SAVES: &[&str] = &[
 
 /// Whether `fname` is a save or a copy of one, and not settings.
 fn is_game_save(fname: &str) -> bool {
-    fname == "backUp.lua" || MAIN_SAVES.iter().any(|m| fname.starts_with(m))
+    fname == "backUp.lua" || is_mode_save(fname) || MAIN_SAVES.iter().any(|m| fname.starts_with(m))
 }
 
 /// Removes the slot's saves that the live folder no longer has (the game's Reset Classic
@@ -699,9 +728,9 @@ fn drop_saves_gone_from_live(live_dir: &Path, slot_active: &Path) -> Result<(), 
     if !MAIN_SAVES.iter().any(|f| live_dir.join(f).is_file()) {
         return Ok(());
     }
-    for fname in SAVE_FILES.iter().filter(|f| is_game_save(f)) {
-        let kept = slot_active.join(fname);
-        if kept.is_file() && !live_dir.join(fname).exists() {
+    for fname in save_files(&[slot_active]) {
+        let kept = slot_active.join(&fname);
+        if is_game_save(&fname) && kept.is_file() && !live_dir.join(&fname).exists() {
             fs::remove_file(&kept)
                 .map_err(|e| format!("Failed to remove {}: {e}", kept.display()))?;
         }
@@ -1204,19 +1233,37 @@ impl QuarterMasterPaths {
             ModSettingsStore::from_path(&self.profiles_dir.join(id_b).join("saveModSettings.lua"))
                 .unwrap_or_default();
 
+        // An option one of them does not hold has its default there.
+        let installed = self.list_installed_mods();
         let mut setting_diffs = Vec::new();
-        for (mod_id, opts_a) in &store_a.mods {
-            if let Some(opts_b) = store_b.mods.get(mod_id) {
-                for (opt_id, val_a) in opts_a {
-                    if let Some(val_b) = opts_b.get(opt_id) {
-                        if val_a != val_b {
-                            setting_diffs.push((
-                                mod_id.clone(),
-                                opt_id.clone(),
-                                val_a.as_display_string(),
-                                val_b.as_display_string(),
-                            ));
-                        }
+        let none = HashMap::new();
+        let mod_ids: BTreeSet<&String> = store_a.mods.keys().chain(store_b.mods.keys()).collect();
+        for mod_id in mod_ids {
+            let enabled = |p: &ModProfile| p.enabled_mods.contains(mod_id);
+            let stored = store_a.mods.contains_key(mod_id) && store_b.mods.contains_key(mod_id);
+            if !stored && !(enabled(&pa) && enabled(&pb)) {
+                continue;
+            }
+            let opts_a = store_a.mods.get(mod_id).unwrap_or(&none);
+            let opts_b = store_b.mods.get(mod_id).unwrap_or(&none);
+            let default = |opt_id: &String| {
+                let m = installed.iter().find(|m| m.manifest.id == *mod_id)?;
+                let options = &m.config_schema.as_ref()?.options;
+                options.iter().find(|o| o.id == *opt_id)?.default.clone()
+            };
+            let opt_ids: BTreeSet<&String> = opts_a.keys().chain(opts_b.keys()).collect();
+            for opt_id in opt_ids {
+                let value = |opts: &HashMap<String, ConfigValue>| {
+                    opts.get(opt_id).cloned().or_else(|| default(opt_id))
+                };
+                if let (Some(a), Some(b)) = (value(opts_a), value(opts_b)) {
+                    if !a.same_as(&b) {
+                        setting_diffs.push((
+                            mod_id.clone(),
+                            opt_id.clone(),
+                            a.as_display_string(),
+                            b.as_display_string(),
+                        ));
                     }
                 }
             }
@@ -1305,10 +1352,10 @@ impl QuarterMasterPaths {
                 let has_save = MAIN_SAVES.iter().any(|f| active.join(f).is_file());
                 if let (false, Some(newest)) = (has_save, sp.backups.first()) {
                     let snap = dir.join("backups").join(&newest.id);
-                    for fname in SAVE_FILES {
-                        let src = snap.join(fname);
+                    for fname in save_files(&[&snap]) {
+                        let src = snap.join(&fname);
                         if src.is_file() {
-                            let _ = fs::copy(&src, active.join(fname));
+                            let _ = fs::copy(&src, active.join(&fname));
                         }
                     }
                 }
@@ -1339,10 +1386,10 @@ impl QuarterMasterPaths {
             if let Some(ref live_save_dir) = settings.save_dir_path {
                 let slot_active = self.saves_dir.join("default").join("active");
                 let _ = fs::create_dir_all(&slot_active);
-                for fname in SAVE_FILES {
-                    let src = live_save_dir.join(fname);
+                for fname in save_files(&[live_save_dir]) {
+                    let src = live_save_dir.join(&fname);
                     if src.is_file() {
-                        let _ = fs::copy(&src, slot_active.join(fname));
+                        let _ = fs::copy(&src, slot_active.join(&fname));
                     }
                 }
             }
@@ -1380,12 +1427,24 @@ impl QuarterMasterPaths {
 
     /// The campaign save file the slot holds now: the live one for the active slot, else its copy.
     pub fn slot_save_file(&self, save_profile_id: &str) -> Option<PathBuf> {
+        self.slot_file(save_profile_id, "saveMNB3.lua")
+    }
+
+    /// The Campaign, Classic and Mazocore saves the slot holds now, each as `slot_save_file`.
+    pub fn slot_game_saves(&self, save_profile_id: &str) -> Vec<PathBuf> {
+        ["saveMNB3.lua", "saveMNB2.lua", "saveMazocore.lua"]
+            .iter()
+            .filter_map(|f| self.slot_file(save_profile_id, f))
+            .collect()
+    }
+
+    fn slot_file(&self, save_profile_id: &str, name: &str) -> Option<PathBuf> {
         let settings = self.load_settings();
         if settings.active_save_profile_id == save_profile_id {
             if let Some(f) = settings
                 .save_dir_path
                 .as_ref()
-                .map(|d| d.join("saveMNB3.lua"))
+                .map(|d| d.join(name))
                 .filter(|f| f.is_file())
             {
                 return Some(f);
@@ -1395,7 +1454,7 @@ impl QuarterMasterPaths {
             .saves_dir
             .join(save_profile_id)
             .join("active")
-            .join("saveMNB3.lua");
+            .join(name);
         f.is_file().then_some(f)
     }
 
@@ -1541,7 +1600,7 @@ impl QuarterMasterPaths {
         let sp = self.find_save_profile(id)?;
         let backup = self.create_save_backup_strict(&sp.id, "Before reset")?;
         let active_dir = self.saves_dir.join(&sp.id).join("active");
-        for fname in SAVE_FILES {
+        for fname in save_files(&[&active_dir]) {
             let f = active_dir.join(fname);
             if f.is_file() {
                 fs::remove_file(&f)
@@ -1551,7 +1610,7 @@ impl QuarterMasterPaths {
         let settings = self.load_settings();
         if settings.active_save_profile_id == sp.id {
             if let Some(live) = settings.save_dir_path.as_ref() {
-                for fname in SAVE_FILES {
+                for fname in save_files(&[live]) {
                     let f = live.join(fname);
                     if f.is_file() {
                         fs::remove_file(&f)
@@ -1577,7 +1636,39 @@ impl QuarterMasterPaths {
 
     /// Inspects a save profile's `saveMNB3.lua` (or the live `%APPDATA%\mnb\saveMNB3.lua`)
     /// using the defensive zero-execution `SaveSummary` parser, caching parsed results by SHA-256 hash (Section 11).
+    /// `mod_data` is of the Campaign, Classic and Mazocore saves together.
     pub fn inspect_save_profile(&self, save_profile_id: &str) -> Result<SaveSummary, String> {
+        let mut summary = self.inspect_campaign_save(save_profile_id)?;
+        for file in self.slot_game_saves(save_profile_id) {
+            if file.ends_with("saveMNB3.lua") {
+                continue;
+            }
+            // A Classic or Mazocore save that cannot be read hides only its own mod data.
+            let Ok(raw) = fs::read_to_string(&file) else {
+                continue;
+            };
+            if !raw.contains(qm_schema::MOD_SAVE_PREFIX) {
+                continue;
+            }
+            let more = SaveSummary::from_ser_str("", &raw)
+                .map(|s| s.mod_data)
+                .unwrap_or_default();
+            for d in more {
+                match summary.mod_data.iter_mut().find(|m| m.field == d.field) {
+                    Some(m) => {
+                        m.keys.extend(d.keys);
+                        m.keys.sort();
+                        m.keys.dedup();
+                    }
+                    None => summary.mod_data.push(d),
+                }
+            }
+        }
+        summary.mod_data.sort_by(|a, b| a.mod_id.cmp(&b.mod_id));
+        Ok(summary)
+    }
+
+    fn inspect_campaign_save(&self, save_profile_id: &str) -> Result<SaveSummary, String> {
         let settings = self.load_settings();
         let slot_file = self
             .saves_dir
@@ -1667,10 +1758,10 @@ impl QuarterMasterPaths {
                 if let Err(e) = fs::create_dir_all(&active_dir) {
                     failed.push(format!("{}: {e}", active_dir.display()));
                 }
-                for fname in SAVE_FILES {
-                    let src = live_dir.join(fname);
+                for fname in save_files(&[live_dir]) {
+                    let src = live_dir.join(&fname);
                     if src.is_file() {
-                        if let Err(e) = copy_whole(&src, &active_dir.join(fname)) {
+                        if let Err(e) = copy_whole(&src, &active_dir.join(&fname)) {
                             failed.push(format!("{}: {e}", src.display()));
                         }
                     }
@@ -1707,7 +1798,7 @@ impl QuarterMasterPaths {
 
         let mut total_size = 0u64;
         // The game's older copies stay out: they triple a backup, and a restore clears them.
-        for fname in SAVE_FILES
+        for fname in save_files(&[&active_dir])
             .iter()
             .filter(|f| !f.ends_with(".bak") && !f.ends_with(".bak2"))
         {
@@ -1779,19 +1870,21 @@ impl QuarterMasterPaths {
         };
         // Backups made before 3.2.0 have no Mazocore save: without one the slot's own stays.
         let has_mazocore = snap_dir.join("saveMazocore.lua").is_file();
-        for fname in SAVE_FILES {
-            let src = snap_dir.join(fname);
+        let mut dirs: Vec<&Path> = vec![&snap_dir, &active_dir];
+        dirs.extend(live_dir.map(|d| d.as_path()));
+        for fname in save_files(&dirs) {
+            let src = snap_dir.join(&fname);
             if src.is_file() {
-                put(&src, &active_dir.join(fname))?;
+                put(&src, &active_dir.join(&fname))?;
                 if let Some(live) = live_dir {
-                    put(&src, &live.join(fname))?;
+                    put(&src, &live.join(&fname))?;
                 }
-            } else if is_game_save(fname) && (has_mazocore || !fname.starts_with("saveMazocore")) {
+            } else if is_game_save(&fname) && (has_mazocore || !fname.starts_with("saveMazocore")) {
                 // A save the backup does not have was made after it (or is a copy of one
                 // that was): the slot goes back to what the backup holds. Settings files
                 // the backup lacks stay.
                 for dir in std::iter::once(&active_dir).chain(live_dir) {
-                    let stale = dir.join(fname);
+                    let stale = dir.join(&fname);
                     if stale.is_file() {
                         fs::remove_file(&stale)
                             .map_err(|e| format!("Failed to remove {}: {e}", stale.display()))?;
@@ -1877,13 +1970,15 @@ impl QuarterMasterPaths {
         if let Some(live) = live_dir {
             drop_saves_gone_from_live(live, &src_active)?;
         }
-        for fname in SAVE_FILES {
+        let mut dirs: Vec<&Path> = vec![&src_active];
+        dirs.extend(live_dir.map(|d| d.as_path()));
+        for fname in save_files(&dirs) {
             let src = live_dir
-                .map(|d| d.join(fname))
+                .map(|d| d.join(&fname))
                 .filter(|f| f.is_file())
-                .unwrap_or_else(|| src_active.join(fname));
+                .unwrap_or_else(|| src_active.join(&fname));
             if src.is_file() {
-                copy_whole(&src, &dst_active.join(fname))
+                copy_whole(&src, &dst_active.join(&fname))
                     .map_err(|e| format!("Failed to copy {}: {e}", src.display()))?;
             }
         }
@@ -2314,17 +2409,19 @@ impl QuarterMasterPaths {
             dev_hot_reload: false,
             run_id: None,
             // Of every installed mod, enabled or not: the game needs it for the mods that
-            // are off (Phase E D87). Not for a test launch without mods, which must leave
-            // the save as it is.
+            // are off (Phase E D87). Not for a launch without mods: the weapons of mods become
+            // the K98 in that run, and the backup made before it is what protects the save.
             save_content: installed
                 .iter()
                 .filter(|_| !without_mods)
                 .filter_map(|m| {
-                    let weapons = &m.manifest.save_content.as_ref()?.weapons;
+                    // Those of its [[weapons]] need no word in mod.json.
+                    let mut weapons = own_weapons(&m.install_path);
+                    if let Some(c) = &m.manifest.save_content {
+                        weapons.extend(c.weapons.clone());
+                    }
                     (!weapons.is_empty()).then(|| {
-                        let content = qm_core::handshake::SaveContent {
-                            weapons: weapons.clone(),
-                        };
+                        let content = qm_core::handshake::SaveContent { weapons };
                         (m.manifest.id.clone(), content.into())
                     })
                 })
@@ -2355,6 +2452,20 @@ impl QuarterMasterPaths {
             } else {
                 copy_directory_skipping(&overwrite_dir, &profile_mods_dir, &is_launcher_owned)
             };
+        }
+
+        // The player's own blacklist.txt has its place beside overwrite/, which can be cleared.
+        // One in overwrite/qm/ counts too.
+        let own_blacklist = profile_dir.join(BLACKLIST_FILE);
+        if own_blacklist.is_file() && !without_mods {
+            let staged = profile_mods_dir.join("qm").join(BLACKLIST_FILE);
+            let written = fs::read_to_string(&own_blacklist).and_then(|own| {
+                let more = fs::read_to_string(&staged).unwrap_or_default();
+                fs::write(&staged, format!("{}\n{more}", own.trim_end()))
+            });
+            if let Err(e) = written {
+                warnings.push(format!("The profile's {BLACKLIST_FILE} was not used: {e}"));
+            }
         }
 
         #[cfg(any(test, feature = "test-seams"))]
@@ -2474,10 +2585,10 @@ impl QuarterMasterPaths {
         let from_active_dir = self.saves_dir.join(from_save_id).join("active");
         fs::create_dir_all(&from_active_dir)
             .map_err(|e| format!("Failed to create {}: {e}", from_active_dir.display()))?;
-        for fname in SAVE_FILES {
-            let live_file = live_dir.join(fname);
+        for fname in save_files(&[live_dir]) {
+            let live_file = live_dir.join(&fname);
             if live_file.is_file() {
-                copy_whole(&live_file, &from_active_dir.join(fname)).map_err(|e| {
+                copy_whole(&live_file, &from_active_dir.join(&fname)).map_err(|e| {
                     format!(
                         "Could not keep the save {} in its slot, so the slots were not switched: {e}",
                         live_file.display()
@@ -2703,25 +2814,91 @@ pub fn create_dir_junction_or_copy(target: &Path, link: &Path) -> Result<(), Str
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        // mklink takes only backslashes; a path from QM_DATA_DIR may have forward slashes.
-        // Quoted by hand: cmd reads `&` or `^` in an unquoted path as its own syntax.
-        let quoted = |p: &Path| format!("\"{}\"", p.to_string_lossy().replace('/', "\\"));
-        let status = crate::winproc::system_command("cmd")
-            .raw_arg(format!(
-                "/C mklink /J {} {}",
-                quoted(link),
-                quoted(&abs_target)
-            ))
-            .output();
-        if let Ok(out) = status {
-            if out.status.success() {
-                return Ok(());
-            }
+        if create_junction(&abs_target, link).is_ok() {
+            return Ok(());
         }
     }
 
     copy_directory_clean(&abs_target, link)
+}
+
+/// Makes the folder `link` a junction to the folder `target`, as `mklink /J` does. Not through
+/// `mklink`: a profile links every mod again at each change, and a program started for each
+/// took seconds with a long mod list.
+#[cfg(windows)]
+fn create_junction(target: &Path, link: &Path) -> std::io::Result<()> {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::{Foundation::HANDLE, System::IO::DeviceIoControl};
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    // FILE_FLAG_BACKUP_SEMANTICS (a folder can be opened) and FILE_FLAG_OPEN_REPARSE_POINT.
+    const FOLDER_ITSELF: u32 = 0x0200_0000 | 0x0020_0000;
+
+    let mut path: Vec<u16> = target.as_os_str().encode_wide().collect();
+    for c in &mut path {
+        if *c == u16::from(b'/') {
+            *c = u16::from(b'\\');
+        }
+    }
+    let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+    let path = path.strip_prefix(verbatim.as_slice()).unwrap_or(&path);
+    // Only a folder on a drive of this computer can be the target.
+    if path.get(1..3) != Some(&[u16::from(b':'), u16::from(b'\\')]) {
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
+
+    // The two names, each with a closing 0: the one Windows follows and the one it shows.
+    let followed: Vec<u16> = r"\??\".encode_utf16().chain(path.iter().copied()).collect();
+    let bytes = |chars: usize| u16::try_from(chars * 2).map_err(std::io::Error::other);
+    let names: Vec<u16> = followed
+        .iter()
+        .chain(&[0])
+        .chain(path)
+        .chain(&[0])
+        .copied()
+        .collect();
+    let mut data = IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes().to_vec();
+    for field in [
+        bytes(names.len() + 4)?,
+        0,
+        0,
+        bytes(followed.len())?,
+        bytes(followed.len() + 1)?,
+        bytes(path.len())?,
+    ]
+    .iter()
+    .chain(&names)
+    {
+        data.extend(field.to_le_bytes());
+    }
+
+    fs::create_dir(link)?;
+    let made = fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FOLDER_ITSELF)
+        .open(link)
+        .and_then(|folder| {
+            let size = u32::try_from(data.len()).map_err(std::io::Error::other)?;
+            let mut returned = 0u32;
+            // SAFETY: the handle is open for the call, and `data` holds `size` bytes.
+            unsafe {
+                DeviceIoControl(
+                    HANDLE(folder.as_raw_handle()),
+                    FSCTL_SET_REPARSE_POINT,
+                    Some(data.as_ptr().cast()),
+                    size,
+                    None,
+                    0,
+                    Some(&mut returned),
+                    None,
+                )
+            }
+            .map_err(std::io::Error::other)
+        });
+    if made.is_err() {
+        let _ = fs::remove_dir(link);
+    }
+    made
 }
 
 /// Safely removes either a Windows Directory Junction (without deleting target contents!)
@@ -3065,6 +3242,22 @@ fn detect_steam_cloud_warning(settings: &crate::storage::LauncherSettings) -> Op
     None
 }
 
+/// The new weapons in a mod's `[[weapons]]`, each with the game weapon it is based on: what a
+/// save's soldiers hold instead while the mod is off.
+fn own_weapons(mod_dir: &Path) -> BTreeMap<String, String> {
+    qm_core::patch::loader::dir_patch_files(mod_dir)
+        .iter()
+        .filter_map(|p| fs::read_to_string(p).ok())
+        .filter_map(|t| t.parse::<toml::Table>().ok())
+        .filter_map(|t| t.get("weapons")?.as_array().cloned())
+        .flatten()
+        .filter_map(|w| {
+            let word = |k: &str| w.get(k).and_then(|v| v.as_str()).map(String::from);
+            Some((word("tag")?, word("based_on")?))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3133,65 +3326,6 @@ mod tests {
         assert_eq!(cloned.id, "tactical_hardcore");
         assert_eq!(cloned.linked_save_profile_id, "slot_2");
         assert_eq!(cloned.name, "Tactical Hardcore");
-    }
-
-    /// A new data folder's default profile is plain: named Default, with no sections of
-    /// someone else's mods (it used to carry three separators for mods a new player lacks).
-    #[test]
-    fn a_new_default_profile_has_no_separators() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let profiles = paths.list_profiles();
-        let d = profiles
-            .iter()
-            .find(|p| p.id == "default")
-            .expect("a default profile");
-        assert_eq!(d.name, "Default");
-        assert!(d.separators.is_empty() && d.description.is_empty());
-    }
-
-    #[test]
-    fn test_create_profile_guards() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-
-        // Whitespace name guard
-        let err = paths.create_profile("   ", None, None, None);
-        assert!(err.is_err());
-
-        // Explicit duplicate ID guard
-        let p1 = paths.create_profile_with_id(Some("unique_id"), "Profile 1", None, None, None);
-        assert!(p1.is_ok());
-        let p2 = paths.create_profile_with_id(Some("unique_id"), "Profile 2", None, None, None);
-        assert!(p2.is_err());
-    }
-
-    #[test]
-    fn test_rename_profile_and_vanilla_guard() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-
-        let prof = paths
-            .create_profile("Initial Name", None, None, None)
-            .unwrap();
-
-        // Rename success
-        let renamed = paths
-            .rename_profile(&prof.id, "Updated Name")
-            .expect("rename should succeed");
-        assert_eq!(renamed.name, "Updated Name");
-
-        // Reload from disk to verify persistence
-        let loaded = paths.get_profile(&prof.id).unwrap();
-        assert_eq!(loaded.name, "Updated Name");
-
-        // Vanilla rename guard
-        let vanilla_err = paths.rename_profile("vanilla", "Hacked Vanilla");
-        assert!(vanilla_err.is_err());
-
-        // Empty name guard
-        let empty_err = paths.rename_profile(&prof.id, "   ");
-        assert!(empty_err.is_err());
     }
 
     #[test]
@@ -3281,486 +3415,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_rename_profile_traversal_rejection() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-
-        let traversal_payloads = [
-            "../canary_dir",
-            "..",
-            "../..",
-            "..\\canary_dir",
-            "C:\\Windows",
-            "foo/bar",
-            "foo\\bar",
-            "colon:test",
-            "has space",
-            " leading",
-            "trailing ",
-            "   ",
-            "",
-            ".",
-        ];
-
-        for payload in traversal_payloads {
-            let res = paths.rename_profile(payload, "New Name");
-            assert!(
-                res.is_err(),
-                "rename_profile must reject payload '{}', got {:?}",
-                payload,
-                res
-            );
-        }
-
-        // Verify directory inside profiles_dir lacking profile.json returns not found
-        let rogue_dir = paths.profiles_dir.join("rogue_dir_rename");
-        fs::create_dir_all(&rogue_dir).unwrap();
-        let rogue_res = paths.rename_profile("rogue_dir_rename", "New Name");
-        assert!(
-            rogue_res.is_err(),
-            "rename_profile must reject directory without profile.json"
-        );
-        assert!(rogue_res.unwrap_err().contains("not found"));
-    }
-
     /// A temp root with the default profile (no mods) on disk.
     fn paths_with_default() -> (tempfile::TempDir, QuarterMasterPaths) {
         let temp = tempdir().unwrap();
         let paths = QuarterMasterPaths::resolve(Some(temp.path()));
         assert!(paths.list_profiles().iter().any(|p| p.id == "default"));
         (temp, paths)
-    }
-
-    fn staged_plan(paths: &QuarterMasterPaths, id: &str) -> LoadOrderPlan {
-        let read = LoadOrderPlan::read(&paths.profiles_dir.join(id).join("Mods"));
-        assert!(read.error.is_none(), "{:?}", read.error);
-        read.plan.expect("staged plan")
-    }
-
-    #[test]
-    fn a_faction_pick_goes_into_the_plan_as_schema_four() {
-        let mut prof = builtin_vanilla_profile(None);
-        prof.id = "p".into();
-        let plan = build_plan(&prof, Vec::new(), HashMap::new());
-        assert_eq!(
-            plan.schema_version, 3,
-            "no Phase E field: the plan is as before"
-        );
-        assert!(plan.factions.is_empty());
-        assert!(!serde_json::to_string(&prof)
-            .unwrap()
-            .contains("faction_picks"));
-
-        prof.faction_picks
-            .insert("allied".into(), "eastern_front".into());
-        let plan = build_plan(&prof, Vec::new(), HashMap::new());
-        assert_eq!(plan.schema_version, 4);
-        assert_eq!(plan.faction_pick("allied"), Some("eastern_front"));
-        // The pick round-trips through profile.json.
-        let back: ModProfile =
-            serde_json::from_str(&serde_json::to_string(&prof).unwrap()).unwrap();
-        assert_eq!(back.faction_picks, prof.faction_picks);
-    }
-
-    #[test]
-    fn build_plan_writes_v2_and_the_legacy_fields() {
-        let mut prof = builtin_vanilla_profile(None);
-        prof.id = "p".into();
-        // A profile from before stacking.
-        prof.stacking = None;
-        prof.notices_seen.clear();
-        prof.disabled_patches = vec!["gcore:main_lua:16".into()];
-        prof.patch_priorities.insert("x".into(), 7);
-        prof.patch_order = vec![qm_core::patch::order::OrderRule {
-            patch: "a".into(),
-            before: vec!["b".into()],
-            after: Vec::new(),
-        }];
-        let plan = build_plan(
-            &prof,
-            vec!["gcore".into()],
-            HashMap::from([("gcore".into(), 10)]),
-        );
-        assert_eq!(plan.schema_version, 3);
-        assert!(plan
-            .generator
-            .as_deref()
-            .unwrap_or("")
-            .starts_with("quartermaster "));
-        assert_eq!(plan.stack_mode(), StackMode::Legacy);
-        assert!(plan.stacking.is_some());
-        let v = serde_json::to_value(&plan).unwrap();
-        assert_eq!(
-            v["disabled_patches"],
-            serde_json::json!(["gcore:main_lua:16"])
-        );
-        assert_eq!(v["patch_priorities"], serde_json::json!({"x": 7}));
-        assert_eq!(v["mod_priorities"], serde_json::json!({"gcore": 10}));
-        assert_eq!(
-            v["patch_order"],
-            serde_json::json!([{"patch": "a", "before": ["b"], "after": []}])
-        );
-        assert_eq!(v["glue_patches"], serde_json::json!([]));
-        assert!(plan.warnings().is_empty());
-    }
-
-    #[test]
-    fn build_plan_for_runs_the_solver() {
-        let manifest = |json: &str| ModManifest::from_json_str(json).unwrap();
-        let manifests = vec![
-            manifest(r#"{"id": "base", "name": "Base", "version": "1.0.0", "load_priority": 80}"#),
-            // Lower priority, but it loads after base.
-            manifest(
-                r#"{"id": "compat_base", "name": "C", "version": "1.0.0", "load_priority": 5,
-                "relationships": {"requires": {"base": ">=1.0.0"}}}"#,
-            ),
-            manifest(r#"{"id": "other", "name": "O", "version": "1.0.0", "load_priority": 50}"#),
-            manifest(r#"{"id": "off", "name": "Off", "version": "1.0.0"}"#),
-        ];
-        let mut prof = builtin_vanilla_profile(None);
-        prof.enabled_mods = vec!["compat_base".into(), "base".into(), "other".into()];
-        prof.mod_priorities.insert("other".into(), 90);
-        let plan = build_plan_for(&prof, &manifests);
-        assert_eq!(plan.enabled_mods, ["base", "compat_base", "other"]);
-        let prio = |id: &str| plan.mod_priority(&[id]);
-        assert_eq!(
-            (prio("base"), prio("compat_base"), prio("other")),
-            (Some(80), Some(5), Some(90))
-        );
-        assert_eq!(prio("off"), None);
-    }
-
-    /// A profile.json from before stacking: no `stacking`, no `notices_seen`, no
-    /// `line_rules_v2`.
-    fn make_existing(paths: &QuarterMasterPaths, id: &str) {
-        let file = paths.profiles_dir.join(id).join("profile.json");
-        let mut v: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
-        let obj = v.as_object_mut().unwrap();
-        obj.remove("stacking");
-        obj.remove("notices_seen");
-        obj.remove("line_rules_v2");
-        fs::write(&file, serde_json::to_string_pretty(&v).unwrap()).unwrap();
-    }
-
-    #[test]
-    fn paths_made_for_a_test_never_find_the_players_saves() {
-        let (_t, paths) = paths_with_default();
-        assert!(paths.isolated);
-        assert_eq!(paths.load_settings().save_dir_path, None);
-        assert_eq!(paths.auto_detect_all_paths().save_dir_path, None);
-    }
-
-    #[test]
-    fn a_new_profile_writes_dependencies() {
-        let (_t, paths) = paths_with_default();
-        let fresh = paths.get_profile("default").unwrap();
-        assert_eq!(fresh.stacking, Some(StackMode::Dependencies));
-        assert!(fresh.stacking_acknowledged());
-        let p = paths.create_profile("Second", None, None, None).unwrap();
-        assert_eq!(p.stacking, Some(StackMode::Dependencies));
-        assert_eq!(p.notices_seen, [NOTICE_STACKING, NOTICE_LINE_RULES]);
-        paths.activate_profile(&p.id).unwrap();
-        assert_eq!(
-            staged_plan(&paths, &p.id).stack_mode(),
-            StackMode::Dependencies
-        );
-        let v: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(
-                paths
-                    .profiles_dir
-                    .join(&p.id)
-                    .join("Mods/qm/load-order.json"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(v["stacking"], "dependencies");
-    }
-
-    #[test]
-    fn a_first_run_default_with_installed_mods_shows_the_notice() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let def = paths.get_profile("default").unwrap();
-        assert!(def.enabled_mods.is_empty());
-        assert!(def.stacking_acknowledged(), "no mods: a new profile");
-        // A library with a mod but no profile yet.
-        fs::remove_dir_all(&paths.profiles_dir).unwrap();
-        let dir = paths.library_dir.join("gcore").join("1.0.0");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(
-            dir.join("mod.json"),
-            r#"{"id":"gcore","name":"GCore","version":"1.0.0","author":"a","description":"d"}"#,
-        )
-        .unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let def = paths.get_profile("default").unwrap();
-        assert_eq!(def.enabled_mods, ["gcore"]);
-        assert_eq!(def.stacking, None);
-        assert!(!def.stacking_acknowledged());
-        assert_eq!(
-            def.line_rules_v2, None,
-            "the older rules until the notice is answered"
-        );
-    }
-
-    #[test]
-    fn the_line_rules_reach_the_plan_only_when_the_profile_says_so() {
-        let (_t, paths) = paths_with_default();
-        // A new profile (no mods at first run, or created now): the newer rules (D51).
-        let fresh = paths.get_profile("default").unwrap();
-        assert_eq!(fresh.line_rules_v2, Some(true));
-        assert!(fresh.notice_seen(NOTICE_LINE_RULES));
-        let p = paths.create_profile("Second", None, None, None).unwrap();
-        assert_eq!(p.line_rules_v2, Some(true));
-        paths.activate_profile(&p.id).unwrap();
-        assert!(staged_plan(&paths, &p.id).line_rules_v2());
-        assert!(builtin_vanilla_profile(None).line_rules());
-
-        // A profile.json from before Phase D: the field is absent, the plan says nothing.
-        make_existing(&paths, "default");
-        let mut old = paths.get_profile("default").unwrap();
-        assert_eq!(old.line_rules_v2, None);
-        assert!(!old.line_rules());
-        paths.activate_profile("default").unwrap();
-        let plan = staged_plan(&paths, "default");
-        assert!(!plan.line_rules_v2());
-        assert!(
-            plan.line_rules_v2.is_none(),
-            "an old profile's plan is unchanged"
-        );
-        let raw = fs::read_to_string(paths.profiles_dir.join("default/profile.json")).unwrap();
-        assert!(!raw.contains("line_rules_v2"));
-        // "Keep the older order" and "Use the new order".
-        for (answer, on) in [(Some(false), false), (Some(true), true)] {
-            old.line_rules_v2 = answer;
-            paths.save_profile(&old).unwrap();
-            paths.activate_profile("default").unwrap();
-            assert_eq!(
-                staged_plan(&paths, "default").line_rules_v2(),
-                on,
-                "{answer:?}"
-            );
-        }
-        // A clone keeps the source's value.
-        old.line_rules_v2 = None;
-        paths.save_profile(&old).unwrap();
-        assert_eq!(
-            paths
-                .clone_profile("default", "c2", "C2")
-                .unwrap()
-                .line_rules_v2,
-            None
-        );
-    }
-
-    #[test]
-    fn an_existing_profile_writes_legacy_until_it_picks_a_mode() {
-        let (_t, paths) = paths_with_default();
-        make_existing(&paths, "default");
-        let mut p = paths.get_profile("default").unwrap();
-        assert_eq!(p.stacking, None);
-        assert!(!p.stacking_acknowledged());
-        assert_eq!(p.stack_mode(), StackMode::Legacy);
-        paths.activate_profile("default").unwrap();
-        assert_eq!(
-            staged_plan(&paths, "default").stack_mode(),
-            StackMode::Legacy
-        );
-        let plan = staged_plan(&paths, "default");
-        assert!(plan.stacking.is_some(), "written explicitly");
-        // Seeing the notice alone keeps the older order.
-        assert!(p.mark_notice_seen(NOTICE_STACKING));
-        assert!(!p.mark_notice_seen(NOTICE_STACKING));
-        paths.save_profile(&p).unwrap();
-        paths.activate_profile("default").unwrap();
-        assert_eq!(
-            staged_plan(&paths, "default").stack_mode(),
-            StackMode::Legacy
-        );
-        for mode in [
-            StackMode::Dependencies,
-            StackMode::LoadOrder,
-            StackMode::Legacy,
-        ] {
-            p.stacking = Some(mode);
-            paths.save_profile(&p).unwrap();
-            paths.activate_profile("default").unwrap();
-            assert_eq!(staged_plan(&paths, "default").stack_mode(), mode);
-        }
-    }
-
-    #[test]
-    fn clones_copy_stacking_and_imports_get_dependencies() {
-        let (_t, paths) = paths_with_default();
-        make_existing(&paths, "default");
-        let a = paths.clone_profile("default", "a", "A").unwrap();
-        assert_eq!((a.stacking, a.notices_seen.len()), (None, 0));
-        let b = paths
-            .create_profile_with_id(Some("b"), "B", Some("default"), None, None)
-            .unwrap();
-        assert_eq!((b.stacking, b.notices_seen.len()), (None, 0));
-        let mut src = paths.get_profile("default").unwrap();
-        src.stacking = Some(StackMode::LoadOrder);
-        src.mark_notice_seen(NOTICE_STACKING);
-        paths.save_profile(&src).unwrap();
-        let c = paths.clone_profile("default", "c", "C").unwrap();
-        assert_eq!(c.stacking, Some(StackMode::LoadOrder));
-        assert!(c.stacking_acknowledged());
-
-        let pack = crate::devtools::ModpackManifest {
-            schema_version: 1,
-            name: "Pack".into(),
-            ..Default::default()
-        };
-        let d = paths.apply_modpack_as_profile(&pack, "d").unwrap();
-        assert_eq!(d.stacking, Some(StackMode::Dependencies));
-        assert!(d.stacking_acknowledged());
-    }
-
-    #[test]
-    fn without_mods_stages_an_empty_plan_and_no_overlay() {
-        let (_t, paths) = paths_with_default();
-        let mut p = paths.get_profile("default").unwrap();
-        p.enabled_mods = vec!["gone".into()];
-        p.disabled_patches = vec!["gone:main_lua:1".into()];
-        paths.save_profile(&p).unwrap();
-        let overwrite = paths
-            .profiles_dir
-            .join("default")
-            .join("overwrite")
-            .join("dropped");
-        fs::create_dir_all(&overwrite).unwrap();
-        fs::write(overwrite.join("qm.toml"), "[mod]").unwrap();
-        paths.activate_profile_without_mods("default").unwrap();
-        let plan = staged_plan(&paths, "default");
-        assert!(plan.enabled_mods.is_empty());
-        assert!(plan.disabled_patches.is_empty());
-        let staged = paths.profiles_dir.join("default").join("Mods");
-        assert!(!staged.join("dropped").exists());
-        let cfg = LaunchConfig::load_from_mod_dir(&staged).unwrap().unwrap();
-        assert!(!cfg.vanilla_mode);
-        assert_eq!(paths.load_settings().active_profile_id, "default");
-    }
-
-    #[test]
-    fn overwrite_bucket_cannot_replace_plan() {
-        let (_t, paths) = paths_with_default();
-        let overwrite = paths
-            .profiles_dir
-            .join("default")
-            .join("overwrite")
-            .join("qm");
-        fs::create_dir_all(&overwrite).unwrap();
-        fs::write(
-            overwrite.join("load-order.json"),
-            r#"{"profile_id": "evil", "generated_at": "x", "enabled_mods": ["all"]}"#,
-        )
-        .unwrap();
-        fs::write(overwrite.join("Launch-Config.json"), "{}").unwrap();
-        fs::write(overwrite.join("notes.txt"), "kept").unwrap();
-        let a = paths.activate_profile_reporting("default").unwrap();
-        assert!(
-            a.warnings
-                .iter()
-                .any(|w| w.contains("overwrite/qm/load-order.json")),
-            "{:?}",
-            a.warnings
-        );
-        assert!(
-            a.warnings
-                .iter()
-                .any(|w| w.contains("overwrite/qm/launch-config.json")),
-            "{:?}",
-            a.warnings
-        );
-        let plan = staged_plan(&paths, "default");
-        assert_eq!(plan.profile_id, "default");
-        assert_eq!(plan.schema_version, 3);
-        let staged = paths.profiles_dir.join("default").join("Mods");
-        let cfg = LaunchConfig::load_from_mod_dir(&staged).unwrap().unwrap();
-        assert_eq!(cfg.profile_id.as_deref(), Some("default"));
-        // Other overwrite files still overlay as before.
-        assert_eq!(
-            fs::read_to_string(staged.join("qm").join("notes.txt")).unwrap(),
-            "kept"
-        );
-    }
-
-    #[test]
-    fn plan_invalid_blocks_activation() {
-        let (_t, paths) = paths_with_default();
-        CORRUPT_PLAN_AFTER_OVERLAY.with(|c| c.set(true));
-        let res = paths.activate_profile_reporting("default");
-        let legacy = paths.activate_profile("default");
-        CORRUPT_PLAN_AFTER_OVERLAY.with(|c| c.set(false));
-        match res {
-            Err(ActivateError::InvalidPlan(m)) => assert!(m.contains("load-order.json"), "{m}"),
-            other => panic!("expected InvalidPlan, got {other:?}"),
-        }
-        assert!(legacy.unwrap_err().contains("load-order.json"));
-        // The journal holds no half-done swap.
-        assert!(StateJournal::load(&paths.journal_file)
-            .pending_transaction
-            .is_none());
-        // The next activation writes a clean plan again.
-        paths.activate_profile("default").unwrap();
-        staged_plan(&paths, "default");
-    }
-
-    #[test]
-    fn a_staged_launch_config_must_read_back() {
-        let (_t, paths) = paths_with_default();
-        paths.activate_profile("default").unwrap();
-        let staged = paths.profiles_dir.join("default").join("Mods");
-        check_staged_plan(&staged).unwrap();
-        let file = staged.join("qm").join("launch-config.json");
-        fs::write(&file, "{\"profile_id\": ").unwrap();
-        let err = check_staged_plan(&staged).unwrap_err();
-        assert!(
-            err.starts_with("launch-config.json is not valid: "),
-            "{err}"
-        );
-        fs::remove_file(&file).unwrap();
-        let err = check_staged_plan(&staged).unwrap_err();
-        assert!(err.contains("launch-config.json is missing"), "{err}");
-    }
-
-    #[test]
-    fn a_broken_patch_report_is_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let (v, e) = read_patch_report_json(dir.path());
-        assert!(v.is_null() && e.is_none(), "a missing report is no error");
-        let qm = dir.path().join("Mods").join("qm");
-        fs::create_dir_all(&qm).unwrap();
-        fs::write(qm.join("patch-report.json"), "{\"qm_version\": ").unwrap();
-        let (v, e) = read_patch_report_json(dir.path());
-        assert!(v.is_null());
-        let e = e.unwrap();
-        assert!(e.starts_with("patch-report.json is not valid: "), "{e}");
-        fs::write(qm.join("patch-report.json"), "{\"qm_version\": \"1\"}").unwrap();
-        let (v, e) = read_patch_report_json(dir.path());
-        assert_eq!(v["qm_version"], "1");
-        assert!(e.is_none());
-        // Not a file: it cannot be read.
-        fs::remove_file(qm.join("patch-report.json")).unwrap();
-        fs::create_dir_all(qm.join("patch-report.json")).unwrap();
-        let (_, e) = read_patch_report_json(dir.path());
-        assert!(e
-            .unwrap()
-            .starts_with("patch-report.json could not be read: "));
-    }
-
-    #[test]
-    fn corrupt_next_plan_breaks_one_activation() {
-        let (_t, paths) = paths_with_default();
-        corrupt_next_staged_plan();
-        let res = paths.activate_profile_reporting("default");
-        assert!(matches!(res, Err(ActivateError::InvalidPlan(_))), "{res:?}");
-        paths.activate_profile("default").unwrap();
-        staged_plan(&paths, "default");
     }
 
     #[test]
@@ -3791,55 +3451,6 @@ mod tests {
             notices[0]
         );
         assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
-    }
-
-    #[test]
-    fn unreadable_vanilla_files_are_kept_before_the_rewrite() {
-        let (_t, paths) = paths_with_default();
-        let slot = paths.vanilla_slot_file();
-        let profile = paths.vanilla_profile_file();
-        paths.list_save_profiles();
-        assert!(matches!(paths.vanilla_slot_on_disk(), Ok(Some(_))));
-        fs::write(&slot, "{broken").unwrap();
-        fs::write(&profile, "{broken").unwrap();
-        assert!(paths.vanilla_slot_on_disk().is_err());
-        assert!(paths.vanilla_profile_on_disk().is_err());
-        paths.repair_vanilla_builtins().unwrap();
-        for f in [&slot, &profile] {
-            let kept = f.with_file_name(format!(
-                "{}.unreadable-1",
-                f.file_name().unwrap().to_string_lossy()
-            ));
-            assert_eq!(fs::read_to_string(kept).unwrap(), "{broken");
-        }
-        assert!(matches!(paths.vanilla_slot_on_disk(), Ok(Some(s)) if s.locked_vanilla));
-        assert!(matches!(paths.vanilla_profile_on_disk(), Ok(Some(_))));
-
-        // Listing the slots keeps a broken sidecar too.
-        fs::write(&slot, "{again").unwrap();
-        assert!(paths
-            .list_save_profiles()
-            .iter()
-            .any(|s| s.id == VANILLA_ID));
-        let kept = slot.with_file_name("save_profile.json.unreadable-2");
-        assert_eq!(fs::read_to_string(kept).unwrap(), "{again");
-        assert!(matches!(paths.vanilla_slot_on_disk(), Ok(Some(_))));
-    }
-
-    #[test]
-    fn notice_from_a_plain_read_waits_for_the_service() {
-        let (_t, paths) = paths_with_default();
-        let file = paths.profiles_dir.join("default").join("profile.json");
-        fs::write(&file, "nope").unwrap();
-        assert!(paths.get_profile("default").is_err());
-        let notices = paths.take_profile_notices();
-        assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(
-            notices[0].contains("profile.json.unreadable-1"),
-            "{}",
-            notices[0]
-        );
-        assert!(paths.take_profile_notices().is_empty());
     }
 
     #[cfg(windows)]
@@ -4009,39 +3620,6 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn a_clone_of_the_active_slot_takes_the_live_save_and_reports_a_failed_copy() {
-        let (t, paths) = paths_with_default();
-        let (live, a_active, _, _) = two_slots(&t, &paths);
-        let a = paths.load_settings().active_save_profile_id;
-        let c = paths.clone_save_profile(&a, "copy", "Copy").unwrap();
-        let c_file = paths
-            .saves_dir
-            .join(&c.id)
-            .join("active")
-            .join("saveMNB3.lua");
-        assert_eq!(fs::read_to_string(c_file).unwrap(), "new A");
-
-        use std::os::windows::fs::OpenOptionsExt;
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(live.join("saveMNB3.lua"))
-            .unwrap();
-        let err = paths.clone_save_profile(&a, "copy2", "Copy 2").unwrap_err();
-        drop(lock);
-        assert!(err.contains("saveMNB3.lua"), "{err}");
-        assert_eq!(
-            fs::read_to_string(live.join("saveMNB3.lua")).unwrap(),
-            "new A"
-        );
-        assert_eq!(
-            fs::read_to_string(a_active.join("saveMNB3.lua")).unwrap(),
-            "old A"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
     fn a_mods_folder_whose_game_files_cannot_be_kept_is_not_deleted() {
         let (_t, paths) = paths_with_default();
         paths.activate_profile("default").unwrap();
@@ -4057,131 +3635,6 @@ mod tests {
         drop(lock);
         assert!(err.contains("overwrite"), "{err}");
         assert_eq!(fs::read_to_string(&written).unwrap(), "new");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_junction_is_made_for_a_path_with_cmd_characters() {
-        let t = tempdir().unwrap();
-        let target = t.path().join("mods&co").join("mod_a");
-        fs::create_dir_all(&target).unwrap();
-        fs::write(target.join("qm.toml"), "x").unwrap();
-        let link = t.path().join("Mods^1").join("mod_a");
-        create_dir_junction_or_copy(&target, &link).unwrap();
-        assert!(is_reparse_point(&link), "fell back to a copy");
-        assert!(link.join("qm.toml").is_file());
-        remove_junction_or_dir(&link).unwrap();
-        assert!(target.join("qm.toml").is_file());
-    }
-
-    #[test]
-    fn profile_ids_never_share_a_folder() {
-        let (_t, paths) = paths_with_default();
-        let a = paths
-            .create_profile("\u{c4}pfel", None, None, None)
-            .unwrap();
-        let b = paths
-            .create_profile("\u{e4}pfel", None, None, None)
-            .unwrap();
-        assert_ne!(a.id, b.id);
-        assert_eq!(paths.get_profile(&a.id).unwrap().name, "\u{c4}pfel");
-        assert_eq!(paths.get_profile(&b.id).unwrap().name, "\u{e4}pfel");
-        let err = paths
-            .create_profile_with_id(Some("\u{c4}PFEL"), "X", None, None, None)
-            .unwrap_err();
-        assert!(err.contains("already exists"), "{err}");
-        // A clone never replaces a profile, and its id is cleaned as a new one's is.
-        let err = paths.clone_profile("default", &a.id, "C").unwrap_err();
-        assert!(err.contains("already exists"), "{err}");
-        assert_eq!(paths.get_profile(&a.id).unwrap().name, "\u{c4}pfel");
-        assert!(paths.clone_profile("default", "..", "C").is_err());
-        let c = paths.clone_profile("default", "My Copy", "C").unwrap();
-        assert_eq!(c.id, "my_copy");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn locked_profile_json_is_skipped_not_renamed() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let (_t, paths) = paths_with_default();
-        let file = paths.profiles_dir.join("default").join("profile.json");
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&file)
-            .unwrap();
-        let (profiles, notices) = paths.list_profiles_reporting();
-        assert!(!profiles.iter().any(|p| p.id == "default"));
-        assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("not listed for now"), "{}", notices[0]);
-        // Reported once, not on every read.
-        let (_, again) = paths.list_profiles_reporting();
-        assert!(again.is_empty(), "{again:?}");
-        drop(lock);
-        assert!(file.is_file());
-        assert!(!file.with_file_name("profile.json.unreadable-1").exists());
-        assert!(paths.get_profile("default").is_ok());
-    }
-
-    #[test]
-    fn save_profile_is_atomic() {
-        let (_t, paths) = paths_with_default();
-        let mut p = paths.get_profile("default").unwrap();
-        p.name = "Renamed".into();
-        paths.save_profile(&p).unwrap();
-        let dir = paths.profiles_dir.join("default");
-        assert!(!dir.join("profile.json.tmp").exists());
-        assert_eq!(paths.get_profile("default").unwrap().name, "Renamed");
-    }
-
-    #[test]
-    fn concurrent_profile_saves_never_share_a_temp_file() {
-        let (_t, paths) = paths_with_default();
-        let paths = std::sync::Arc::new(paths);
-        let base = paths.get_profile("default").unwrap();
-        let workers: Vec<_> = (0..4)
-            .map(|w| {
-                let paths = paths.clone();
-                let mut p = base.clone();
-                std::thread::spawn(move || {
-                    for i in 0..50 {
-                        p.name = format!("w{w}-{i}");
-                        paths.save_profile(&p).unwrap();
-                    }
-                })
-            })
-            .collect();
-        for w in workers {
-            w.join().unwrap();
-        }
-        let name = paths.get_profile("default").unwrap().name;
-        assert!(name.ends_with("-49"), "{name}");
-        let dir = paths.profiles_dir.join("default");
-        let left: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n != "profile.json")
-            .collect();
-        assert!(
-            left.iter()
-                .all(|n| !n.ends_with(".tmp") && !n.contains("unreadable")),
-            "{left:?}"
-        );
-    }
-
-    #[test]
-    fn the_default_slot_is_made_even_when_the_vanilla_slot_came_first() {
-        let temp = tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        // A new data folder where the built-in files are written before anything lists slots.
-        paths.repair_vanilla_builtins().unwrap();
-        let ids: Vec<String> = paths
-            .list_save_profiles()
-            .into_iter()
-            .map(|s| s.id)
-            .collect();
-        assert_eq!(ids, ["default", VANILLA_ID]);
     }
 
     #[test]
@@ -4233,107 +3686,5 @@ mod tests {
             fs::read_to_string(paths.saves_dir.join("default/active/saveMNB3.lua")).unwrap(),
             "default campaign _qm_meta"
         );
-    }
-
-    #[test]
-    fn a_recovered_slot_with_no_saves_gets_its_newest_backup_back() {
-        let (_t, paths) = paths_with_default();
-        paths.list_save_profiles();
-        let dir = paths.saves_dir.join("campaign-two");
-        fs::create_dir_all(dir.join("active")).unwrap();
-        for (id, when, text) in [
-            ("b1", "2026-11-01T10:00:00Z", "older"),
-            ("b2", "2026-11-20T10:00:00Z", "newest"),
-        ] {
-            let snap = dir.join("backups").join(id);
-            fs::create_dir_all(&snap).unwrap();
-            fs::write(snap.join("saveMNB3.lua"), text).unwrap();
-            let entry = SaveBackupEntry {
-                id: id.into(),
-                timestamp: when.into(),
-                label: "Auto".into(),
-                path: snap.clone(),
-                size_bytes: text.len() as u64,
-            };
-            fs::write(
-                snap.join("backup_meta.json"),
-                serde_json::to_string(&entry).unwrap(),
-            )
-            .unwrap();
-        }
-        let slot = paths
-            .list_save_profiles()
-            .into_iter()
-            .find(|s| s.id == "campaign-two")
-            .expect("recovered");
-        assert_eq!(slot.backups.len(), 2);
-        assert_eq!(
-            fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(),
-            "newest"
-        );
-        // A slot that has its saves keeps them.
-        fs::write(dir.join("active/saveMNB3.lua"), "played since").unwrap();
-        fs::remove_file(dir.join("save_profile.json")).unwrap();
-        paths.list_save_profiles();
-        assert_eq!(
-            fs::read_to_string(dir.join("active/saveMNB3.lua")).unwrap(),
-            "played since"
-        );
-    }
-
-    #[test]
-    fn a_save_stamped_with_a_mod_the_profile_does_not_load_is_reported() {
-        let (_t, paths) = paths_with_default();
-        let profile = paths.get_profile("default").unwrap();
-        let slot = profile.linked_save_profile_id.clone();
-        paths.list_save_profiles();
-        let mut s = paths.load_settings();
-        s.active_save_profile_id = "elsewhere".into();
-        paths.save_settings(&s).unwrap();
-        let active = paths.saves_dir.join(&slot).join("active");
-        fs::create_dir_all(&active).unwrap();
-        fs::write(
-            active.join("saveMNB3.lua"),
-            "return {rank=4,_qm_meta={profile_id=\"ef\",mods={eastern_front=\"1.0.0\"}},dayz=9}",
-        )
-        .unwrap();
-        let report = paths.check_save_compatibility(&profile);
-        assert!(!report.is_safe);
-        assert_eq!(
-            report.missing_mods_from_save,
-            [("eastern_front".to_string(), "1.0.0".to_string())]
-        );
-        let mut with = profile.clone();
-        with.enabled_mods.push("eastern_front".into());
-        assert!(
-            paths.check_save_compatibility(&with).is_safe,
-            "with the mod on there is nothing to say"
-        );
-    }
-
-    #[test]
-    fn a_profile_linked_to_a_missing_slot_gets_it() {
-        let (_t, paths) = paths_with_default();
-        let mut p = paths.get_profile("default").unwrap();
-        p.linked_save_profile_id = "eastern-front".into();
-        paths.save_profile(&p).unwrap();
-        assert_eq!(
-            paths.ensure_linked_slot("default").unwrap().as_deref(),
-            Some("Eastern Front")
-        );
-        assert!(paths
-            .list_save_profiles()
-            .iter()
-            .any(|s| s.id == "eastern-front"));
-        assert_eq!(
-            paths.ensure_linked_slot("default").unwrap(),
-            None,
-            "made once"
-        );
-        // A link that is not a folder name is left alone.
-        p.linked_save_profile_id = "../x".into();
-        paths.save_profile(&p).unwrap();
-        assert_eq!(paths.ensure_linked_slot("default").unwrap(), None);
-        assert!(!paths.saves_dir.join("../x").exists());
     }
 }

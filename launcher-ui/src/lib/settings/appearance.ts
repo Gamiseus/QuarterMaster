@@ -19,7 +19,7 @@ export interface BootAppearance {
 type AppearanceSettings = Pick<SettingsView, "theme" | "color_vision" | "high_contrast" | "text_scale">;
 
 export function bootAppearance(s: AppearanceSettings): BootAppearance {
-  const theme = normalizeTheme(s.theme ?? "system");
+  const theme = normalizeTheme(s.theme ?? "graphite");
   const cvd = COLOUR_VISIONS.includes(s.color_vision as ColourVision) ? (s.color_vision as ColourVision) : "standard";
   return {
     theme: theme === "system" ? null : theme,

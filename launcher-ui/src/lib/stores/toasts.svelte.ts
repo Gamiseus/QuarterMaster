@@ -22,13 +22,21 @@ export type Toast = ToastInit & { id: number };
 
 const INFO_TIMEOUT_MS = 5000;
 
+/** Only words that go by themselves. */
+export const isPlain = (t: Toast): boolean => t.tone === "info" && !t.action && !t.actions?.length && !t.details;
+
 class ToastStore {
   items = $state<Toast[]>([]);
+  /** The height of the notices on screen, in px: the left pane keeps that much room at its foot. */
+  height = $state(0);
   #next = 1;
   /** One auto-dismiss timer per toast id; replaced or cleared so a stale one never closes a newer toast. */
   #timers = new Map<number, ReturnType<typeof setTimeout>>();
 
   #push(toast: ToastInit): number {
+    // Said again: once is enough on screen.
+    const same = toast.tone === "progress" ? undefined : this.items.find((t) => t.tone === toast.tone && t.message === toast.message && t.details === toast.details);
+    if (same) return this.replace(same.id, toast);
     const id = this.#next++;
     this.items.push({ ...toast, id });
     this.#expire(id, toast);

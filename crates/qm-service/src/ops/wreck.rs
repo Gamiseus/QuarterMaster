@@ -1,4 +1,4 @@
-//! The Mod Engine's wreck maker: the game's wreck for a vehicle (the image it leaves, its
+//! QM Engine's wreck maker: the game's wreck for a vehicle (the image it leaves, its
 //! size, and the vehicle's body and turret, so a wreck made from a new body comes out at the
 //! game's size), and saving the wreck the launcher drew into the mod as one PNG.
 

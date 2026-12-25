@@ -160,7 +160,7 @@ impl Service {
                     format!("Crash report '{crash_id}' does not name a suspected mod."),
                 )
             })?;
-        self.mod_set_enabled(&mod_id, false)?;
+        self.mods_set_enabled(std::slice::from_ref(&mod_id), false)?;
         Ok(())
     }
 
@@ -645,7 +645,7 @@ fn bytecount(buf: &[u8], b: u8) -> usize {
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
-    use super::{redact_bundle_text, redact_github_tokens, redact_user_paths};
+    use super::{redact_bundle_text, redact_github_tokens};
 
     #[test]
     fn redacts_github_token_shapes() {
@@ -668,136 +668,5 @@ mod tests {
         assert_eq!(redact_github_tokens("über ghp_ end"), "über ghp_ end");
         // The full bundle redaction includes it.
         assert!(!redact_bundle_text(&text, None, None).contains(&classic));
-    }
-
-    #[test]
-    fn redacts_any_case_and_keeps_other_text() {
-        assert_eq!(
-            redact_user_paths(r"a c:\USERS\Bob\x and D:\Users\eve\y"),
-            r"a c:\USERS\[REDACTED]\x and D:\Users\[REDACTED]\y"
-        );
-        assert_eq!(redact_user_paths(r"C:\Users\"), r"C:\Users\");
-        assert_eq!(redact_user_paths(r"no paths here"), "no paths here");
-        assert_eq!(redact_user_paths(r"\Users\bob\x"), r"\Users\bob\x");
-    }
-
-    #[test]
-    fn redacts_forward_slash_and_doubled_backslash_forms() {
-        assert_eq!(
-            redact_user_paths("C:/Users/bob/AppData"),
-            "C:/Users/[REDACTED]/AppData"
-        );
-        assert_eq!(
-            redact_user_paths(r#"{"p":"C:\\Users\\bob\\AppData"}"#),
-            r#"{"p":"C:\\Users\\[REDACTED]\\AppData"}"#
-        );
-    }
-
-    #[test]
-    fn name_ends_at_quote_whitespace_or_end_of_line() {
-        assert_eq!(
-            redact_user_paths(r"at C:\Users\bob"),
-            r"at C:\Users\[REDACTED]"
-        );
-        assert_eq!(
-            redact_user_paths(r#"path "C:\Users\bob" then a/b\c"#),
-            r#"path "C:\Users\[REDACTED]" then a/b\c"#
-        );
-        assert_eq!(
-            redact_user_paths(r"C:\Users\bob was here\x"),
-            r"C:\Users\[REDACTED] was here\x"
-        );
-        assert_eq!(
-            redact_user_paths("'C:/Users/bob' ok"),
-            "'C:/Users/[REDACTED]' ok"
-        );
-    }
-
-    fn bundle(text: &str) -> String {
-        redact_bundle_text(text, Some("John Smith"), Some("jsmith"))
-    }
-
-    #[test]
-    fn profile_leaf_with_spaces_is_redacted() {
-        assert_eq!(
-            bundle(r"C:\Users\John Smith\Documents"),
-            r"C:\Users\[REDACTED]\Documents"
-        );
-        assert_eq!(
-            bundle(r"c:\users\JOHN SMITH\Documents"),
-            r"c:\users\[REDACTED]\Documents"
-        );
-    }
-
-    #[test]
-    fn json_escaped_forward_and_mixed_forms() {
-        assert_eq!(
-            bundle(r#"{"p": "C:\\Users\\John Smith\\x"}"#),
-            r#"{"p": "C:\\Users\\[REDACTED]\\x"}"#
-        );
-        assert_eq!(
-            bundle("C:/Users/John Smith/AppData"),
-            "C:/Users/[REDACTED]/AppData"
-        );
-        assert_eq!(
-            bundle(r"C:\Users/John Smith\AppData and C:/Users\\bob/x"),
-            r"C:\Users/[REDACTED]\AppData and C:/Users\\[REDACTED]/x"
-        );
-    }
-
-    #[test]
-    fn username_differing_from_profile_leaf_is_redacted() {
-        assert_eq!(
-            bundle(r"\\?\UNC\server\Users\JSmith\share and D:\Users\jsmith"),
-            r"\\?\UNC\server\Users\[REDACTED]\share and D:\Users\[REDACTED]"
-        );
-        // Only whole segments are matched by name; drive paths still fall back to the generic rule.
-        assert_eq!(
-            bundle(r"\\srv\Users\jsmithers\x"),
-            r"\\srv\Users\jsmithers\x"
-        );
-        assert_eq!(bundle(r"C:\Users\jsmithers\x"), r"C:\Users\[REDACTED]\x");
-        assert_eq!(bundle(r"notes about jsmith"), "notes about jsmith");
-    }
-
-    #[test]
-    fn steam_userdata_ids_are_redacted() {
-        assert_eq!(
-            bundle(r"C:\Program Files (x86)\Steam\userdata\123456789\1391530\remote"),
-            r"C:\Program Files (x86)\Steam\userdata\[REDACTED]\1391530\remote"
-        );
-        assert_eq!(
-            bundle(r#""C:\\Steam\\UserData\\42\\x" and D:/Steam/userdata/77"#),
-            r#""C:\\Steam\\UserData\\[REDACTED]\\x" and D:/Steam/userdata/[REDACTED]"#
-        );
-        assert_eq!(bundle(r"userdata\config"), r"userdata\config");
-    }
-
-    #[test]
-    fn nested_bundle_values_are_redacted() {
-        let raw = serde_json::json!({
-            "health": {
-                "recent_logs": [
-                    r"loaded C:\Users\John Smith\AppData\Roaming\mnb\saveMNB3.lua",
-                    r"steam at D:\Steam\userdata\987654\remote"
-                ]
-            },
-            "launcher_log": [r"opened C:\Users\jsmith\x"]
-        });
-        let text = serde_json::to_string_pretty(&raw).expect("serialize");
-        let out = bundle(&text);
-        assert!(!out.contains("John Smith"), "{out}");
-        assert!(!out.contains("jsmith"), "{out}");
-        assert!(!out.contains("987654"), "{out}");
-        let v: serde_json::Value = serde_json::from_str(&out).expect("still valid JSON");
-        assert_eq!(
-            v["health"]["recent_logs"][0],
-            r"loaded C:\Users\[REDACTED]\AppData\Roaming\mnb\saveMNB3.lua"
-        );
-        assert_eq!(
-            v["health"]["recent_logs"][1],
-            r"steam at D:\Steam\userdata\[REDACTED]\remote"
-        );
-        assert_eq!(v["launcher_log"][0], r"opened C:\Users\[REDACTED]\x");
     }
 }

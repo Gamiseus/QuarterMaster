@@ -57,9 +57,8 @@
   }
 </script>
 
-<div class="field" role="group" aria-label={label}>
+<div class="field" role="group" aria-label={label} data-setting={label}>
   <span class="label">{label}</span>
-  <code class={["path", { unset: !value }]}>{value ?? t("settings.path_field.not_set")}</code>
   <div class="buttons">
     {#if detect && highlightDetect}
       <Button size="sm" variant="primary" disabled={disabled || detecting} onclick={autoDetect}>{t("settings.path_field.auto_detect")}</Button>
@@ -70,27 +69,29 @@
     {/if}
     {@render actions?.()}
   </div>
+  <code class={["path", { unset: !value }]}>{value ?? t("settings.path_field.not_set")}</code>
 </div>
 
 <style>
   .field {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: var(--qm-space-1) var(--qm-space-3);
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
+    gap: var(--qm-space-1) var(--qm-space-4);
   }
 
   .label {
-    grid-column: 1 / -1;
-    color: var(--qm-text-muted);
-    font-size: var(--qm-text-12);
+    font-size: var(--qm-text-13);
   }
 
   .path {
+    flex: 1 0 100%;
     min-width: 0;
-    padding: var(--qm-space-1) var(--qm-space-2);
-    border: 1px solid var(--qm-border);
+    padding: 5px var(--qm-space-2);
+    border: 1px solid var(--qm-edge);
     border-radius: var(--qm-radius-sm);
+    background: var(--qm-field);
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);
     overflow-wrap: anywhere;
@@ -102,6 +103,7 @@
 
   .buttons {
     display: flex;
-    gap: var(--qm-space-2);
+    flex-wrap: wrap;
+    gap: var(--qm-space-1);
   }
 </style>

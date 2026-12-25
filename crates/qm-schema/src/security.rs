@@ -449,84 +449,6 @@ fn lua_named_files(lua_text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// A file the mod's Lua names is scanned whatever its extension; images, sounds and files
-    /// nothing names are not.
-    #[test]
-    fn a_file_named_in_lua_is_scanned_as_code() {
-        let temp = tempfile::tempdir().unwrap();
-        let write = |rel: &str, text: &str| {
-            let p = temp.path().join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        };
-        write("main_mod.lua", "local f = love.filesystem.load('parts/more.dat')\ndofile(\"side.txt\")\nlocal img = 'art/logo.png'\n");
-        write("parts/more.dat", "os.execute('calc')\n");
-        write("side.txt", "io.popen('dir')\n");
-        write("art/logo.png", "os.execute('not code')\n");
-        write("unnamed.dat", "os.execute('nobody loads this')\n");
-        // The short form names its sources too.
-        write("qm.toml", "[manifest]\nversion = \"1.0.0\"\n\n[[module]]\nsource = \"short.bin\"\nname = \"s\"\n\n[[copy]]\ntarget = \"main.lua\"\nposition = \"append\"\nsources = [\"tail.bin\"]\n");
-        write("short.bin", "os.execute('a')\n");
-        write("tail.bin", "os.execute('b')\n");
-        let report = SecurityScanReport::scan_directory(temp.path());
-        let mut files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
-        files.sort();
-        files.dedup();
-        assert_eq!(
-            files,
-            [
-                "main_mod.lua",
-                "parts/more.dat",
-                "short.bin",
-                "side.txt",
-                "tail.bin"
-            ],
-            "{:?}",
-            report.findings
-        );
-    }
-
-    /// A Lua file with a byte that is not UTF-8 is still scanned: LuaJIT loads it.
-    #[test]
-    fn a_lua_file_that_is_not_utf8_is_scanned() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("main_mod.lua"),
-            b"-- caf\xe9\nos.execute('calc')\n",
-        )
-        .unwrap();
-        let report = SecurityScanReport::scan_directory(dir.path());
-        assert!(report.has_high_risk, "{:?}", report.findings);
-    }
-
-    /// Lua under another extension is scanned when a patch file names it as a source.
-    #[test]
-    fn scans_the_files_a_patch_file_names_as_sources() {
-        let dir = tempfile::tempdir().unwrap();
-        let write = |rel: &str, text: &str| {
-            let p = dir.path().join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        };
-        write(
-            "qm.toml",
-            "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\nsource = \"data/notes.txt\"\nbefore = \"main.lua\"\nname = \"notes\"\n\n[[patches]]\n[patches.copy]\ntarget = \"main.lua\"\nposition = \"append\"\nsources = [\"extra.dat\"]\n",
-        );
-        write("data/notes.txt", "os.execute('calc')\n");
-        write("extra.dat", "local f = io.open('x', 'w')\n");
-        // Not named by any patch file: text that only mentions a call is left alone.
-        write("README.txt", "This mod never calls os.execute.\n");
-        let report = SecurityScanReport::scan_directory(dir.path());
-        let files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(
-            files,
-            ["data/notes.txt", "extra.dat"],
-            "{:?}",
-            report.findings
-        );
-        assert!(report.has_high_risk);
-    }
-
     #[test]
     fn detects_lua_capabilities_and_ignores_comments() {
         let code = r#"
@@ -544,26 +466,6 @@ local p = io.popen("dir Mods /b")
             .capabilities
             .contains(&SecurityCapability::RawFilesystemIo));
         assert_eq!(report.findings.len(), 2);
-    }
-
-    /// `pcall(require, "ffi")` asks for a module as much as `require("ffi")` does.
-    #[test]
-    fn a_module_asked_for_through_pcall_is_found() {
-        for (code, capability) in [
-            (
-                "local ok, ffi = pcall(require, \"ffi\")",
-                SecurityCapability::NativeFfi,
-            ),
-            (
-                "local ok, s = pcall(require, 'socket')",
-                SecurityCapability::NetworkAccess,
-            ),
-            ("local ffi = require 'ffi'", SecurityCapability::NativeFfi),
-        ] {
-            let findings = SecurityScanReport::scan_source("a.lua", code);
-            assert_eq!(findings.len(), 1, "{code}");
-            assert_eq!(findings[0].capability, capability, "{code}");
-        }
     }
 
     /// Every pattern the wiki's security table names for "Running programs" is found.

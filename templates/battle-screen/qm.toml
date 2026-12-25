@@ -1,0 +1,77 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: the battle's screen.
+# The Campaign's faces give way to teams of two (screen.lua). At the bottom right are a button that
+# heals for a price, one that marks an enemy, and a radio menu. A crate near the start line opens a
+# panel when it is clicked. The game's "Obstructed by" and "jam" lines show for selected soldiers only.
+# mod.json lists "hud" for all of it, "resources" for the supplies, "abilities" and "ability_kinds" for
+# what a button does, "events" for the menu's button and "placed_objects" for the crate.
+# Change first: hide, the buttons and their prices.
+# Wiki: https://gamiseus.github.io/wiki/battle-screen/#the-battles-screen-hud
+
+[manifest]
+version = "1.0.0"
+
+# What the buttons cost.
+[resources.supplies]
+label = "Supplies"
+scope = "commander"
+max = 10
+start = 4
+
+# What the first button does. weight = 0: it is never offered as a card.
+[abilities.patch_up]
+name = "Patch up"
+text = "Heals the soldiers near the spot you click."
+icon = "spec_medic"
+weight = 0
+cooldown = 30
+uses = 5
+heal = { amount = 40, radius = 150, at = "click" }
+
+[hud]
+hide = ["faces", "version"]
+
+[hud.lines]
+hide = ["obstructed", "jam"]
+except = "selected"                     # whose lines still show
+
+[[hud.buttons]]
+id = "patch_up"
+ability = "patch_up"                    # its name, text, icon, cooldown and uses are the ability's
+key = "b"
+cost = { supplies = 1 }
+
+[[hud.buttons]]
+id = "radio"
+icon = "radioProceeduresIcon"
+name = "Radio"
+text = "What headquarters can send."
+opens = "radio"                         # the buttons with menu = "radio", and Back
+
+[[hud.buttons]]
+id = "ask_supplies"
+menu = "radio"
+icon = "supplyIcon"
+name = "Supplies"
+text = "Three more, once a minute."
+cooldown = 60
+event = "example_mod:supplies_asked"    # screen.lua answers it
+
+# The crate that screen.lua makes something to click.
+[[map.place]]
+object = "crate"
+at = "start"
+
+[[module]]
+id = "example_mod:screen_module"
+source = "screen.lua"
+name = "includes/example_mod_screen"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[pattern]]
+id = "example_mod:screen_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_screen"'

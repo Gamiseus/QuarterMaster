@@ -1,15 +1,7 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { Button, Select, TextField } from "../../../components/ui";
+  import { Checkbox, Select, TextField } from "../../../components/ui";
   import { catalog } from "../../../lib/stores/catalog.svelte";
-  import { updates } from "../../../lib/stores/updates.svelte";
-
-  // The update check also asks GitHub for releases the list does not name yet, and refreshes
-  // Browse when it finds one.
-  const refresh = () => {
-    catalog.refresh().catch(() => {});
-    updates.refresh().catch(() => {});
-  };
 
   const SOURCES: { value: string | null; label: string }[] = $derived([
     { value: null, label: t("mods.catalog_filters.all_sources") },
@@ -27,6 +19,7 @@
   <TextField
     class="search"
     label={t("mods.catalog_filters.search")}
+    hideLabel
     placeholder={t("mods.catalog_filters.search_placeholder")}
     value={catalog.text}
     oninput={(e) => catalog.setText(e.currentTarget.value)}
@@ -34,32 +27,35 @@
   <Select
     class="pick"
     label={t("mods.catalog_filters.topic")}
+    hideLabel
     items={topicItems}
     bind:value={() => catalog.query.topic, (v) => catalog.setTopic(v ?? null)}
   />
   <Select
     class="pick"
     label={t("mods.catalog_filters.source")}
+    hideLabel
     items={SOURCES}
     bind:value={() => catalog.query.source, (v) => catalog.setSource(v ?? null)}
   />
-  <Button onclick={refresh}>{t("common.refresh")}</Button>
+  <Checkbox label={t("mods.mods_screen.installed")} bind:checked={catalog.installedOnly} />
 </div>
 
 <style>
   .filters {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
-    gap: var(--qm-space-3);
+    align-items: center;
+    gap: var(--qm-space-2);
   }
 
   .filters :global(.search) {
-    flex: 1;
-    min-width: calc(var(--qm-detail-w) / 2);
+    flex: 3 1 14em;
+    max-width: 40em;
   }
 
   .filters :global(.pick) {
-    width: calc(var(--qm-detail-w) / 2);
+    flex: 1 1 11em;
+    max-width: 18em;
   }
 </style>

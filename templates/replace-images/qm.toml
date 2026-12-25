@@ -5,7 +5,7 @@
 # below give them a size. allied_fire.png (an Allied soldier firing) is drawn at twice the
 # resolution on a bigger canvas, off-centre and facing the other way; its rule puts it in place.
 # The images are placeholders.
-# Change first: the images. The Mod Engine's Sprites view lines one up and writes its rule.
+# Change first: the images. QM Engine's Sprites view lines one up and writes its rule.
 # Wiki: https://gamiseus.github.io/wiki/replacing-art-and-sound/#image-resolution-and-size
 
 [manifest]

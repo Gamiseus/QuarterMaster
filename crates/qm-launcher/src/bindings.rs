@@ -29,6 +29,23 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             issue_report_build,
             startup_status,
             open_requests_take,
+            engine_window_open,
+            engine_open_take,
+            engine_plugins,
+            engine_plugin_set,
+            engine_plugin_add,
+            engine_plugin_new,
+            engine_plugin_remove,
+            engine_plugin_reveal,
+            engine_plugin_file,
+            painters,
+            painter_set,
+            engine_plugin_require,
+            plugin_start,
+            plugin_send,
+            plugin_place,
+            plugin_stop,
+            launcher_window_open,
             profiles_list,
             profile_get,
             profile_diff,
@@ -49,10 +66,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             mods_list,
             mod_detail,
             mod_patches_get,
+            mods_patches_get,
             compat_changes_get,
             compat_export_preview,
             compat_export,
-            mod_set_enabled,
+            mods_set_enabled,
             mod_config_set,
             mod_config_reset,
             mod_import_inspect,
@@ -97,6 +115,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             save_clone,
             save_backup,
             save_restore,
+            save_put_back_offer,
+            save_put_back_answer,
             save_delete_backup,
             game_status,
             game_launch,
@@ -153,11 +173,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             mod_color_set,
             window_settings_set,
             mods_source_set,
+            profiles_other,
             leftover_backups_list,
             leftover_backup_delete,
             game_dump_full,
             file_view,
             mod_readme_image,
+            mod_reveal,
             mod_files,
             engine_projects,
             engine_library_mods,
@@ -165,11 +187,23 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             engine_file_read,
             engine_file_write,
             engine_file_create,
+            engine_files_import,
+            engine_sound,
             engine_file_rename,
             engine_file_delete,
             engine_check,
             engine_lint,
             engine_symbols,
+            engine_outline,
+            engine_rename_thing,
+            engine_rename_path,
+            engine_search,
+            engine_replace,
+            engine_add_features,
+            engine_game_things,
+            engine_field_values,
+            engine_field_line,
+            engine_field_edits,
             engine_copy_to_workspace,
             engine_map_types,
             engine_map_generators,
@@ -214,6 +248,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             release_info,
             release_prepare,
             release_pack,
+            release_changes,
             release_reveal,
             templates_list,
             template_preview,
@@ -237,4 +272,14 @@ pub fn typescript() -> Typescript {
 /// The full `bindings.ts` contents.
 pub fn export_bindings() -> Result<String, specta_typescript::ExportError> {
     specta_builder().export_str(typescript())
+}
+
+/// Writes the bindings to `file`, unless it holds them already.
+pub fn write(file: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let text = export_bindings()?;
+    let old = std::fs::read_to_string(file).unwrap_or_default();
+    if old.replace("\r\n", "\n") != text {
+        std::fs::write(file, text)?;
+    }
+    Ok(())
 }

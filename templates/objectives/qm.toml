@@ -2,7 +2,7 @@
 # Example Mod: battle conditions with objectives, no Lua.
 # Three new conditions give the squad a task for the battle, as the game's LINK UP and
 # SECONDARY DUTIES do: blow up a workshop on the enemy's side, bring a wounded soldier back to
-# the start line alive, and hold a crossing at the front. Two more show the other kinds: win
+# the start line alive, and hold a crossing somewhere on the map. Two more show the other kinds: win
 # the battle in 15 minutes, and carry the game's supply crate across the map. Each pays double
 # experience when it is met and none when it is not, unless reward and fail say otherwise.
 # mod.json lists "conditions" for [conditions], "objectives" for objective and
@@ -21,12 +21,12 @@ objective = { kind = "destroy", target = { object = "mediumGermanBuilding", at =
 [conditions.wounded_man]
 title = "WOUNDED MAN"
 text = "A wounded soldier has to reach the aid station at the start line alive."
-objective = { kind = "escort", from = "front", target = "start", name = "the wounded", minutes = 10 }
+objective = { kind = "escort", from = [3000, 360], target = "start", name = "the wounded", minutes = 10 }
 
 [conditions.hold_the_corner]
 title = "HOLD THE CORNER"
 text = "Hold the crossing for three minutes with no enemy in it."
-objective = { kind = "hold", target = { object = "sandBags", at = "front" }, seconds = 180, radius = 200, reward = 1.5 }
+objective = { kind = "hold", target = { object = "sandBags", at = "anywhere" }, seconds = 180, radius = 200, reward = 1.5 }
 
 [conditions.pressure]
 title = "KEEP MOVING"

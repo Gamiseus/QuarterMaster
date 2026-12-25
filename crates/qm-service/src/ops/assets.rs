@@ -111,8 +111,9 @@ impl Service {
         let last_run = self.last_run_asset_winners(&p.id);
         // What the enabled compatibility mods choose, where the profile chose nothing.
         let chosen = choices.keys().map(|k| k.to_lowercase()).collect();
+        let (plan, _) = self.staged_plan_quiet();
         let compat: BTreeMap<String, (String, String)> =
-            qm_core::patch::compat::asset_choice_layer(raw, &chosen)
+            qm_core::patch::compat::asset_choice_layer(raw, &chosen, plan.as_ref())
                 .applied
                 .into_iter()
                 .map(|c| (c.key, (c.winner, c.from)))

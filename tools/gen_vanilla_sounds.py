@@ -19,6 +19,8 @@ from pathlib import Path
 
 src, out = Path(sys.argv[1]), Path(sys.argv[2])
 direct = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*love\.audio\.newSource\(\s*"([^"]+)"')
+# mnbMusic: a function gives the path, the usual one last on its first line.
+given = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*love\.audio\.newSource\(\s*\w+\.(\w+)\(')
 looped = re.compile(r'_G\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\.\.\s*([A-Za-z_]\w*)\s*\]\s*=\s*love\.audio\.newSource\(\s*"([^"]*)"')
 loop = re.compile(r'\bfor\s+([A-Za-z_]\w*)\s*=\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*\d+\s*)?do\b')
 func = re.compile(r'^\s*(?:local\s+)?function\s+([\w.:]+)')
@@ -27,6 +29,17 @@ rolled_re = re.compile(r'"([A-Za-z_][A-Za-z0-9_]*)"\s*\.\.\s*randNbr\((\d+)\)')
 files = [f for f in sorted(src.rglob("*.lua")) if "moonshine" not in f.parts]
 texts = {f: f.read_text(encoding="utf-8", errors="replace").splitlines() for f in files}
 
+
+def given_path(name):
+    head = re.compile(r"^function\s+\w+\." + name + r"\(")
+    for lines in texts.values():
+        for i, line in enumerate(lines[:-1]):
+            if head.match(line):
+                paths = re.findall(r"'([^']+/[^']+)'", lines[i + 1])
+                return paths[-1] if paths else None
+    return None
+
+
 members = {}  # global -> (folder, file, looped)
 unresolved = []
 for f, lines in texts.items():
@@ -34,8 +47,10 @@ for f, lines in texts.items():
         if line.lstrip().startswith("--"):
             continue
         m = direct.match(line)
-        if m:
-            path = m.group(2)
+        g = None if m else given.match(line)
+        path = m.group(2) if m else given_path(g.group(2)) if g else None
+        if path:
+            m = m or g
             stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
             members.setdefault(m.group(1), (path.rsplit("/", 1)[0] if "/" in path else "", stem, False))
             continue

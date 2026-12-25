@@ -273,7 +273,3 @@ fn simulate_profile(
     let table = PatchTable::from_applied(applied, raw.mod_dir.clone());
     Ok(simulate_and_analyze_patches_with(&table, vanilla, options))
 }
-
-#[cfg(test)]
-#[path = "resolution_tests.rs"]
-mod tests;

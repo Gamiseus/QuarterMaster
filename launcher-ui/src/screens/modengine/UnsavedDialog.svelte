@@ -1,27 +1,22 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { Button, Dialog } from "../../components/ui";
-  import { engine, isDirty } from "../../lib/stores/engine.svelte";
-  import { sprites } from "../../lib/stores/sprites.svelte";
-  import { structures } from "../../lib/stores/structures.svelte";
-  import { studio } from "../../lib/stores/studio.svelte";
-  import { vehicleEdits } from "../../lib/stores/vehicles.svelte";
-  import { mapEdits } from "../../lib/stores/mapedits.svelte";
+  import { engine } from "../../lib/stores/engine.svelte";
+  import { unsavedWork } from "../../lib/stores/unsaved.svelte";
 
   let busy = $state(false);
-  const dirty = $derived([
-    ...engine.files.filter(isDirty).map((f) => f.path),
-    ...(studio.dirty && studio.draft ? [t("modengine.unsaved_dialog.patch", { name: studio.draft.name || studio.draft.id || t("modengine.unsaved_dialog.being_written") })] : []),
-    ...(sprites.dirty ? [t("modengine.unsaved_dialog.sprite", { name: sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite") })] : []),
-    ...(structures.dirty ? [t("modengine.unsaved_dialog.structure", { name: structures.opened?.key ?? t("modengine.unsaved_dialog.a_structure") })] : []),
-    ...(vehicleEdits.dirty ? [t("modengine.unsaved_dialog.vehicle", { name: vehicleEdits.tag })] : []),
-    ...(mapEdits.dirty ? [t("modengine.unsaved_dialog.map_type", { name: mapEdits.key })] : []),
-  ]);
+  let kept: string[] = [];
+  /** What the question is about; while it saves and closes, what it was about. */
+  const dirty = $derived.by(() => {
+    if (engine.pendingLeave && !busy) kept = unsavedWork().map((w) => w.name);
+    return kept;
+  });
 
   async function saveAll() {
     busy = true;
     try {
-      await engine.saveAll();
+      // What comes next leaves the mod: it does not wait for a check.
+      await engine.saveAll(false);
     } finally {
       busy = false;
     }

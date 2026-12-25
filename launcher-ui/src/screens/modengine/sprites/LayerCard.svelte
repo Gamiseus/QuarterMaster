@@ -5,8 +5,11 @@
   import { IconChevronLeft, IconChevronRight } from "../../../components/icons";
   import type { SpriteItem } from "../../../lib/bindings";
   import { refKey, type Layer } from "../../../lib/stores/sprites.svelte";
+  import PanelSection from "../PanelSection.svelte";
 
   interface Props {
+    /** Under what name its fold is remembered. */
+    id: string;
     /** "Your sprite" or "Compare with". */
     title: string;
     /** Names the layer in control labels: "your sprite", "the comparison". */
@@ -22,14 +25,13 @@
     extra?: Snippet;
   }
 
-  let { title, who, layer, from, set, pickLabel, onpick, onstep, extra }: Props = $props();
+  let { id, title, who, layer, from, set, pickLabel, onpick, onstep, extra }: Props = $props();
 
   const at = $derived(layer ? set.findIndex((i) => refKey(i.sprite) === refKey(layer.item.sprite)) : -1);
   const size = $derived(layer?.size ? `${layer.size.w} x ${layer.size.h}` : "");
 </script>
 
-<section class="card" aria-label={title}>
-  <h3 class="title">{title}</h3>
+<PanelSection {title} {id}>
   {#if layer}
     <div class="row">
       <span class="thumb">{#if layer.url}<img src={layer.url} alt="" draggable="false" />{/if}</span>
@@ -69,25 +71,9 @@
   {:else}
     <Button size="sm" onclick={onpick}>{pickLabel}</Button>
   {/if}
-</section>
+</PanelSection>
 
 <style>
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
-    padding-bottom: var(--qm-space-3);
-    border-bottom: 1px solid var(--qm-border);
-  }
-
-  .title {
-    margin: 0;
-    font-family: var(--qm-font-stencil);
-    font-size: var(--qm-text-13);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
   .row {
     display: flex;
     align-items: center;
@@ -104,8 +90,8 @@
     flex: none;
     align-items: center;
     justify-content: center;
-    width: 3rem;
-    height: 3rem;
+    width: calc(var(--qm-text-13) * 3.7);
+    height: calc(var(--qm-text-13) * 3.7);
     border-radius: 2px;
     background-color: #8f8f8f;
     background-image: conic-gradient(#b4b4b4 25%, transparent 0 50%, #b4b4b4 0 75%, transparent 0);
@@ -153,7 +139,7 @@
   }
 
   .value {
-    width: 2.6rem;
+    width: calc(var(--qm-text-13) * 3.2);
     text-align: right;
     font-variant-numeric: tabular-nums;
   }

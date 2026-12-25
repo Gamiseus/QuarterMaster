@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
-  import { Button, KeyValueList, Panel, StencilHeading } from "../../components/ui";
+  import { Button, KeyValueList, Section } from "../../components/ui";
   import { openExternal } from "../../lib/external";
   import { setup } from "../../lib/stores/setup.svelte";
   import { app } from "../../lib/stores/app.svelte";
@@ -18,21 +18,19 @@
   );
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.about_card.about")}</StencilHeading>
+<Section title={t("settings.about_card.about")} level={2} class="settings-card" data-part="about" tabindex={-1}>
   <KeyValueList label={t("settings.about_card.about_quartermaster")} items={rows} />
   <div class="links">
     <Button size="sm" onclick={() => (setup.reportOpen = true)}>{t("settings.about_card.report")}</Button>
     <Button size="sm" variant="ghost" onclick={() => void openExternal("https://gamiseus.github.io/")}>{t("settings.about_card.website")}</Button>
     <Button size="sm" variant="ghost" onclick={() => void openExternal("https://github.com/Gamiseus/QuarterMaster")}>{t("settings.about_card.github")}</Button>
   </div>
-</Panel>
+</Section>
 
 <style>
   .links {
     display: flex;
     flex-wrap: wrap;
     gap: var(--qm-space-2);
-    margin-top: var(--qm-space-3);
   }
 </style>

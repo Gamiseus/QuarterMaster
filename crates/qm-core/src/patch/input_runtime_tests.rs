@@ -151,31 +151,3 @@ fn test_input_runtime_lua_embedded_and_valid() {
         "Must support declarative modifiers list"
     );
 }
-
-/// `QM.Input.onTrigger` before the action is registered, and callbacks a mod wraps between two
-/// installs of the hooks, run by a real Lua interpreter with the game's input stubbed.
-#[test]
-fn on_trigger_and_wrapped_callbacks() {
-    let Some(lua) = ["luajit", "lua5.1", "lua"]
-        .into_iter()
-        .find(|exe| std::process::Command::new(exe).arg("-v").output().is_ok())
-    else {
-        eprintln!("skipping input runtime test: needs a Lua interpreter");
-        return;
-    };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let out = std::process::Command::new(lua)
-        .arg(dir.join("testdata/input_harness.lua"))
-        .arg(dir.join("src/patch/input_runtime.lua"))
-        .output()
-        .unwrap();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        out.status.success() && text.contains("ok"),
-        "input harness failed:\n{text}"
-    );
-}

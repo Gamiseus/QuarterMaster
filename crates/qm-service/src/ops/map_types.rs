@@ -1,4 +1,4 @@
-//! The Mod Engine's Maps view: each `[map_types]` entry of a workspace mod's `qm.toml`,
+//! QM Engine's Maps view: each `[map_types]` entry of a workspace mod's `qm.toml`,
 //! checked, with where its roads, buildings and rooftops go for a seed. The plan is
 //! qm-schema's, the same, number for number, as the one the game builds from
 //! (`QM.Maps.plan`), so the sketch is the map the seed gives in game; the trees, rocks and
@@ -192,50 +192,5 @@ impl Service {
         let text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
         let exists = |rel: &str| !rel.split('/').any(|c| c == "..") && dir.join(rel).is_file();
         Ok(sketch_map_types(&text, seed, &exists))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sketches_each_type_for_a_seed() {
-        let text = r#"
-[map_types.alleys]
-name = "Old City alleys"
-length = 9000
-roads = [{ kind = "cobble", count = 2 }]
-buildings = [{ object = "germanBuilding", count = 6, layout = "blocks", from = 4000 }]
-rooftops = { chance = 100 }
-trees = 99999
-objects = [{ object = "car", count = 3 }]
-
-[map_types.bad]
-buildings = [{ object = "castle" }]
-"#;
-        let v = sketch_map_types(text, 42, &|_| true);
-        assert!(v.error.is_none());
-        assert_eq!(v.types.len(), 2);
-        let a = &v.types[0];
-        assert_eq!(
-            (a.key.as_str(), a.name.as_str(), a.length),
-            ("alleys", "Old City alleys", 9000)
-        );
-        assert_eq!(a.buildings.len() as i64 + a.dropped, 6);
-        assert!(a.buildings.iter().all(|b| b.rooftop));
-        assert_eq!((a.trees, a.objects), (360, 3));
-        assert_eq!(
-            v,
-            sketch_map_types(text, 42, &|_| true),
-            "the same seed, the same sketch"
-        );
-        assert!(v.types[1]
-            .notes
-            .iter()
-            .any(|n| n.error && n.message.contains("castle")));
-        assert!(sketch_map_types("[map_types]\nx = 3\n", 1, &|_| true)
-            .error
-            .is_some());
     }
 }

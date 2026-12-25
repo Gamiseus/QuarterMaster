@@ -73,7 +73,7 @@ unlock = 4
 [buffs.body_armour]
 name = "Body armour"
 time = "lasting"
-plates = 2                              # stops two bullets; filled again at a supply crate
+plates = 2                              # stops two bullets; filled again when he picks up an item
 morale_resist = 0.25                    # a quarter less morale lost
 bleed_resist = 0.5                      # half the chance to bleed while down
 
@@ -86,7 +86,7 @@ block_front = 0.6                       # stops 6 bullets in 10 from in front of
 class = "gunner"
 slot = 4
 name = "Plates in"
-description = "body armour for the rest of the battle"
+description = "body armour that stops two bullets"
 buff = "body_armour"
 unlock = 2
 
@@ -111,7 +111,7 @@ held_by = { vehicles = ["sherman"] }              # Allies near a Sherman
 [perks.party_member]
 name = "Party Member"
 text = "Holds the line under fire."
-icon = "icons/party.png"                # shown at the game's 46 by 46
+icon = "icons/party.png"                # shown at 46 by 46
 buff = { pin_resist = 30 }              # held while he has the perk
 weight = 2                              # twice as likely as a game perk
 classes = ["rifle", "gunner"]           # only riflemen and gunners draw it

@@ -150,7 +150,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--qm-text-13) * 6.8), 1fr));
     gap: var(--qm-space-1);
     margin: 0;
     padding: 0;
@@ -184,8 +184,8 @@
 
   .tile img,
   .blank {
-    width: 3rem;
-    height: 3rem;
+    width: calc(var(--qm-text-13) * 3.7);
+    height: calc(var(--qm-text-13) * 3.7);
     object-fit: contain;
   }
 
@@ -193,13 +193,13 @@
     display: grid;
     place-items: center;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .name {
     width: 100%;
     overflow: hidden;
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;

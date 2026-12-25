@@ -1,9 +1,9 @@
 -- Example Mod: values kept in the save with QM.Save. Loaded by qm.toml.
--- A count of the Axis soldiers the squad has killed, over every battle on this save slot, and a
+-- A count of the Axis soldiers your side has killed, over every battle in this save, and a
 -- record of the battles won and how, with the count shown after each battle, and a ribbon at 500
--- kills. The values go with
--- the slot's save: another slot keeps its own, and the launcher's Saves screen lists them under
--- Mod data.
+-- kills. Each slot has three saves with values of their own: the Campaign's, the one Classic and
+-- Trench mode share, and Mazocore's. The battle's end, its lines and the ribbon all go by the save
+-- the battle was fought in. The launcher's Saves screen lists the values under Mod data.
 local ExampleMod = _G.ExampleMod or {}   -- the mod's table, shared by all its files
 _G.ExampleMod = ExampleMod
 
@@ -21,8 +21,14 @@ QM.Events.on("battle_won", function(how)
   QM.Save.set("example_mod", "record", record)   -- get gives a copy, so set it again
 end, "example_mod")
 
+-- The wins of every mode and profile on this save slot, counted together.
+QM.Events.on("battle_won", function()
+  local slot = QM.Save.shared("example_mod")
+  slot.set("wins", (slot.get("wins") or 0) + 1)
+end, "example_mod")
+
 QM.Events.on("game_loaded", function(file)
-  print("[Example Mod] kills on this slot so far: " .. (QM.Save.get("example_mod", "kills") or 0))
+  print("[Example Mod] kills in this save so far: " .. (QM.Save.get("example_mod", "kills") or 0))
 end, "example_mod")
 
 -- The count on the screens after a battle, under MISSION SUCCESSFUL or under the tip.

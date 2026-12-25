@@ -3,10 +3,12 @@
 --   vehicle_destroyed(vehicle, killer, weapon)
 --   promoted(soldier, rank)                  the player promotes a soldier
 --   skill_level(soldier, level)              the player gives a soldier his next skill level
---   battle_won(how), battle_lost(how)        a battle ends with a result, before battle_end
+--   battle_won(how), battle_lost(how)        a battle ends with a result, before battle_end; after
+--                                            a Classic battle `player` is still the battle's
 -- killer is the soldier or vehicle that did the last damage (nil when none did, as a mine).
 -- weapon is the killer's weapon tag, an ordnance id, "explosion", "vehicle_gun", "melee",
--- "bleed" or "fire"; nil when the game's code gave no cause.
+-- "bleed" or "fire", or what a mod gave QM.Damage.deal or kill; nil when the game's code gave
+-- no cause.
 -- QuarterMaster wraps the game's damage functions once a mod listens for one of these, and
 -- remembers the last hit on each soldier and vehicle: the game often lets a soldier die on
 -- the frame after the hit, when its update calls death(). A wounded soldier who loses health
@@ -60,6 +62,8 @@ do
     -- the live one with that id, if it is still there.
     local function unit(t)
       if type(t) ~= "table" or t.faction == nil then return nil end
+      -- Whoever fires an ordnance from a vehicle's gun stands for the vehicle.
+      if type(t.qmVehicle) == "table" then return t.qmVehicle end
       if t.health == nil and t.id ~= nil then
         for _, key in ipairs(t.vehicle and { "deployedVehicles" } or { "deployedTroops", "deployedVehicles" }) do
           for _, u in ipairs(list(key)) do
@@ -77,21 +81,29 @@ do
 
     -- The cause of the last damage on u, unless a newer one was kept already.
     local function keep(u, cause)
+      if C.done[u] then return end
       local l = C.last[u]
       if cause and (l == nil or l.seq < cause.seq) then C.last[u] = cause end
+    end
+
+    -- Told once, then forgotten: two who killed each other would keep one another in memory.
+    local function last_of(u)
+      local l = C.last[u]
+      C.last[u], C.lastH[u] = nil, nil
+      return l
     end
 
     function C.killed(d)
       if C.done[d] then return end
       C.done[d], C.alive[d] = true, nil
-      local l = C.last[d]
+      local l = last_of(d)
       E.emit("soldier_killed", d, l and l.killer, l and l.weapon)
     end
 
     function C.destroyed(v)
       if C.done[v] then return end
       C.done[v], C.alive[v] = true, nil
-      local l = C.last[v]
+      local l = last_of(v)
       E.emit("vehicle_destroyed", v, l and l.killer, l and l.weapon)
     end
 
@@ -130,7 +142,9 @@ do
         else
           died = s.d[i] == 0 and u.dead == 1
         end
-        if c and (h < s.h[i] or died) then
+        -- A vehicle with no health left dies of what took it, not of the blast it goes up in.
+        local late = not isTroop and s.h[i] <= 0 and C.last[u] ~= nil
+        if c and not late and (h < s.h[i] or died) then
           keep(u, c)
           C.lastH[u] = h
         end
@@ -182,8 +196,9 @@ do
       if C.installed or type(rawget(_G, "death")) ~= "function" then return end
       C.installed = true
       -- death(dude): the game's own; under the damage that is running, if any.
+      -- The game calls it each frame for every dead soldier, which changes nothing about him.
       wrap("death", function(orig) return function(dude, ...)
-        if type(dude) ~= "table" then return orig(dude, ...) end
+        if type(dude) ~= "table" or dude.dead == 1 then return orig(dude, ...) end
         local cause = C.over[dude] or C.cause
         local l = C.last[dude]
         if cause == nil and l and C.lastH[dude] and (tonumber(dude.health) or 0) < C.lastH[dude] then
@@ -220,6 +235,11 @@ do
         return watch(C.newCause(shooter, w), nil, orig, shooter, vehicle, ...)
       end end)
       wrap("pak36Hit", function(orig) return function(veh, target, ...)
+        return watch(C.newCause(veh, "vehicle_gun"), nil, orig, veh, target, ...)
+      end end)
+      -- A solid shot on a vehicle. An explosion's own hits come here too, under its cause.
+      wrap("ATdirectHit", function(orig) return function(veh, target, ...)
+        if C.cause then return orig(veh, target, ...) end
         return watch(C.newCause(veh, "vehicle_gun"), nil, orig, veh, target, ...)
       end end)
       -- Melee: either one can die, to the other.
@@ -280,6 +300,8 @@ do
       -- The end of a battle, with the result the game is about to show.
       wrap("postMissionAdmin", function(orig) return function(...)
         local p = rawget(_G, "player")
+        -- A mod's mode ends its battles itself, and sends these (modes_runtime.lua).
+        if type(p) == "table" and type(p.qmMode) == "table" then return orig(...) end
         local won, how
         if type(p) == "table" then
           -- Trench mode's end puts the fade back to 250 before it calls postMissionAdmin
@@ -295,8 +317,13 @@ do
           elseif p.ui_mapReset == 1 then won, how = true, "advanced"
           end
         end
+        -- After a Classic battle QM.Events asks for it while the battle's profile is in play.
+        E.result = function()
+          E.result = nil
+          if won == true then E.emit("battle_won", how) elseif won == false then E.emit("battle_lost", how) end
+        end
         local r = { orig(...) }
-        if won == true then E.emit("battle_won", how) elseif won == false then E.emit("battle_lost", how) end
+        if E.result then E.result() end
         return unpack(r)
       end end)
     end

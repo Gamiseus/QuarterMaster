@@ -12,10 +12,58 @@ class VehicleEditStore {
   baseOverlays = $state<OverlayEdit[]>([]);
   turrets = $state<TurretEdit[]>([]);
   overlays = $state<OverlayEdit[]>([]);
+  /** A vehicle asked for from elsewhere; the view shows it once its list is in. */
+  request = $state<{ tag: string; variant: string } | null>(null);
   saving = $state(false);
   /** What the last save said. */
   saved = $state<{ message: string; warnings: string[] } | null>(null);
   error = $state<string | null>(null);
+
+  /** The lists before each change, and after those taken back. */
+  #past = $state.raw<string[]>([]);
+  #future = $state.raw<string[]>([]);
+  #at = 0;
+
+  get undoSize(): number {
+    return this.#past.length;
+  }
+
+  get redoSize(): number {
+    return this.#future.length;
+  }
+
+  #lists(): string {
+    return JSON.stringify([this.turrets, this.overlays]);
+  }
+
+  /** The lists are about to change: one step to take back. What follows at once (a drag) is the same step. */
+  step(): void {
+    const now = Date.now();
+    if (now - this.#at > 400) this.#past = [...this.#past.slice(-99), this.#lists()];
+    this.#at = now;
+    this.#future = [];
+  }
+
+  #back(from: string[]): string[] {
+    const text = from.at(-1);
+    if (text !== undefined) [this.turrets, this.overlays] = JSON.parse(text) as [TurretEdit[], OverlayEdit[]];
+    return from.slice(0, -1);
+  }
+
+  undo(): void {
+    if (this.#past.length === 0) return;
+    const now = this.#lists();
+    this.#at = 0;
+    this.#past = this.#back(this.#past);
+    this.#future = [...this.#future, now];
+  }
+
+  redo(): void {
+    if (this.#future.length === 0) return;
+    const now = this.#lists();
+    this.#future = this.#back(this.#future);
+    this.#past = [...this.#past, now];
+  }
 
   get turretsDirty(): boolean {
     return JSON.stringify(this.turrets) !== JSON.stringify(this.baseTurrets);
@@ -39,6 +87,7 @@ class VehicleEditStore {
   take(folder: string, tag: string, variant: string | null, view: VehicleView): void {
     const same = this.folder === folder && this.tag === tag && this.variant === variant;
     if (same && this.dirty) return;
+    if (!same) this.#past = this.#future = [];
     this.folder = folder;
     this.tag = tag;
     this.variant = variant;
@@ -59,6 +108,7 @@ class VehicleEditStore {
     try {
       const r = await call(commands.engineVehicleSave(folder, this.tag, this.variant, edits), { expect: ["invalid_input", "not_found"] });
       this.saved = r;
+      this.#past = this.#future = [];
       // Read again from the files by the view; until then, what was saved is the base.
       this.baseTurrets = this.turrets.map((t, i) => ({ was: i, def: t.def }));
       this.baseOverlays = this.overlays.map((o, i) => ({ was: i, def: o.def }));
@@ -80,6 +130,7 @@ class VehicleEditStore {
   }
 
   reset(): void {
+    this.#past = this.#future = [];
     this.folder = null;
     this.tag = "";
     this.variant = null;

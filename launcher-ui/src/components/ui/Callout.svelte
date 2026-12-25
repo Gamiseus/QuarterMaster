@@ -25,17 +25,16 @@
 </div>
 
 <style>
-  /* The fill matches Badge (tone at 14%), so the tone-colored title is covered by the contrast test. */
   .callout {
-    --tone: var(--qm-accent-text);
+    --tone: var(--qm-text);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--qm-space-3);
-    padding: var(--qm-space-3) var(--qm-space-4);
-    border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
-    border-radius: var(--qm-radius-md);
-    background: color-mix(in srgb, var(--tone) 14%, transparent);
+    gap: var(--qm-space-2) var(--qm-space-4);
+    padding: 10px var(--qm-space-4);
+    border: 1px solid var(--qm-edge);
+    background: var(--qm-field);
     color: var(--qm-text);
     font-size: var(--qm-text-13);
   }
@@ -50,8 +49,9 @@
 
   .content {
     display: flex;
+    flex: 1 1 18em;
     flex-direction: column;
-    gap: var(--qm-space-1);
+    gap: 2px;
     min-width: 0;
   }
 

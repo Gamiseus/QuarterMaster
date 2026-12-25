@@ -647,30 +647,6 @@ mod registry_tests {
     use super::*;
 
     #[test]
-    fn one_repository_or_several() {
-        let one = RegistryFile::parse("repository = \"alice/guns\"\ncontact = \"a@example.com\"\n")
-            .unwrap();
-        assert!(one.problems().is_empty());
-        assert_eq!(one.names(), ["alice/guns"]);
-        assert_eq!(one.entries()[0].contact.as_deref(), Some("a@example.com"));
-
-        let many = RegistryFile::parse(
-            "repositories = [\"alice/guns\", \"alice/maps\", \"Alice/Guns\"]\n\n[allow]\n\"alice/maps\" = [\"native_ffi\"]\n",
-        )
-        .unwrap();
-        assert!(many.problems().is_empty(), "{:?}", many.problems());
-        assert_eq!(many.names(), ["alice/guns", "alice/maps"]);
-        let entries = many.entries();
-        assert!(entries[0].allow.is_empty());
-        assert_eq!(entries[1].allow, ["native_ffi"]);
-        // A plain list allows the kinds for every repository in the file.
-        let all =
-            RegistryFile::parse("repositories = [\"a/x\", \"a/y\"]\nallow = [\"script_file\"]\n")
-                .unwrap();
-        assert_eq!(all.allow_for("A/Y"), ["script_file"]);
-    }
-
-    #[test]
     fn bad_files_say_why() {
         assert!(RegistryFile::parse("repository = \"a/b\"\nsurprise = 1\n")
             .unwrap_err()

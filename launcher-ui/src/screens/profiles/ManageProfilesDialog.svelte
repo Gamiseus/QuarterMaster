@@ -3,7 +3,7 @@
   import { untrack } from "svelte";
   import { call } from "../../lib/api";
   import { commands, type LaunchMethodChoice, type ModProfile } from "../../lib/bindings";
-  import { Badge, Button, Checkbox, Dialog, Select, StencilHeading, TextField } from "../../components/ui";
+  import { Badge, Button, Checkbox, Dialog, Select, Section, TextField } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
   import { profiles } from "../../lib/stores/profiles.svelte";
   import { saves } from "../../lib/stores/saves.svelte";
@@ -14,9 +14,11 @@
 
   interface Props {
     open?: boolean;
+    /** The profile picked when it opens; the active one when null. */
+    start?: string | null;
   }
 
-  let { open = $bindable(false) }: Props = $props();
+  let { open = $bindable(false), start = null }: Props = $props();
 
   const DELETE_ACTIVE_REASON = $derived(t("profiles.manage_profiles_dialog.delete_active"));
   const BUILTIN_REASON = $derived(t("profiles.manage_profiles_dialog.builtin"));
@@ -89,10 +91,10 @@
     confirmingDelete = false;
   }
 
-  // Start on the active profile each time the dialog opens.
+  // Start on the asked profile, else the active one, each time the dialog opens.
   $effect(() => {
     if (!open) return;
-    untrack(() => select(profiles.activeSummary?.id ?? profiles.list[0]?.id ?? ""));
+    untrack(() => select(start ?? profiles.activeSummary?.id ?? profiles.list[0]?.id ?? ""));
   });
 
   // Load the selected profile's document.
@@ -226,13 +228,14 @@
         {#if builtin}
           <p class="reason builtin">{BUILTIN_REASON}</p>
         {/if}
-        <StencilHeading level={3}>{t("common.name")}</StencilHeading>
+        <Section title={t("common.name")}>
         <div class="row">
-          <TextField class="grow" label={t("profiles.manage_profiles_dialog.profile_name")} bind:value={name} disabled={!canEdit} />
+          <TextField class="grow" label={t("profiles.manage_profiles_dialog.profile_name")} hideLabel bind:value={name} disabled={!canEdit} />
           <Button disabled={!canEdit || !renameDirty} onclick={rename}>{t("common.rename")}</Button>
         </div>
+        </Section>
 
-        <StencilHeading level={3}>{t("profiles.manage_profiles_dialog.launch")}</StencilHeading>
+        <Section title={t("profiles.manage_profiles_dialog.launch")}>
         <div class="pair">
           <Select label={t("profiles.manage_profiles_dialog.save_slot")} items={saveItems} bind:value={saveId} disabled={!canEdit} placeholder={t("profiles.manage_profiles_dialog.no_save_slot")} />
           <Select label={t("profiles.manage_profiles_dialog.start_the_game_with")} items={METHODS} bind:value={method} disabled={!canEdit} />
@@ -242,8 +245,9 @@
         <div class="row end">
           <Button variant="primary" disabled={!canEdit || !settingsDirty} onclick={saveSettings}>{t("profiles.manage_profiles_dialog.save_settings")}</Button>
         </div>
+        </Section>
 
-        <StencilHeading level={3}>{t("profiles.manage_profiles_dialog.actions")}</StencilHeading>
+        <Section title={t("profiles.manage_profiles_dialog.actions")}>
         {#if cloning}
           <div class="row">
             <TextField class="grow" label={t("profiles.manage_profiles_dialog.name_for_the_copy")} bind:value={cloneName} />
@@ -282,6 +286,7 @@
             <p class="reason">{DELETE_ACTIVE_REASON}</p>
           {/if}
         {/if}
+        </Section>
       </section>
     {:else}
       <p class="reason">{t("common.loading")}</p>
@@ -301,19 +306,21 @@
   .layout {
     display: grid;
     grid-template-columns: minmax(0, 13rem) minmax(0, 1fr);
-    /* Stretched, so the line beside the list runs the dialog's height. */
-    align-items: stretch;
-    gap: var(--qm-space-5);
+
+    gap: var(--qm-space-3);
   }
 
   .list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-1);
+    align-self: start;
     margin: 0;
-    padding: 0 var(--qm-space-4) 0 0;
-    border-right: 1px solid var(--qm-border);
+    padding: 0;
+    border: 1px solid var(--qm-border);
+    border-radius: var(--qm-radius-md);
     list-style: none;
+  }
+
+  .list > li + li {
+    border-top: 1px solid var(--qm-border);
   }
 
   /* Save slot and launch method side by side. */
@@ -326,12 +333,10 @@
   @container (max-width: 34rem) {
     .layout {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--qm-space-4);
     }
 
     .list {
-      padding-right: 0;
-      border-right: 0;
+      align-self: stretch;
     }
 
     .pair {
@@ -347,8 +352,7 @@
     width: 100%;
     min-height: var(--qm-row-h);
     padding: var(--qm-space-1) var(--qm-space-3);
-    border: 1px solid transparent;
-    border-radius: var(--qm-radius-sm);
+    border: 0;
     background: transparent;
     color: var(--qm-text);
     font-size: var(--qm-text-13);
@@ -356,18 +360,16 @@
   }
 
   .entry:hover {
-    background: var(--qm-raised);
+    background: var(--qm-hover);
   }
 
   .entry[aria-pressed="true"] {
-    border-color: var(--qm-accent);
     background: var(--qm-raised);
   }
 
   .entry-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .detail {
@@ -398,7 +400,7 @@
   }
 
   .hint {
-    margin: calc(var(--qm-space-1) * -1) 0 0;
+    margin: 0;
     color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
   }

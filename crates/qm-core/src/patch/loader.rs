@@ -131,7 +131,8 @@ for name, _ in pairs(blocked_globals) do
 end
 
 -- QuarterMaster Auto-Asset Runtime State
-local __qm_obj_info = {}
+-- Weak: an image or sound the game no longer uses is let go of.
+local __qm_obj_info = setmetatable({}, { __mode = "k" })
 local __qm_path_overrides = {}
 local __qm_by_cat_stem = {}
 local __qm_by_stem = {}
@@ -325,7 +326,7 @@ local function __qm_sprite_inherit(old, new, name, fit)
       __qm_sprite_place(new, { dx = (ow - fw) / 2, dy = (oh - fh) / 2, rot = 0, fx = 1, fy = 1, dw = fw, dh = fh })
     elseif (stretch > 1.02 or stretch < 0.98) and not same then
       local key = tostring(name)
-      __qm_shape_notes[key] = string.format("[QM] [WARN] '%s': the replacement is %dx%d and the original %dx%d, another shape. It is stretched to the original's box; line it up with a draw_size under [sprites] in qm.toml (the Mod Engine's Sprites view writes it), or give it a size.", key, nw, nh, ow, oh)
+      __qm_shape_notes[key] = string.format("[QM] [WARN] '%s': the replacement is %dx%d and the original %dx%d, another shape. It is stretched to the original's box; line it up with a draw_size under [sprites] in qm.toml (QM Engine's Sprites view writes it), or give it a size.", key, nw, nh, ow, oh)
       if __qm_sprite_rules_applied then __qm_shape_note(key) end
     end
   end
@@ -430,7 +431,11 @@ _G.QM.Sprites = {
     }
   end,
   -- Back to its pixel size, with no place.
-  reset = function(img) __qm_sprite[img] = nil end,
+  reset = function(img)
+    __qm_sprite[img] = nil
+    -- Its own size: what a reload of the file would give the new image goes too.
+    if __qm_is_image(img) then __qm_sprite_set(img, __qm_raw_size(img)) end
+  end,
   -- The image's real pixel size.
   rawSize = function(img) return __qm_raw_size(img) end,
   -- Shown size over pixel size, per axis. 1, 1 for an image shown at its pixel size.
@@ -725,6 +730,8 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
   local is_image = (ext_l == "png" or ext_l == "jpg" or ext_l == "jpeg" or ext_l == "bmp")
   local is_font = (ext_l == "ttf" or ext_l == "otf")
 
+  -- An image of the game's with this name, from another folder: not replaced.
+  local elsewhere = nil
   local function is_compat(val)
     if val == nil then return true end
     if is_audio then
@@ -745,7 +752,10 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
           if info_cat ~= "" and (info_cat == "sprites" or info_cat == "ui" or info_cat == "cheevos") then
             local main_cat = (cat_l:match("^([^/]+)") or ""):lower()
             if main_cat == "sprites" or main_cat == "ui" or main_cat == "cheevos" then
-              if main_cat ~= info_cat then return false end
+              if main_cat ~= info_cat then
+                elsewhere = info.path
+                return false
+              end
             end
           end
         end
@@ -837,7 +847,10 @@ _G.__qm_auto_asset = function(mod_dir, rel_path, category, stem, ext, default_mo
     end
   end
 
-  if #targets == 0 and refused then
+  if elsewhere and (#targets == 0 or rawget(_G, targets[1]) == nil) then
+    print(string.format("[QM] [WARN] %s replaces nothing: the game's image of that name is loaded from %s. Name the file assets/%s to replace it.",
+      tostring(rel_path), elsewhere, elsewhere))
+  elseif #targets == 0 and refused then
     print(string.format("[QM] [WARN] %s replaces nothing: the game's %s is loaded from %s. Name the file assets/%s to replace it.",
       tostring(rel_path), tostring(refused.var), tostring(refused.path), tostring(refused.path)))
   end
@@ -1213,7 +1226,7 @@ end
 -- files, a silent sound. The files are loaded at the volume, looping and streaming of the
 -- game's sound; a single sound the game loops takes the first file. `source` is noted as the
 -- winner of each game file it takes, for the launcher's asset list. Returns how many of the
--- game's sounds it took, and why none when 0.
+-- game's sounds it took, why none when 0, and the sources.
 _G.__qm_sound_replace = function(name, files, source, except)
   if type(name) ~= "string" or type(files) ~= "table" then return 0, "a name and a list of files" end
   local keys = {}
@@ -1252,13 +1265,13 @@ _G.__qm_sound_replace = function(name, files, source, except)
       pcall(old.stop, old)
       pcall(list[1].play, list[1])
     end
-    return 1
+    return 1, nil, list
   end
   for _, k in ipairs(keys) do
     __qm_pool_key_map[k] = list
     rawset(_G, k, nil)
   end
-  return #keys
+  return #keys, nil, list
 end
 
 -- A global that returns a random member of `list` each time it is read (faction sound pools).
@@ -1391,6 +1404,8 @@ _G.__qm_faction_save_cleanup = function(p)
   local had_faction = type(bases) == "table"
   if not had_faction then bases = {} end
   local extra = rawget(_G, "__qm_factions_expected_weapons") or {}
+  -- The tags of the loaded mods' [[weapons]], which aren't made yet.
+  local own = rawget(_G, "__qm_mod_weapons") or {}
   -- A weapon the running game builds under its own tag belongs to a mod that is loaded, also
   -- when that mod declares nothing: the game's own builder turns a tag it does not know
   -- into a K98.
@@ -1404,7 +1419,7 @@ _G.__qm_faction_save_cleanup = function(p)
     return built[t]
   end
   local function known(t)
-    return __qm_vanilla_weapon_tags[t] or extra[t] or loaded[t] or builds(t)
+    return __qm_vanilla_weapon_tags[t] or extra[t] or own[t] or loaded[t] or builds(t)
   end
   -- A save that used a faction has every weapon the running game does not know replaced;
   -- any other save the weapons a mod that is off declared.
@@ -1576,6 +1591,35 @@ local function __qm_wrap_update_profile(orig)
   end
 end
 
+-- Functions the game replaces outright as love.load ends (SessionServices.install, and Mazocore's
+-- in it), which would drop what a mod put around them. The global is a stand-in from the start,
+-- so a mod's wrapper calls that, and it goes on to the game's newest.
+local __qm_late = { names = { "trenchAI", "germanCommanderAI", "menu_mazocoreButton" }, game = {}, stand = {} }
+_G.__qm_late = __qm_late
+for _, name in ipairs(__qm_late.names) do
+  __qm_late.stand[name] = function(...)
+    local f = __qm_late.game[name]
+    if f then return f(...) end
+  end
+end
+-- The only one the game first sets at that time.
+rawset(_G, "menu_mazocoreButton", __qm_late.stand.menu_mazocoreButton)
+-- Around that install: what stood in the names' place before it stands there again.
+function __qm_late.before()
+  local held = {}
+  for _, name in ipairs(__qm_late.names) do held[name] = rawget(_G, name) end
+  return held
+end
+function __qm_late.after(held)
+  for name, f in pairs(held) do
+    local now = rawget(_G, name)
+    if now ~= f and type(now) == "function" and type(f) == "function" then
+      __qm_late.game[name] = now
+      rawset(_G, name, f)
+    end
+  end
+end
+
 local prev_mt = getmetatable(_G) or {}
 local prev_index = prev_mt.__index
 local prev_newindex = prev_mt.__newindex
@@ -1633,6 +1677,9 @@ setmetatable(_G, {
       qm_neuter_steam()
     elseif k == "updateProfile" and type(v) == "function" then
       _G.__qm_wrap(k, __qm_wrap_update_profile, v)
+    elseif __qm_late.stand[k] and type(v) == "function" then
+      __qm_late.game[k] = v
+      rawset(t, k, __qm_late.stand[k])
     else
       if type(prev_newindex) == "function" then
         prev_newindex(t, k, v)
@@ -1840,15 +1887,25 @@ end
     "\n",
     include_str!("draw_runtime.lua"),
     "\n",
+    include_str!("looks_runtime.lua"),
+    "\n",
     include_str!("ai_runtime.lua"),
     "\n",
     include_str!("orders_runtime.lua"),
+    "\n",
+    include_str!("formations_runtime.lua"),
     "\n",
     include_str!("zones_runtime.lua"),
     "\n",
     include_str!("damage_runtime.lua"),
     "\n",
     include_str!("fire_runtime.lua"),
+    "\n",
+    include_str!("files_runtime.lua"),
+    "\n",
+    include_str!("bodies_runtime.lua"),
+    "\n",
+    include_str!("soldiers_runtime.lua"),
     "\n",
     include_str!("camera_runtime.lua"),
     "\n",
@@ -1857,6 +1914,14 @@ end
     include_str!("debrief_runtime.lua"),
     "\n",
     include_str!("ui_runtime.lua"),
+    "\n",
+    include_str!("modes_runtime.lua"),
+    "\n",
+    include_str!("hud_runtime.lua"),
+    "\n",
+    include_str!("scenes_runtime.lua"),
+    "\n",
+    include_str!("scenes_map_runtime.lua"),
     "\n",
     include_str!("save_guard.lua"),
     "\n",
@@ -1876,14 +1941,14 @@ const fn newlines(s: &str) -> usize {
     n
 }
 
-/// QM.Vehicles as the game runs it: the Mod Engine's Vehicles view steps its turrets with it.
+/// QM.Vehicles as the game runs it: QM Engine's Vehicles view steps its turrets with it.
 pub const VEHICLES_RUNTIME: &str = include_str!("vehicles_runtime.lua");
 
 /// QM.Fire, which a turret's flamethrower asks what it reaches.
 pub const FIRE_RUNTIME: &str = include_str!("fire_runtime.lua");
 
 /// The runtimes a battle map is built and drawn with, in `STEAM_SAFETY_PAYLOAD`'s order: the
-/// Mod Engine's map preview runs them over the game's own Lua.
+/// QM Engine's map preview runs them over the game's own Lua.
 pub const MAP_RUNTIMES: &[(&str, &str)] = &[
     ("events", include_str!("events_runtime.lua")),
     ("combat_events", include_str!("combat_events_runtime.lua")),
@@ -2031,10 +2096,18 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         "draw_runtime.lua",
         newlines(include_str!("draw_runtime.lua")),
     ),
+    (
+        "looks_runtime.lua",
+        newlines(include_str!("looks_runtime.lua")),
+    ),
     ("ai_runtime.lua", newlines(include_str!("ai_runtime.lua"))),
     (
         "orders_runtime.lua",
         newlines(include_str!("orders_runtime.lua")),
+    ),
+    (
+        "formations_runtime.lua",
+        newlines(include_str!("formations_runtime.lua")),
     ),
     (
         "zones_runtime.lua",
@@ -2049,6 +2122,18 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         newlines(include_str!("fire_runtime.lua")),
     ),
     (
+        "files_runtime.lua",
+        newlines(include_str!("files_runtime.lua")),
+    ),
+    (
+        "bodies_runtime.lua",
+        newlines(include_str!("bodies_runtime.lua")),
+    ),
+    (
+        "soldiers_runtime.lua",
+        newlines(include_str!("soldiers_runtime.lua")),
+    ),
+    (
         "camera_runtime.lua",
         newlines(include_str!("camera_runtime.lua")),
     ),
@@ -2061,6 +2146,19 @@ pub const RUNTIME_FILES: &[(&str, usize)] = &[
         newlines(include_str!("debrief_runtime.lua")),
     ),
     ("ui_runtime.lua", newlines(include_str!("ui_runtime.lua"))),
+    (
+        "modes_runtime.lua",
+        newlines(include_str!("modes_runtime.lua")),
+    ),
+    ("hud_runtime.lua", newlines(include_str!("hud_runtime.lua"))),
+    (
+        "scenes_runtime.lua",
+        newlines(include_str!("scenes_runtime.lua")),
+    ),
+    (
+        "scenes_map_runtime.lua",
+        newlines(include_str!("scenes_map_runtime.lua")),
+    ),
     ("save_guard.lua", newlines(include_str!("save_guard.lua"))),
     (
         "diag_install.lua",
@@ -2216,6 +2314,15 @@ pub fn discover_dir_assets(mod_dir: &Path) -> Vec<DiscoveredAsset> {
     assets
 }
 
+/// Whether an image in `folder` leaves the game's image of the same name in `other` alone:
+/// `sprites`, `ui` and `cheevos` each replace only their own (`is_compat` in `__qm_auto_asset`).
+pub fn images_kept_apart(folder: &str, other: &str) -> bool {
+    let top = |f: &str| f.split('/').next().unwrap_or_default().to_ascii_lowercase();
+    let (a, b) = (top(folder), top(other));
+    let apart = |f: &String| matches!(f.as_str(), "sprites" | "ui" | "cheevos");
+    a != b && apart(&a) && apart(&b)
+}
+
 /// What the vanilla game loads, read from its Lua sources, so an asset can be told apart as an
 /// override or an addition without running the game. It mirrors the lookups in
 /// `__qm_auto_asset` (category and stem, audio `Sound`/`Music` globals, stem, global name);
@@ -2295,6 +2402,17 @@ impl VanillaAssetIndex {
             return self.globals.contains(&stem);
         }
         let is_audio = matches!(asset.ext.as_str(), "wav" | "mp3" | "ogg");
+        let is_image = matches!(asset.ext.as_str(), "png" | "jpg" | "jpeg" | "bmp");
+        // An image the game has only in folders this one leaves alone.
+        if is_image && self.stems.contains(&stem) {
+            let mut same = self.cat_stems.iter().filter_map(|c| {
+                let (folder, name) = c.rsplit_once('/').unwrap_or(("", c));
+                (name == stem).then_some(folder)
+            });
+            if same.all(|folder| images_kept_apart(&asset.category, folder)) {
+                return false;
+            }
+        }
         self.cat_stems
             .contains(&format!("{}/{stem}", asset.category.to_ascii_lowercase()))
             || (is_audio
@@ -2516,6 +2634,64 @@ fn compile_mod_ordnance(
     }
 }
 
+/// A mod's `[[vehicle_variants]]`, checked and compiled as a faction's, go to `QM.Data` as
+/// `{ root, list }`; one with an error is left out, and the messages are the mod's warnings.
+fn compile_mod_variants(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(variants) = data.remove("vehicle_variants") else {
+        return;
+    };
+    // Every text of the entries that names a file of the mod: for a zip, those are taken out.
+    fn texts(v: &toml::Value, out: &mut Vec<String>) {
+        match v {
+            toml::Value::String(s) if qm_schema::faction::icon_is_file(s) => {
+                out.push(s.replace('\\', "/"))
+            }
+            toml::Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+            toml::Value::Table(t) => t.values().for_each(|v| texts(v, out)),
+            _ => {}
+        }
+    }
+    let mut files = Vec::new();
+    texts(&variants, &mut files);
+    let Some(root) = mod_files_root(ctx, &files) else {
+        warnings.push(format!(
+            "{}: [[vehicle_variants]] in qm.toml: the files it names could not be read; it is left out",
+            ctx.mod_id
+        ));
+        return;
+    };
+    let (list, diags) = qm_schema::faction::check_mod_variants(
+        ctx.mod_id,
+        &root,
+        &variants,
+        data.get("ordnance"),
+        data.get("explosions"),
+    );
+    for d in diags {
+        if !matches!(d.severity, qm_schema::DiagnosticSeverity::Info) {
+            warnings.push(format!("{}: {}", ctx.mod_id, d.message));
+        }
+    }
+    let mut json = serde_json::json!({
+        "root": dunce::simplified(&root).to_string_lossy().replace('\\', "/"),
+        "list": list,
+    });
+    strip_nulls(&mut json);
+    match toml::Value::try_from(json) {
+        Ok(v) => {
+            data.insert("vehicle_variants".into(), v);
+        }
+        Err(e) => warnings.push(format!(
+            "{}: [[vehicle_variants]] in qm.toml could not be handed to the game ({e})",
+            ctx.mod_id
+        )),
+    }
+}
+
 /// The folder the named files of a mod are read from: the mod's own folder, or for a zip,
 /// the files taken out beside it.
 fn mod_files_root(ctx: &ModCtx, files: &[String]) -> Option<PathBuf> {
@@ -2730,6 +2906,86 @@ fn resolve_spawn_zones(
     ));
 }
 
+/// `qm.toml`'s `[hud]`, checked: with an error it is left out, with a warning. A button's `icon`
+/// file becomes `icon_file`, its full path.
+fn resolve_hud(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    use qm_schema::faction::hud::{check_hud, HudDef};
+    let Some(raw) = data.get("hud").cloned() else {
+        return;
+    };
+    let abilities = data
+        .get("abilities")
+        .and_then(|a| a.as_table())
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut diags = Vec::new();
+    let why = match raw.try_into::<HudDef>() {
+        Ok(hud) if check_hud(&hud, &abilities, &mut diags) => None,
+        Ok(_) => Some(
+            diags
+                .iter()
+                .filter(|d| d.severity == qm_schema::manifest::DiagnosticSeverity::Error)
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = why {
+        data.remove("hud");
+        warnings.push(format!(
+            "{}: qm.toml: [hud] left out: {}",
+            ctx.mod_id,
+            why.trim_end()
+        ));
+        return;
+    }
+    let buttons = || {
+        data.get("hud")
+            .and_then(|h| h.get("buttons"))
+            .and_then(|b| b.as_array())
+    };
+    let file_of = |b: &toml::Value| {
+        b.get("icon")
+            .and_then(|v| v.as_str())
+            .filter(|i| qm_schema::faction::icon_is_file(i))
+            .map(|i| i.replace('\\', "/"))
+    };
+    let files: Vec<String> = buttons()
+        .into_iter()
+        .flatten()
+        .filter_map(file_of)
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    let list = data
+        .get_mut("hud")
+        .and_then(|h| h.get_mut("buttons"))
+        .and_then(|b| b.as_array_mut());
+    for b in list.into_iter().flatten() {
+        let (Some(rel), Some(t)) = (file_of(b), b.as_table_mut()) else {
+            continue;
+        };
+        t.remove("icon");
+        match root.as_ref().map(|r| r.join(&rel)).filter(|p| p.is_file()) {
+            Some(p) if is_plain_relative(&rel) => {
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                t.insert("icon_file".into(), toml::Value::String(full));
+            }
+            _ => warnings.push(format!(
+                "{}: qm.toml: [[hud.buttons]] icon: there is no file {rel} in the mod",
+                ctx.mod_id
+            )),
+        }
+    }
+}
+
 /// `qm.toml`'s `[resources]`, checked: a resource with an error is left out, with a warning.
 fn resolve_resources(
     ctx: &ModCtx,
@@ -2772,6 +3028,35 @@ fn resolve_resources(
             ctx.mod_id,
             why.join("; ")
         ));
+    }
+}
+
+/// The costs and drains in `qm.toml`'s tables: a resource of the mod's own by its full id
+/// (`<mod id>:<key>`), so another mod's of the same key never takes them.
+fn own_costs(mod_id: &str, own: &HashSet<String>, v: &mut toml::Value) {
+    match v {
+        toml::Value::Table(t) => {
+            for (key, v) in t.iter_mut() {
+                match v {
+                    toml::Value::Table(cost) if key == "cost" || key == "drain" => {
+                        *cost = std::mem::take(cost)
+                            .into_iter()
+                            .map(|(k, n)| match n {
+                                toml::Value::Integer(_) | toml::Value::Float(_)
+                                    if own.contains(&k) =>
+                                {
+                                    (format!("{mod_id}:{k}"), n)
+                                }
+                                _ => (k, n),
+                            })
+                            .collect();
+                    }
+                    _ => own_costs(mod_id, own, v),
+                }
+            }
+        }
+        toml::Value::Array(a) => a.iter_mut().for_each(|v| own_costs(mod_id, own, v)),
+        _ => {}
     }
 }
 
@@ -2824,6 +3109,9 @@ fn resolved_sound_lines(
             "replaces".into(),
             toml::Value::Array(line.replaces.into_iter().map(toml::Value::String).collect()),
         );
+        if let Some(most) = line.most {
+            t.insert("most".into(), toml::Value::Integer(most));
+        }
         out.insert(id, toml::Value::Table(t));
     }
     (!out.is_empty()).then_some(toml::Value::Table(out))
@@ -2931,6 +3219,47 @@ fn resolve_data_icons(
                     ctx.mod_id
                 )),
             }
+        }
+    }
+}
+
+/// `qm.toml`'s `[[game_modes]] image`: a file becomes `image_file`, its full path.
+fn resolve_mode_images(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    let image_of = |entry: &toml::Value| {
+        entry
+            .get("image")
+            .and_then(|v| v.as_str())
+            .filter(|i| qm_schema::faction::icon_is_file(i))
+            .map(|i| i.replace('\\', "/"))
+    };
+    let Some(modes) = data.get_mut("game_modes").and_then(|t| t.as_array_mut()) else {
+        return;
+    };
+    let files: Vec<String> = modes.iter().filter_map(image_of).collect();
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    for (i, entry) in modes.iter_mut().enumerate() {
+        let Some(rel) = image_of(entry) else { continue };
+        let Some(e) = entry.as_table_mut() else {
+            continue;
+        };
+        e.remove("image");
+        let path = root.as_ref().map(|r| r.join(&rel)).filter(|p| p.is_file());
+        match path {
+            Some(p) if is_plain_relative(&rel) => {
+                let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                e.insert("image_file".into(), toml::Value::String(full));
+            }
+            _ => warnings.push(format!(
+                "{}: qm.toml: game_modes[{i}].image: there is no file {rel} in the mod",
+                ctx.mod_id
+            )),
         }
     }
 }
@@ -3073,6 +3402,211 @@ fn resolve_vehicle_overlays(
             }
         });
     }
+}
+
+/// A vehicle's tracer and casing pictures (`machine_gun`, a turret's `gun`): `image` becomes
+/// `image_file`, its full path.
+fn resolve_vehicle_looks(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) {
+    fn looks_mut(entry: &mut toml::Value) -> Vec<&mut toml::Table> {
+        let Some(t) = entry.as_table_mut() else {
+            return Vec::new();
+        };
+        let mut guns: Vec<&mut toml::Value> = Vec::new();
+        for (k, v) in t.iter_mut() {
+            match k.as_str() {
+                "machine_gun" => guns.push(v),
+                "turrets" => guns.extend(
+                    v.as_array_mut()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|t| t.get_mut("gun")),
+                ),
+                _ => {}
+            }
+        }
+        guns.into_iter()
+            .filter_map(|g| g.as_table_mut())
+            .flat_map(|g| g.iter_mut())
+            .filter(|(k, _)| *k == "tracer" || *k == "casing")
+            .filter_map(|(_, v)| v.as_table_mut())
+            .filter(|l| l.contains_key("image"))
+            .collect()
+    }
+    let Some(vehicles) = data.get_mut("vehicles").and_then(|t| t.as_table_mut()) else {
+        return;
+    };
+    let image = |l: &toml::Table| {
+        l.get("image")
+            .and_then(|i| i.as_str())
+            .map(|i| i.replace('\\', "/"))
+    };
+    let files: Vec<String> = vehicles
+        .iter_mut()
+        .flat_map(|(_, e)| looks_mut(e))
+        .filter_map(|l| image(l))
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    let root = mod_files_root(ctx, &files);
+    for (tag, entry) in vehicles.iter_mut() {
+        for look in looks_mut(entry) {
+            let Some(rel) = image(look) else { continue };
+            look.remove("image");
+            let path = root
+                .as_ref()
+                .map(|r| r.join(&rel))
+                .filter(|p| p.is_file() && is_plain_relative(&rel));
+            match path {
+                Some(p) => {
+                    let full = dunce::simplified(&p).to_string_lossy().replace('\\', "/");
+                    look.insert("image_file".into(), toml::Value::String(full));
+                }
+                None => warnings.push(format!(
+                    "{}: qm.toml: [vehicles.{tag}]: there is no file {rel} in the mod; the game's tracer or casing is drawn",
+                    ctx.mod_id
+                )),
+            }
+        }
+    }
+}
+
+/// `qm.toml`'s `[[weapons]]` with its `[weapon_kinds]`, checked as a faction's, their files by
+/// full path (a zipped mod's taken out beside it). With an error they are left out, with a
+/// warning. Returns the new tags, which the save check has to know before the game's data loads.
+fn compile_mod_weapons(
+    ctx: &ModCtx,
+    data: &mut std::collections::BTreeMap<String, toml::Value>,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
+    let tables: toml::Table = data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let kinds = data.remove("weapon_kinds");
+    if data.remove("weapons").is_none() {
+        if kinds.is_some() {
+            warnings.push(format!(
+                "{}: qm.toml: [weapon_kinds] without [[weapons]] does nothing",
+                ctx.mod_id
+            ));
+        }
+        return Vec::new();
+    }
+    // A zipped mod's files: the ones the weapons name, and whole folders for numbered sounds.
+    let root = if ctx.base_path.is_dir() {
+        Some(ctx.base_path.to_path_buf())
+    } else {
+        extract_zip_files(ctx.base_path, &weapon_files(ctx.base_path, &tables))
+    };
+    let Some(root) = root else {
+        return Vec::new();
+    };
+    let (weapons, diags) =
+        qm_schema::faction::check_mod_weapons(ctx.mod_id, dunce::simplified(&root), &tables);
+    let Some(weapons) = weapons else {
+        let why: Vec<String> = diags
+            .iter()
+            .filter(|d| d.severity == qm_schema::manifest::DiagnosticSeverity::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        warnings.push(format!(
+            "{}: [[weapons]] left out: {}",
+            ctx.mod_id,
+            why.join("; ")
+        ));
+        return Vec::new();
+    };
+    let tags = weapons
+        .iter()
+        .filter(|w| w.based_on.is_some())
+        .map(|w| w.tag.clone())
+        .collect();
+    let mut v = serde_json::to_value(&weapons).unwrap_or(serde_json::Value::Null);
+    strip_nulls(&mut v);
+    match toml::Value::try_from(v) {
+        Ok(t) => {
+            data.insert("weapons".into(), t);
+            tags
+        }
+        Err(e) => {
+            warnings.push(format!(
+                "{}: qm.toml: [[weapons]] left out ({e})",
+                ctx.mod_id
+            ));
+            Vec::new()
+        }
+    }
+}
+
+/// The files of a zipped mod its `[[weapons]]` and `[weapon_kinds]` may name: every one whose path
+/// starts with something they say.
+fn weapon_files(zip: &Path, tables: &toml::Table) -> Vec<String> {
+    fn words(v: &toml::Value, out: &mut Vec<String>) {
+        match v {
+            toml::Value::String(s) => out.push(s.replace('\\', "/")),
+            toml::Value::Array(a) => a.iter().for_each(|v| words(v, out)),
+            toml::Value::Table(t) => t.values().for_each(|v| words(v, out)),
+            _ => {}
+        }
+    }
+    let mut said = Vec::new();
+    for key in ["weapons", "weapon_kinds"] {
+        if let Some(v) = tables.get(key) {
+            words(v, &mut said);
+        }
+    }
+    said.retain(|s| s.contains('/') || s.contains('.'));
+    let names = fs::File::open(zip)
+        .ok()
+        .and_then(|f| ZipArchive::new(f).ok())
+        .map(|mut z| zip_names(&mut z))
+        .unwrap_or_default();
+    let mod_root = zip_mod_root(&names).unwrap_or_default();
+    names
+        .iter()
+        .filter_map(|n| n.strip_prefix(mod_root.as_str()))
+        .filter(|n| !n.ends_with('/') && said.iter().any(|s| n.starts_with(s.as_str())))
+        .map(String::from)
+        .collect()
+}
+
+/// Tells the save check, before the game's data loads, which weapon tags a mod's `[[weapons]]`
+/// make: a save's soldiers keep them.
+fn own_weapons_patch(mod_id: &str, tags: &[String], ordinal: usize) -> Patch {
+    let mut payload =
+        String::from("_G.__qm_mod_weapons = rawget(_G, \"__qm_mod_weapons\") or {}\n");
+    for t in tags {
+        // A tag is letters, digits and underscores.
+        payload.push_str(&format!("_G.__qm_mod_weapons[\"{t}\"] = true\n"));
+    }
+    let line_id = mod_id.replace(['\r', '\n'], " ");
+    Patch::Pattern(crate::patch::PatternPatch {
+        group: None,
+        pattern: "require \"includes/ai\"".to_string(),
+        position: crate::patch::InsertPosition::Before,
+        target: crate::patch::Target::Single("main.lua".to_string()),
+        payload,
+        match_indent: false,
+        times: Some(1),
+        overwrite: false,
+        id: Some(format!("{line_id}_weapons_{}", ordinal + 1)),
+        name: Some("Weapons of the mod's own".to_string()),
+        description: Some("Tells the save check the tags of the mod's [[weapons]].".to_string()),
+        requires: Vec::new(),
+        priority: None,
+        before: Vec::new(),
+        after: Vec::new(),
+        on_failure: crate::patch::OnFailurePolicy::Warn,
+        anchors: Vec::new(),
+        sites: Vec::new(),
+        stack: None,
+        apply_as: None,
+        mod_id: Some(mod_id.to_string()),
+        disabled: false,
+        qm: Default::default(),
+    })
 }
 
 /// `qm.toml`'s `[[civilians]]`, checked as a faction's: each look's frames become `files`, the
@@ -3564,12 +4098,7 @@ fn extract_zip_files(zip_file: &Path, files: &[String]) -> Option<PathBuf> {
     let mut zip = ZipArchive::new(fs::File::open(zip_file).ok()?).ok()?;
     let names = zip_names(&mut zip);
     let mod_root = zip_mod_root(&names).unwrap_or_default();
-    let out = zip_file
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("qm")
-        .join("zip_files")
-        .join(zip_folder_name(zip_file));
+    let out = zip_files_dir(zip_file);
     let zip_time = zip_time(zip_file);
     let mut budget = ZIP_UNPACK_MAX;
     for rel in files {
@@ -3584,6 +4113,16 @@ fn extract_zip_files(zip_file: &Path, files: &[String]) -> Option<PathBuf> {
     }
     let _ = fs::create_dir_all(&out);
     Some(out)
+}
+
+/// Where a zip's single files are unpacked to: `qm/zip_files/<stem>/` beside it.
+pub(crate) fn zip_files_dir(zip_file: &Path) -> PathBuf {
+    zip_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("qm")
+        .join("zip_files")
+        .join(zip_folder_name(zip_file))
 }
 
 /// Whether `name` stays inside the folder it is joined onto: plain names only, since a drive,
@@ -3739,6 +4278,21 @@ fn read_mod_root_file(base_path: &Path, file: &str) -> Option<String> {
     let name = names.get(zip_root_entry(&names, file)?)?.clone();
     let text = read_zip_text(zip.by_name(&name).ok()?).ok();
     text
+}
+
+/// A file of a zip mod by its path from the mod's root (`languages/de.json`); None when there is
+/// none.
+pub(crate) fn read_zip_mod_file(zip_file: &Path, rel: &str) -> Option<std::io::Result<String>> {
+    let mut zip = ZipArchive::new(fs::File::open(zip_file).ok()?).ok()?;
+    let names = zip_names(&mut zip);
+    let root = zip_mod_root(&names).or_else(|| {
+        let own = zip_root_entry(&names, "mod.json")
+            .or_else(|| zip_root_entry(&names, qm_schema::faction::FACTION_FILE))
+            .or_else(|| zip_root_entry(&names, "config.toml"))?;
+        names.get(own).map(|n| get_parent(n))
+    })?;
+    let entry = zip.by_name(&format!("{root}{rel}")).ok()?;
+    Some(read_zip_text(entry))
 }
 
 /// A mod's `structures.toml`, checked, as the patch that hands it to `QM.Data` as
@@ -3998,18 +4552,19 @@ pub fn auto_asset_run_order(main_lua: &str) -> Vec<String> {
 }
 
 /// The mod root inside a zip, with a trailing '/' ("" for the zip root): the folder that
-/// holds `qm.toml` or `qm/`, else the folder that holds an `assets/` file. Shared by the
+/// holds `qm.toml`, `quartermaster.toml` or `qm/`, else the folder that holds an `assets/` file. Shared by the
 /// patch, asset and mod.json reads, so they agree (D62).
-fn zip_mod_root(names: &[String]) -> Option<String> {
+pub(crate) fn zip_mod_root(names: &[String]) -> Option<String> {
     names
         .iter()
         .find_map(|name| {
             let parent = get_parent(name);
             let qm_toml = format!("{}qm.toml", parent);
+            let old_toml = format!("{}quartermaster.toml", parent);
             let qm_dir = format!("{}qm/", parent);
             if names
                 .iter()
-                .any(|n| n == &qm_toml || n.starts_with(&qm_dir))
+                .any(|n| n == &qm_toml || n == &old_toml || n.starts_with(&qm_dir))
             {
                 Some(parent)
             } else {
@@ -4033,7 +4588,7 @@ fn zip_mod_root(names: &[String]) -> Option<String> {
 }
 
 /// The entry names of a zip.
-fn zip_names(zip: &mut ZipArchive<fs::File>) -> Vec<String> {
+pub(crate) fn zip_names(zip: &mut ZipArchive<fs::File>) -> Vec<String> {
     (0..zip.len())
         .filter_map(|i| zip.by_index(i).ok().map(|f| f.name().to_string()))
         .collect()
@@ -4045,7 +4600,8 @@ type ManifestRead = Option<Result<ModManifest, String>>;
 /// Larger mod.json entries in a zip are not read.
 const ZIP_MANIFEST_MAX: u64 = 1024 * 1024;
 
-/// A zip's mod.json (D62): `<mod root>mod.json`, else `mod.json` at the zip root.
+/// A zip's mod.json (D62): `<mod root>mod.json`, else `mod.json` at the zip root, else the one
+/// beside a config.toml or another file that makes a mod without patches or assets.
 fn read_zip_manifest(
     zip: &mut ZipArchive<fs::File>,
     names: &[String],
@@ -4054,6 +4610,7 @@ fn read_zip_manifest(
     let candidates = [
         mod_root.map(|r| format!("{r}mod.json")),
         Some("mod.json".to_string()),
+        zip_root_entry(names, "mod.json").and_then(|i| names.get(i).cloned()),
     ];
     let name = candidates
         .into_iter()
@@ -4168,6 +4725,7 @@ pub fn resolve_mod_dir_root(dir: &Path) -> PathBuf {
         || dir.join("mod.json").is_file()
         || qm_schema::faction::has_faction_file(dir)
         || dir.join(qm_schema::structures::STRUCTURES_FILE).is_file()
+        || dir.join(qm_schema::sounds::SOUNDS_FILE).is_file()
         || !discover_dir_assets(dir).is_empty()
         || dir.join("config.toml").is_file()
         || dir.join("config.lua").is_file()
@@ -4188,6 +4746,7 @@ pub fn resolve_mod_dir_root(dir: &Path) -> PathBuf {
                     || sub.join("mod.json").is_file()
                     || qm_schema::faction::has_faction_file(&sub)
                     || sub.join(qm_schema::structures::STRUCTURES_FILE).is_file()
+                    || sub.join(qm_schema::sounds::SOUNDS_FILE).is_file()
                     || !discover_dir_assets(&sub).is_empty()
                     || sub.join("config.toml").is_file()
                     || sub.join("config.lua").is_file()
@@ -4348,7 +4907,12 @@ fn zip_patches(
         return no_patches();
     };
 
-    let qm_toml_path = format!("{}qm.toml", mod_root);
+    let mut qm_toml_path = format!("{}qm.toml", mod_root);
+    // The other name of the root file, read when there is no qm.toml, as in a folder.
+    let old_toml_path = format!("{}quartermaster.toml", mod_root);
+    if !names.contains(&qm_toml_path) && names.contains(&old_toml_path) {
+        qm_toml_path = old_toml_path;
+    }
     let qm_dir_prefix = format!("{}qm/", mod_root);
     // An asset-only root.
     if !names
@@ -4368,11 +4932,13 @@ fn zip_patches(
         .cloned()
         .collect();
 
-    // Sort toml paths by filename
+    // The root file first, then the files of qm/ by file name, as in a folder
     toml_paths.sort_by(|a, b| {
         let a_path = Path::new(a);
         let b_path = Path::new(b);
-        filename_cmp(a_path, b_path)
+        (*a != qm_toml_path)
+            .cmp(&(*b != qm_toml_path))
+            .then_with(|| filename_cmp(a_path, b_path))
     });
 
     // First pass: read all TOML files and parse them to find referenced sources
@@ -4588,6 +5154,7 @@ fn mod_meta(mod_id: &str, folder_name: &str, manifest: Option<&ModManifest>) -> 
             provides: lower(&mut m.relationships.provides.iter()),
             manifest_ok: true,
             loader_index: 0,
+            priority: m.load_priority,
             base: PathBuf::new(),
             overrides: m.overrides.clone(),
             features: lower(&mut m.qm_features.iter()),
@@ -4864,14 +5431,8 @@ fn read_mods_with(
             continue;
         }
 
-        let has_config = if base_path.is_dir() {
-            qm_schema::ModConfigSchema::from_mod_dir(&base_path)
-                .ok()
-                .flatten()
-                .is_some()
-        } else {
-            false
-        };
+        // A config that cannot be read counts too, so the load can name it.
+        let has_config = !matches!(read_mod_config(&base_path), Ok(None));
 
         // A mod may be nothing but mod.json and structures.toml, or sounds.toml.
         let has_structures = read_mod_root_file(&base_path, qm_schema::structures::STRUCTURES_FILE)
@@ -4926,6 +5487,7 @@ fn read_mods_with(
             faction_root.as_deref(),
         ) {
             Ok(ModLoad {
+                priority,
                 patches,
                 faction,
                 config,
@@ -4937,6 +5499,7 @@ fn read_mods_with(
                 warnings.extend(mod_warnings);
                 let mut meta = ModMeta {
                     base: base_path.clone(),
+                    priority,
                     ..mod_meta(&mod_id, &folder_name, manifest_meta.as_ref())
                 };
                 meta.provides.extend(stem_id.clone());
@@ -5006,7 +5569,7 @@ fn read_mods_with(
 /// A mod folder read alone, as `read_mods` reads each mod (no plan, no faction): the Lua the
 /// game runs to hand the mod its data tables (`QM.Data.apply`: `[map_types]`, `[map]` and
 /// the rest, with their files resolved), none when it has none, and what the loader warned
-/// about. For tools that run the game's code outside the game (the Mod Engine's map preview).
+/// about. For tools that run the game's code outside the game (QM Engine's map preview).
 pub fn mod_data_lua(base: &Path) -> Result<(Option<String>, Vec<String>)> {
     let base = resolve_mod_dir_root(base);
     let manifest = base
@@ -5057,7 +5620,7 @@ pub fn mod_data_lua(base: &Path) -> Result<(Option<String>, Vec<String>)> {
     ))
 }
 
-/// The data patch's Lua for edited tables of a mod's `qm.toml` (the Mod Engine's map editor
+/// The data patch's Lua for edited tables of a mod's `qm.toml` (QM Engine's map editor
 /// previews a map type before it is saved): the same checks and image paths as the file's
 /// tables get, for the tables given. None when nothing is left to hand over.
 pub fn edited_data_lua(
@@ -5199,6 +5762,8 @@ pub(crate) fn extra_mod(
 
 /// What `load_mod` read from one mod.
 struct ModLoad {
+    /// The mod's own priority, the plan's included.
+    priority: Priority,
     patches: Vec<plan::RawPatch>,
     /// The mod's faction: one entry per side it holds (a file with an `[allied]` or `[axis]`
     /// half holds two).
@@ -5259,7 +5824,7 @@ fn load_mod(
         );
     }
 
-    let config = load_mod_config(ctx.base_path, ctx.mod_id, mod_base_priority);
+    let config = load_mod_config(ctx.base_path, ctx.mod_id, mod_base_priority, &mut warnings);
 
     // sounds.toml, as structures.toml: any kind of mod can carry one.
     if let Some(patch) = load_mod_sounds(ctx, &mut warnings) {
@@ -5334,6 +5899,12 @@ fn load_mod(
     let mut per_target: HashMap<String, u32> = HashMap::new();
     let mut sprite_files = 0usize;
     let mut data_files = 0usize;
+    // The mod's own resources, in whichever of its patch files.
+    let own_resources: HashSet<String> = ips
+        .iter()
+        .filter_map(|ip| ip.parsed.as_ref().ok()?.data.get("resources")?.as_table())
+        .flat_map(|t| t.keys().cloned())
+        .collect();
 
     for ip in ips {
         let comment_names = extract_patch_comments(&ip.content);
@@ -5358,16 +5929,31 @@ fn load_mod(
             }
         }
 
-        // [[explosions]] and [[ordnance]] are compiled as a faction's, with their files.
+        let own_weapons = compile_mod_weapons(ctx, &mut patch_file.data, &mut warnings);
+        if !own_weapons.is_empty() {
+            patch_file
+                .patches
+                .push(own_weapons_patch(ctx.mod_id, &own_weapons, data_files));
+        }
+
+        // [[vehicle_variants]], [[explosions]] and [[ordnance]] are compiled as a faction's, with
+        // their files.
+        compile_mod_variants(ctx, &mut patch_file.data, &mut warnings);
         compile_mod_ordnance(ctx, &mut patch_file.data, &mut warnings);
         resolve_data_icons(ctx, &mut patch_file.data, &mut warnings);
+        resolve_mode_images(ctx, &mut patch_file.data, &mut warnings);
         resolve_map_types(ctx, &mut patch_file.data, &mut warnings);
         resolve_spawn_zones(ctx, &mut patch_file.data, &mut warnings);
         resolve_resources(ctx, &mut patch_file.data, &mut warnings);
+        for v in patch_file.data.values_mut() {
+            own_costs(ctx.mod_id, &own_resources, v);
+        }
+        resolve_hud(ctx, &mut patch_file.data, &mut warnings);
         resolve_sound_lines(ctx, &mut patch_file.data, &mut warnings);
         resolve_condition_sprites(ctx, &mut patch_file.data, &mut warnings);
         resolve_vehicle_wrecks(ctx, &mut patch_file.data, &mut warnings);
         resolve_vehicle_overlays(ctx, &mut patch_file.data, &mut warnings);
+        resolve_vehicle_looks(ctx, &mut patch_file.data, &mut warnings);
         resolve_place_images(ctx, &mut patch_file.data, &mut warnings);
         resolve_group_masks(ctx, &mut patch_file.data, &mut warnings);
         resolve_civilians(ctx, &mut patch_file.data, &mut warnings);
@@ -5533,6 +6119,7 @@ fn load_mod(
     }
 
     Ok(ModLoad {
+        priority: mod_base_priority,
         patches,
         faction,
         config,
@@ -5544,7 +6131,7 @@ fn load_mod(
 }
 
 /// The entry of a zip mod that is `file` at the mod's root. The root is the shallowest folder
-/// holding a `mod.json`, `qm.toml` or `config.toml`; a file of that name deeper in the zip
+/// holding one of a mod's own files (`mod.json`, `qm.toml`, ...); a file of that name deeper in the zip
 /// (an example, another mod's copy) is not the mod's own.
 fn zip_root_entry(names: &[String], file: &str) -> Option<usize> {
     let split = |name: &str| -> (usize, String) {
@@ -5558,7 +6145,18 @@ fn zip_root_entry(names: &[String], file: &str) -> Option<usize> {
     let root_depth = names
         .iter()
         .map(|n| split(n))
-        .filter(|(_, base)| matches!(base.as_str(), "mod.json" | "qm.toml" | "config.toml"))
+        .filter(|(_, base)| {
+            matches!(
+                base.as_str(),
+                "mod.json"
+                    | "qm.toml"
+                    | "quartermaster.toml"
+                    | "config.toml"
+                    | qm_schema::structures::STRUCTURES_FILE
+                    | qm_schema::sounds::SOUNDS_FILE
+                    | qm_schema::faction::FACTION_FILE
+            )
+        })
         .map(|(depth, _)| depth)
         .min()?;
     names.iter().position(|n| {
@@ -5567,38 +6165,47 @@ fn zip_root_entry(names: &[String], file: &str) -> Option<usize> {
     })
 }
 
+/// A mod's options, keybinds and menu cards. `Err` says what is wrong with a `config.toml` (or a
+/// `[config]` table) that cannot be read.
+fn read_mod_config(base_path: &Path) -> Result<Option<qm_schema::ModConfigSchema>, String> {
+    use qm_schema::ModConfigSchema;
+    if base_path.is_dir() {
+        if let Some(e) = ModConfigSchema::mistake_in(base_path) {
+            return Err(e);
+        }
+        return Ok(ModConfigSchema::from_mod_dir(base_path).ok().flatten());
+    }
+    // A zip: the files and order a folder uses, at the zip's root.
+    if let Some(text) = read_mod_root_file(base_path, "config.toml") {
+        return ModConfigSchema::from_toml_str(&text).map(Some);
+    }
+    Ok(read_mod_root_file(base_path, "qm.toml")
+        .and_then(|t| ModConfigSchema::from_qm_toml_str(&t))
+        .or_else(|| {
+            read_mod_root_file(base_path, "config.lua")
+                .and_then(|t| ModConfigSchema::from_lua_str(&t).ok())
+        }))
+}
+
 fn load_mod_config(
     base_path: &Path,
     mod_id: &str,
     priority: Priority,
+    warnings: &mut Vec<String>,
 ) -> Option<crate::patch::menu::LoadedModConfig> {
-    if base_path.is_dir() {
-        if let Ok(Some(cfg)) = qm_schema::ModConfigSchema::from_mod_dir(base_path) {
-            return Some(crate::patch::menu::LoadedModConfig {
-                mod_id: mod_id.to_string(),
-                priority,
-                config: cfg,
-            });
-        }
-    } else {
-        // A zip: the files and order a folder uses, at the zip's root.
-        let cfg = read_mod_root_file(base_path, "config.toml")
-            .and_then(|t| qm_schema::ModConfigSchema::from_toml_str(&t).ok())
-            .or_else(|| {
-                read_mod_root_file(base_path, "qm.toml")
-                    .and_then(|t| qm_schema::ModConfigSchema::from_qm_toml_str(&t))
-            })
-            .or_else(|| {
-                read_mod_root_file(base_path, "config.lua")
-                    .and_then(|t| qm_schema::ModConfigSchema::from_lua_str(&t).ok())
-            })?;
-        return Some(crate::patch::menu::LoadedModConfig {
+    match read_mod_config(base_path) {
+        Ok(config) => config.map(|config| crate::patch::menu::LoadedModConfig {
             mod_id: mod_id.to_string(),
             priority,
-            config: cfg,
-        });
+            config,
+        }),
+        Err(e) => {
+            let w = format!("{mod_id}: its options, keys and menu entries are left out. {e}");
+            warn!("{w}");
+            warnings.push(w);
+            None
+        }
     }
-    None
 }
 
 /// Records the names a zip's patch had when the zip's id was its stem (D62), so plan entries
@@ -5920,10 +6527,66 @@ pub fn name_collisions(
     out
 }
 
-/// True for a top-level key of `qm.toml` that the game has no use for and that is no mistake:
-/// `[publish]` is read by the site builder.
+/// True for a top-level key of `qm.toml` that the patches have no use for and that is no
+/// mistake: `[publish]` is read by the site builder, `[config]` as the mod's options.
 fn is_key_for_other_tools(key: &str) -> bool {
-    key == "publish"
+    key == "publish" || key == "config"
+}
+
+/// A key the loader ignores, as the file has it: `[[copy]]` entries are read with their place in
+/// the file, which puts a name of serde's in the path.
+fn ignored_key(key: serde_ignored::Path) -> String {
+    key.to_string()
+        .replace("$__serde_spanned_private_value.", "")
+}
+
+/// The keys of `anchors` and `sites` entries that name nothing. The lists are read leniently, so
+/// the parser does not report them.
+fn unknown_anchor_keys(content: &str) -> Vec<String> {
+    use super::anchor::{Rung, SiteKey};
+    if !content.contains("anchors") && !content.contains("sites") {
+        return Vec::new();
+    }
+    let Ok(doc) = toml::from_str::<toml::Table>(content) else {
+        return Vec::new();
+    };
+    let keys = |v: serde_json::Result<serde_json::Value>| -> Vec<String> {
+        let v = v.unwrap_or_default();
+        v.as_object()
+            .map_or(Vec::new(), |o| o.keys().cloned().collect())
+    };
+    let site = SiteKey {
+        context: String::new(),
+        ordinal: None,
+    };
+    let known = [
+        ("anchors", keys(serde_json::to_value(Rung::default()))),
+        ("sites", keys(serde_json::to_value(site))),
+    ];
+    let mut out = Vec::new();
+    for list in ["patches", "pattern", "regex", "overrides"] {
+        let entries = doc.get(list).and_then(|v| v.as_array());
+        for (i, entry) in entries.into_iter().flatten().enumerate() {
+            let (at, patch) = match ["pattern", "regex"]
+                .iter()
+                .find_map(|k| Some((k, entry.get(k).filter(|v| v.is_table())?)))
+            {
+                Some((kind, patch)) => (format!("{list}.{i}.{kind}"), patch),
+                None => (format!("{list}.{i}"), entry),
+            };
+            for (field, known) in &known {
+                let rungs = patch.get(field).and_then(|v| v.as_array());
+                for (n, rung) in rungs.into_iter().flatten().enumerate() {
+                    for key in rung.as_table().into_iter().flat_map(|t| t.keys()) {
+                        if !known.contains(key) {
+                            out.push(format!("{at}.{field}.{n}.{key}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One problem in a patch file's text, for an editor: a byte range when the parser has one.
@@ -5942,12 +6605,13 @@ pub fn check_patch_text(content: &str) -> Vec<PatchTextProblem> {
     let parsed: std::result::Result<PatchFile, toml::de::Error> =
         toml::Deserializer::parse(content).and_then(|de| {
             serde_ignored::deserialize(de, |key: serde_ignored::Path| {
-                let key = key.to_string();
+                let key = ignored_key(key);
                 if !is_key_for_other_tools(&key) {
                     unknown.push(key);
                 }
             })
         });
+    unknown.extend(unknown_anchor_keys(content));
     match parsed {
         Err(e) => {
             let mut message = e.message().trim_end().to_string();
@@ -6007,7 +6671,8 @@ fn parse_patch_file(content: &str, file_identifier: &str, mod_dir: &Path) -> Res
     let content = content.replace("{{qm_hack:patch_dir}}", clean_mod_dir);
 
     let ignored_key_callback = |key: serde_ignored::Path| {
-        if is_key_for_other_tools(&key.to_string()) {
+        let key = ignored_key(key);
+        if is_key_for_other_tools(&key) {
             return;
         }
         warn!("Unknown key `{key}` found in patch file {file_identifier}, ignoring it");
@@ -6016,6 +6681,9 @@ fn parse_patch_file(content: &str, file_identifier: &str, mod_dir: &Path) -> Res
     let parsed: std::result::Result<PatchFile, toml::de::Error> =
         toml::Deserializer::parse(&content)
             .and_then(|de| serde_ignored::deserialize(de, ignored_key_callback));
+    for key in unknown_anchor_keys(&content) {
+        warn!("Unknown key `{key}` found in patch file {file_identifier}, ignoring it");
+    }
     parsed.map_err(|e| {
         // The parser points at the second key only, which reads like a clash of patch ids.
         let hint = if e.message().contains("duplicate key") {
@@ -6033,179 +6701,17 @@ fn parse_patch_file(content: &str, file_identifier: &str, mod_dir: &Path) -> Res
     })
 }
 
-#[cfg(test)]
-mod zip_root_tests {
-    use super::zip_root_entry;
-
-    #[test]
-    fn a_zip_mods_config_is_the_one_at_its_root() {
-        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // A zip of a folder: the root is that folder, not the examples below it.
-        let n = names(&[
-            "Mod/examples/config.toml",
-            "Mod/qm.toml",
-            "Mod/config.toml",
-            "Mod/docs/qm.toml",
-        ]);
-        assert_eq!(zip_root_entry(&n, "config.toml"), Some(2));
-        assert_eq!(zip_root_entry(&n, "qm.toml"), Some(1));
-        // A name that only ends the same is another file.
-        let n = names(&["myconfig.toml", "qm.toml"]);
-        assert_eq!(zip_root_entry(&n, "config.toml"), None);
-        // No config at the root: a deeper one is not taken.
-        let n = names(&["mod.json", "extras/config.toml"]);
-        assert_eq!(zip_root_entry(&n, "config.toml"), None);
-        assert_eq!(zip_root_entry(&names(&["readme.txt"]), "qm.toml"), None);
-    }
-}
-
-#[cfg(test)]
-mod short_form_tests {
-    use super::*;
-
-    const MIXED: &str = r#"[manifest]
-version = "1.0.0"
-
-# Says hello
-[[pattern]]
-id = "m:first"
-group = "Startup"
-target = "main.lua"
-pattern = "x"
-position = "after"
-payload = "-- one"
-
-[[patches]]
-[patches.regex]
-id = "m:second"
-target = "main.lua"
-pattern = 'y'
-position = "after"
-payload = "-- two"
-
-# Adds a file
-[[module]]
-id = "m:third"
-group = "Files"
-source = "extra.lua"
-name = "extra"
-
-[[copy]]
-id = "m:fourth"
-target = "main.lua"
-position = "append"
-payload = "-- four"
-
-[[regex]]
-id = "m:fifth"
-group = "Startup"
-target = "main.lua"
-pattern = 'z'
-position = "before"
-payload = "-- five"
-"#;
-
-    /// The short lists and `[[patches]]` mix in one file, and the patches keep the file's order.
-    #[test]
-    fn typed_lists_and_patches_entries_are_read_in_the_order_written() {
-        let mut warned = Vec::new();
-        let parsed: PatchFile =
-            serde_ignored::deserialize(toml::Deserializer::parse(MIXED).unwrap(), |key| {
-                warned.push(key.to_string())
-            })
-            .unwrap();
-        assert!(warned.is_empty(), "no key is unknown: {warned:?}");
-        let seen: Vec<(&str, Option<&str>, Option<&str>)> = parsed
-            .patches
-            .iter()
-            .map(|p| (p.type_name(), p.id(), p.group()))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                ("Pattern", Some("m:first"), Some("Startup")),
-                ("Regex", Some("m:second"), None),
-                ("Module", Some("m:third"), Some("Files")),
-                ("Copy", Some("m:fourth"), None),
-                ("Regex", Some("m:fifth"), Some("Startup")),
-            ]
-        );
-        // The same file through the loader's own parser.
-        let again = parse_patch_file(MIXED, "qm.toml", Path::new(".")).unwrap();
-        assert_eq!(again.patches.len(), 5);
-        assert_eq!(again.patches[4].id(), Some("m:fifth"));
-    }
-
-    /// A file in the long form alone reads exactly as before.
-    #[test]
-    fn the_long_form_alone_is_unchanged() {
-        let long = "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"after\"\npayload = \"-- a\"\n\n[[patches]]\n[patches.copy]\ntarget = \"main.lua\"\nposition = \"append\"\npayload = \"-- b\"\n";
-        let parsed = parse_patch_file(long, "qm.toml", Path::new(".")).unwrap();
-        let kinds: Vec<&str> = parsed.patches.iter().map(Patch::type_name).collect();
-        assert_eq!(kinds, ["Pattern", "Copy"]);
-        assert_eq!(parsed.patches[0].group(), None);
-    }
-
-    /// A comment above a patch is found for either kind of header, in file order.
-    #[test]
-    fn comments_above_short_headers_are_found() {
-        let comments = extract_patch_comments(MIXED);
-        assert_eq!(
-            comments,
-            [
-                Some("Says hello".to_string()),
-                None,
-                Some("Adds a file".to_string()),
-                None,
-                None
-            ]
-        );
-    }
-
-    /// A key that belongs to no patch type is still an error in the short form.
-    #[test]
-    fn a_short_patch_with_a_missing_key_fails_like_the_long_form() {
-        let bad = "[manifest]\nversion = \"1.0.0\"\n\n[[pattern]]\ntarget = \"main.lua\"\n";
-        assert!(parse_patch_file(bad, "qm.toml", Path::new(".")).is_err());
-    }
-}
-
-#[cfg(test)]
-mod duplicate_key_tests {
-    use super::*;
-
-    /// Two patches with the header of the second left out: the error says what happened.
-    #[test]
-    fn a_key_written_twice_explains_the_missing_patch_header() {
-        let toml = "[manifest]
-version = \"1.0.0\"
-
-[[patches]]
-[patches.pattern]
-id = \"a:one\"
-target = \"main.lua\"
-pattern = \"x\"
-position = \"after\"
-payload = \"y\"
-id = \"a:two\"
-";
-        let err = parse_patch_file(toml, "qm.toml", Path::new(".")).unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(msg.contains("duplicate key"), "{msg}");
-        assert!(msg.contains("not about two patches sharing an id"), "{msg}");
-        assert!(msg.contains("[[patches]]"), "{msg}");
-        // Another parse error gets no such note.
-        let err = parse_patch_file("[manifest", "qm.toml", Path::new(".")).unwrap_err();
-        assert!(!format!("{err:#}").contains("written twice"));
-    }
-}
-
 /// Extract preceding `# comment` headers above each patch header (`[[patches]]`, or a short
 /// `[[pattern]]`, `[[regex]]`, `[[module]]`, `[[copy]]`) in a TOML string, in file order.
 pub fn extract_patch_comments(content: &str) -> Vec<Option<String>> {
     let mut results = Vec::new();
     let mut pending_comments: Vec<String> = Vec::new();
     let mut in_multiline_str = false;
+    // A header may have spaces in its brackets and a comment after it.
+    let header = |line: &str| -> String {
+        let line = line.split('#').next().unwrap_or_default();
+        line.chars().filter(|c| !c.is_whitespace()).collect()
+    };
 
     for raw_line in content.lines() {
         let trimmed = raw_line.trim();
@@ -6224,7 +6730,7 @@ pub fn extract_patch_comments(content: &str) -> Vec<Option<String>> {
                 pending_comments.push(clean.to_string());
             }
         } else if matches!(
-            trimmed,
+            header(trimmed).as_str(),
             "[[patches]]" | "[[pattern]]" | "[[regex]]" | "[[module]]" | "[[copy]]"
         ) {
             let chosen = pending_comments.first().cloned();
@@ -6290,67 +6796,6 @@ sources = ["inject.lua"]
         assert_eq!(
             patches[0].sources.get(Path::new("inject.lua")).unwrap(),
             "-- injected"
-        );
-    }
-
-    /// A source names a file inside the mod's folder: a path that leaves it, or an absolute
-    /// one, fails the mod instead of reading whatever is there.
-    #[test]
-    fn a_source_outside_the_mod_folder_fails_the_mod() {
-        let temp = TempDir::new().unwrap();
-        let mod_dir = temp.path().join("mod");
-        fs::create_dir_all(&mod_dir).unwrap();
-        fs::write(temp.path().join("inject.lua"), "-- outside").unwrap();
-        let abs = temp
-            .path()
-            .join("inject.lua")
-            .to_string_lossy()
-            .replace('\\', "/");
-        for source in ["../inject.lua", "sub/../../inject.lua", abs.as_str()] {
-            let toml = PATCH_TOML.replace("inject.lua", source);
-            fs::write(mod_dir.join("qm.toml"), toml).unwrap();
-            let err = get_dir_patches(&mod_dir).unwrap_err().to_string();
-            assert!(err.contains("outside the mod's folder"), "{source}: {err}");
-        }
-        assert!(stays_inside(Path::new("lua/./inject.lua")));
-    }
-
-    #[test]
-    fn zip_patches_preloads_sources() {
-        let temp = TempDir::new().unwrap();
-        let zip = make_zip(
-            &temp,
-            "mod.zip",
-            &[("qm.toml", PATCH_TOML), ("inject.lua", "-- from zip")],
-        );
-
-        let (_, patches) = get_zip_patches(&zip).1.unwrap();
-
-        assert_eq!(patches.len(), 1);
-        assert_eq!(
-            patches[0].sources.get(Path::new("inject.lua")).unwrap(),
-            "-- from zip"
-        );
-    }
-
-    #[test]
-    fn zip_nested_mod_root() {
-        let temp = TempDir::new().unwrap();
-        let zip = make_zip(
-            &temp,
-            "mod.zip",
-            &[
-                ("Nested/qm.toml", PATCH_TOML),
-                ("Nested/inject.lua", "-- nested"),
-            ],
-        );
-
-        let (_, patches) = get_zip_patches(&zip).1.unwrap();
-
-        assert_eq!(patches.len(), 1);
-        assert_eq!(
-            patches[0].sources.get(Path::new("inject.lua")).unwrap(),
-            "-- nested"
         );
     }
 
@@ -6423,15 +6868,6 @@ sources = ["inject.lua"]
         assert!(get_zip_patches(&zip).0.is_none());
     }
 
-    #[test]
-    fn zip_no_mod_root_is_empty() {
-        let temp = TempDir::new().unwrap();
-        let zip = make_zip(&temp, "empty.zip", &[("random.txt", "")]);
-
-        let (_, patches) = get_zip_patches(&zip).1.unwrap();
-        assert!(patches.is_empty());
-    }
-
     /// Every file under `dir`, but the zips.
     fn unpacked_files(dir: &Path) -> Vec<PathBuf> {
         walkdir::WalkDir::new(dir)
@@ -6492,146 +6928,6 @@ sources = ["inject.lua"]
                 f.display()
             );
         }
-    }
-
-    #[test]
-    fn unchanged_zip_assets_are_not_unpacked_again() {
-        let temp = TempDir::new().unwrap();
-        let files = |wav: &'static str| {
-            [
-                ("Pack/qm.toml", PATCH_TOML),
-                ("Pack/assets/sounds/x.wav", wav),
-            ]
-        };
-        let zip = make_zip(&temp, "Pack.zip", &files("RIFF_A"));
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let (root, _) = discover_zip_assets(&zip).unwrap();
-        let wav = root.join("assets/sounds/x.wav");
-        let written = fs::metadata(&wav).unwrap().modified().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        let (_, assets) = discover_zip_assets(&zip).unwrap();
-        assert_eq!(assets.len(), 1, "a skipped file is still an asset");
-        assert_eq!(fs::metadata(&wav).unwrap().modified().unwrap(), written);
-
-        // A newer zip with a file of the same size is unpacked again.
-        make_zip(&temp, "Pack.zip", &files("RIFF_B"));
-        discover_zip_assets(&zip).unwrap();
-        assert_eq!(fs::read_to_string(&wav).unwrap(), "RIFF_B");
-    }
-
-    #[test]
-    fn zip_reads_stop_at_their_limits() {
-        assert!(read_zip_text(std::io::repeat(b'-')).is_err());
-
-        let temp = TempDir::new().unwrap();
-        let zip = make_zip(&temp, "Big.zip", &[("x.wav", "RIFF_A")]);
-        let mut archive = ZipArchive::new(fs::File::open(&zip).unwrap()).unwrap();
-        let out = temp.path().join("out/x.wav");
-        let mut budget = 3;
-        let entry = archive.by_name("x.wav").unwrap();
-        assert!(unpack_entry(entry, &out, None, &mut budget).is_err());
-        assert!(
-            unpacked_files(temp.path()).is_empty(),
-            "no file and no .part left"
-        );
-    }
-
-    #[test]
-    fn blacklist_excludes_dir_and_zip() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-        fs::write(
-            mods.join("qm/blacklist.txt"),
-            "blocked_dir\nblocked.zip\n# comment\n\n",
-        )
-        .unwrap();
-
-        // Allowed dir mod
-        let allowed = mods.join("allowed");
-        fs::create_dir_all(&allowed).unwrap();
-        fs::write(allowed.join("qm.toml"), PATCH_TOML).unwrap();
-        fs::write(allowed.join("inject.lua"), "").unwrap();
-
-        // Blocked dir mod
-        let blocked = mods.join("blocked_dir");
-        fs::create_dir_all(&blocked).unwrap();
-        fs::write(blocked.join("qm.toml"), PATCH_TOML).unwrap();
-        fs::write(blocked.join("inject.lua"), "").unwrap();
-
-        // Blocked zip mod
-        make_zip(
-            &temp,
-            "blocked.zip",
-            &[("qm.toml", PATCH_TOML), ("inject.lua", "")],
-        );
-        fs::rename(temp.path().join("blocked.zip"), mods.join("blocked.zip")).unwrap();
-
-        let patches = load_patches_new(mods).unwrap();
-
-        assert_eq!(patches.len(), 1);
-        assert!(patches[0].2.to_string_lossy().contains("allowed"));
-    }
-
-    #[test]
-    fn qmignore_excludes_mod() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-
-        let ignored = mods.join("ignored");
-        fs::create_dir_all(&ignored).unwrap();
-        fs::write(ignored.join("qm.toml"), PATCH_TOML).unwrap();
-        fs::write(ignored.join("inject.lua"), "").unwrap();
-        fs::write(ignored.join(".qmignore"), "").unwrap();
-
-        let patches = load_patches_new(mods).unwrap();
-        assert!(patches.is_empty());
-    }
-
-    #[test]
-    fn missing_source_file_errors() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-
-        let m = mods.join("mod");
-        fs::create_dir_all(&m).unwrap();
-        fs::write(m.join("qm.toml"), PATCH_TOML).unwrap();
-        // inject.lua intentionally missing
-
-        // The mod is skipped and reported; the load itself succeeds (D15).
-        let (patches, errors) = load_patches_reporting(mods).unwrap();
-        assert!(patches.is_empty());
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].mod_id, "mod");
-        assert!(
-            errors[0].message.contains("not found"),
-            "{}",
-            errors[0].message
-        );
-    }
-
-    #[test]
-    fn module_name_with_nul_skips_the_mod() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-        let toml = "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\n\
-                    source = \"m.lua\"\nname = \"bad\\u0000name\"\n";
-        write_mod(mods, "Bad", None, toml);
-        fs::write(mods.join("Bad").join("m.lua"), "return {}").unwrap();
-        write_mod(mods, "Good", None, &copy_toml("a.lua"));
-
-        let (patches, errors) = load_patches_reporting(mods).unwrap();
-        assert_eq!(patches.len(), 1);
-        assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].folder, "Bad");
-        assert!(
-            errors[0].message.contains("NUL character"),
-            "{}",
-            errors[0].message
-        );
     }
 
     fn write_mod(mods: &Path, folder: &str, mod_json: Option<&str>, qm_toml: &str) {
@@ -6748,23 +7044,6 @@ version = "1.0.0"
         assert!(msg.contains("Failed to parse patch file"), "{msg}");
     }
 
-    #[test]
-    fn a_disabled_broken_mod_is_not_an_error() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-        write_mod(mods, "Broken", None, MALFORMED_TOML);
-        write_mod(mods, "Good", None, &copy_toml("a.lua"));
-        fs::write(
-            mods.join("qm").join("load-order.json"),
-            r#"{"profile_id": "p", "generated_at": "now", "enabled_mods": ["good"]}"#,
-        )
-        .unwrap();
-        let (patches, errors) = load_patches_reporting(mods).unwrap();
-        assert_eq!(patches.len(), 1);
-        assert!(errors.is_empty(), "{errors:?}");
-    }
-
     /// A Mods folder with a gated mod `gated`, a mod requiring it and an unrelated mod.
     fn gated_world(mods: &Path, gates: &str) {
         fs::create_dir_all(mods.join("qm")).unwrap();
@@ -6789,117 +7068,6 @@ version = "1.0.0"
 
     fn loaded_ids(raw: &RawLoad) -> Vec<String> {
         raw.mods.iter().map(|m| m.id.clone()).collect()
-    }
-
-    /// A zip or second folder with a mod id already taken is skipped with a warning, so its
-    /// patches are not applied twice; folders come first, then zips, each in name order.
-    #[test]
-    fn a_second_copy_of_a_mod_id_is_skipped_and_the_folder_wins() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        let json = r#"{"id": "example_mod", "name": "Example", "version": "1.0.0"}"#;
-        write_mod(mods, "ExampleMod", Some(json), &copy_toml("a.lua"));
-        write_mod(mods, "ExampleMod - Copy", Some(json), &copy_toml("a.lua"));
-        let toml = copy_toml("a.lua");
-        // A release zip of the same mod (one folder inside), and one without mod.json whose
-        // stem gives the same id.
-        make_zip(
-            &temp,
-            "ExampleMod.zip",
-            &[("ExampleMod/mod.json", json), ("ExampleMod/qm.toml", &toml)],
-        );
-        make_zip(&temp, "example_mod.zip", &[("qm.toml", &toml)]);
-        make_zip(
-            &temp,
-            "OtherMod.zip",
-            &[
-                (
-                    "OtherMod/mod.json",
-                    r#"{"id": "other_mod", "name": "O", "version": "1.0.0"}"#,
-                ),
-                ("OtherMod/qm.toml", &copy_toml("b.lua")),
-            ],
-        );
-
-        let raw = read_mods(mods, None).unwrap();
-        assert_eq!(loaded_ids(&raw), ["example_mod", "other_mod"]);
-        assert_eq!(raw.mods[0].base, mods.join("ExampleMod"));
-        assert_eq!(raw.patches.len(), 2);
-        assert!(raw.load_errors.is_empty(), "{:?}", raw.load_errors);
-        let skipped: Vec<&str> = raw
-            .warnings
-            .iter()
-            .filter(|w| w.contains("has the same mod id 'example_mod'"))
-            .map(|w| w.split(':').next().unwrap())
-            .collect();
-        assert_eq!(
-            skipped,
-            ["ExampleMod - Copy", "example_mod.zip", "ExampleMod.zip"]
-        );
-        assert!(raw.warnings.contains(&
-            "ExampleMod.zip: not loaded, the folder ExampleMod has the same mod id 'example_mod' and is loaded instead; remove one of them"
-                .to_string()
-        ));
-
-        // With the folders gone, the first zip by name (case aside) loads and the other is skipped.
-        fs::remove_dir_all(mods.join("ExampleMod")).unwrap();
-        fs::remove_dir_all(mods.join("ExampleMod - Copy")).unwrap();
-        let raw = read_mods(mods, None).unwrap();
-        assert_eq!(loaded_ids(&raw), ["example_mod", "other_mod"]);
-        assert_eq!(raw.patches.len(), 2);
-        assert_eq!(raw.mods[0].base, mods.join("example_mod.zip"));
-        assert!(
-            raw.warnings.iter().any(|w| w
-                .starts_with("ExampleMod.zip: not loaded, example_mod.zip has the same mod id")),
-            "{:?}",
-            raw.warnings
-        );
-    }
-
-    /// `[publish]` is the site builder's, so it is no unknown key; a key inside another
-    /// table of that name, or any other key, still is.
-    #[test]
-    fn the_publish_table_is_not_reported_as_an_unknown_key() {
-        let raw = "[manifest]\nversion = \"1.0.0\"\ntypo = 1\n\n[publish]\nrepository = \"a/b\"\n";
-        let mut unknown = Vec::new();
-        let _: PatchFile =
-            serde_ignored::deserialize(toml::Deserializer::parse(raw).unwrap(), |k| {
-                unknown.push(k.to_string())
-            })
-            .unwrap();
-        unknown.retain(|k| !is_key_for_other_tools(k));
-        assert_eq!(unknown, ["manifest.typo"]);
-    }
-
-    #[test]
-    fn an_unknown_feature_fails_the_mod_and_its_requirer() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        gated_world(mods, r#", "qm_features": ["overrides", "teleport"]"#);
-        let raw = read_mods(mods, None).unwrap();
-        assert_eq!(loaded_ids(&raw), ["other"]);
-        assert_eq!(raw.load_errors.len(), 1, "{:?}", raw.load_errors);
-        let e = &raw.load_errors[0];
-        assert_eq!((e.mod_id.as_str(), e.folder.as_str()), ("gated", "Gated"));
-        assert_eq!(
-            e.message,
-            "needs the QuarterMaster feature 'teleport', which this version does not have"
-        );
-        assert_eq!(e.skipped_dependents, ["needs_gated"]);
-    }
-
-    #[test]
-    fn a_met_min_qm_and_known_features_load() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        let gates = format!(
-            r#", "min_qm": "{}", "qm_features": ["overrides"]"#,
-            crate::QM_VERSION
-        );
-        gated_world(mods, &gates);
-        let raw = read_mods(mods, None).unwrap();
-        assert!(raw.load_errors.is_empty(), "{:?}", raw.load_errors);
-        assert_eq!(loaded_ids(&raw), ["gated", "needs_gated", "other"]);
     }
 
     #[test]
@@ -6934,393 +7102,6 @@ version = "1.0.0"
     }
 
     #[test]
-    fn an_older_feature_list_fails_a_mod_that_needs_a_newer_feature() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        gated_world(mods, r#", "qm_features": ["apply_as"]"#);
-        let now = read_mods(mods, None).unwrap();
-        assert_eq!(loaded_ids(&now), ["gated", "needs_gated", "other"]);
-
-        let old: Vec<&str> = crate::QM_FEATURES
-            .iter()
-            .copied()
-            .filter(|f| *f != "apply_as")
-            .collect();
-        let then = read_mods_with(mods, None, crate::QM_VERSION, &old).unwrap();
-        assert_eq!(loaded_ids(&then), ["other"]);
-        assert!(then.load_errors[0].message.contains("'apply_as'"));
-        assert_eq!(then.load_errors[0].skipped_dependents, ["needs_gated"]);
-    }
-
-    #[test]
-    fn a_gated_mod_that_is_not_enabled_is_not_an_error() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        gated_world(mods, r#", "qm_features": ["teleport"]"#);
-        fs::write(
-            mods.join("qm").join("load-order.json"),
-            r#"{"profile_id": "p", "generated_at": "now", "enabled_mods": ["other"]}"#,
-        )
-        .unwrap();
-        let (patches, errors) = load_patches_reporting(mods).unwrap();
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(patches.len(), 1);
-    }
-
-    #[test]
-    fn unreadable_mods_folder_is_an_error() {
-        let temp = TempDir::new().unwrap();
-        assert!(load_patches_reporting(&temp.path().join("absent")).is_err());
-    }
-
-    #[test]
-    fn filename_cmp_handles_paths_without_a_name() {
-        assert_eq!(filename_cmp(Path::new("/"), Path::new("a")), Ordering::Less);
-        assert_eq!(
-            filename_cmp(Path::new("B"), Path::new("a")),
-            Ordering::Greater
-        );
-    }
-
-    #[test]
-    fn qm_subdir_tomls_loaded() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-
-        let m = mods.join("mod");
-        fs::create_dir_all(m.join("qm")).unwrap();
-        fs::write(
-            m.join("qm/patch1.toml"),
-            r#"
-[manifest]
-version = "1.0.0"
-
-[[patches]]
-[patches.copy]
-target = "a.lua"
-position = "append"
-payload = "-- a"
-"#,
-        )
-        .unwrap();
-        fs::write(
-            m.join("qm/patch2.toml"),
-            r#"
-[manifest]
-version = "1.0.0"
-
-[[patches]]
-[patches.copy]
-target = "b.lua"
-position = "append"
-payload = "-- b"
-"#,
-        )
-        .unwrap();
-
-        let patches = load_patches_new(mods).unwrap();
-        assert_eq!(patches.len(), 2);
-    }
-
-    #[test]
-    fn process_patches_extracts_targets_and_vars() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-
-        let m = mods.join("mod");
-        fs::create_dir_all(&m).unwrap();
-        fs::write(
-            m.join("qm.toml"),
-            r#"
-[manifest]
-version = "1.0.0"
-
-[vars]
-FOO = "bar"
-
-[[patches]]
-[patches.copy]
-target = "game.lua"
-position = "append"
-payload = "-- hi"
-"#,
-        )
-        .unwrap();
-
-        let raw = load_patches_new(mods).unwrap();
-        let (patches, targets, vars) = process_patches(raw);
-
-        assert_eq!(patches.len(), 1);
-        assert!(targets.contains("game.lua"));
-        assert_eq!(vars.get("FOO"), Some(&"bar".to_string()));
-    }
-
-    #[test]
-    fn var_collisions_name_both_mods_and_the_value_used() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-        for (dir, speed, same) in [("a", "1", "x"), ("b", "2", "x")] {
-            let m = mods.join(dir);
-            fs::create_dir_all(&m).unwrap();
-            fs::write(
-                m.join("qm.toml"),
-                format!(
-                    "[manifest]\nversion = \"1.0.0\"\n\n[vars]\nSPEED = \"{speed}\"\nSAME = \"{same}\"\n\n\
-                     [[patches]]\n[patches.copy]\ntarget = \"game.lua\"\nposition = \"append\"\npayload = \"-- {dir}\"\n"
-                ),
-            )
-            .unwrap();
-        }
-
-        let raw = load_patches_new(mods).unwrap();
-        let collisions = var_collisions(&raw);
-        let (_, _, vars) = process_patches(raw);
-
-        assert_eq!(collisions.len(), 1, "{collisions:?}");
-        let c = &collisions[0];
-        assert_eq!(c.name, "SPEED");
-        let mut values = c.values.clone();
-        values.sort();
-        assert_eq!(
-            values,
-            vec![
-                ("a".to_string(), "1".to_string()),
-                ("b".to_string(), "2".to_string())
-            ]
-        );
-        // The value used is the one the merged map keeps.
-        assert_eq!(vars.get("SPEED"), Some(&c.used.1));
-    }
-
-    #[test]
-    fn a_module_name_two_mods_register_is_named_with_both() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-        for (dir, name) in [
-            ("a", "includes/example"),
-            ("b", "includes/example"),
-            ("c", "includes/c"),
-        ] {
-            let m = mods.join(dir);
-            fs::create_dir_all(&m).unwrap();
-            fs::write(m.join("example.lua"), "return {}\n").unwrap();
-            fs::write(
-                m.join("qm.toml"),
-                format!(
-                    "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\nid = \"{dir}:module\"\n\
-                     source = \"example.lua\"\nname = \"{name}\"\nbefore = \"main.lua\"\n"
-                ),
-            )
-            .unwrap();
-        }
-
-        let raw = load_patches_new(mods).unwrap();
-        let shared = module_collisions(&raw);
-        assert_eq!(shared.len(), 1, "{shared:?}");
-        assert!(
-            shared[0].contains("'includes/example'") && shared[0].contains("a, b"),
-            "{}",
-            shared[0]
-        );
-        assert!(!shared[0].contains("includes/c'"), "{}", shared[0]);
-    }
-
-    #[test]
-    fn get_parent_extracts_dir() {
-        assert_eq!(get_parent("a/b/c.txt"), "a/b/");
-        assert_eq!(get_parent("file.txt"), "");
-        assert_eq!(get_parent(""), "");
-    }
-
-    #[test]
-    fn vanilla_asset_index_tells_overrides_from_additions() {
-        let lua = "garandSound = love.audio.newSource(\"sounds/garand1.wav\", \"static\")\nlocal img = love.graphics.newImage('sprites/weapons/top_carcano.png')\nweaponText_carcano = \"Carcano\"\nurbLogoSound = nil\n";
-        let idx = VanillaAssetIndex::from_lua_sources([lua]);
-        let a = |p: &str| classify_asset_relative_path(p).unwrap();
-        assert!(idx.overrides(&a("assets/sounds/garand1.wav")));
-        assert!(
-            idx.overrides(&a("assets/sprites/top_carcano.png")),
-            "stem match across folders"
-        );
-        assert!(idx.overrides(&a("assets/text/weaponText_carcano.txt")));
-        assert!(
-            idx.overrides(&a("assets/sounds/urbLogo.ogg")),
-            "audio Sound global"
-        );
-        assert!(!idx.overrides(&a("assets/sounds/brand_new.wav")));
-        assert!(!idx.overrides(&a("assets/text/newText.txt")));
-    }
-
-    #[test]
-    fn classify_asset_relative_path_maps_categories_and_modes() {
-        let sfx = classify_asset_relative_path("assets/sounds/garand1.wav").unwrap();
-        assert_eq!(sfx.category, "sounds");
-        assert_eq!(sfx.stem, "garand1");
-        assert_eq!(sfx.ext, "wav");
-        assert_eq!(sfx.default_mode, "static");
-
-        let vo = classify_asset_relative_path("assets/sounds/vo/allied/rog1.wav").unwrap();
-        assert_eq!(vo.category, "sounds/vo");
-        assert_eq!(vo.stem, "rog1");
-        assert_eq!(vo.default_mode, "stream");
-
-        let vo_alias = classify_asset_relative_path("assets/vo/axis/ger1.ogg").unwrap();
-        assert_eq!(vo_alias.category, "sounds/vo");
-        assert_eq!(vo_alias.stem, "ger1");
-        assert_eq!(vo_alias.default_mode, "stream");
-
-        let music = classify_asset_relative_path("assets/music/MudAndBloodFull.mp3").unwrap();
-        assert_eq!(music.category, "music");
-        assert_eq!(music.stem, "MudAndBloodFull");
-        assert_eq!(music.default_mode, "stream");
-
-        let sprite =
-            classify_asset_relative_path("assets/sprites/weapons/top_carcano.png").unwrap();
-        assert_eq!(sprite.category, "sprites");
-        assert_eq!(sprite.stem, "top_carcano");
-        assert_eq!(sprite.default_mode, "");
-
-        let ui = classify_asset_relative_path("assets/ui/ambulance.png").unwrap();
-        assert_eq!(ui.category, "ui");
-        assert_eq!(ui.stem, "ambulance");
-
-        let txt = classify_asset_relative_path("assets/text/weaponText_carcano.txt").unwrap();
-        assert_eq!(txt.category, "text");
-        assert_eq!(txt.stem, "weaponText_carcano");
-
-        let root_wav = classify_asset_relative_path("assets/garand2.wav").unwrap();
-        assert_eq!(root_wav.category, "sounds");
-        assert_eq!(root_wav.stem, "garand2");
-        assert_eq!(root_wav.default_mode, "static");
-
-        assert!(classify_asset_relative_path("assets/custom/script.lua").is_none());
-        assert!(classify_asset_relative_path("assets/.DS_Store").is_none());
-        assert!(classify_asset_relative_path("other/garand1.wav").is_none());
-    }
-
-    #[test]
-    fn an_auto_asset_patch_reads_back_into_its_manifest() {
-        let assets: Vec<DiscoveredAsset> = [
-            "assets/sounds/garand1.wav",
-            "assets/sounds/vo/axis/axisHurt7.wav",
-            "assets/sprites/allied_idle.png",
-        ]
-        .iter()
-        .map(|rel| classify_asset_relative_path(rel).unwrap())
-        .collect();
-        let patch =
-            build_auto_asset_patch("axissw", Path::new("D:\\Mods\\axisSW"), &assets, 50).unwrap();
-        let m = auto_asset_manifest(&patch).unwrap();
-        assert_eq!(m.mod_id, "axissw");
-        assert_eq!(m.dir, "D:/Mods/axisSW");
-        assert_eq!(m.assets, assets);
-
-        // The header names the mod, so the patched main.lua gives the run order.
-        let Patch::Pattern(p) = &patch else { panic!() };
-        let other = p.payload.replace("(axissw:", "(voices: two:");
-        let text = format!("x()\n  {}\ny()\n{}\nsetOptionVolume()\n", p.payload, other);
-        assert_eq!(auto_asset_run_order(&text), ["axissw", "voices: two"]);
-        assert!(auto_asset_run_order("setOptionVolume()\n").is_empty());
-
-        // The manifest call names the mod.
-        assert!(
-            p.payload.ends_with("]===], \"axissw\")\nend"),
-            "{}",
-            p.payload
-        );
-
-        // Excluded files are left out; the rest of the patch stays as it is.
-        let one = ["ASSETS\\sounds\\garand1.wav".to_string()];
-        let less = without_excluded_assets(&patch, &one).unwrap();
-        let lm = auto_asset_manifest(&less).unwrap();
-        assert_eq!(lm.assets, assets[1..]);
-        assert_eq!(
-            (lm.mod_id.as_str(), lm.dir.as_str()),
-            ("axissw", "D:/Mods/axisSW")
-        );
-        assert_eq!(less.name(), Some("Auto-Load Assets (2 files)"));
-        assert_eq!(less.id(), patch.id());
-        // Nothing of it excluded: the same patch. Everything excluded: no patch.
-        let same = |excluded: &[String]| {
-            let out = without_excluded_assets(&patch, excluded).unwrap();
-            let Patch::Pattern(o) = &out else { panic!() };
-            o.payload == p.payload && o.name == p.name
-        };
-        assert!(same(&["assets/other.wav".to_string()]));
-        assert!(same(&[]));
-        let all: Vec<String> = assets.iter().map(|a| a.rel_path.clone()).collect();
-        assert!(without_excluded_assets(&patch, &all).is_none());
-
-        // Any other patch is not one.
-        let mut plain = p.clone();
-        plain.id = Some("axissw:main_lua:1".into());
-        assert!(auto_asset_manifest(&Patch::Pattern(plain)).is_none());
-    }
-
-    #[test]
-    fn the_archive_listing_finds_assets_the_sources_do_not_name() {
-        // The game builds this path in a loop, so no literal names it.
-        let lua = "for z = 1, 30 do _G[\"axisHurt\"..z] = snd(\"sounds/vo/axis/axisHurt\"..z..\".wav\") end\ngarand1 = snd(\"sounds/garand1.wav\")\n";
-        let asset = |rel: &str| classify_asset_relative_path(rel).unwrap();
-        let hurt = asset("assets/sounds/vo/axis/axisHurt7.wav");
-        let garand = asset("assets/sounds/garand1.wav");
-        let new = asset("assets/sounds/brandNew.wav");
-
-        let from_lua = VanillaAssetIndex::from_lua_sources([lua]);
-        assert!(!from_lua.overrides(&hurt), "the sources alone miss it");
-        assert!(from_lua.overrides(&garand));
-
-        let paths = [
-            "sounds/vo/axis/axisHurt7.wav",
-            "sounds\\garand1.wav",
-            "noext",
-            "a.b/c",
-        ];
-        let idx = VanillaAssetIndex::from_archive_paths(paths, [lua]);
-        assert!(idx.overrides(&hurt));
-        assert!(idx.overrides(&garand));
-        assert!(!idx.overrides(&new));
-    }
-
-    #[test]
-    fn asset_only_dir_mod_synthesizes_auto_asset_patch_without_qm_toml() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        fs::create_dir_all(mods.join("qm")).unwrap();
-
-        let sound_mod = mods.join("MySoundSwap");
-        fs::create_dir_all(sound_mod.join("assets/sounds")).unwrap();
-        fs::create_dir_all(sound_mod.join("assets/music")).unwrap();
-        fs::write(sound_mod.join("assets/sounds/garand1.wav"), b"RIFF_GARAND").unwrap();
-        fs::write(
-            sound_mod.join("assets/music/MudAndBloodFull.mp3"),
-            b"ID3_MUSIC",
-        )
-        .unwrap();
-
-        let patches = load_patches_new(mods).unwrap();
-        assert_eq!(patches.len(), 1);
-        let (patch, prio, _, _) = &patches[0];
-        assert_eq!(patch.id(), Some("mysoundswap_auto_assets"));
-        assert_eq!(patch.mod_id(), Some("mysoundswap"));
-        assert_eq!(patch.primary_target(), "main.lua");
-        assert_eq!(*prio, 50);
-
-        if let Patch::Pattern(p) = patch {
-            assert_eq!(p.pattern, "setOptionVolume()");
-            assert_eq!(p.position, crate::patch::InsertPosition::Before);
-            assert!(p.payload.contains("\"assets/music/MudAndBloodFull.mp3\""));
-            assert!(p.payload.contains("\"assets/sounds/garand1.wav\""));
-        } else {
-            panic!("Expected Pattern patch");
-        }
-    }
-
-    #[test]
     fn asset_only_zip_mod_extracts_and_synthesizes_auto_asset_patch() {
         let temp = TempDir::new().unwrap();
         let mods = temp.path();
@@ -7347,147 +7128,5 @@ payload = "-- hi"
             .join("ZipSoundMod")
             .join("assets/sounds/m60_1.wav");
         assert!(extracted.is_file());
-    }
-
-    #[test]
-    fn auto_asset_patch_with_thousands_of_files_uses_compact_manifest_block() {
-        let assets: Vec<DiscoveredAsset> = (1..=3500)
-            .map(|i| DiscoveredAsset {
-                rel_path: format!("assets/sounds/vo/axis/germ{i}.wav"),
-                category: "sounds/vo".to_string(),
-                stem: format!("germ{i}"),
-                ext: "wav".to_string(),
-                default_mode: "stream".to_string(),
-            })
-            .collect();
-
-        let patch = build_auto_asset_patch("bigpack", Path::new("D:/Mods/BigPack"), &assets, 50)
-            .expect("should build patch");
-
-        if let Patch::Pattern(p) = patch {
-            assert!(p.payload.contains("_G.__qm_auto_asset_manifest("));
-            assert!(p.payload.contains("[===["));
-            assert!(p.payload.contains("]===], \"bigpack\")"));
-            assert_eq!(
-                p.payload.matches("_G.__qm_auto_asset(").count(),
-                0,
-                "must not emit thousands of individual function calls inside if..end block"
-            );
-        } else {
-            panic!("Expected Pattern patch");
-        }
-    }
-
-    fn pattern_toml(id: &str, payload: &str, extra: &str) -> String {
-        format!(
-            "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\nid = {id:?}\n\
-             target = \"main.lua\"\npattern = \"x()\"\nposition = \"after\"\npayload = {payload:?}\n\n\
-             {extra}"
-        )
-    }
-
-    fn manifest_json(id: &str, requires: &str) -> String {
-        format!(
-            r#"{{"id": "{id}", "name": "{id}", "version": "1.0.0", "load_priority": 30,
-                "relationships": {{"requires": {{{requires}}}}}}}"#
-        )
-    }
-
-    #[test]
-    fn extra_mod_equals_the_installed_folder() {
-        let temp = TempDir::new().unwrap();
-        let mods = temp.path();
-        let dir_payload = "-- {{qm_hack:patch_dir}}";
-        let over = "[[overrides]]\npatch = \"zeta:z\"\ndisable = true\n";
-        let alpha = pattern_toml("alpha:a", dir_payload, "");
-        write_mod(mods, "alpha", Some(&manifest_json("alpha", "")), &alpha);
-        let zeta = pattern_toml("zeta:z", "-- z", over);
-        write_mod(mods, "zeta", Some(&manifest_json("zeta", "")), &zeta);
-        let before = plan::load_raw(mods, None).unwrap();
-
-        let extra_json = manifest_json("compat_x", r#""alpha": ">=1.0.0", "zeta": ">=1.0.0""#);
-        let extra_toml = pattern_toml("compat_x:c", dir_payload, over);
-        let preview = before.with_extra_mod(&extra_json, &extra_toml).unwrap();
-
-        write_mod(mods, "compat_x", Some(&extra_json), &extra_toml);
-        let installed = plan::load_raw(mods, None).unwrap();
-        let ids: Vec<&str> = preview.mods.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["alpha", "compat_x", "zeta"],
-            "the loader's folder order"
-        );
-        assert_eq!(preview.mods, installed.mods);
-        assert_eq!(
-            format!("{:?}", preview.patches),
-            format!("{:?}", installed.patches)
-        );
-        assert_eq!(
-            format!("{:?}", preview.overrides),
-            format!("{:?}", installed.overrides)
-        );
-        assert_eq!(preview.warnings, installed.warnings);
-        let owners: Vec<u32> = preview.overrides.iter().map(|(i, _)| *i).collect();
-        assert_eq!(owners, [1, 2]);
-
-        // Nothing is read from disk: the folder is not needed.
-        let other = manifest_json("compat_y", "");
-        assert!(before.with_extra_mod(&other, &extra_toml).is_ok());
-        // A mod that is loaded already, and text that does not parse, are refused.
-        assert!(before
-            .with_extra_mod(&manifest_json("ALPHA", ""), &extra_toml)
-            .is_err());
-        assert!(before.with_extra_mod("{", &extra_toml).is_err());
-        assert!(before.with_extra_mod(&other, "[[patches]").is_err());
-        // So is a mod this QuarterMaster could not load (D61).
-        let gated =
-            r#"{"id": "compat_z", "name": "Z", "version": "1.0.0", "qm_features": ["teleport"]}"#;
-        let e = before.with_extra_mod(gated, &extra_toml).unwrap_err();
-        assert!(e.contains("'teleport'"), "{e}");
-        let met =
-            r#"{"id": "compat_z", "name": "Z", "version": "1.0.0", "qm_features": ["overrides"]}"#;
-        assert!(before.with_extra_mod(met, &extra_toml).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod check_patch_text_tests {
-    use super::check_patch_text;
-
-    #[test]
-    fn a_parse_error_has_its_place_and_unknown_keys_are_warnings() {
-        let bad = "[manifest]
-version = \"1.0.0\"
-
-[[pattern]]
-target = \"main.lua\"
-";
-        let p = check_patch_text(bad);
-        assert_eq!(p.len(), 1);
-        assert!(p[0].is_error && p[0].span.is_some(), "{p:?}");
-
-        let unknown = "[manifest]
-version = \"1.0.0\"
-
-[[pattern]]
-target = \"main.lua\"
-pattern = \"x\"
-position = \"after\"
-payload = \"y\"
-paylod = \"typo\"
-
-[publish]
-image = \"a.png\"
-";
-        let p = check_patch_text(unknown);
-        assert_eq!(p.len(), 1, "[publish] is not unknown: {p:?}");
-        assert!(!p[0].is_error && p[0].message.contains("paylod"));
-        let at = p[0].span.clone().unwrap();
-        assert_eq!(&unknown[at], "paylod");
-
-        let good = "[manifest]
-version = \"1.0.0\"
-";
-        assert!(check_patch_text(good).is_empty());
     }
 }

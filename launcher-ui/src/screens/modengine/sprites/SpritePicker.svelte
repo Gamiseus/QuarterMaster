@@ -236,11 +236,11 @@
 
   .search {
     flex: 1;
-    min-width: 12rem;
+    min-width: calc(var(--qm-text-13) * 14.8);
   }
 
   .mod-pick {
-    min-width: 14rem;
+    min-width: calc(var(--qm-text-13) * 17.2);
   }
 
   .seg {
@@ -273,7 +273,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--qm-text-13) * 9.2), 1fr));
     gap: var(--qm-space-2);
     margin: 0;
     padding: 0;
@@ -289,7 +289,7 @@
     padding: var(--qm-space-1);
     border: 1px solid var(--qm-border);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-surface);
+    background: var(--qm-panel);
     color: var(--qm-text);
     font: inherit;
     text-align: left;
@@ -309,7 +309,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 5rem;
+    height: calc(var(--qm-text-13) * 6.2);
     border-radius: 2px;
     background-color: #9a9a9a;
     background-image: conic-gradient(#c8c8c8 25%, transparent 0 50%, #c8c8c8 0 75%, transparent 0);
@@ -337,7 +337,7 @@
   .size {
     overflow: hidden;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

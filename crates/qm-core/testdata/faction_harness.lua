@@ -85,6 +85,9 @@ local function vanilla_unlock()
   }
 end
 
+-- The game's list of weapon names, which the squad screen reads.
+package.loaded["includes/weaponNames"] = dofile(engine_path:match("^(.*)[/\\]") .. "/weaponNames.lua")
+
 -- The loader runtime goes first, exactly as at the top of main.lua.
 run("payload.lua")
 
@@ -252,6 +255,12 @@ if scenario == "apply" then
   eq(player.deployedTroops[3].weapon.ammo, 2, "a weapon already up to date is left alone")
 end
 
+if scenario == "apply" then
+  local names = require("includes/weaponNames")
+  eq(names.pps43, "PPS-43", "a weapon's name is its title")
+  eq(names.m1, "M1 Garand", "without one, the game's stays")
+end
+
 if scenario == "pools" then
   local grunt, allied, smg = {}, {}, {}
   for _ = 1, 2000 do
@@ -369,6 +378,9 @@ eq(weaponText_pps43, "PPS-43", "new weapon text from its name")
 local w3 = {}
 weaponCreator(w3, "svt40")
 eq(w3.sound, "springfieldSound", "weapon sound by game name")
+local w4 = {}
+weaponCreator(w4, "g43")
+eq(w4.sound, "g43Sound", "an unknown sound: the base weapon's stays")
 eq(w2.magSprite, "__qmf_red_army_pps43_mag", "own magazine image gets its own name")
 eq(_G[w2.magSprite] and _G[w2.magSprite].bytes, "weapons/pps43_mag.png", "own magazine image is loaded")
 check(__qm_mag_sprites and __qm_mag_sprites[w2.magSprite], "own magazine is listed for the magazine patch")

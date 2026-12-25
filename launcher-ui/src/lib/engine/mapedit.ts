@@ -6,7 +6,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 export type Obj = { [k: string]: Json };
 export type Path = (string | number)[];
 
-const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** What sits at `path` in `root`. */
 export function getAt(root: Json | undefined, path: Path): Json | undefined {
@@ -84,11 +84,11 @@ export class History {
     this.past.push(JSON.stringify(now));
     return JSON.parse(next) as Obj;
   }
-  get canUndo() {
-    return this.past.length > 0;
+  get undoSize() {
+    return this.past.length;
   }
-  get canRedo() {
-    return this.future.length > 0;
+  get redoSize() {
+    return this.future.length;
   }
   clear() {
     this.past = [];
@@ -228,7 +228,7 @@ export function shownFields(f: Field, v: Json | undefined): Field[] {
 
 /** A key's name as the panel shows it: `edge_weight` as "Edge weight". */
 export function labelOf(key: string): string {
-  const s = key.replace(/_/g, " ");
+  const s = key.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -261,7 +261,7 @@ export const AXES: Record<string, "length" | "height" | "half_length" | "half_he
 /** The slider's range of a key measured on the map, or null. */
 export function axisRange(parent: string, key: string, length: number, height = 720): [number, number] | null {
   const a = AXES[parent ? `${parent}.${key}` : key];
-  if (!a) return null;
+  if (!a || length === 0) return null;
   const top = a === "length" ? length : a === "height" ? height : a === "half_length" ? length / 2 : height / 2;
   return [0, Math.round(top)];
 }
@@ -327,10 +327,14 @@ export const GROUP_REFS = new Set(["group", "face", "around", "near.group", "alo
 
 type Schema = { [k: string]: unknown };
 
+/** Where a schema's own keys stand among its definitions, for the references to them. */
+export const ROOT = "#/properties";
+
 function resolve(s: Schema | undefined, defs: Schema): Schema | undefined {
   if (!s) return s;
   const ref = s.$ref;
   if (typeof ref === "string" && ref.startsWith("#/definitions/")) return defs[ref.slice("#/definitions/".length)] as Schema | undefined;
+  if (typeof ref === "string" && ref.startsWith("#/properties/")) return (defs[ROOT] as Schema | undefined)?.[ref.slice("#/properties/".length)] as Schema | undefined;
   return s;
 }
 

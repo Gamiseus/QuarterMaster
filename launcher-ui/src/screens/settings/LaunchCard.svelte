@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
-  import { FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
+  import { FieldRow, Section, Select, Switch } from "../../components/ui";
   import type { LaunchMethod, SettingsPatch } from "../../lib/bindings";
   import { app } from "../../lib/stores/app.svelte";
 
@@ -17,8 +17,7 @@
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.launch_card.launch")}</StencilHeading>
+<Section title={t("settings.launch_card.launch")} level={2} class="settings-card" data-part="launch" tabindex={-1}>
   <div>
     <FieldRow label={t("settings.launch_card.start_the_game_with")} help={t("settings.launch_card.method_help")}>
       <Select
@@ -54,4 +53,4 @@
       />
     </FieldRow>
   </div>
-</Panel>
+</Section>

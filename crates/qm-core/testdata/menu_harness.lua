@@ -393,12 +393,101 @@ eq(menu.fitLine(mono, "abcdef", 60), "abcdef", "a value that fits is drawn whole
 eq(menu.fitLine(mono, "abcdefgh", 60), "abc...", "a long one is cut with dots")
 eq(menu.fitLine(mono, "abcdefgh_", 60, true), "defgh_", "while typing, its end shows")
 
+-- A slider steps from min to max by step; a separator is a heading, with nothing to click.
+menu.applyConfigs({
+  slide_mod = {
+    name = "Slide Mod",
+    options = {
+      { id = "head", label = "Numbers", option_type = "separator" },
+      { id = "speed", label = "Speed", option_type = "slider", min = 0, max = 0.5, step = 0.1, default = 0.2 },
+      { id = "size", label = "Size", option_type = "slider", min = 10, max = 25, step = 10, default = 12 },
+      { id = "bare", label = "Bare", option_type = "slider" },
+    },
+  },
+})
+P.open("settings")
+for i, m in ipairs(menu.modList) do if m == "slide_mod" then menu.activeModIndex = i end end
+eq(ids(menu.getVisibleOptions("slide_mod")), "head,speed,size,bare", "slide_mod page")
+check(not has("qmm-opt-1") and not has("qmm-opt-1-next"), "a separator takes no click")
+click("qmm-opt-2-next")
+eq(QM.settings.slide_mod.speed, 0.3, "one step up, a plain 0.3")
+click("qmm-opt-2-next") click("qmm-opt-2-next")
+eq(QM.settings.slide_mod.speed, 0.5, "to its max")
+check(not has("qmm-opt-2-next") and has("qmm-opt-2-prev"), "which is the end")
+click("qmm-opt-3-prev")
+eq(QM.settings.slide_mod.size, 10, "a value between two steps goes to the step below")
+check(not has("qmm-opt-3-prev"), "its min")
+click("qmm-opt-3-next") click("qmm-opt-3-next")
+eq(QM.settings.slide_mod.size, 25, "a last step past max stops at max")
+click("qmm-opt-3-prev")
+eq(QM.settings.slide_mod.size, 20, "and back on the steps")
+click("qmm-opt-4-prev")
+eq(QM.settings.slide_mod.bare, -1, "with no min, max or step: by 1 from 0")
+texts = {}
+Mods.draw()
+local slid = "\n" .. table.concat(texts, "\n") .. "\n"
+check(slid:find("\nNUMBERS\n", 1, true) and slid:find("\n0.5\n", 1, true) and slid:find("\n20\n", 1, true), "the heading and the values are drawn")
+
+-- An error in a mod's function goes to the log, with the mod's name and what failed.
+do
+  local log, wasPrint = {}, print
+  print = function(s) log[#log + 1] = tostring(s) end
+  local function boom() error("boom") end
+  local function logged(what, words)
+    local last = log[#log] or ""
+    local all = last:find("boom", 1, true) and last:find("Bad Mod", 1, true) and last:find(words, 1, true)
+    log = {}
+    print = wasPrint
+    check(all, what .. ": " .. last)
+    print = function(s) log[#log + 1] = tostring(s) end
+  end
+  menu.applyConfigs({ bad_mod = { name = "Bad Mod" } })
+  menu.registerOption("bad_mod", "Bad Mod", { id = "a", label = "A", option_type = "checkbox", default = true, set = boom })
+  logged("set as the option is registered", "set of option a")
+  menu.setOptionValue("bad_mod", menu.optionsByMod.bad_mod.options[1], false)
+  logged("set on a change", "set of option a")
+  local locked = { id = "b", label = "B", option_type = "checkbox", locked = boom, get = boom }
+  menu.isOptionLocked("bad_mod", locked)
+  logged("locked", "locked of option b")
+  menu.isOptionLocked("bad_mod", locked)
+  local again = #log
+  menu.getOptionValue("bad_mod", locked)
+  logged("get", "get of option b")
+  menu.runHandler("bad_mod", boom)
+  logged("a function on_click", "on_click")
+  badClick = boom
+  menu.runHandler("bad_mod", "badClick")
+  logged("a named on_click", "on_click badClick")
+  menu.registerMenuButton({ id = "bad", title = "Bad", modId = "bad_mod", onClick = boom, priority = 999 })
+  P.open("operations")
+  P.click("qmm-card-1")
+  logged("a card", "card bad")
+  print = wasPrint
+  eq(again, 0, "what runs every frame is written once")
+end
+
+-- A card added again: its icon is loaded and it is sorted, in the old one's place.
+do
+  local many = #menu.menuButtons
+  love.filesystem = { getInfo = function(p) return p == "new.png" end, newFileData = function(p) return p end }
+  love.graphics = setmetatable({ newImage = function(d) return "image of " .. d end }, { __index = function() return noop end })
+  menu.registerMenuButton({ id = "bad", title = "Better", modId = "bad_mod", icon = "new.png", priority = -5 })
+  eq(#menu.menuButtons, many, "the same card, not another")
+  local last = menu.menuButtons[many]
+  eq(last.title, "Better", "moved to its new priority")
+  eq(last.iconImage, "image of new.png", "with its icon")
+end
+
 -- Controls: a key's box captures it; a conflict asks, and nothing else takes a click meanwhile.
 local input = QM.Input
 input.registerAction({ id = "example_fire", name = "Fire", tab = "uncategorized", defaultPrimary = "f" })
 P.open("controls")
 input.activeTab = "uncategorized"
 check(has("qmm-bind1-1") and has("qmm-bind2-1") and has("qmm-kbreset-1"), "an action's two boxes and its reset")
+input.actionMap.example_fire.description = "Fires at once"
+texts = {}
+Mods.draw()
+check(table.concat(texts, "\n"):find("Fires at once", 1, true), "an action's description is in its row")
 click("qmm-bind1-1")
 check(input.capturingAction == "example_fire" and input.capturingSlot == 1, "a box waits for keys")
 click("qmm-bind1-1")
@@ -452,6 +541,52 @@ eq(setTo[#setTo], true, "set gets the saved value")
 eq(modSettings.early, 1, "modSettings has it as 1")
 eq(modSettings.earlyEnabled, 1, "under its Enabled name too")
 eq(QM.settings.example_mod2.early, true, "QM.settings has it")
+
+-- Only what the player changed is stored, so an update's new default reaches everyone else. The file
+-- is one from before 4.0.0, with every option's value in it.
+do
+  local file, writes = "return { m = { a = true, b = 1, c = 'x', gone = 5 }, off_mod = { z = true } }", 0
+  love.filesystem = {
+    getInfo = function(name) return name == "saveModSettings.lua" end,
+    read = function() return file end,
+    write = function(_, s) file, writes = s, writes + 1 end,
+  }
+  local wasSer = package.loaded["includes/ser"]
+  package.loaded["includes/ser"] = function(t)
+    local out = {}
+    for m, opts in pairs(t) do
+      local o = {}
+      for k, v in pairs(opts) do o[#o + 1] = k .. "=" .. (type(v) == "string" and string.format("%q", v) or tostring(v)) end
+      out[#out + 1] = m .. "={" .. table.concat(o, ",") .. "}"
+    end
+    return "return {" .. table.concat(out, ",") .. "}"
+  end
+  -- A start of the game with these defaults; b is a switch written as 1 in the file.
+  local function start(a, b, c)
+    QM, modSettings = nil, nil
+    local m = dofile(dir .. "/menu_runtime.lua")
+    m.applyConfigs({ m = { name = "M", options = {
+      { id = "a", label = "A", option_type = "checkbox", default = a },
+      { id = "b", label = "B", option_type = "checkbox", default = b },
+      { id = "c", label = "C", option_type = "text", default = c } } } })
+    return m, (loadstring or load)(file)()
+  end
+  local m, saved = start(true, true, "y")
+  eq(writes, 1, "the old file is cleaned at the start")
+  eq(saved.m.a, nil, "a value that is the default goes") eq(saved.m.b, nil, "a switch stored as 1 too")
+  eq(saved.m.c, "x", "a changed one stays") eq(saved.m.gone, 5, "one nobody knows is left alone")
+  eq(saved.off_mod.z, true, "and a mod that is off")
+  eq(QM.settings.m.a, true, "the value in use is the same") eq(QM.settings.m.c, "x", "as the changed one")
+  m, saved = start(false, true, "z")
+  eq(QM.settings.m.a, false, "an update's new default is in use") eq(QM.settings.m.c, "x", "what was changed is kept")
+  eq(writes, 1, "nothing to clean, nothing written")
+  m.setOptionValue("m", m.optionsByMod.m.options[1], true)
+  saved = (loadstring or load)(file)()
+  eq(saved.m.a, true, "a change is stored") eq(saved.m.b, nil, "alone")
+  m.setOptionValue("m", m.optionsByMod.m.options[1], false)
+  eq((loadstring or load)(file)().m.a, nil, "set back to the default it follows it again")
+  package.loaded["includes/ser"] = wasSer
+end
 
 -- With no mod that has a config, neither the menu nor the input runtime is there: the page still
 -- opens, on About, from the Mods button and from everything else that opens it.

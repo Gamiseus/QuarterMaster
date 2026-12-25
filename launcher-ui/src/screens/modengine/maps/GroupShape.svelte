@@ -100,13 +100,13 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     color: var(--qm-text-muted);
   }
 
   .curve svg {
     width: 100%;
-    height: 3rem;
+    height: calc(var(--qm-text-13) * 3.7);
     border: 1px solid var(--qm-border);
     border-radius: var(--qm-radius-sm);
     background: var(--qm-canvas);
@@ -128,7 +128,7 @@
   figcaption {
     grid-column: 1 / -1;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .near-head {
@@ -141,7 +141,7 @@
 
   .rule {
     display: grid;
-    grid-template-columns: minmax(5rem, 1fr) minmax(4rem, 1fr) 1.75rem 4.5rem auto;
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 6.2), 1fr) minmax(calc(var(--qm-text-13) * 4.9), 1fr) calc(var(--qm-text-13) * 2.2) calc(var(--qm-text-13) * 5.5) auto;
     align-items: center;
     gap: var(--qm-space-1);
     padding: 2px 0;
@@ -151,7 +151,7 @@
   .rule.cols {
     padding: 0;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .rule select,

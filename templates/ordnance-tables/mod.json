@@ -9,9 +9,10 @@
   ],
   "description": "Grenades, mortars, barrages, air strikes and supply drops for any mod, without Lua: a grenade in place of the frag and on a class skill, a rifle grenade, heavier fire support, a commander ability that calls in a barrage, and a battle condition that opens with one.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance_tables",
+    "game_explosions",
     "ordnance",
     "abilities",
     "conditions",
@@ -21,6 +22,7 @@
     "condition_sprites",
     "campaign_where",
     "condition_call_ins",
+    "condition_keys",
     "ordnance_vehicle_damage",
     "ability_kinds"
   ]

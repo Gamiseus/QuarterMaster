@@ -78,8 +78,11 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--qm-space-3);
-    padding: var(--qm-space-2) 0;
-    border-bottom: 1px solid var(--qm-border);
+    padding: 5px 0;
+  }
+
+  li + li {
+    border-top: 1px solid var(--qm-border);
   }
 
   .what {
@@ -92,10 +95,11 @@
 
   .id {
     font-family: var(--qm-font-mono);
+    overflow-wrap: anywhere;
   }
 
   .note {
-    margin: var(--qm-space-2) 0 0;
+    margin: 0;
     font-size: var(--qm-text-12);
   }
 </style>

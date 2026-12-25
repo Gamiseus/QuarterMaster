@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import ScrollRegion from "./ScrollRegion.svelte";
-  import StencilHeading from "./StencilHeading.svelte";
+  import Heading from "./Heading.svelte";
 
   interface Props {
     title: string;
     /** One or two plain sentences under the heading saying what the screen is for. */
     intro?: string;
+    /** Right after the heading: the views of the place. */
+    views?: Snippet;
     /** Buttons next to the heading. */
     actions?: Snippet;
     /**
@@ -18,16 +20,19 @@
     children?: Snippet;
   }
 
-  let { title, intro, actions, scroll = true, class: className = "", children }: Props = $props();
+  let { title, intro, views, actions, scroll = true, class: className = "", children }: Props = $props();
 </script>
 
 <!-- A screen fills the window under the title bar; it never scrolls as a page. -->
 <section class={["qm-screen", className]} aria-label={title}>
-  <header class="head">
-    <StencilHeading level={1}>{title}</StencilHeading>
-    {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  <header>
+    <div class={["head", { full: intro && actions }]}>
+      <Heading level={1}>{title}</Heading>
+      {@render views?.()}
+      {#if intro}<p class="qm-muted intro">{intro}</p>{/if}
+      {#if actions}<div class="actions">{@render actions()}</div>{/if}
+    </div>
   </header>
-  {#if intro}<p class="qm-muted intro">{intro}</p>{/if}
   {#if scroll}
     <ScrollRegion class="qm-screen-body scrolls">{@render children?.()}</ScrollRegion>
   {:else}
@@ -40,51 +45,58 @@
     display: flex;
     flex: 1;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
   }
 
-  .head {
-    display: flex;
+  header {
     flex: none;
-    align-items: center;
-    /* Without room for both, the actions go on a line under the title, which stays whole. */
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--qm-space-3);
-    padding: var(--qm-space-5) var(--qm-space-5) var(--qm-space-4);
+    border-bottom: 1px solid var(--qm-border);
+    container-type: inline-size;
   }
 
-  .head > :global(:first-child) {
-    white-space: nowrap;
+  /* The name of the place, what it is for, and its buttons, on one line while there is room. */
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--qm-space-1) var(--qm-space-4);
+    padding: var(--qm-space-3) var(--qm-space-4) var(--qm-space-2);
+  }
+
+  .intro {
+    flex: 1 1 22em;
+    margin: 0;
+    font-size: var(--qm-text-13);
+  }
+
+  /* With buttons too and no room for all three, what it is for goes under them. */
+  @container (max-width: 66em) {
+    .full .intro {
+      order: 1;
+      flex-basis: 100%;
+    }
   }
 
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
-  }
-
-  /* Sits close under the heading, which has its own bottom padding. */
-  .intro {
-    flex: none;
-    margin: calc(var(--qm-space-2) * -1) 0 var(--qm-space-3);
-    padding: 0 var(--qm-space-5);
-    font-size: var(--qm-text-13);
+    gap: 6px;
+    margin-left: auto;
   }
 
   .qm-screen :global(.qm-screen-body) {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-4);
     min-height: 0;
-    padding: 0 var(--qm-space-5) var(--qm-space-5);
   }
 
   /* A scrolling body keeps its own height; its content stacks at natural size. */
   .qm-screen :global(.qm-screen-body.scrolls) {
     display: block;
+    padding: var(--qm-space-4) var(--qm-space-4) var(--qm-space-5);
   }
 
   .qm-screen :global(.qm-screen-body.scrolls > * + *) {

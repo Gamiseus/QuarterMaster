@@ -1,3 +1,4 @@
+import { inEngine } from "../engine/windows";
 import { onEvent } from "../events";
 import { app } from "./app.svelte";
 import { catalog } from "./catalog.svelte";
@@ -9,6 +10,7 @@ import { jobs } from "./jobs.svelte";
 import { loadOrder } from "./loadorder.svelte";
 import { logs } from "./logs.svelte";
 import { mods } from "./mods.svelte";
+import { outline } from "./outline.svelte";
 import { patches } from "./patches.svelte";
 import { patchView } from "./patchview.svelte";
 import { profiles } from "./profiles.svelte";
@@ -23,7 +25,7 @@ export function connectStores(): () => void {
     saves.handle(e);
     mods.handle(e);
     loadOrder.handle(e);
-    updates.handle(e);
+    if (!inEngine) updates.handle(e);
     catalog.handle(e);
     diagnostics.handle(e);
     patches.handle(e);
@@ -33,23 +35,14 @@ export function connectStores(): () => void {
     jobs.handle(e);
     logs.handle(e);
     engine.handle(e);
+    outline.handle(e);
   });
 }
 
-/** Initial load of every store; failures are already routed to the UI. */
+/** Initial load of every store the window uses; failures are already routed to the UI. */
 export function loadStores(): void {
-  const loads = [
-    app.load(),
-    profiles.load(),
-    saves.load(),
-    mods.load(),
-    loadOrder.load(),
-    fixes.load(),
-    updates.load(),
-    game.load(),
-    jobs.load(),
-    app.awaitStartup(),
-  ];
+  const loads = [app.load(), profiles.load(), saves.load(), mods.load(), loadOrder.load(), game.load(), jobs.load(), app.awaitStartup()];
+  if (!inEngine) loads.push(fixes.load(), updates.load());
   for (const p of loads) {
     p.catch(() => {});
   }

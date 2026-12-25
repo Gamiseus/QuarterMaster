@@ -1,0 +1,43 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: loads wounds.lua, which changes wounds and hits on vehicles, and gives some of its
+# own. [bodies] makes the sergeant a bigger target, [soldiers] gives him more health, and [vehicles] gives the Tiger a weak rear.
+# mod.json lists "damage_hook" for QM.Damage, "events" and "combat_events" for soldier_killed,
+# "bodies" for [bodies], "soldiers" for [soldiers], and "vehicle_hits" and "vehicles" for the shield and the Tiger.
+# Change first: who wears the vest and what it lets through, in wounds.lua.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#wounds-qmdamage
+
+[manifest]
+version = "1.0.0"
+
+[[module]]
+id = "example_mod:wounds_module"
+source = "wounds.lua"
+name = "includes/example_mod_wounds"
+before = "main.lua"
+
+# Load it once the game's own files are loaded.
+[[pattern]]
+id = "example_mod:wounds_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_wounds"'
+
+# A big sergeant: easier to hit, less helped by cover, and blasts reach him further out.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#a-soldiers-size-bodies-and-qmbodies
+[bodies.sarge]
+hit_chance = 1.3          # 1.3 times the chance that a shot at him hits
+cover_scale = 0.8         # cover does a fifth less for him
+radius = 6                # blasts reach him 6 pixels further out
+
+# What he is made with: more health, a little slower, a better shot.
+# Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#a-soldiers-numbers-soldiers-and-qmsoldiers
+[soldiers.sarge]
+stats = { health = 200 }  # the number itself; the game's is 125
+scale = { speed = 0.9 }   # times the game's
+add = { skill = 10 }      # on top of the game's
+
+# Half the damage from the front, twice as much from behind.
+# Wiki: https://gamiseus.github.io/wiki/vehicle-numbers/#vehicle-numbers-vehicles
+[vehicles.tiger]
+damage_from = { front = 0.5, rear = 2 }

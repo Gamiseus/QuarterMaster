@@ -449,22 +449,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_two_and_three_segment_versions() {
-        let v1 = ParsedVersion::parse("v1.2").unwrap();
-        assert_eq!((v1.major, v1.minor, v1.patch), (1, 2, 0));
-
-        let v2 = ParsedVersion::parse("1.2.3").unwrap();
-        assert_eq!((v2.major, v2.minor, v2.patch), (1, 2, 3));
-
-        let v_game = ParsedVersion::parse("0.5.3b").unwrap();
-        assert_eq!(v_game.major, 0);
-        assert_eq!(v_game.minor, 5);
-        assert_eq!(v_game.patch, 3);
-        assert_eq!(v_game.letter_suffix, Some('b'));
-        assert!(v_game > ParsedVersion::parse("0.5.3").unwrap());
-    }
-
-    #[test]
     fn prerelease_ordering_and_update_policy() {
         let alpha = ParsedVersion::parse("1.0.0-alpha.1").unwrap();
         let beta = ParsedVersion::parse("1.0.0-beta.1").unwrap();

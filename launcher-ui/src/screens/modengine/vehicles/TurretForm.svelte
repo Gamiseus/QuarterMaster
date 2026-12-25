@@ -51,7 +51,7 @@
 </script>
 
 <div class="form" role="group" aria-label={t("modengine.turret_form.label", { id: def.id })}>
-  <div class="nums">
+  <div class="qm-nums">
     <label title={t("modengine.turret_form.its_name_among_the_vehicle")}><span>{t("modengine.turret_form.id")}</span><input value={def.id} onchange={(e) => set("id", e.currentTarget.value.trim())} aria-label={t("modengine.turret_form.id")} /></label>
     <label class="wide" title={t("modengine.turret_form.an_image_in_the_mod")}><span>{t("modengine.turret_form.image")}</span><input value={def.file ?? ""} placeholder={t("modengine.zone_card.none")} onchange={(e) => set("file", e.currentTarget.value.trim() || null)} aria-label={t("modengine.turret_form.image")} /></label>
   </div>
@@ -59,7 +59,7 @@
     <Select label={t("modengine.turret_form.sits_on")} items={parentItems} bind:value={() => def.parent ?? "body", (v) => set("parent", v === "body" ? null : v)} />
     <Select label={t("modengine.turret_form.points")} items={aimItems} bind:value={() => def.aims ?? UNSET, (v) => set("aims", v || null)} />
   </div>
-  <div class="nums">
+  <div class="qm-nums">
     {@render pair(t("modengine.turret_form.f_offset"), t("modengine.turret_form.f_offset_help"), def.offset, [0, 0], (v) => set("offset", v))}
     {@render pair(t("modengine.turret_form.f_pivot"), t("modengine.turret_form.f_pivot_help"), def.pivot, [0, 0], (v) => set("pivot", v))}
     {@render pair(t("modengine.turret_form.f_size"), t("modengine.turret_form.f_size_help"), def.size, shown?.image ? [shown.image.width, shown.image.height] : null, (v) => set("size", v))}
@@ -70,17 +70,17 @@
       <Checkbox label={t("modengine.turret_form.all_the_way_round")} checked={!def.arc} onCheckedChange={(c) => set("arc", c ? null : [-90, 90])} />
       {#if def.arc}
         {@const arc = def.arc}
-        <div class="nums">
+        <div class="qm-nums">
           {@render one(t("modengine.turret_form.f_from"), t("modengine.turret_form.f_from_help"), arc[0], null, (v) => set("arc", [v ?? 0, arc[1]]))}
           {@render one(t("modengine.turret_form.f_to"), t("modengine.turret_form.f_to_help"), arc[1], null, (v) => set("arc", [arc[0], v ?? 0]))}
         </div>
       {/if}
     </div>
-    <div class="nums">
+    <div class="qm-nums">
       {@render one(t("modengine.turret_form.f_turn"), t("modengine.turret_form.f_turn_help"), def.turn_rate, 120, (v) => set("turn_rate", v))}
     </div>
   {/if}
-  <div class="nums">
+  <div class="qm-nums">
     {@render one(t("modengine.turret_form.f_range"), t("modengine.turret_form.f_range_help"), def.range, shown?.range ?? 600, (v) => set("range", v))}
   </div>
   <div class="selects">
@@ -138,38 +138,13 @@
     border-top: 1px solid var(--qm-border);
   }
 
-  .nums {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--qm-space-1) var(--qm-space-2);
-  }
-
-  .nums label {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-1);
-    min-width: 0;
-    font-size: var(--qm-text-12);
-  }
-
-  .nums label.wide {
+  label.wide {
     grid-column: 1 / -1;
-  }
-
-  .nums label span {
-    flex: none;
-    width: 3.6rem;
-    color: var(--qm-text-muted);
-  }
-
-  .nums input {
-    flex: 1;
-    min-width: 0;
   }
 
   .selects {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(calc(var(--qm-text-13) * 9.8), 1fr));
     gap: var(--qm-space-1) var(--qm-space-2);
     font-size: var(--qm-text-12);
   }

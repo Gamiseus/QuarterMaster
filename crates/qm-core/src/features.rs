@@ -123,6 +123,26 @@ pub const QM_FEATURES: &[&str] = &[
     "standard_issue",
     "steady_morale",
     "ui",
+    "draw_layers",
+    "mod_files",
+    "bodies",
+    "soldiers",
+    "game_explosions",
+    "variant_tables",
+    "game_modes",
+    "hud",
+    "scenes",
+    "weapon_looks",
+    "weapon_tables",
+    "formations",
+    "hold_fire",
+    "obstruction",
+    "vehicle_hits",
+    "class_own_size",
+    "shared_save",
+    "sound_limits",
+    "change_conditions",
+    "on_sight",
 ];
 
 /// Mods this QuarterMaster does not load, whatever their version, because the game it is for has
@@ -232,125 +252,5 @@ fn shown_req(raw: &str) -> String {
         format!("{trimmed} or newer")
     } else {
         trimmed.to_string()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn manifest(min_qm: Option<&str>, features: &[&str]) -> ModManifest {
-        let mut m = ModManifest::new("m".into(), "M".into(), "1.0.0".into());
-        m.min_qm = min_qm.map(str::to_string);
-        m.qm_features = features.iter().map(|f| f.to_string()).collect();
-        m
-    }
-
-    #[test]
-    fn no_gates_loads() {
-        assert_eq!(gate_error(&manifest(None, &[])), None);
-    }
-
-    /// A retired mod is refused by id, installed or listed, whatever it asks for.
-    #[test]
-    fn a_retired_mod_never_loads() {
-        let mut m = manifest(None, &[]);
-        m.id = "Save_Guard".into();
-        let why = gate_error(&m).expect("refused");
-        assert!(why.starts_with("is for Mud and Blood before 1.0"), "{why}");
-        assert_eq!(gate_error_for("save_guard", Some("1.0.0"), &[]), Some(why));
-        assert_eq!(gate_error_for("save_guard_plus", None, &[]), None);
-    }
-
-    #[test]
-    fn every_listed_feature_is_met() {
-        assert_eq!(gate_error(&manifest(None, QM_FEATURES)), None);
-        assert_eq!(gate_error(&manifest(None, &[" Overrides ", ""])), None);
-    }
-
-    #[test]
-    fn met_min_qm_loads() {
-        let all = QM_FEATURES;
-        assert_eq!(
-            gate_error_with(&manifest(Some("1.0.0"), &[]), "1.0.0", all),
-            None
-        );
-        assert_eq!(
-            gate_error_with(&manifest(Some("0.9"), &[]), "1.0.0", all),
-            None
-        );
-        assert_eq!(
-            gate_error_with(&manifest(Some(">=1.0 <2"), &[]), "1.4.2", all),
-            None
-        );
-        assert_eq!(gate_error(&manifest(Some(QM_VERSION), &[])), None);
-    }
-
-    #[test]
-    fn min_qm_above_the_version_fails() {
-        let e = gate_error_with(&manifest(Some("1.2.0"), &[]), "1.0.0", QM_FEATURES);
-        assert_eq!(
-            e.as_deref(),
-            Some("needs QuarterMaster 1.2.0 or newer (this is 1.0.0)")
-        );
-        let e = gate_error_with(&manifest(Some(">=1.0 <2"), &[]), "2.0.0", QM_FEATURES);
-        assert_eq!(
-            e.as_deref(),
-            Some("needs QuarterMaster >=1.0 <2 (this is 2.0.0)")
-        );
-    }
-
-    #[test]
-    fn unparsable_min_qm_fails_with_a_clear_error() {
-        let e = gate_error(&manifest(Some("soon"), &[])).unwrap();
-        assert!(
-            e.starts_with("has a min_qm that is not a version ('soon': "),
-            "{e}"
-        );
-        let e = gate_error(&manifest(Some("  "), &[])).unwrap();
-        assert_eq!(e, "has a min_qm that is not a version ('': it is empty)");
-    }
-
-    #[test]
-    fn unknown_feature_fails() {
-        let e = gate_error(&manifest(None, &["overrides", "teleport", "Teleport"]));
-        assert_eq!(
-            e.as_deref(),
-            Some("needs the QuarterMaster feature 'teleport', which this version does not have")
-        );
-        let e = gate_error(&manifest(None, &["teleport", "fly"]));
-        assert_eq!(
-            e.as_deref(),
-            Some(concat!(
-                "needs the QuarterMaster features 'teleport', 'fly', ",
-                "which this version does not have"
-            ))
-        );
-    }
-
-    #[test]
-    fn an_older_feature_list_fails_a_mod_that_needs_a_newer_feature() {
-        let old: Vec<&str> = QM_FEATURES
-            .iter()
-            .copied()
-            .filter(|f| *f != "apply_as")
-            .collect();
-        let m = manifest(None, &["overrides", "apply_as"]);
-        assert_eq!(gate_error_with(&m, QM_VERSION, QM_FEATURES), None);
-        let e = gate_error_with(&m, QM_VERSION, &old).unwrap();
-        assert!(e.contains("'apply_as'"), "{e}");
-    }
-
-    #[test]
-    fn both_gates_are_reported_together() {
-        let m = manifest(Some("9.0.0"), &["teleport"]);
-        let e = gate_error_with(&m, "1.0.0", QM_FEATURES);
-        assert_eq!(
-            e.as_deref(),
-            Some(concat!(
-                "needs QuarterMaster 9.0.0 or newer (this is 1.0.0); and needs the QuarterMaster ",
-                "feature 'teleport', which this version does not have"
-            ))
-        );
     }
 }

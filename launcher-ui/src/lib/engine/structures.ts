@@ -13,7 +13,6 @@ export type State = "standing" | "fortified" | "destroyed";
 
 export const DEFAULT_THICKNESS = 8;
 export const STATES: State[] = ["standing", "fortified", "destroyed"];
-export const FACINGS = ["all", "out", "in", "left", "right"] as const;
 
 export interface KindInfo {
   value: string;

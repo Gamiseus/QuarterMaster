@@ -85,7 +85,7 @@ do
     -- The game's own explosions (Mud and Blood 0.5.3b, createExplosion): a preset by name or
     -- by the game's tag. A test checks these against the game's code.
     X.presets = {
-      frag = { tag = "mineExplosion", size = 1, atRadius = 25, atDamage = 100, blastRadius = 75, blastDamage = 50,
+      frag = { tag = "mineExplosion", indoors = true, size = 1, atRadius = 25, atDamage = 100, blastRadius = 75, blastDamage = 50,
         demoRadius = 10, fragRadius = 100, fragDamage = 50, moraleHit = 15, stunRange = 100, stunTime = 5,
         crater = 5, sound = "fragSound", sounds = 3 },
       contact = { tag = "contactExplosion", size = 3, atRadius = 50, atDamage = 50, blastRadius = 0, blastDamage = 0,
@@ -94,7 +94,7 @@ do
       at_grenade = { tag = "atGrenadeExplosion", size = 4, atRadius = 100, atDamage = 150, blastRadius = 25, blastDamage = 25,
         demoRadius = 50, fragRadius = 50, fragDamage = 10, moraleHit = 15, stunRange = 100, stunTime = 5,
         crater = 6, sound = "atGrenadeSound" },
-      rifle_grenade = { tag = "rifleGrenadeExplosion", size = 0.4, atRadius = 8, atDamage = 200, blastRadius = 25, blastDamage = 100,
+      rifle_grenade = { tag = "rifleGrenadeExplosion", indoors = true, size = 0.4, atRadius = 8, atDamage = 200, blastRadius = 25, blastDamage = 100,
         demoRadius = 1, fragRadius = 100, fragDamage = 50, moraleHit = 10, stunRange = 50, stunTime = 4,
         crater = 4, sound = "fragSound", sounds = 3 },
       mortar = { tag = "mortarExplosion", size = 1, atRadius = 25, atDamage = 100, blastRadius = 25, blastDamage = 100,
@@ -144,9 +144,54 @@ do
       -- morale hit and no sound unless given.
       if def.impact then e.fragRadius, e.moraleHit, e.sound, e.sounds = 8, 0, nil, nil end
       for k, v in pairs(def) do e[k] = v end
+      -- A sound of its own with no count is one sound; the preset's count is only for a name
+      -- that has no sound without a number.
+      e.oneSound = def.sound ~= nil and def.sounds == nil or nil
       e.tag = def.id
       X.defs[def.id] = e
       return e
+    end
+
+    -- One of the game's own explosions with other numbers, wherever the game makes it. name: a
+    -- preset's or the game's tag. Two mods can change one: each its own numbers, the later one
+    -- the ones both have. What is based on it starts from the game's numbers as before.
+    X.changes = {}
+    function X.change(name, numbers)
+      local p = preset(name)
+      local tag = p and p.tag or name
+      if type(tag) ~= "string" or type(numbers) ~= "table" then warn("change: the game's explosion and a table of numbers") return false end
+      local c = X.changes[tag] or {}
+      X.changes[tag] = c
+      for _, f in ipairs(FIELDS) do if tonumber(numbers[f]) then c[f] = tonumber(numbers[f]) end end
+      if tonumber(numbers.crater) then c.crater = tonumber(numbers.crater) end
+      return true
+    end
+
+    -- Inside createExplosion, once the game has made one and before it hurts anybody.
+    function X.changed(ex)
+      local c = type(ex) == "table" and X.changes[ex.tag]
+      if not c then return end
+      for _, f in ipairs(FIELDS) do if c[f] then ex[f] = c[f] end end
+      local deco = c.crater and type(player.deco) == "table" and player.deco
+      local last = deco and deco[#deco]
+      if last and last.name == "crater" and last.x == ex.x and last.y == ex.y then
+        if c.crater > 0 then last.size = c.crater else deco[#deco] = nil end
+      end
+    end
+
+    -- The game's own explosions of frag and rifle_grenade hurt a man under the same roof as them,
+    -- which it tells by their tags: one based on either does too (a hook where it asks).
+    _G.__qm_blast_indoors = function(e)
+      local d = type(e) == "table" and X.defs[e.tag]
+      return d ~= nil and d ~= false and d.indoors == true
+    end
+
+    -- An [[explosions]] entry, compiled by the loader: a new one, or one of the game's changed.
+    function X.load(e)
+      if e.replaces then return X.change(e.replaces, e.numbers or {}) end
+      local def = { id = e.id, based_on = e.based_on, impact = e.impact, solid_shot = e.solid_shot }
+      for k, v in pairs(e.numbers or {}) do def[k] = v end
+      return X.register(def)
     end
 
     -- Inside the game's createExplosion, for a registered tag: the explosion as the game's own
@@ -161,7 +206,8 @@ do
         createCrater(ex, e.crater)
       end
       local name = e.sound
-      if type(name) == "string" and (tonumber(e.sounds) or 1) > 1 then
+      local one = e.oneSound and type(name) == "string" and _G[name] or nil
+      if type(name) == "string" and (tonumber(e.sounds) or 1) > 1 and not (one and one.clone) then
         name = name .. randNbr(e.sounds)
       end
       local sound = type(name) == "string" and _G[name] or nil
@@ -177,7 +223,8 @@ do
     -- Brest ribbon, blood, death at 10 health); with solid_shot, every soldier within fragRadius
     -- of the line from the one who fired it (dad) to where it lands does. moraleHit shakes the
     -- ones hit. Called first thing in createExplosion; true when it handled the tag.
-    local function hurt(e, dude, by)
+    -- ex: the explosion as QM.Damage's handlers get it.
+    local function hurt(e, dude, ex)
       local dmg = randNbr(math.max(1, math.floor(tonumber(e.fragDamage) or 25)))
       dmg = dmg * ((100 - (tonumber(dude.damageResist) or 0)) / 100)
       if type(rawget(_G, "brestRibDamage")) == "function" then dmg = brestRibDamage(dude, dmg) end
@@ -186,6 +233,7 @@ do
       if dude.faction == "allied" and type(p) == "table" and p.gameType == 1 and p.learning == 1 then
         dmg = math.floor(dmg / 10)
       end
+      if __qm_hurt then dmg = __qm_hurt(dude, dmg, "blast", ex) end
       dude.health = dude.health - dmg
       dude.stateTimer = 3
       dude.noBleed = 0
@@ -247,7 +295,8 @@ do
         end
         hit[1] = best
       end
-      for _, d in ipairs(hit) do hurt(e, d, dad) end
+      local ex = { tag = tag, x = x, y = y, dad = dad }
+      for _, d in ipairs(hit) do hurt(e, d, ex) end
       local name = e.sound
       if type(name) == "string" and (tonumber(e.sounds) or 1) > 1 then name = name .. randNbr(e.sounds) end
       local sound = type(name) == "string" and rawget(_G, name) or nil
@@ -422,6 +471,13 @@ do
       if part.qmLoiter and g then return G.loiterStep(part, g, dt) end
       local gd = g and g.guided
       if not gd or part.bounce == 1 then return end
+      -- The end of its fuse: a thrown one goes off as any grenade; the game only takes a rifle
+      -- grenade away, so it goes off here.
+      if part.typez == "rifleGrenade" and (tonumber(part.lifeSpan) or 0) < 0 then
+        G.blast(part, part.x, part.y)
+        part.typez, part.targetx, part.walled = "qmSpent", nil, 1
+        return
+      end
       local side = type(part.qmBy) == "table" and part.qmBy.faction or nil
       local lock = part.qmLock
       if lock and not alive(lock) then
@@ -787,6 +843,7 @@ do
       G.byId[g.id] = g
       G.byType[g.type] = g
       G.byPrompt[g.prompt] = g
+      _G["__qm_ord_boom " .. g.id] = function(tag, x, y, dad, ...) return G.explode(g, nil, tag, x, y, dad, ...) end
       if type(def.skill) == "table" then G.giveSkill(def.skill.class, def.skill.slot, g, def.skill) end
       -- What of the game's it stands in for: replaces = a name, a list of names, or a table of
       -- name = side; sides = "allied", "axis" or "both" (both unless set).
@@ -939,9 +996,7 @@ do
     function G.load(mod_id, t)
       if type(t) ~= "table" then return end
       for _, e in ipairs(t.explosions or {}) do
-        local def = { id = e.id, based_on = e.based_on }
-        for k, v in pairs(e.numbers or {}) do def[k] = v end
-        X.register(def)
+        X.load(e)
       end
       for _, g in ipairs(t.list or {}) do
         local replaces = nil
@@ -1122,12 +1177,16 @@ do
           end
         end
       end
-      if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop") or hasKind("lands")) then
+      if not G.queueInstalled and (hasKind("artillery") or hasKind("airstrike") or hasKind("drop") or hasKind("lands")
+        or hasKind("mortar")) then
         G.queueInstalled = true
         if type(delayUpdate) == "function" then
           wrap_game("delayUpdate", function(game) return function(dt, ...)
             pcall(G.tick, dt)
-            return game(dt, ...)
+            local mine = G.queuedNow(dt)
+            local r = { game(dt, ...) }
+            for _, a in ipairs(mine) do a.action = "createExplosion" end
+            return (table.unpack or unpack)(r)
           end end)
         else
           warn("the game has no delayUpdate; what is called in never comes")
@@ -1246,6 +1305,7 @@ do
     -- The game's rifling fires a rifle grenade (when the soldier still aims); g, when given,
     -- is the one it becomes: its sprite, and its explosion where it lands.
     function G.fireWith(game, g, dude, x, y, ...)
+      local ax, ay = x, y
       local share = g and type(dude) == "table" and G.scatterOf(g, dude)
       if share then x, y = G.scattered(dude, share, x, y) end
       local list = player.particles
@@ -1264,6 +1324,10 @@ do
         part.qmOrdnance = g.id
         if g.speed then part.velocity = g.speed end
         G.walls(part, g, dude)
+        if g.guided then
+          part.qmBy = dude
+          G.guide(part, g, dude, ax, ay)
+        end
         local events = _G.QM.Events
         if events and events.emit then events.emit("ordnance_fired", g.id, dude) end
       end
@@ -1405,14 +1469,20 @@ do
     -- An ordnance's explosion: createExplosion (fn, or the game's) with the explosion marked
     -- (qmOrdnance) as the ordnance's. While the game's code runs, G.now says which explosion is
     -- the ordnance's (an explosion it sets off in turn, as a vehicle blowing up, is not), so
-    -- vehicle_damage scales what it does to the vehicles. Returns the explosion.
-    function G.explode(g, fn, tag, x, y, dad)
+    -- vehicle_damage scales what it does to the vehicles. Returns the explosion. One of the
+    -- game's grenade effects is the game's function for it, and no explosion.
+    function G.explode(g, fn, tag, x, y, dad, ...)
+      local effect = X.effects[tag] and not X.defs[tag] and rawget(_G, X.effects[tag])
+      if type(effect) == "function" then
+        effect(x, y)
+        return nil
+      end
       fn = fn or createExplosion
       local list = player.explosions
       local n = type(list) == "table" and #list or 0
       local prev = G.now
       G.now = { g = g, at = n + 1 }
-      local ok, err = pcall(fn, tag, x, y, dad)
+      local ok, err = pcall(fn, tag, x, y, dad, ...)
       G.now = prev
       list = player.explosions
       local e = type(list) == "table" and list[n + 1] or nil
@@ -1421,16 +1491,26 @@ do
       return type(e) == "table" and e or nil
     end
 
-    -- A queued createExplosion of the game's (player.delayedAction) that is now g's: run
-    -- through G.explode when it goes off, under a name of its own as the game passes the
-    -- action only its five arguments. Only for ordnance with vehicle_damage.
+    -- A queued createExplosion of the game's (player.delayedAction) that is now g's: it is
+    -- marked, and run through G.explode when it goes off. It keeps the game's action until then,
+    -- so a save made meanwhile loads without the mod too.
     function G.markQueued(a, g)
-      if type(a) ~= "table" or not g or not g.vehicle_damage or a.action ~= "createExplosion" then return end
-      local name = "__qm_ord_boom " .. g.id
-      if rawget(_G, name) == nil then
-        _G[name] = function(tag, x, y, dad) return G.explode(g, nil, tag, x, y, dad) end
+      if type(a) ~= "table" or not g or a.action ~= "createExplosion" then return end
+      a.qmOrdnance = g.id
+    end
+
+    -- The marked actions due in this step, each under the name that runs it (the game passes an
+    -- action only its five arguments); delayUpdate's wrap puts back those the game skips.
+    function G.queuedNow(dt)
+      local mine = {}
+      for _, a in ipairs(player.delayedAction or {}) do
+        if type(a) == "table" and a.qmOrdnance and a.action == "createExplosion" and G.byId[a.qmOrdnance]
+          and (tonumber(a.timer) or 0) - (tonumber(dt) or 0) <= 0 then
+          a.action = "__qm_ord_boom " .. a.qmOrdnance
+          mine[#mine + 1] = a
+        end
       end
-      a.action = name
+      return mine
     end
 
     -- The multiplier g's vehicle_damage gives a vehicle: its variant, its tag, its armour
@@ -1746,8 +1826,7 @@ do
         dude.actionTimer, dude.stateTimer, dude.state = 3, 3, "idle"
         if dude.death ~= 1 and dude.health > 10 then
           local shot = distanceCheck(dude.x, dude.y, x + player.screenx, y + player.screeny)
-          local range = g.range
-          if type(hasPerk) == "function" and hasPerk(dude, 1) then range = range * 1.15 end
+          local range = G.reach(g, dude)
           if shot < range and dude.pinned ~= 1 then
             shot = shot / 8
             dude.state = "fragThrow1"
@@ -1776,6 +1855,15 @@ do
       mousePrompt = 0
       G.armedSlot = nil
       return true
+    end
+
+    -- How far this soldier throws g: 1.15 times as far with the Slugger perk, as the game's frag.
+    function G.reach(g, dude)
+      local range = tonumber(g.range)
+      if range and g.kind == "thrown" and dude.perks and type(hasPerk) == "function" and hasPerk(dude, 1) then
+        range = range * 1.15
+      end
+      return range
     end
 
     -- A soldier's throw: one of ours by grenadeType, or a frag a swap stands in for.
@@ -1872,7 +1960,7 @@ do
       local ax, ay = x, y
       local share = G.scatterOf(g, dude)
       if share then x, y = G.scattered(dude, share, x, y) end
-      local range = tonumber(g.range)
+      local range = G.reach(g, dude)
       if range and range > 0 then
         local dx, dy = x - dude.x, y - dude.y
         local d = math.sqrt(dx * dx + dy * dy)

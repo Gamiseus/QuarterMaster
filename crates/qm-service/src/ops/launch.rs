@@ -4,7 +4,7 @@ use crate::events::{QmEvent, Scope};
 use crate::game::{GameStage, GameStatus};
 use crate::ops::profiles::MSG_VANILLA_SLOT;
 use crate::service::Service;
-use qm_manager::runs::{RunEntry, TrialChanges, TrialInfo};
+use qm_manager::runs::{RunEntry, RunSaveBackup, TrialChanges, TrialInfo};
 use qm_manager::{LaunchMethod, ModProfile, VANILLA_ID};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -22,6 +22,9 @@ const MSG_RUN_ID: &str = "Could not write the run id into the launch settings.";
 const MSG_TRIAL_EMPTY: &str = "Choose what to leave out of the test.";
 const MSG_TRIAL_VANILLA: &str = "The Vanilla profile has no mods to test.";
 const MSG_TRIAL_BACKUP: &str = "Your save could not be backed up, so the test was not started.";
+const NO_MODS_BACKUP_LABEL: &str = "Before a launch without mods";
+const MSG_NO_MODS_BACKUP: &str =
+    "Your save could not be backed up, so the game was not started without mods.";
 const MSG_TEST_PLAN: &str =
     "Could not note that a test plan is staged, so the run was not started.";
 /// The end of the refusal for a trial that breaks a file; a bisect skips that split.
@@ -37,6 +40,10 @@ pub struct LaunchRequest {
     #[serde(default)]
     #[specta(optional)]
     pub without_mods: bool,
+    /// Launch without mods although the save could not be backed up (the player was asked).
+    #[serde(default)]
+    #[specta(optional)]
+    pub without_backup: bool,
 }
 
 /// A trial run of the active profile (D68): one launch with `changes` applied to a copy of
@@ -219,6 +226,7 @@ impl Service {
             profile_id,
             method: req.method,
             without_mods: false,
+            without_backup: false,
         };
         self.launch(launch, Some(trial))
     }
@@ -324,6 +332,7 @@ impl Service {
             profile_id,
             method: req.method,
             without_mods: false,
+            without_backup: false,
         };
         self.launch(launch, Some(trial))
     }
@@ -352,7 +361,11 @@ impl Service {
         })
     }
 
-    fn launch(&self, req: LaunchRequest, trial: Option<TrialInfo>) -> QmResult<GameStatus> {
+    pub(crate) fn launch(
+        &self,
+        req: LaunchRequest,
+        trial: Option<TrialInfo>,
+    ) -> QmResult<GameStatus> {
         self.ensure_not_running()?;
         let paths = self.paths();
         let prepared = self.prepare_launch(&req.profile_id);
@@ -372,7 +385,8 @@ impl Service {
             m => m,
         };
         let has_mods = profile.id != VANILLA_ID && !profile.enabled_mods.is_empty();
-        let modded = !req.without_mods && has_mods;
+        let no_mods_load = req.without_mods || self.loads_no_mods(&profile, method);
+        let modded = !no_mods_load && has_mods;
 
         self.claim(GameStatus {
             stage: GameStage::Deploying,
@@ -398,6 +412,32 @@ impl Service {
                 return Err(e);
             }
         };
+        // Without its mods the game changes what the save holds of them, so the slot is backed up
+        // whatever the setting says. The player may go on without a backup.
+        let save_backup = if has_mods && no_mods_load && trial.is_none() {
+            let slot_id = profile.linked_save_profile_id.clone();
+            match paths.create_save_backup_strict(&slot_id, NO_MODS_BACKUP_LABEL) {
+                Ok(b) => {
+                    self.invalidate(Scope::Saves);
+                    Some(RunSaveBackup {
+                        slot_id,
+                        backup_id: b.id,
+                    })
+                }
+                Err(m) if req.without_backup => {
+                    log::warn!("launching without mods and without a save backup: {m}");
+                    None
+                }
+                Err(m) => {
+                    self.set_status(GameStatus::idle());
+                    return Err(
+                        QmError::new(ErrorKind::BackupFailed, MSG_NO_MODS_BACKUP).with_details(m)
+                    );
+                }
+            }
+        } else {
+            None
+        };
 
         let spawned: QmResult<u32> = (|| {
             if req.without_mods {
@@ -412,7 +452,13 @@ impl Service {
                 self.stage_profile(&profile.id)?;
             }
             // The run id goes into the staged launch-config.json before deploy (D67).
-            self.begin_run(&profile.id, req.without_mods, trial.clone())?;
+            let run_id = self.begin_run(&profile.id, req.without_mods, trial.clone())?;
+            if save_backup.is_some() {
+                if let Err(e) = paths.set_run_save_backup(&profile.id, &run_id, save_backup.clone())
+                {
+                    log::warn!("could not note the save backup of run {run_id}: {e}");
+                }
+            }
             if has_mods || self.speaks_a_language(&profile.id) {
                 // Without mods the DLL still runs, so its built-in safety edits and the save
                 // identity apply (D16). With a language and no mods in the profile it only shows the
@@ -430,8 +476,12 @@ impl Service {
             }
             // Failures are covered by fail_with_restore.
             self.invalidate(Scope::Health);
-            // A trial backed up the slot before staging.
-            if settings.auto_backup_saves && trial.is_none() {
+            // A trial and a launch without mods backed up the slot before staging.
+            if settings.auto_backup_saves
+                && trial.is_none()
+                && save_backup.is_none()
+                && !req.without_backup
+            {
                 paths
                     .create_save_backup(&profile.linked_save_profile_id, BACKUP_LABEL)
                     .or_kind(ErrorKind::Io)?;
@@ -443,6 +493,15 @@ impl Service {
             })
         })();
         let spawned = spawned.inspect_err(|e| self.fail_with_restore(e.message.clone()))?;
+        let mods = if req.without_mods {
+            0
+        } else {
+            profile.enabled_mods.len()
+        };
+        log::info!(
+            "game started: profile '{}', {mods} mods on ({method:?})",
+            profile.name
+        );
 
         let (st, started) = if method == LaunchMethod::SteamUrl {
             let st = self.set_stage(GameStage::WaitingForSteam);
@@ -470,6 +529,24 @@ impl Service {
                 Err(QmError::new(ErrorKind::Internal, MSG_LOST_TRACK).with_details(e.message))
             }
         }
+    }
+
+    /// Whether the game starts without mods although `profile` has some on: its launch arguments
+    /// or the environment turn them off, or none of them is installed.
+    fn loads_no_mods(&self, profile: &ModProfile, method: LaunchMethod) -> bool {
+        let by_argument = method == LaunchMethod::DirectExe
+            && profile
+                .custom_launch_args
+                .iter()
+                .any(|a| qm_core::handshake::NO_MODS_ARGS.contains(&a.as_str()));
+        if by_argument || std::env::var("QM_DISABLE_MODS").is_ok_and(|v| v == "1") {
+            return true;
+        }
+        let installed = self.installed_mods();
+        !profile
+            .enabled_mods
+            .iter()
+            .any(|id| installed.iter().any(|m| m.manifest.id == *id))
     }
 
     /// Whether the plan staged for `profile_id` has the game in another language than English.
@@ -747,13 +824,13 @@ impl Service {
         Ok(())
     }
 
-    /// Opens this launch's entry in the profile's run log (D67).
+    /// Opens this launch's entry in the profile's run log (D67) and returns its run id.
     fn begin_run(
         &self,
         profile_id: &str,
         without_mods: bool,
         trial: Option<TrialInfo>,
-    ) -> QmResult<()> {
+    ) -> QmResult<String> {
         let paths = self.paths();
         // The save fields each mod writes go into the save stamp (Phase E D85). They come
         // from the last simulation, which is of the active profile; without one the stamp
@@ -770,8 +847,9 @@ impl Service {
             .inner
             .current_run
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some((profile_id.to_string(), run.run_id));
-        Ok(())
+            .unwrap_or_else(|e| e.into_inner()) =
+            Some((profile_id.to_string(), run.run_id.clone()));
+        Ok(run.run_id)
     }
 
     /// Finishes the launch's run with what the game left (D67) and returns it. With

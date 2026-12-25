@@ -26,24 +26,18 @@
   .bar {
     display: block;
     width: 100%;
-    height: var(--qm-space-2);
-    border: 1px solid var(--qm-border-strong);
-    border-radius: var(--qm-radius-sm);
-    overflow: hidden;
-    background: var(--qm-canvas);
+    height: 3px;
+    border: 0;
+    background: var(--qm-raised);
     appearance: none;
   }
 
   .bar::-webkit-progress-bar {
-    background: var(--qm-canvas);
+    background: var(--qm-raised);
   }
 
   .bar::-webkit-progress-value {
-    background: var(--qm-accent);
+    background: var(--qm-text-muted);
     transition: width var(--qm-dur-fast) var(--qm-ease);
-  }
-
-  .bar::-moz-progress-bar {
-    background: var(--qm-accent);
   }
 </style>

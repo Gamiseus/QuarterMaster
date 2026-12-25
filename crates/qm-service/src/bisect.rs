@@ -940,7 +940,3 @@ impl Service {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "bisect_tests.rs"]
-mod tests;

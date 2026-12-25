@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
-  import { Button, ConfirmDialog, FieldRow, Panel, StencilHeading, Switch } from "../../components/ui";
+  import { Button, ConfirmDialog, FieldRow, Section, Switch } from "../../components/ui";
   import type { SettingsPatch } from "../../lib/bindings";
   import { formatTimestamp } from "../../lib/saves/format";
   import { app } from "../../lib/stores/app.svelte";
@@ -25,8 +25,7 @@
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.updates_card.updates")}</StencilHeading>
+<Section title={t("settings.updates_card.updates")} level={2} class="settings-card" data-part="updates" tabindex={-1}>
   <div class="own" data-testid="launcher-update">
     <div class="own-text">
       <span class="own-name">{t("settings.updates_card.own_name", { version: own?.current_version ?? "" })}</span>
@@ -97,7 +96,7 @@
     <Button size="sm" disabled={!app.startupDone || checking} onclick={() => updates.refresh().catch(() => {})}>{t("settings.updates_card.check_now")}</Button>
     <span class="qm-muted when">{t("settings.updates_card.last_checked", { when: checkedAt ? formatTimestamp(checkedAt) : t("settings.updates_card.never") })}</span>
   </div>
-</Panel>
+</Section>
 
 <ConfirmDialog
   bind:open={rollbackOpen}
@@ -114,20 +113,19 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--qm-space-3);
-    padding-bottom: var(--qm-space-3);
+    gap: var(--qm-space-2) var(--qm-space-3);
+    padding-bottom: var(--qm-space-2);
     border-bottom: 1px solid var(--qm-border);
   }
 
   .own-text {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-1);
     min-width: 0;
   }
 
   .own-name {
-    font-weight: 600;
+    font-size: var(--qm-text-13);
   }
 
   .own-state {
@@ -141,12 +139,12 @@
   }
 
   .check {
+    padding-top: var(--qm-space-3);
+    border-top: 1px solid var(--qm-border);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-3);
-    padding-top: var(--qm-space-3);
-    border-top: 1px solid var(--qm-border);
+    gap: var(--qm-space-1) var(--qm-space-3);
   }
 
   .when {

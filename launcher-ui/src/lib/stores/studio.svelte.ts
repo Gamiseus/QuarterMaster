@@ -67,7 +67,9 @@ class StudioStore {
   idTouched = $state(false);
   /** Counts drafts opened, so the payload editor knows a new one from an edit. */
   draftSeq = $state(0);
-  #saved = "";
+  /** Bumped to bring the chosen line of the game file into view. */
+  shown = $state<{ line: number; focus: boolean; seq: number }>({ line: 0, focus: false, seq: 0 });
+  #saved = $state("");
   #previewTimer: ReturnType<typeof setTimeout> | undefined;
   #previewSeq = 0;
   #matchSeq = 0;
@@ -125,9 +127,18 @@ class StudioStore {
     const seq = ++this.#fileSeq;
     const file = await call(commands.studioGameFile(path, this.withMods));
     if (seq !== this.#fileSeq) return;
-    this.file = file;
+    // The editor ends its lines with one letter, whatever the file has there.
+    this.file = { ...file, text: file.text.replaceAll("\r\n", "\n") };
     this.selection = null;
     this.matches = null;
+  }
+
+  /** A line of a game file, in view. A patch that has its lines already keeps them. */
+  async showLine(folder: string, path: string, line: number, focus: boolean): Promise<void> {
+    if (this.folder !== folder || !this.files) await this.load(folder);
+    if (this.file?.path !== path) await this.openFile(path);
+    if (!this.draft?.pattern.trim()) this.select({ from: line, to: line });
+    this.shown = { line, focus, seq: this.shown.seq + 1 };
   }
 
   async setWithMods(on: boolean): Promise<void> {
@@ -170,11 +181,11 @@ class StudioStore {
     this.select(up ? { from: s.from - 1, to: s.to } : { from: s.from, to: s.to + 1 });
   }
 
-  /** One line fewer, from the bottom (or the top, with `up`). */
-  shrink(up = false): void {
+  /** One line fewer, from the bottom. */
+  shrink(): void {
     const s = this.selection;
     if (!s || s.from === s.to) return;
-    this.select(up ? { from: s.from + 1, to: s.to } : { from: s.from, to: s.to - 1 });
+    this.select({ from: s.from, to: s.to - 1 });
   }
 
   async #countMatches(): Promise<void> {
@@ -205,8 +216,17 @@ class StudioStore {
     this.editing = null;
     this.idTouched = false;
     this.preview = null;
-    this.#saved = "";
+    // Nothing to lose until something is typed.
+    this.#saved = JSON.stringify(d);
     this.schedulePreview();
+  }
+
+  /** Back to the patch as saved; a new one starts over. */
+  async revert(): Promise<void> {
+    const at = this.editing;
+    const p = at && this.patches?.patches.find((x) => sameRef(x.at, at));
+    if (p) await this.edit(p);
+    else if (this.draft) this.newPatch(this.draft.kind ?? "pattern");
   }
 
   /** Opens an existing patch in the form, and its game file. */
@@ -222,6 +242,8 @@ class StudioStore {
     if (target && this.files?.files.some((f) => f.path === target)) {
       await this.openFile(target).catch(() => {});
       this.#selectPattern();
+      // Its lines in the game file, in view.
+      if (this.selection) this.shown = { line: this.selection.from, focus: false, seq: this.shown.seq + 1 };
     }
     this.schedulePreview();
   }
@@ -326,11 +348,6 @@ class StudioStore {
     await call(commands.studioRemove(folder, at, p?.hash ?? this.patches?.hash ?? null));
     if (this.editing && sameRef(this.editing, at)) this.closeDraft();
     await this.reloadPatches();
-  }
-
-  /** Settles an unsaved draft: true when there is none or it may be dropped. */
-  confirmDrop(): boolean {
-    return !this.dirty;
   }
 }
 

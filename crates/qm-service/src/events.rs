@@ -56,7 +56,7 @@ pub enum QmEvent {
     Recovered {
         summary: String,
     },
-    /// A file of a workspace mod changed on disk (the Mod Engine reloads it).
+    /// A file of a workspace mod changed on disk (QM Engine reloads it).
     WorkspaceChanged {
         /// The mod's folder in the workspace.
         folder: String,

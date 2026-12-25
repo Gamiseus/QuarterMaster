@@ -41,7 +41,7 @@ export function shelfKey(source: SpriteSource, owner: string): string {
 /** How many undo steps are kept. */
 const UNDO = 100;
 
-/** The Mod Engine's sprite line-up: your image over another, and its place in the game's box. */
+/** QM Engine's sprite line-up: your image over another, and its place in the game's box. */
 class SpriteStore {
   folder = $state<string | null>(null);
   shelves = $state<SpriteShelf[]>([]);

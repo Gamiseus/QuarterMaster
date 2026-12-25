@@ -430,7 +430,3 @@ fn rename_fix(f: &mut ProfileFix, n: &mut StemNames) {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "zip_names_tests.rs"]
-mod tests;

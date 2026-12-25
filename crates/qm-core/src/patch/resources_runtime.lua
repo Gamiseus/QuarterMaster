@@ -5,7 +5,8 @@
 -- fire and the buff comes off.
 --   QM.Resources.define(id, t)      t: max (100), start (max), regen (a second; below 0 it
 --                                   drains), shown ("bar" or "none"), colour { r, g, b }, label,
---                                   scope ("soldier" or "commander"), side, classes, units
+--                                   scope ("soldier" or "commander"), side, classes, units;
+--                                   keep: the commander's goes on from battle to battle
 --   QM.Resources.get(who, name)     the amount; who is a soldier, or nil for the commander; nil
 --                                   when the resource is not his
 --   QM.Resources.set(who, name, n)  0 to max; returns the amount
@@ -48,7 +49,7 @@ do
       if t ~= nil and type(t) ~= "table" then warn(id .. ": define takes a table") return nil end
       t = t or {}
       local known = { max = true, start = true, regen = true, shown = true, colour = true, label = true,
-        scope = true, side = true, classes = true, units = true }
+        scope = true, side = true, classes = true, units = true, keep = true }
       for k in pairs(t) do
         if not known[k] then warn(id .. ": " .. tostring(k) .. " is not a resource key; left out") end
       end
@@ -62,6 +63,8 @@ do
       d.start = math.max(0, math.min(max, start))
       if not R.SHOWN[d.shown] then warn(id .. ": shown is \"bar\" or \"none\"") d.shown = "bar" end
       if not R.SCOPES[d.scope] then warn(id .. ": scope is \"soldier\" or \"commander\"") d.scope = "soldier" end
+      d.keep = t.keep == true
+      if d.keep and d.scope ~= "commander" then warn(id .. ": keep is for the commander's (scope = \"commander\")") d.keep = false end
       local c = t.colour
       if type(c) == "table" and tonumber(c[1]) and tonumber(c[2]) and tonumber(c[3]) then
         d.colour = { tonumber(c[1]), tonumber(c[2]), tonumber(c[3]) }
@@ -209,7 +212,8 @@ do
     end
 
     -- A skill paid for once it fires: its timer starts (the game sets it, or QuarterMaster's
-    -- cooldown). Dropped after 30 s without (a grenade skill armed and never thrown).
+    -- cooldown). Dropped after 30 s without (a grenade skill armed and never thrown), counted
+    -- from when he is no longer at it (QM.Skills.busy: a click waited for, a radio call tried).
     function R.pend(dude, slot, cost)
       for _, p in ipairs(R.pending) do
         if p.dude == dude and p.slot == slot then p.cost, p.at = cost, R.clock return end
@@ -224,6 +228,8 @@ do
         if t > 0 then
           R.take(p.dude, p.cost)
           table.remove(R.pending, i)
+        elseif _G.QM.Skills and _G.QM.Skills.busy and _G.QM.Skills.busy(p.dude) then
+          p.at = R.clock
         elseif R.clock - p.at > 30 then
           table.remove(R.pending, i)
         end
@@ -320,7 +326,8 @@ do
       local shown = {}
       for _, d in ipairs(R.list) do if d.shown == "bar" then shown[#shown + 1] = d end end
       if #shown == 0 then return end
-      local faces = rawget(_G, "showFaces") == 1 and p.gameType ~= 1
+      local hidden = rawget(_G, "__qm_hud_off")
+      local faces = rawget(_G, "showFaces") == 1 and p.gameType ~= 1 and not (hidden and hidden.faces)
       local peeps = 0
       for _, s in ipairs(troops) do
         if s.playerControlled == 1 then
@@ -340,7 +347,8 @@ do
       for _, d in ipairs(where == "map" and {} or shown) do
         if d.scope == "commander" then
           local v = R.get(nil, d.id) or 0
-          local x, y = 1040 + sx, 652 - k * 14
+          local hud = _G.QM.Hud
+          local x, y = 1040 + sx, math.min(652, (hud and hud._top or 664) - 12) - k * 14
           colour({ 255, 255, 255 })
           if love.graphics.print then love.graphics.print(d.label, x - 1, y - 12) end
           bar(x + 70, y - 8, 120, 4, v / d.max, d.colour)
@@ -387,14 +395,14 @@ do
       if type(w) == "function" then w(name, make) else _G[name] = make(_G[name]) end
     end
 
-    -- Each battle starts at start: the amounts the soldiers and the commander kept are dropped
+    -- Each battle starts at start (but for what the commander keeps): the amounts the soldiers and the commander kept are dropped
     -- as a battle begins (they are read again at start), unless the battle came from a save.
     function R.reset()
       local p = player()
       if not p then return end
       local function clear(t)
         if type(t) ~= "table" or type(t.qmRes) ~= "table" then return end
-        for _, d in ipairs(R.list) do t.qmRes[d.id] = nil end
+        for _, d in ipairs(R.list) do if not d.keep then t.qmRes[d.id] = nil end end
         if next(t.qmRes) == nil then t.qmRes = nil end
       end
       clear(p)
@@ -412,15 +420,7 @@ do
       local E = _G.QM.Events
       if not W.events and type(E) == "table" and type(E.on) == "function" then
         W.events = true
-        E.on("game_loaded", function()
-          local p = player()
-          R.from_save = p ~= nil and p.gameState == 0
-        end, "quartermaster")
-        E.on("battle_end", function() R.from_save = false end, "quartermaster")
-        E.on("battle_start", function()
-          if R.from_save then R.from_save = false return end
-          R.reset()
-        end, "quartermaster")
+        E.on("battle_start", function() if not E._resumed() then R.reset() end end, "quartermaster")
       end
       if not W.infantryUpdate and type(rawget(_G, "infantryUpdate")) == "function" then
         W.infantryUpdate = true
@@ -435,6 +435,8 @@ do
         W.draw = true
         wrap("displayMousePromptIcons", function(game, ...)
           local r = { game(...) }
+          -- A scene's map has no battle interface.
+          if _G.QM.Scenes and _G.QM.Scenes.on_map() then return unpack(r) end
           local C = _G.QM.Camera
           local ok, err
           if C and C.installed then

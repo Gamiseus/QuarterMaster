@@ -1,27 +1,32 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Badge, Button, Callout, Dialog, EmptyState, Select, Skeleton } from "../../../components/ui";
+  import { Badge, Button, Callout, Dialog, EmptyState, ScrollRegion, Select, Skeleton } from "../../../components/ui";
   import { call, errorText } from "../../../lib/api";
   import { commands, type AssetChoicePreview, type AssetGroup, type AssetLedger, type AssetSlot, type FactionSideChoice } from "../../../lib/bindings";
   import { VANILLA, choiceDraft, groupChosenBy, groupSummary, groupTitle, groupWinner, previewLines, slotSources, sourceName, winnerItems } from "../../../lib/patches/assets";
-  import FileViewDialog, { type ViewSource } from "../../../components/FileViewDialog.svelte";
+  import FileSource, { type ViewSource } from "../../../components/FileSource.svelte";
+  import FileViewDialog from "../../../components/FileViewDialog.svelte";
   import { fixes } from "../../../lib/stores/fixes.svelte";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
 
   interface Props {
     modNames: Record<string, string>;
     canMutate: boolean;
+    /** There is room for the picked file's versions beside the list. */
+    beside?: boolean;
   }
 
-  let { modNames, canMutate }: Props = $props();
+  let { modNames, canMutate, beside = false }: Props = $props();
 
   type Load<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
   let ledger = $state<Load<AssetLedger>>({ status: "loading" });
   let factions = $state<FactionSideChoice[]>([]);
   let seq = 0;
-  /** Groups whose files are listed. */
+  /** Groups whose files the user listed or hid; a group with few files starts listed. */
   let open = $state<Record<string, boolean>>({});
+  const FEW = 6;
+  const isOpen = (g: AssetGroup) => open[g.key] ?? g.slots.length <= FEW;
 
   /** A choice waiting for Apply. */
   let pending = $state<{ key: string; title: string; winner: string; preview: Load<AssetChoicePreview> } | null>(null);
@@ -114,15 +119,20 @@
 
   /** The game's file and each mod's file for a slot, to look at or listen to side by side. */
   let viewOpen = $state(false);
-  let viewTitle = $state("");
-  let viewFiles = $state<ViewSource[]>([]);
+  let viewed = $state<string | null>(null);
+  const slots = $derived(ledger.status === "ready" ? ledger.data.groups.filter(isOpen).flatMap((g) => g.slots) : []);
+  const picked = $derived(slots.find((s) => s.key === viewed) ?? (beside ? (slots[0] ?? null) : null));
+  const versions = $derived<ViewSource[]>(
+    picked
+      ? [
+          ...(picked.game ? [{ source: VANILLA, path: picked.game.path, label: t("mods.common.game_file") }] : []),
+          ...picked.claims.map((c) => ({ source: c.source, path: c.file, label: sourceName(c.source, modName) })),
+        ]
+      : [],
+  );
   function view(s: AssetSlot) {
-    viewTitle = s.name;
-    viewFiles = [
-      ...(s.game ? [{ source: VANILLA, path: s.game.path, label: t("mods.common.game_file") }] : []),
-      ...s.claims.map((c) => ({ source: c.source, path: c.file, label: sourceName(c.source, modName) })),
-    ];
-    viewOpen = true;
+    viewed = s.key;
+    viewOpen = !beside;
   }
   const sources = (g: AssetGroup) => g.claimants.map((c) => c.source);
   // The service names the sides in English ("Allies", "Germans").
@@ -131,6 +141,7 @@
 </script>
 
 <div class="assets-view" data-testid="assets-view">
+<ScrollRegion class="list edge" label={t("mods.patches_tab.assets")}>
   {#each factions as side (side.side)}
     <section class="card" aria-label={t("mods.assets_view.faction_for", { side: sideName(side) })} data-testid="faction-picker">
       <h4>{t("mods.assets_view.factions_replace", { count: side.candidates.length, side: sideName(side) })}</h4>
@@ -167,9 +178,7 @@
       body={t("mods.assets_view.empty_text")}
     />
   {:else}
-    <p class="qm-muted intro">
-      {t("mods.assets_view.sounds_images_and_fonts_that")}
-    </p>
+
     {#if !ledger.data.has_game_files}
       <Callout tone="warn" title={t("mods.assets_view.the_game_s_file_list")}>
         {t("mods.assets_view.only_files_that_two_mods")}
@@ -178,11 +187,8 @@
     {#each ledger.data.groups as g (g.key)}
       {@const winner = groupWinner(g)}
       <section class="card" aria-label={groupTitle(g)} data-testid="asset-group">
-        <div class="head">
-          <div class="title">
-            <h4>{groupTitle(g)}</h4>
-            <p class="qm-muted">{groupSummary(g, modName)}</p>
-          </div>
+        <div class="qm-band head">
+          <h4>{groupTitle(g)}</h4>
           {#key pickKey}
             <Select
               label={t("mods.assets_view.winner_for", { name: groupTitle(g) })}
@@ -194,6 +200,7 @@
             />
           {/key}
         </div>
+        <p class="qm-muted">{groupSummary(g, modName)}</p>
         <p class="now">
           {#if winner}
             {@const by = groupChosenBy(g)}
@@ -205,21 +212,23 @@
         {#each g.notes as n (n.code + n.text)}
           <p class="note" role="note">{qm(n.text)}</p>
         {/each}
-        <Button size="sm" variant="ghost" aria-expanded={open[g.key] ?? false} onclick={() => (open[g.key] = !(open[g.key] ?? false))}>
-          {(open[g.key] ?? false) ? t("mods.assets_view.hide_files", { count: g.slots.length }) : t("mods.assets_view.show_files", { count: g.slots.length })}
+        <Button size="sm" variant="ghost" aria-expanded={isOpen(g)} onclick={() => (open[g.key] = !isOpen(g))}>
+          {isOpen(g) ? t("mods.assets_view.hide_files", { count: g.slots.length }) : t("mods.assets_view.show_files", { count: g.slots.length })}
         </Button>
-        {#if open[g.key]}
+        {#if isOpen(g)}
           <ul class="slots">
             {#each g.slots as s (s.key)}
-              <li data-testid="asset-slot">
+              <li data-testid="asset-slot" class={{ picked: beside && picked?.key === s.key }}>
                 <div class="slot-row">
-                  <span class="name">{s.name}</span>
+                  <button type="button" class="name" aria-pressed={picked?.key === s.key} onclick={() => view(s)}>{s.name}</button>
                   <Badge tone={s.winner === VANILLA ? "neutral" : "info"} icon={false}>{sourceName(s.winner, modName)}</Badge>
-                  <span class="qm-muted from">{slotSources(s, modName)}</span>
+                  <span class="qm-muted from">{slotSources(s, modName) === sourceName(s.winner, modName) ? "" : slotSources(s, modName)}</span>
                   {#if s.chosen_by}
                     <span class="qm-muted from" data-testid="asset-chosen-by">{t("mods.assets_view.chosen_by", { mod: modName(s.chosen_by) })}</span>
                   {/if}
-                  <Button size="sm" variant="ghost" aria-label={t("mods.assets_view.view_label", { name: s.name })} onclick={() => view(s)}>{t("common.view")}</Button>
+                  {#if !beside}
+                    <Button size="sm" variant="ghost" aria-label={t("mods.assets_view.view_label", { name: s.name })} onclick={() => view(s)}>{t("common.view")}</Button>
+                  {/if}
                   {#if s.claims.length > 1 || s.choice}
                     {#key pickKey}
                       <Select
@@ -246,6 +255,20 @@
       </section>
     {/each}
   {/if}
+</ScrollRegion>
+{#if beside && picked}
+  <ScrollRegion class="versions edge" label={slotTitle(picked)}>
+    <h4 class="qm-band">{picked.name}</h4>
+    <div class="grid">
+      {#each versions as f (`${f.source}|${f.path}`)}
+        <div class={["version", { used: f.source === picked.winner }]}>
+          <p class="who">{f.label}{#if f.source === picked.winner}<span class="qm-muted">{t("mods.assets_view.used_now", { source: f.label })}</span>{/if}</p>
+          <FileSource file={f} />
+        </div>
+      {/each}
+    </div>
+  </ScrollRegion>
+{/if}
 </div>
 
 {#if pending}
@@ -285,13 +308,28 @@
   </Dialog>
 {/if}
 
-<FileViewDialog bind:open={viewOpen} title={viewTitle} files={viewFiles} />
+<FileViewDialog bind:open={viewOpen} title={picked?.name ?? ""} files={versions} />
 
 <style>
   .assets-view {
     display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-3);
+    flex: 1;
+    min-height: 0;
+  }
+
+  .assets-view > :global(.list) {
+    flex: 5 1 0;
+    min-width: 0;
+  }
+
+  .assets-view > :global(.versions) {
+    flex: 6 1 0;
+    min-width: 0;
+    border-left: 1px solid var(--qm-border);
+  }
+
+  .assets-view > :global(.list > :not(section, .empty)) {
+    margin: var(--qm-space-2) var(--qm-space-4);
   }
 
   p,
@@ -300,11 +338,39 @@
   }
 
   h4 {
-    font-size: var(--qm-text-13);
+    font-size: var(--qm-text-14);
     font-weight: 600;
   }
 
-  .intro,
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16em, 1fr));
+    gap: var(--qm-space-4);
+    padding: var(--qm-space-3) var(--qm-space-4);
+  }
+
+  .version {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qm-space-1);
+    min-width: 0;
+  }
+
+  .who {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--qm-space-2);
+    font-size: var(--qm-text-13);
+  }
+
+  .used .who {
+    font-weight: 600;
+  }
+
+  .who .qm-muted {
+    font-weight: 400;
+  }
+
   .now,
   .note,
   .card .qm-muted {
@@ -316,26 +382,23 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--qm-space-2);
-    padding: var(--qm-space-3);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-md);
-    background: var(--qm-surface-1);
+    padding: 0 var(--qm-space-4) var(--qm-space-3);
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .card > h4 {
+    padding-top: var(--qm-space-3);
   }
 
   .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--qm-space-3);
-    width: 100%;
+    align-self: stretch;
+    margin-inline: calc(-1 * var(--qm-space-4));
+    padding-inline: var(--qm-space-4);
   }
 
-  .title {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  h4 {
     min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .note {
@@ -345,28 +408,55 @@
   .slots {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-2);
-    width: 100%;
-    margin: 0;
+    align-self: stretch;
+    margin: 0 calc(-1 * var(--qm-space-4));
     padding: 0;
     list-style: none;
+  }
+
+  .slots li {
+    padding: 2px var(--qm-space-4);
+    border-top: 1px solid var(--qm-border);
+  }
+
+  .slots:last-child {
+    margin-bottom: calc(-1 * var(--qm-space-3));
+  }
+
+  .slots li:hover {
+    background: var(--qm-hover);
+  }
+
+  .slots li.picked {
+    background: var(--qm-raised);
   }
 
   .slot-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
+    gap: 0 var(--qm-space-3);
+    min-height: var(--qm-row-h);
   }
 
   .name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--qm-text);
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .name:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   .from {
-    flex: 1;
-    min-width: 8rem;
+    flex: 1 1 8em;
   }
 
   .changes {

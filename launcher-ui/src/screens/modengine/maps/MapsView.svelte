@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Button, Callout, IconButton, Menu, Select, Splitter, Tabs, TextField } from "../../../components/ui";
-  import { IconChevronDown, IconLock, IconSidebar, IconUnlock } from "../../../components/icons";
+  import { Button, Callout, IconButton, Menu, Select, TextField } from "../../../components/ui";
+  import { IconChevronDown, IconLock, IconPlus, IconUnlock } from "../../../components/icons";
   import { call, errorText } from "../../../lib/api";
   import { commands, type MapGenerator, type MapGenerators, type MapPreview, type MapSketch, type SpriteItem } from "../../../lib/bindings";
   import type { Loaded } from "../../../lib/engine/mapdraw";
@@ -10,9 +10,13 @@
   import { allowedBox, getAt, groupKeyOf, type Obj } from "../../../lib/engine/mapedit";
   import { engine } from "../../../lib/stores/engine.svelte";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
+  import { dock } from "../../../lib/stores/dock.svelte";
+  import { layout } from "../../../lib/stores/layout.svelte";
+  import Dock from "../Dock.svelte";
   import MapCanvas from "./MapCanvas.svelte";
   import MapInspector from "./MapInspector.svelte";
   import MapReport from "./MapReport.svelte";
+  import ToolHelp from "../ToolHelp.svelte";
   import NewMapTypeDialog from "./NewMapTypeDialog.svelte";
 
   interface Props {
@@ -27,8 +31,6 @@
     pictures: Map<number, Loaded>;
     ms: number;
   }
-
-  const SIDE_MIN = 280;
 
   let gens = $state.raw<MapGenerators | null>(null);
   /** The mod's map types as planned, for their checks and plan. */
@@ -49,11 +51,6 @@
   let error = $state<string | null>(null);
   /** The piece picked on the map (its index in the first build's pieces). */
   let picked = $state<number | null>(null);
-  let panel = $state("edit");
-  let panelOpen = $state(true);
-  /** The panel's width once dragged; until then about a third of a wide window, 400 at least. */
-  let panelW = $state<number | null>(null);
-  let workW = $state(0);
   let newOpen = $state(false);
   let asked = 0;
 
@@ -63,15 +60,13 @@
   const current = $derived(choices.find((c) => keyOf(c.generator) === chosen) ?? null);
   const typeKey = $derived(current?.generator.kind === "type" ? typeKeyOf(current.generator) : null);
   const sketch = $derived(typeKey ? (sketches.find((s) => s.key === typeKey) ?? null) : null);
-  // The panel never more than half the space: the map keeps the other half at least.
-  const panelMax = $derived(Math.max(SIDE_MIN, Math.round(workW * 0.5)));
-  const panelAt = $derived(Math.min(panelW ?? Math.max(400, Math.min(540, Math.round(workW * 0.3))), panelMax));
-  const tabs = $derived([...(typeKey ? [{ value: "edit", label: t("modengine.maps_view.tab_edit") }] : []), { value: "report", label: t("modengine.maps_view.tab_report") }]);
-  const panelTab = $derived(typeKey ? panel : "report");
+  const tabs = $derived([...(typeKey ? [{ id: "edit", label: t("modengine.maps_view.tab_edit"), content: editPanel }] : []), ...(sketch || a?.preview.groups.length || a?.preview.warnings.length ? [{ id: "report", label: t("modengine.maps_view.tab_report"), content: reportPanel }] : [])]);
+  /** The map type's panel is the one in front. */
+  const editing = $derived(typeKey !== null && layout.showRight && (dock.front["maps:"] ?? "edit") === "edit");
   const pickedPiece = $derived(picked !== null ? (a?.preview.pieces?.[picked] ?? null) : null);
   /** The group the editor shows, on the map: its pieces outlined, where it may go. */
   const focus = $derived.by(() => {
-    const g = typeKey && panelOpen && panelTab === "edit" && mapEdits.holds(folder, typeKey) ? mapEdits.groupPath : null;
+    const g = typeKey && editing && mapEdits.holds(folder, typeKey) ? mapEdits.groupPath : null;
     const spec = g ? getAt(mapEdits.doc, g) : undefined;
     if (!g || !a || !spec || typeof spec !== "object" || Array.isArray(spec)) return null;
     const group = groupKeyOf(g);
@@ -97,7 +92,7 @@
       return { shape: shapeOf(o, end_line, height), label: [name, ...what].filter((s) => s !== "").join(" · "), obstacle: o.obstacle === true, margin: typeof o.margin === "number" ? o.margin : 0 };
     });
   });
-  const editingNow = $derived(held && panelOpen && panelTab === "edit");
+  const editingNow = $derived(held && editing);
   const areaSel = $derived(editingNow && mapEdits.kind === "area" ? Number(mapEdits.sel[1]) : null);
   const entrySel = $derived(editingNow && mapEdits.kind === "entry" ? { list: String(mapEdits.sel[0]), index: Number(mapEdits.sel[1]) } : null);
   const links = $derived(held && a ? linkLines(mapEdits.doc, a.preview.pieces ?? []) : []);
@@ -133,6 +128,14 @@
     void loadChoices();
   });
 
+  // The mod's qm.toml changed on disk: its map types are listed again, and one read again built.
+  $effect(() => {
+    if (mapEdits.fileRev) untrack(() => void loadChoices());
+  });
+  $effect(() => {
+    if (mapEdits.readRev) untrack(() => void build());
+  });
+
   // The map type picked: read for the editor (edits held for it are kept). Only another map
   // type reads it again; open() reads the store's state, which must not run this again.
   $effect(() => {
@@ -149,6 +152,17 @@
     picked = null;
     mapEdits.drawing = false;
   }
+
+  // A map type asked for from elsewhere.
+  $effect(() => {
+    const key = mapEdits.request;
+    const c = choices.find((x) => x.generator.kind === "type" && typeKeyOf(x.generator) === key);
+    if (!key || !c) return;
+    untrack(() => {
+      mapEdits.request = null;
+      void choose(keyOf(c.generator));
+    });
+  });
 
   // Each picture, read once (a mod's file again each build, so an edit to it shows).
   const pictureCache = new Map<string, Promise<HTMLImageElement | null>>();
@@ -283,16 +297,25 @@
     await loadChoices();
     const g = gens?.types.find((c) => typeKeyOf(c.generator) === key);
     if (g) await choose(keyOf(g.generator));
-    panel = "edit";
-    panelOpen = true;
+    dock.bring("maps", "edit");
   }
 </script>
 
-<section class="maps" aria-label={t("modengine.maps_view.maps")}>
-  <div class="toolbar" role="toolbar" aria-label={t("modengine.maps_view.toolbar")}>
+{#snippet editPanel()}
+  <MapInspector {folder} picked={pickedPiece} report={focusReport} length={a?.preview.end_line ?? 12600} onremoved={() => void loadChoices()} />
+{/snippet}
+{#snippet reportPanel()}
+  <div class="qm-panel-body"><MapReport preview={a?.preview ?? null} {sketch} /></div>
+{/snippet}
+
+<Dock {tabs} />
+
+<section class="qm-tool" aria-label={t("modengine.maps_view.maps")}>
+  <div class="qm-tool-bar" role="toolbar" aria-label={t("modengine.maps_view.toolbar")}>
     <div class="pick">
       <Select label={t("modengine.maps_view.map")} hideLabel items={choices.map((c) => ({ value: keyOf(c.generator), label: c.label }))} bind:value={() => chosen, (v) => void choose(v ?? "")} />
     </div>
+    <Button size="sm" title={t("modengine.maps_view.new_map_type_title")} onclick={() => (newOpen = true)}><IconPlus /> {t("modengine.maps_view.new_map_type")}</Button>
     <div class="seed" title={t("modengine.maps_view.seed_title")}>
       <span class="tag" aria-hidden="true">{t("modengine.maps_view.seed")}</span>
       <TextField label={t("modengine.maps_view.seed")} hideLabel type="number" bind:value={seed} disabled={lockSeed} />
@@ -306,7 +329,6 @@
       </div>
     {/if}
     <Button size="sm" variant="ghost" title={t("modengine.maps_view.read_the_mod_s_files")} onclick={() => void build()} disabled={building}>{t("modengine.maps_view.build_again")}</Button>
-    <span class="divider" aria-hidden="true"></span>
     <Menu items={viewItems} keepOpen>
       {#snippet trigger({ props })}
         <Button {...props} size="sm" variant="ghost">{t("modengine.maps_view.view")} <IconChevronDown /></Button>
@@ -315,14 +337,9 @@
     <div class="zoom" title={t("modengine.maps_view.zoom_title")}>
       <Select label={t("modengine.maps_view.zoom")} hideLabel items={zoomItems} bind:value={() => zoomText, (v) => (zoom = Number.parseFloat(v ?? "0") || 0)} />
     </div>
-    <div class="end">
-      <Button size="sm" variant="primary" title={t("modengine.maps_view.new_map_type_title")} onclick={() => (newOpen = true)}>{t("modengine.maps_view.new_map_type")}</Button>
-      <IconButton icon={IconSidebar} label={panelOpen ? t("modengine.maps_view.hide_panel") : t("modengine.maps_view.show_panel")} aria-pressed={panelOpen} onclick={() => (panelOpen = !panelOpen)} />
-    </div>
   </div>
 
-  <div class="work" bind:clientWidth={workW}>
-    <div class="stage">
+  <div class="stage">
       {#if gens?.why_not}<Callout tone="warn" title={t("modengine.maps_view.the_maps_can_t_be")}>{qm(gens.why_not)}</Callout>{/if}
       {#if error}<Callout tone="danger" title={t("modengine.maps_view.the_map_can_t_be")}>{error}</Callout>{/if}
       {#each a?.preview.errors ?? [] as e, i (i)}<Callout tone="danger" title={t("modengine.maps_view.the_game_s_code_stopped")}>{e}</Callout>{/each}
@@ -351,14 +368,13 @@
             ondraw={(s) => {
               mapEdits.addArea(s);
               show.areas = true;
-              panel = "edit";
-              panelOpen = true;
+              dock.bring("maps", "edit");
             }}
             ondrawcancel={() => (mapEdits.drawing = false)}
             onpickarea={(i) => {
               picked = null;
               mapEdits.sel = ["areas", i];
-              panel = "edit";
+              dock.bring("maps", "edit");
             }}
             onshape={(i, s) => mapEdits.shapeArea(i, s)}
             onfocusbox={(was, s) => {
@@ -370,7 +386,7 @@
               const p = i !== null ? a?.preview.pieces?.[i] : null;
               if (p) {
                 mapEdits.pick(p);
-                panel = "edit";
+                dock.bring("maps", "edit");
               }
             }}
             onmovefixed={(i, dx, dy) => mapEdits.moveFixed(i, dx, dy)}
@@ -380,7 +396,7 @@
                 const at = what.piece.indexOf(":");
                 if (at > 0) mapEdits.placeAt(what.piece.slice(0, at), what.piece.slice(at + 1), x, y);
               }
-              panel = "edit";
+              dock.bring("maps", "edit");
             }}
             label={labelOf(seed)}
           />
@@ -388,64 +404,28 @@
             <MapCanvas preview={b.preview} pictures={b.pictures} {version} {zoom} screens={show.screens} night={show.night} areas={show.areas} footprints={show.footprints} starts={show.starts} fadeRoofs={show.fadeRoofs} label={labelOf(seedB)} />
           {/if}
         </div>
+      {/if}
+      <ToolHelp text={t("modengine.maps_view.built_and_drawn_by_the")}>
         <p class="status" aria-live="polite">
           {#if closed !== null && !building}<span class="warn">{t("modengine.maps_view.closed_off", { px: closed })}</span>{/if}
           {building ? t("modengine.maps_view.building") : summary}
         </p>
-      {:else if building}
-        <p class="status">{t("modengine.maps_view.building_the_map")}</p>
-      {/if}
-      {#if gens && gens.types.length === 0}
-        <p class="status">
-          {t("modengine.maps_view.no_types")}
-          <button type="button" class="link" onclick={() => engine.openTemplates("add")}>{t("modengine.maps_view.start_example")}</button>.
-        </p>
-      {/if}
-    </div>
-
-    {#if panelOpen}
-      <!-- Dragged left, the panel grows: the splitter's value is its width, negated. -->
-      <Splitter bind:value={() => -panelAt, (v) => (panelW = -v)} min={-panelMax} max={-SIDE_MIN} label={t("modengine.maps_view.resize_panel")} onreset={() => (panelW = null)} />
-      <aside class="panel" style:width={`${panelAt}px`} aria-label={t("modengine.maps_view.panel")}>
-        <Tabs bind:value={() => panelTab, (v) => (panel = v ?? "report")} {tabs} fill>
-          {#snippet content(v)}
-            {#if v === "edit" && typeKey}
-              <MapInspector {folder} picked={pickedPiece} report={focusReport} length={a?.preview.end_line ?? 12600} onremoved={() => void loadChoices()} />
-            {:else}
-              <div class="report-pane"><MapReport preview={a?.preview ?? null} {sketch} /></div>
-            {/if}
-          {/snippet}
-        </Tabs>
-      </aside>
-    {/if}
+        {#if gens && gens.types.length === 0}
+          <p class="status">
+            {t("modengine.maps_view.none_yet")}
+            <button type="button" class="qm-link" onclick={() => engine.openTemplates("add")}>{t("modengine.maps_view.start_example")}</button>.
+          </p>
+        {/if}
+      </ToolHelp>
   </div>
 </section>
 
 <NewMapTypeDialog bind:open={newOpen} {folder} taken={takenKeys} oncreated={(k) => void created(k)} />
 
 <style>
-  .maps {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--qm-space-2);
-    min-width: 0;
-    min-height: 0;
-  }
-
-  .toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--qm-space-2);
-    padding-bottom: var(--qm-space-2);
-    border-bottom: 1px solid var(--qm-border);
-  }
-
-  /* Narrow enough that the toolbar holds one line at 1280 wide; wider where there is room. */
   .pick {
-    flex: 1 1 12rem;
-    max-width: 20rem;
+    flex: 1 1 calc(var(--qm-text-13) * 12);
+    max-width: calc(var(--qm-text-13) * 24.6);
   }
 
   .seed {
@@ -455,7 +435,7 @@
   }
 
   .seed :global(input) {
-    width: 6.5rem;
+    width: calc(var(--qm-text-13) * 5.5);
   }
 
   .tag {
@@ -464,37 +444,19 @@
   }
 
   .zoom {
-    width: 7rem;
-  }
-
-  .divider {
-    align-self: stretch;
-    width: 1px;
-    margin: 0 var(--qm-space-1);
-    background: var(--qm-border);
-  }
-
-  /* At the right, also when the toolbar wraps. */
-  .end {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-2);
-    margin-left: auto;
-  }
-
-  .work {
-    display: flex;
-    flex: 1;
-    min-height: 0;
+    width: calc(var(--qm-text-13) * 8);
   }
 
   .stage {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-2);
     min-width: 0;
     min-height: 0;
+  }
+
+  .stage > :global(.callout) {
+    margin: var(--qm-space-2);
   }
 
   .canvases {
@@ -507,36 +469,10 @@
 
   .status {
     margin: 0;
-    color: var(--qm-text-muted);
-    font-size: var(--qm-text-12);
+    color: var(--qm-text);
   }
 
   .status .warn {
     color: var(--qm-warn);
-  }
-
-  .panel {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    min-height: 0;
-    padding-left: var(--qm-space-3);
-    border-left: 1px solid var(--qm-border);
-  }
-
-  .report-pane {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-  }
-
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--qm-accent);
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
   }
 </style>

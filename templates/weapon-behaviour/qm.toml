@@ -2,6 +2,7 @@
 # Example Mod: weapon behaviour.
 # weapons.lua sets weapon behaviour with QM.Weapons. mod.json lists "weapon_kinds", which also
 # makes QuarterMaster add the hooks in the game's code that read it.
+# The end of this file makes a rifle of the mod's own.
 # Change first: which weapons get which keys.
 # Wiki: https://gamiseus.github.io/wiki/weapon-behaviour/#weapon-behaviour-qmweapons
 
@@ -23,3 +24,19 @@ target = "main.lua"
 pattern = 'require "includes/directives"'
 position = "after"
 payload = 'ExampleMod = require "includes/example_mod_weapons"'
+
+# A rifle of the mod's own: an M1 that fires a beam.
+[weapon_kinds.example_beam]
+beam = { colour = [255, 70, 40], width = 2, time = 0.15, glow = true }
+casing = "none"
+obstruction = 0                    # nobody gets in each other's way
+
+[[weapons]]
+tag = "example_beam_rifle"
+based_on = "m1"
+name = "Example Beam Rifle"
+top_sprite = "weapons/example_beam_rifle_top.png"
+side_sprite = "weapons/example_beam_rifle_side.png"
+kind = "example_beam"
+stats = { ammo = 20, maxAmmo = 20, damage = 45 }
+pools = ["allied"]                 # handed out as the game's guns are

@@ -1,0 +1,32 @@
+name = "Battle screen"
+page = "Battle screen"
+order = 1
+section = "The battle's screen: `[hud]`"
+summary = "Teams of two in place of the squad's faces, buttons with a price, a menu and a target, a crate that opens a panel when clicked, and a line drawn with the right mouse button that the selected soldiers take up."
+open = "qm.toml"
+aliases = ["hud", "buttons", "portraits", "panel", "click", "interface"]
+try_next = ["Hide more: \"abilities\" frees the bottom right corner, and your buttons move down into it by themselves.", "Put the buttons somewhere else with [hud.rows.main], or give some a row of their own.", "Let the crate's panel stay beside it while the battle goes on: at = crate in place of pause = true."]
+[[examples]]
+section = "The battle's screen: `[hud]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Buttons: `QM.Hud.button`"
+block = 1
+file = "screen.lua"
+[[examples]]
+section = "Portraits: `QM.Hud.portraits`"
+block = 1
+file = "screen.lua"
+[[examples]]
+section = "Things to click on the map: `QM.Hud.clickable`"
+block = 1
+file = "screen.lua"
+[[examples]]
+section = "Panels: `QM.Hud.panel`"
+block = 1
+file = "screen.lua"
+[[examples]]
+section = "Clicks and drags on the ground: `QM.Hud.ground`"
+block = 1
+file = "screen.lua"

@@ -55,7 +55,7 @@ export interface MockLog {
   restarts: number;
   /** Reports made with "Report a problem". */
   issueReports: IssueReportRequest[];
-  /** Mod Engine folders opened in Explorer. */
+  /** QM Engine folders opened in Explorer. */
   engineReveals: string[];
   /** Mods made from a template and examples added, as "<template>:<folder>". */
   templateCreates: string[];
@@ -76,6 +76,8 @@ export interface MockInit {
   /** Answers for `paths_pick`, used in order; `null` is a cancelled dialog. */
   dialog?: (string | null)[];
   restore?: "ok" | "integrity";
+  /** The last launch ran without the profile's mods and nobody has said whether the save goes back. */
+  putBack?: boolean;
   /** Adds SoundSwap, an asset-only mod, to the library and the active profile. */
   assetMod?: boolean;
   /** The asset ledger lists overlaps: two sound mods and a faction on the same files. */
@@ -139,22 +141,26 @@ export interface MockInit {
   twoVersions?: boolean;
   /** Tactical HUD installed at 2.1.0, newer than the catalog's 2.0.1. */
   newerInstalled?: boolean;
+  /** Browse as one QuarterMaster sees it: `all` is why it loads no version of HUD Compass, else `old` why not 1.3.0. */
+  hudCompassSkipped?: { all?: string; old?: string };
   /** A newer QuarterMaster (9.9.0) is out. */
   launcherUpdate?: boolean;
   /** The game folder holds a manual install: three mods, one unreadable folder and an old winmm.dll. */
   manualInstall?: boolean;
   /** An earlier QuarterMaster left its data in AppData. */
   legacyData?: boolean;
-  /** The game's Lua was not found, so the Mod Engine does not check Lua. */
+  /** The game's Lua was not found, so QM Engine does not check Lua. */
   engineNoLua?: boolean;
   /** No workspace mods folder is set (the first-run state has none either). */
   noWorkspace?: boolean;
   /** The game's files are not read yet, so the Patch Studio has no game file to show. */
   studioNoGame?: boolean;
-  /** Field Radio is off in the active profile, so the Mod Engine's test is blocked. */
+  /** Field Radio is off in the active profile, so QM Engine's test is blocked. */
   testOff?: boolean;
   /** The Release helper's check fails, so nothing is packed. */
   packFails?: boolean;
+  /** Adds this many mods to the active profile, a group for every 25: how the lists do with a long one. */
+  many?: number;
   /** Adds New Uniforms, a workspace mod with images for the sprite line-up, and Red Army, a faction with one. */
   spriteMods?: boolean;
 }

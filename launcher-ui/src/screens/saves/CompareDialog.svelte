@@ -2,7 +2,7 @@
   import { errorText } from "../../lib/api";
   import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Button, Dialog, Skeleton, StencilHeading } from "../../components/ui";
+  import { Button, Dialog, Section, Skeleton } from "../../components/ui";
   import type { SaveComparison } from "../../lib/bindings";
   import { diffFingerprints } from "../../lib/saves/fingerprint";
   import { metricRows, signed } from "../../lib/saves/format";
@@ -75,7 +75,7 @@
         </tbody>
       </table>
 
-      <StencilHeading level={3}>{t("saves.compare_dialog.soldiers")}</StencilHeading>
+      <Section title={t("saves.compare_dialog.soldiers")}>
       {#if c.added_soldiers.length + c.lost_soldiers.length + c.promoted_soldiers.length === 0}
         <p class="qm-muted none">{t("saves.compare_dialog.no_changes_to_the_deployed")}</p>
       {:else}
@@ -92,8 +92,9 @@
           {/each}
         </div>
       {/if}
+      </Section>
 
-      <StencilHeading level={3}>{t("saves.compare_dialog.mods")}</StencilHeading>
+      <Section title={t("saves.compare_dialog.mods")}>
       {#if noMods}
         <p class="qm-muted none">{t("saves.compare_dialog.both_slots_were_last_used")}</p>
       {:else}
@@ -118,6 +119,7 @@
           {/if}
         </div>
       {/if}
+      </Section>
     </div>
   {/if}
   {#snippet footer()}

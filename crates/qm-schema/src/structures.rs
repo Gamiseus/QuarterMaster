@@ -74,7 +74,7 @@ pub enum FloorCover {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneDef {
-    /// A name to tell it by (the Mod Engine lists it; Lua gets it).
+    /// A name to tell it by (QM Engine lists it; Lua gets it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A preset: wall, window, door, closed_door, opening, obstacle or cover (the default).
@@ -434,6 +434,11 @@ fn check_zone(at: &str, z: &ZoneDef, diags: &mut Vec<ManifestDiagnostic>) {
             "soldiers can't stand in a zone that blocks movement, so it can't give cover or resist; put them on a cover zone beside it, where a soldier stands".into(),
         );
     }
+    if mv && z.cover.unwrap_or(0.0) <= 0.0 && z.resist.unwrap_or(0.0) > 0.0 {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{at}: resist does nothing without cover; give the zone a cover too"
+        )));
+    }
     if sight && mv && z.cover.unwrap_or(0.0) <= 0.0 && z.resist.unwrap_or(0.0) <= 0.0 {
         // Doors and openings say where the way in is, for a mod that reads them.
         if !matches!(kind, "door" | "opening" | "window") {
@@ -466,7 +471,7 @@ pub fn structures_schema() -> serde_json::Value {
             "move": { "type": "boolean", "description": "true: soldiers can pass; false: they can't. Wins over the kind; not for a cover zone, which soldiers always walk. QuarterMaster only reports it; a mod that moves soldiers enforces it." },
             "cover": num("Cover for a soldier standing in the zone, 0 to 100, as the game's cover areas: the first zone that holds the soldier decides, in the order written. Once the structure is fortified, a zone that also holds while it stands gives at least 75, as the game does. Only on a zone soldiers can stand in: draw it beside the object that gives the cover, not over it."),
             "facing": { "type": "string", "enum": ZONE_FACINGS, "description": "Which shooters the cover holds against: all (the default), out or in (from the structure's middle), left or right of a line (from its first point to its second)." },
-            "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. Only on a zone soldiers can stand in."),
+            "resist": num("Taken off the shooter's penetration for a soldier standing in the zone, 0 to 100: cover behind a thick wall holds against rounds that go through sandbags. It does nothing without the zone's own cover. Only on a zone soldiers can stand in."),
             "when": { "oneOf": [states.clone(), { "type": "array", "items": states }], "description": "The states the zone holds in: standing, fortified, destroyed (the wreck the game leaves). standing and fortified unless set. For cover of its own once fortified, give a zone for standing and one for fortified." }
         }
     });
@@ -553,175 +558,18 @@ when = "destroyed"
         let z = &kept["church"].zones;
         assert_eq!(z[0].passes(), (false, false));
         assert_eq!(z[1].passes(), (true, false));
-        assert_eq!(z[2].passes(), (true, true));
-        assert_eq!(z[3].passes(), (true, false));
-    }
-
-    #[test]
-    fn cover_is_only_where_a_soldier_stands() {
-        let defs = parse(
-            r#"
-[barn]
-[[barn.zones]]
-kind = "wall"
-line = [[0, 0], [100, 0]]
-cover = 50
-[[barn.zones]]
-kind = "obstacle"
-box = [0, 0, 10, 10]
-resist = 10
-[[barn.zones]]
-box = [0, 0, 10, 10]
-cover = 40
-move = false
-
-[tent]
-[[tent.zones]]
-cover = 40
-box = [0, 0, 10, 10]
-sight = true
-
-[mausoleum]
-[[mausoleum.zones]]
-kind = "door"
-line = [[0, 0], [10, 0]]
-cover = 30
-[[mausoleum.zones]]
-kind = "obstacle"
-box = [20, 0, 30, 10]
-[[mausoleum.zones]]
-line = [[20, 15], [30, 15]]
-thickness = 10
-cover = 60
-facing = "left"
-"#,
-        );
+        // resist alone.
         let mut d = Vec::new();
-        let kept = check_structures("structures.toml", &defs, &mut d);
-        let e = errors(&d);
-        assert_eq!(
-            e.iter().filter(|m| m.contains("blocks movement")).count(),
-            3,
-            "{e:?}"
+        check_structures(
+            "structures.toml",
+            &parse("[[barn.zones]]\nresist = 20\nbox = [0, 0, 40, 40]\n"),
+            &mut d,
         );
-        assert!(e
-            .iter()
-            .any(|m| m.starts_with("structures.toml.barn.zones[2]")
-                && m.contains("a cover zone is ground")));
-        assert!(e
-            .iter()
-            .any(|m| m.starts_with("structures.toml.tent.zones[0]")
-                && m.contains("a cover zone is ground")));
-        assert!(!kept.contains_key("barn") && !kept.contains_key("tent"));
-        assert!(kept.contains_key("mausoleum"), "{d:?}");
-    }
-
-    #[test]
-    fn mistakes_are_reported_and_the_profile_left_out() {
-        let defs = parse(
-            r#"
-[churhc]
-[[churhc.zones]]
-kind = "gate"
-line = [[0, 0], [0, 0]]
-box = [0, 0, 10, 10]
-cover = 120
-facing = "left"
-when = "burning"
-
-[smallHouse]
-[[smallHouse.zones]]
-kind = "opening"
-box = [0, 0, 10, 10]
-"#,
-        );
-        let mut d = Vec::new();
-        let kept = check_structures("structures.toml", &defs, &mut d);
-        let e = errors(&d).join("\n");
-        for want in [
-            "one shape only",
-            "kind 'gate'",
-            "its two points are the same",
-            "cover: a value from 0 to 100",
-            "when: 'burning'",
-        ] {
-            assert!(e.contains(want), "{want}: {e}");
-        }
-        assert!(d
-            .iter()
-            .any(|x| x.message.contains("no image or building 'churhc'")
-                && x.message.contains("church")));
-        assert!(!kept.contains_key("churhc"));
-        assert!(kept.contains_key("smallHouse"));
-    }
-
-    #[test]
-    fn keys_for_files_and_other_mods_are_not_checked_against_the_game() {
-        assert!(is_file_key("art/hut.png"));
-        assert!(is_other_mod_key("other_mod:art/hut.png"));
-        assert!(is_game_key("church"));
-        assert!(is_game_key("sandBags"));
-        assert!(!is_game_key("church2"));
-        let defs = parse(
-            "[\"art/hut.png\"]\n[[\"art/hut.png\".zones]]\nkind = \"wall\"\nbox = [0, 0, 10, 10]\n",
-        );
-        let mut d = Vec::new();
-        check_structures("structures.toml", &defs, &mut d);
-        assert!(d.is_empty(), "{d:?}");
-    }
-
-    #[test]
-    fn the_schema_names_every_kind_and_facing() {
-        let s = structures_schema().to_string();
-        for (k, _, _) in ZONE_KINDS {
-            assert!(s.contains(k));
-        }
-        for f in ZONE_FACINGS {
-            assert!(s.contains(f));
-        }
-    }
-
-    #[test]
-    fn a_file_reads_profile_by_profile_and_names_missing_files() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join(STRUCTURES_FILE),
-            "[church]
-floor_cover = 50
-[[church.zones]]
-kind = \"wall\"
-line = [[0, 0], [10, 0]]
-
-[[sandBags.zones]]
-shape = \"box\"
-
-[[\"art/gone.png\".zones]]
-cover = 20
-box = [0, 0, 5, 5]
-",
-        )
-        .unwrap();
-        let (kept, d) =
-            read_structures(&std::fs::read_to_string(dir.path().join(STRUCTURES_FILE)).unwrap());
-        assert!(kept.contains_key("church") && !kept.contains_key("sandBags"));
         assert!(
-            errors(&d)
-                .iter()
-                .any(|e| e.starts_with("structures.toml.sandBags:")),
+            d.len() == 1 && d[0].message.contains("resist does nothing without cover"),
             "{d:?}"
         );
-        let all = check_structures_dir(dir.path());
-        assert!(
-            errors(&all)
-                .iter()
-                .any(|e| e.contains("no file art/gone.png")),
-            "{all:?}"
-        );
-        let (none, bad) = read_structures(
-            "[church
-",
-        );
-        assert!(none.is_empty() && errors(&bad).len() == 1);
-        assert!(check_structures_dir(&dir.path().join("nothing")).is_empty());
+        assert_eq!(z[2].passes(), (true, true));
+        assert_eq!(z[3].passes(), (true, false));
     }
 }

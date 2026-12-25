@@ -5,7 +5,7 @@ section = "Groups: objects, trees and rocks by rules"
 summary = "Groups in a map type, without Lua: woods of oaks and pines in patches, kept off the roads, with rocks and bushes round the oaks, and hay bales and fences along the top and bottom edges; a village of lanes and a high street with houses along it. Classic fights on them two battles in three."
 open = "qm.toml"
 aliases = ["map-groups", "groups", "forest", "woods", "scatter-rules"]
-try_next = ["Open the Mod Engine's Maps view and press New seed to see other woods the groups give.", "Thicken the woods: count = 200 and spacing = { min = 50, max = 120 }.", "Make clearings larger: noise = { size = 1500, threshold = 0.5 }.", "Put the bales in the middle instead: edge_weight = -8 and centre_weight = 8.", "Give the woods a buff: buffs = [\"example_mod:woods\"] with a [buffs.woods] that slows and hides."]
+try_next = ["Open QM Engine's Maps view and press New seed to see other woods the groups give.", "Thicken the woods: count = 200 and spacing = { min = 50, max = 120 }.", "Make clearings larger: noise = { size = 1500, threshold = 0.5 }.", "Put the bales in the middle instead: edge_weight = -8 and centre_weight = 8.", "Give the woods a buff: buffs = [\"example_mod:woods\"] with a [buffs.woods] that slows and hides."]
 [[examples]]
 section = "Groups: objects, trees and rocks by rules"
 block = 1

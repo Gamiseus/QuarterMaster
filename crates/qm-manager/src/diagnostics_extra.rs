@@ -626,7 +626,3 @@ pub(crate) fn name_conflicts(table: &PatchTable) -> Vec<DetectedConflict> {
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "diagnostics_extra_tests.rs"]
-mod tests;

@@ -4,6 +4,8 @@ import { commands, type ModProfile, type ProfileSummary, type QmEvent } from "..
 class ProfilesStore {
   list = $state<ProfileSummary[]>([]);
   loaded = $state(false);
+  /** The profiles of the set of mods not in use (the workspace's, or the library's). */
+  other = $state<ProfileSummary[]>([]);
   /** Full active profile (separators, priorities, locks); null until loaded. */
   active = $state<ModProfile | null>(null);
   #seq = 0;
@@ -20,6 +22,10 @@ class ProfilesStore {
     this.list = list;
     this.loaded = true;
     await this.loadActive();
+  }
+
+  async loadOther(): Promise<void> {
+    this.other = await call(commands.profilesOther());
   }
 
   /** Reloads only the active profile document. */

@@ -128,5 +128,6 @@ export const handlers: Handlers = {
     zips.set(folder, zip);
     return zip;
   },
+  release_changes: () => [],
   release_reveal: () => null,
 };

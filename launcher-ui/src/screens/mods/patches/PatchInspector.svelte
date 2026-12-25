@@ -1,18 +1,21 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Badge, Button, Inset, KeyValueList, Section } from "../../../components/ui";
-  import { call } from "../../../lib/api";
-  import { commands, type DetectedConflict, type PatchDetail, type PatchExecutionRecord } from "../../../lib/bindings";
-  import { dependentsToDisable, requirementsToEnable } from "../../../lib/patches/cascade";
+  import { Badge, Button, KeyValueList, Section } from "../../../components/ui";
+  import { type DetectedConflict, type PatchDetail, type PatchExecutionRecord } from "../../../lib/bindings";
   import { explainConflict, isNote, recordNotes, runsAsValue } from "../../../lib/patches/explain";
   import { changedBy, modOfName, namesPatch, tiedTo } from "../../../lib/patches/compat";
   import { badgeOf } from "../../../lib/patches/fixlist";
+  import { recordState, stateBadge } from "../../../lib/patches/state";
+  import { showEngine } from "../../../lib/engine/windows";
   import { fixes } from "../../../lib/stores/fixes.svelte";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
+  import { mods } from "../../../lib/stores/mods.svelte";
   import { patches } from "../../../lib/stores/patches.svelte";
+  import { patchSwitch } from "../../../lib/stores/patchswitch.svelte";
   import { patchView } from "../../../lib/stores/patchview.svelte";
   import { resolver } from "../../../lib/stores/resolver.svelte";
-  import CascadeDialog from "./CascadeDialog.svelte";
+  import { openMod } from "../mods-view.svelte";
+  import ModName from "../../../components/ModName.svelte";
   import LuaCode from "./LuaCode.svelte";
 
   interface Props {
@@ -25,9 +28,13 @@
     stackNotes?: string[];
     /** The patch's record in the shown file, when it touches that file. */
     record?: PatchExecutionRecord | null;
+    /** The list beside or above has the patch's switch, so no second one here. */
+    switched?: boolean;
+    /** A patch's name by its id. */
+    patchName?: (id: string) => string;
   }
 
-  let { detail, modNames, canMutate, onselect, stackNotes = [], record = null }: Props = $props();
+  let { detail, modNames, canMutate, onselect, stackNotes = [], record = null, switched = false, patchName = (id) => id }: Props = $props();
 
   const POSITION = $derived({ at: t("mods.patch_inspector.pos_at"), before: t("mods.patch_inspector.pos_before"), after: t("mods.patch_inspector.pos_after") });
   const ON_FAILURE = $derived({
@@ -48,7 +55,7 @@
   const notes = $derived(named.filter(isNote));
   /** A conflict in plain words, with the mods and patches by name (as the mod's Patches tab says it). */
   function explain(c: DetectedConflict): string {
-    const patchName = (id: string) => {
+    const named = (id: string) => {
       if (id === detail.patch_id) return title;
       for (const mod of [c.mod_a_id, c.mod_b_id]) {
         const entry = mod ? patches.get(mod) : null;
@@ -57,7 +64,7 @@
       }
       return id;
     };
-    return explainConflict(c, { records: [], modName: (id) => modNames[id] ?? id, patchName });
+    return explainConflict(c, { records: [], modName: (id) => modNames[id] ?? id, patchName: named });
   }
   /** The profile's fixes that change or name this patch. */
   const myFixes = $derived(fixes.forPatch(detail.patch_id, detail.mod_id));
@@ -84,7 +91,6 @@
   /** Why it ran as it did in the shown file: a patch it needs, edits it skipped (D49, D64). */
   const runNotes = $derived(recordNotes(record));
   const facts = $derived([
-    { label: t("mods.patch_inspector.mod"), value: modNames[detail.mod_id] ?? detail.mod_id },
     { label: t("mods.overview_tab.type"), value: kind },
     { label: t("mods.patch_inspector.target"), value: target, mono: true },
     ...(body ? [{ label: t("mods.patch_inspector.position"), value: POSITION[body.position] }] : []),
@@ -96,49 +102,38 @@
     { label: t("mods.patch_inspector.id"), value: detail.patch_id, mono: true, copy: true },
   ]);
 
-  let dialog = $state<null | { kind: "disable" | "enable"; others: PatchDetail[] }>(null);
-  let dialogOpen = $state(false);
-  let busy = $state(false);
-
-  const fetch = (id: string) => call(commands.patchDetail(id), { expect: ["not_found"] }).catch(() => undefined);
-  const nameOf = (d: PatchDetail) => qm(d.name) ?? d.patch_id;
-
-  async function write(ids: string[], enabled: boolean) {
-    await call(commands.patchSetEnabledMany(ids, enabled));
-  }
-
-  async function toggle() {
-    busy = true;
-    try {
-      const disabling = !detail.disabled;
-      const others = disabling
-        ? await dependentsToDisable(detail.patch_id, fetch)
-        : await requirementsToEnable(detail.patch_id, fetch);
-      if (others.length === 0) {
-        await write([detail.patch_id], !disabling).catch(() => {});
-      } else {
-        dialog = { kind: disabling ? "disable" : "enable", others };
-        dialogOpen = true;
-      }
-    } finally {
-      busy = false;
-    }
-  }
-
-  const all = () => [detail.patch_id, ...(dialog?.others ?? []).map((d) => d.patch_id)];
+  const on = $derived(patchSwitch.isOn(detail.patch_id, !detail.disabled));
+  const state = $derived(record ? stateBadge(on ? recordState(record) : "disabled") : null);
+  /** A workspace mod's patch opens in QM Engine's Patch Studio. */
+  const workspaceMod = $derived(mods.list.status === "ready" ? mods.list.data.find((m) => m.id === detail.mod_id && m.is_workspace_linked) : undefined);
 </script>
 
 <div class="inspector">
   <header class="head">
     <h3 class="title">{title}</h3>
-    {#if detail.disabled}<Badge>{t("mods.patch_inspector.disabled_for_this_profile")}</Badge>{/if}
-    {#if detail.replaces_patch_id}<Badge tone="info">{t("mods.patch_inspector.adjusted_copy")}</Badge>{/if}
-    {#if myFixes.length > 0}<Badge tone="accent">{t("mods.patch_inspector.fixed_by_you")}</Badge>{/if}
-    {#each compatMods as m (m)}<Badge tone="info">{t("mods.patches_tab.changed_by", { name: modNames[m] ?? m })}</Badge>{/each}
-    {#each [...new Set(tied.map(tiedName))] as b (b)}<Badge>{t("mods.patch_inspector.tied_to", { name: b })}</Badge>{/each}
+    <p class="marks">
+      <button type="button" class="mod" title={t("mods.patch_notes.open_mod", { name: modNames[detail.mod_id] ?? detail.mod_id })} onclick={() => openMod(detail.mod_id, "patches")}>
+        <ModName id={detail.mod_id} name={modNames[detail.mod_id] ?? detail.mod_id} />
+      </button>
+      {#if !on}<Badge>{t("mods.patch_inspector.disabled_for_this_profile")}</Badge>{:else if state}<Badge tone={state.tone}>{state.label}</Badge>{/if}
+      {#if detail.replaces_patch_id}<Badge tone="info">{t("mods.patch_inspector.adjusted_copy")}</Badge>{/if}
+      {#if myFixes.length > 0}<Badge tone="accent">{t("mods.patch_inspector.fixed_by_you")}</Badge>{/if}
+      {#each compatMods as m (m)}<Badge tone="info">{t("mods.patches_tab.changed_by", { name: modNames[m] ?? m })}</Badge>{/each}
+      {#each [...new Set(tied.map(tiedName))] as b (b)}<Badge>{t("mods.patch_inspector.tied_to", { name: b })}</Badge>{/each}
+    </p>
+    {#if !switched || workspaceMod}
+      <div class="actions">
+        {#if !switched}
+          <Button size="sm" variant={on ? "secondary" : "primary"} disabled={!canMutate} onclick={() => patchSwitch.set([detail.patch_id], title, !on)}>
+            {on ? t("mods.patch_inspector.disable_profile") : t("common.enable")}
+          </Button>
+        {/if}
+        {#if workspaceMod}
+          <Button size="sm" title={t("mods.patches_tab.edit_label", { name: title })} onclick={() => showEngine(workspaceMod, true, detail.patch_id).catch(() => {})}>{t("common.edit")}</Button>
+        {/if}
+      </div>
+    {/if}
   </header>
-
-  <KeyValueList label={t("mods.patch_inspector.patch_facts")} items={facts} />
 
   {#if conflicts.length > 0}
     <Section title={t("mods.patch_inspector.conflicts")}>
@@ -152,6 +147,8 @@
       </ul>
     </Section>
   {/if}
+
+  <Section title={t("common.details")}><KeyValueList label={t("mods.patch_inspector.patch_facts")} items={facts} /></Section>
 
   {#if notes.length > 0}
     <Section title={t("mods.patch_inspector.notes")}>
@@ -196,13 +193,13 @@
   {/if}
 
   {#if body}
-    <Section title={t("mods.patch_inspector.anchor")} description={t("mods.patch_inspector.the_lines_the_patch_looks")}>
-      <Inset><LuaCode code={body.pattern} label={t("mods.patch_inspector.anchor")} /></Inset>
+    <Section title={t("mods.patch_inspector.anchor")} description={t("mods.patch_inspector.the_lines_the_patch_looks")} flush>
+      <div class="code"><LuaCode code={body.pattern} label={t("mods.patch_inspector.anchor")} /></div>
     </Section>
   {/if}
   {#if body?.payload}
-    <Section title={t("mods.patch_inspector.payload")} description={t("mods.patch_inspector.the_code_it_adds_there")}>
-      <Inset><LuaCode code={body.payload} label={t("mods.patch_inspector.payload")} /></Inset>
+    <Section title={t("mods.patch_inspector.payload")} description={t("mods.patch_inspector.the_code_it_adds_there")} flush>
+      <div class="code"><LuaCode code={body.payload} label={t("mods.patch_inspector.payload")} /></div>
     </Section>
   {/if}
 
@@ -215,7 +212,7 @@
         {:else}
           <ul aria-label={label}>
             {#each ids as id (id)}
-              <li><button type="button" class="link" onclick={() => onselect(id)}>{id}</button></li>
+              <li><button type="button" class="link" title={id} onclick={() => onselect(id)}>{patchName(id)}</button></li>
             {/each}
           </ul>
         {/if}
@@ -243,61 +240,66 @@
       </ul>
     </Section>
   {/if}
-
-  <div class="actions">
-    <Button variant={detail.disabled ? "primary" : "secondary"} disabled={!canMutate || busy} onclick={toggle}>
-      {detail.disabled ? t("common.enable") : t("mods.patch_inspector.disable_profile")}
-    </Button>
-  </div>
 </div>
-
-{#if dialog?.kind === "disable"}
-  <CascadeDialog
-    bind:open={dialogOpen}
-    title={t("mods.patch_inspector.disable_title", { name: title })}
-    message={t("mods.patch_inspector.disable_message", { name: title, count: dialog.others.length })}
-    items={dialog.others.map(nameOf)}
-    confirmLabel={t("mods.patch_inspector.disable_all", { count: dialog.others.length + 1 })}
-    danger
-    onconfirm={() => write(all(), false)}
-  />
-{:else if dialog?.kind === "enable"}
-  <CascadeDialog
-    bind:open={dialogOpen}
-    title={t("mods.patch_inspector.enable_title", { name: title })}
-    message={t("mods.patch_inspector.enable_message", { name: title, count: dialog.others.length })}
-    items={dialog.others.map(nameOf)}
-    confirmLabel={t("mods.patch_inspector.enable_required", { count: dialog.others.length })}
-    alternateLabel={t("mods.patch_inspector.enable_only")}
-    onconfirm={() => write(all(), true)}
-    onalternate={() => write([detail.patch_id], true)}
-  />
-{/if}
 
 <style>
   .inspector {
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-3);
+    padding: var(--qm-space-3) var(--qm-space-4) var(--qm-space-5);
+    --qm-kv-key-w: 7.5em;
+  }
+
+  .code {
+    padding: var(--qm-space-2) var(--qm-space-3);
+    background: var(--qm-code);
   }
 
   .head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--qm-space-2);
+    flex-direction: column;
+    gap: var(--qm-space-1);
   }
 
   .title {
     margin: 0;
     font-size: var(--qm-text-16);
+    overflow-wrap: anywhere;
+  }
+
+  .marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--qm-space-3);
+    margin: 0;
+  }
+
+  .mod {
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+    border: 0;
+    background: none;
+    color: var(--qm-text);
+    font: inherit;
+    font-size: var(--qm-text-13);
+  }
+
+  .mod:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .head .actions {
+    margin-top: var(--qm-space-2);
   }
 
   .deps {
     display: grid;
-    grid-template-columns: 11ch 1fr;
-    gap: var(--qm-space-2);
-    padding: var(--qm-space-1) 0;
+    grid-template-columns: var(--qm-kv-key-w) 1fr;
+    gap: var(--qm-space-3);
+    font-size: var(--qm-text-13);
   }
 
   .deps ul,
@@ -311,10 +313,12 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--qm-accent-text);
-    font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-12);
+    color: var(--qm-text);
+    font: inherit;
+    font-size: var(--qm-text-13);
+    text-align: left;
     text-decoration: underline;
+    text-underline-offset: 3px;
     cursor: pointer;
   }
 

@@ -23,24 +23,23 @@
   .empty {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: var(--qm-space-2);
-    padding: var(--qm-space-6);
-    text-align: center;
+    align-items: flex-start;
+    gap: var(--qm-space-1);
+    padding: 20px var(--qm-space-4);
   }
 
   .title {
-    font-size: var(--qm-text-16);
+    font-size: var(--qm-text-14);
   }
 
   .body {
-    max-width: 40ch;
+    max-width: 64ch;
     margin: 0;
     color: var(--qm-text-muted);
     font-size: var(--qm-text-13);
   }
 
   .action {
-    margin-top: var(--qm-space-3);
+    margin-top: 10px;
   }
 </style>

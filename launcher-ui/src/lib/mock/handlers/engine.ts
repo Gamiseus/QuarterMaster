@@ -195,7 +195,7 @@ function modKind(f: Folder): EngineModKind {
 }
 
 function diag(path: string, line: number | null, severity: EngineDiagnostic["severity"], message: string, source: string): EngineDiagnostic {
-  return { path, line, column: line === null ? null : 1, end_line: null, end_column: null, severity, message, source };
+  return { path, line, column: line === null ? null : 1, end_line: null, end_column: null, severity, message, source, key: [], feature: null };
 }
 
 type SchemaNode = {
@@ -427,6 +427,7 @@ export const handlers: Handlers = {
     );
     return folder;
   },
+  mod_reveal: () => null,
   engine_reveal: (args) => {
     project(String(args.folder));
     log.engineReveals.push(String(args.folder));

@@ -611,8 +611,7 @@
 <style>
   .strip {
     display: block;
-    margin-bottom: 0.25rem;
-    border: 1px solid var(--qm-border);
+    border-bottom: 1px solid var(--qm-border);
     background: #000;
     cursor: pointer;
   }
@@ -623,7 +622,7 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    min-height: 12rem;
+    min-height: calc(var(--qm-text-13) * 8);
   }
 
   .frame {
@@ -631,8 +630,6 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
     background: #000;
   }
 

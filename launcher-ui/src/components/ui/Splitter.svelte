@@ -10,13 +10,16 @@
     /** "vertical" (the default): a bar between columns, sizing a width; "horizontal": a bar
      * between rows, sizing a height. */
     orientation?: "vertical" | "horizontal";
+    /** The size is that of what stands after the bar, not before it. */
+    after?: boolean;
     class?: string;
   }
 
-  let { value = $bindable(), min, max, label, onreset, orientation = "vertical", class: className = "" }: Props = $props();
+  let { value = $bindable(), min, max, label, onreset, orientation = "vertical", after = false, class: className = "" }: Props = $props();
   const across = $derived(orientation === "horizontal");
 
   const STEP = 16;
+  const sign = $derived(after ? -1 : 1);
 
   let drag: { pointerId: number; start: number; startValue: number } | null = null;
 
@@ -24,8 +27,8 @@
 
   function onkeydown(e: KeyboardEvent) {
     const next =
-      e.key === (across ? "ArrowUp" : "ArrowLeft") ? value - STEP
-      : e.key === (across ? "ArrowDown" : "ArrowRight") ? value + STEP
+      e.key === (across ? "ArrowUp" : "ArrowLeft") ? value - sign * STEP
+      : e.key === (across ? "ArrowDown" : "ArrowRight") ? value + sign * STEP
       : e.key === "Home" ? min
       : e.key === "End" ? max
       : null;
@@ -43,7 +46,7 @@
 
   function onpointermove(e: PointerEvent) {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    value = clamp(drag.startValue + ((across ? e.clientY : e.clientX) - drag.start));
+    value = clamp(drag.startValue + sign * ((across ? e.clientY : e.clientX) - drag.start));
   }
 
   function end(e: PointerEvent) {
@@ -74,49 +77,36 @@
 ></div>
 
 <style>
+  /* Takes no room: a line shows under the pointer or with the keyboard on it. */
   .qm-splitter {
     position: relative;
+    z-index: 3;
     flex: none;
-    width: var(--qm-space-2);
+    width: 7px;
+    margin: 0 -4px 0 -3px;
     cursor: col-resize;
     touch-action: none;
   }
 
-  .qm-splitter::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 50%;
-    width: 1px;
-    background: var(--qm-border);
-    transition: background var(--qm-dur-fast) var(--qm-ease);
-  }
-
   .qm-splitter.across {
     width: auto;
-    height: var(--qm-space-2);
+    height: 7px;
+    margin: -3px 0 -4px;
     cursor: row-resize;
   }
 
-  .qm-splitter.across::after {
-    top: 50%;
-    right: 0;
-    bottom: auto;
-    left: 0;
-    width: auto;
-    height: 1px;
+  .qm-splitter:focus-visible {
+    box-shadow: none;
   }
 
-  .qm-splitter.across:hover::after,
-  .qm-splitter.across:focus-visible::after {
-    width: auto;
-    height: 2px;
+  .qm-splitter:is(:hover, :focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: 0 2px;
+    background: var(--qm-text-muted);
   }
 
-  .qm-splitter:hover::after,
-  .qm-splitter:focus-visible::after {
-    width: 2px;
-    background: var(--qm-accent);
+  .qm-splitter.across:is(:hover, :focus-visible)::after {
+    inset: 2px 0;
   }
 </style>

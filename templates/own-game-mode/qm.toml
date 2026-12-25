@@ -1,0 +1,37 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: Holdout, a game mode of the mod's own. It has a card on the main menu and a save
+# apart from the Campaign's. This file is a whole mode: five battles to win in eight days. mode.lua
+# makes them battles to hold the start line, and can be left out with the two patches at the end.
+# Change first: name and text, then the battle's map, conditions and length.
+# Wiki: https://gamiseus.github.io/wiki/making-a-game-mode/#a-mode-in-qmtoml-game_modes
+
+[manifest]
+version = "1.0.0"
+
+[[game_modes]]
+id = "holdout"                          # in Lua: "example_mod:holdout"
+name = "Holdout"
+text = "Hold the town until relief comes."
+about = "Relief is five battles away. Each one takes a day, won or lost, and there are eight days."
+length = 5                              # battles to win
+days = 8                                # days to win them in
+
+[game_modes.battle]
+map = "ruined"                          # one of the game's map builders, or a map type
+length = 6000
+conditions = ["heavy_clouds"]           # this one and no other
+far_edge = false                        # reaching the far edge wins nothing here
+
+# Load mode.lua once the game's own files are loaded.
+[[module]]
+id = "example_mod:mode_module"
+source = "mode.lua"
+name = "includes/example_mod_mode"
+before = "main.lua"
+
+[[pattern]]
+id = "example_mod:mode_require"
+target = "main.lua"
+pattern = 'require "includes/directives"'
+position = "after"
+payload = 'require "includes/example_mod_mode"'

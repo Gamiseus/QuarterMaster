@@ -2,23 +2,31 @@ import { call, QmCommandError } from "../api";
 import {
   commands,
   type EngineDiagnostic,
+  type EngineOpen,
   type EngineEntry,
+  type EngineImport,
   type EngineLibraryMod,
   type EngineLint,
   type EngineProjects,
   type EngineSymbol,
   type EngineTestPlan,
+  type EngineText,
+  type FieldChange,
+  type FieldEdit,
+  type KeyStep,
   type QmEvent,
   type TemplateInfo,
 } from "../bindings";
+import { setAt, unsetAt, type Json, type Obj } from "../engine/mapedit";
 import { firstFile, languageOf } from "../engine/text";
-import { app } from "./app.svelte";
 import { game } from "./game.svelte";
 import { sprites } from "./sprites.svelte";
 import { structures } from "./structures.svelte";
 import { vehicleEdits } from "./vehicles.svelte";
 import { mapEdits } from "./mapedits.svelte";
 import { studio } from "./studio.svelte";
+import { plugins } from "./plugins.svelte";
+import { sessions, type Session } from "./sessions.svelte";
 import { toasts } from "./toasts.svelte";
 import { t, t as tr } from "../i18n.svelte";
 
@@ -40,22 +48,52 @@ export interface OpenFile {
   readOnly: boolean;
   /** Fast-check problems for the current text. */
   problems: EngineDiagnostic[];
+  /** All the fast check ever said of the file: it knows best which of it still holds. */
+  said?: Set<string>;
   /** False for Lua without the game's compiler. */
   luaChecked: boolean;
-  /** Bumped to make the editor take `text` as a new document (open, reload). */
-  docVersion: number;
   /** The file changed on disk while it had unsaved edits. */
   changedOnDisk: boolean;
+  /** Its text before each step, and after those taken back: one chain for all that edits it. */
+  past: string[];
+  future: string[];
 }
+
+/** What the middle shows. */
+type View = "files" | Tool | PluginTab;
+/** The tab of a plugin: `plugin:` and the id of its mod. */
+export type PluginTab = `plugin:${string}`;
+export type Tool = "studio" | "sprites" | "vehicles" | "structures" | "maps" | "table" | "release";
+
+/** Typing with shorter pauses than this is one step to take back. */
+const STEP_MS = 700;
+const MAX_STEPS = 200;
 
 export function isDirty(f: OpenFile): boolean {
   return !f.readOnly && f.text !== f.savedText;
 }
 
+/** The plugin a view belongs to. */
+export const pluginOf = (view: View): string | null => (view.startsWith("plugin:") ? view.slice(7) : null);
+
+/** A step the inspector or the table made in a file. */
+interface FieldStep {
+  path: string;
+  view: View;
+  /** The file in front then, in the files' view. */
+  front: string | null;
+  /** How many steps the front file or tool had by then. */
+  size: number;
+  /** How many steps its own file had: with more or fewer now, others came after it. */
+  depth: number;
+  /** Those of one number are one step for whoever takes it back. */
+  batch: number;
+}
+
 class EngineStore {
   projects = $state<EngineProjects | null>(null);
   library = $state<EngineLibraryMod[]>([]);
-  target = $state<EngineTarget | null>(null);
+  target = $state.raw<EngineTarget | null>(null);
   tree = $state<EngineEntry[]>([]);
   treeTruncated = $state(false);
   files = $state<OpenFile[]>([]);
@@ -64,19 +102,36 @@ class EngineStore {
   lint = $state<EngineLint | null>(null);
   linting = $state(false);
   symbols = $state<EngineSymbol[]>([]);
-  /** Files, the Patch Studio, the sprite line-up or the Release helper (workspace mods only). */
-  view = $state<"files" | "studio" | "sprites" | "vehicles" | "structures" | "maps" | "release">("files");
+  /** What is in front: the open file, or a tool (workspace mods only). */
+  view = $state<View>("files");
+  /** The tools with a tab, in the order opened. */
+  tools = $state<(Tool | PluginTab)[]>([]);
   /** What a test of the open workspace mod would run. */
   testPlan = $state<EngineTestPlan | null>(null);
-  /** The test run's log panel is shown. */
-  showTest = $state(false);
+  /** The run id of the last test: its save backup is the one that can be put back. */
+  testRun = $state<string | null>(null);
+  /** The panel under the views: what it shows, or folded away. */
+  panel = $state<"problems" | "search" | "test" | "changes" | null>(null);
+  /** The inspector wrote into the mod since its last check: the parts of QuarterMaster it needs are turned on at the next. */
+  #wantsFeatures = false;
+  #lastEdit = { path: "", at: 0 };
+  #editing: Promise<unknown> = Promise.resolve();
+  /** The inspector's steps: the file each changed, with which view in front and after how many of its steps. */
+  #fieldSteps = $state.raw<FieldStep[]>([]);
+  #fieldBack = $state.raw<FieldStep[]>([]);
+  #batch = 0;
+  #lints = 0;
   /** A request to show a line of a file; the editor pane carries it out. */
-  jumpRequest = $state<{ path: string; line: number; seq: number } | null>(null);
+  jumpRequest = $state<{ path: string; line: number; column: number | null; focus: boolean; near: boolean; seq: number } | null>(null);
   #jumpSeq = 0;
   /** The mod template catalog, read when first needed. */
   templates = $state<TemplateInfo[]>([]);
   /** The template dialog: a new mod from a template, or an example added to the open mod. */
   templateDialog = $state<"new" | "add" | null>(null);
+  /** The template that dialog opens at; none for its first. */
+  templateAsked = $state<string | null>(null);
+  /** The open mod is all there: what is open from here on is remembered. */
+  settled = $state(false);
   /** Set while the unsaved-changes dialog waits for an answer. */
   pendingLeave = $state<{ resolve: (ok: boolean) => void } | null>(null);
   #checkTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -89,7 +144,7 @@ class EngineStore {
 
   /** Unsaved file edits, a patch in the studio, a sprite's place or a structure not saved yet. */
   get hasUnsaved(): boolean {
-    return this.files.some(isDirty) || studio.dirty || sprites.dirty || structures.dirty || vehicleEdits.dirty || mapEdits.dirty;
+    return this.files.some(isDirty) || studio.dirty || sprites.dirty || structures.dirty || vehicleEdits.dirty || mapEdits.dirty || plugins.dirty.length > 0;
   }
 
   get folder(): string | null {
@@ -134,42 +189,92 @@ class EngineStore {
   discardAll(): void {
     studio.closeDraft();
     sprites.discard();
+    structures.discard();
     vehicleEdits.discard();
     mapEdits.discard();
+    plugins.drop();
     for (const f of this.files) {
       if (!isDirty(f)) continue;
-      f.text = f.savedText;
+      this.#step(f, f.savedText);
       f.changedOnDisk = false;
-      f.docVersion++;
     }
   }
 
+  /** What is open and not saved, as it is remembered. */
+  get #session(): Omit<Session, "at" | "picked"> {
+    return {
+      files: this.files.map((f) => f.path),
+      active: this.active,
+      view: this.view,
+      tools: this.tools,
+      unsaved: this.files.filter(isDirty).map((f) => ({ path: f.path, text: f.text, hash: f.hash })),
+    };
+  }
+
+  /** Remembers how the open mod stands, for the next time it is opened. */
+  keep(): void {
+    if (this.folder && this.settled) sessions.keep(this.folder, { ...this.#session, picked: sessions.picked });
+  }
+
   clear(): void {
+    this.keep();
+    this.settled = false;
     studio.reset();
     sprites.reset();
     structures.reset();
     vehicleEdits.reset();
     mapEdits.reset();
+    plugins.reset();
     this.view = "files";
+    this.tools = [];
     this.testPlan = null;
     this.target = null;
     this.tree = [];
     this.files = [];
+    this.#fieldSteps = this.#fieldBack = [];
     this.active = null;
     this.lint = null;
   }
 
   /**
-   * Opens a mod with one file open: `path` when the mod has it, else its first file. Unsaved
-   * edits are the caller's to settle first.
+   * Opens a mod as it was left, or with one file open: `path` when the mod has it, else its
+   * first file. Unsaved edits are the caller's to settle first.
    */
   async select(target: EngineTarget, path?: string): Promise<void> {
     this.clear();
     this.target = target;
+    plugins.load(this.folder).catch(() => {});
     await this.loadTree();
     const files = this.tree.filter((e) => !e.folder).map((e) => e.path);
+    const kept = this.folder && !path ? sessions.of(this.folder) : null;
+    if (kept) await this.#reopen(kept, files);
     const first = path && files.includes(path) ? path : firstFile(files);
-    if (first) await this.open(first);
+    if (first && this.target === target && this.files.length === 0 && this.tools.length === 0) await this.open(first);
+    if (this.target !== target) return;
+    this.settled = true;
+    // What is wrong with the mod is said without being asked, once its views have drawn.
+    setTimeout(() => this.target === target && !this.linting && !this.lint && void this.runLint(true), 1200);
+  }
+
+  /** The tabs of last time, and the edits that were not saved when the window was lost. */
+  async #reopen(kept: Session, files: string[]): Promise<void> {
+    const t = this.target;
+    for (const p of kept.files) if (files.includes(p)) await this.#load(p).catch(() => {});
+    if (this.target !== t) return;
+    for (const u of kept.unsaved) {
+      const f = this.files.find((x) => x.path === u.path);
+      if (f) {
+        this.#step(f, u.text);
+        f.changedOnDisk = f.hash !== u.hash && isDirty(f);
+      } else this.files = [...this.files, { path: u.path, text: u.text, savedText: "", hash: "", crlf: false, bom: false, readOnly: false, problems: [], luaChecked: true, changedOnDisk: false, past: [], future: [] }];
+    }
+    const back = this.files.filter(isDirty).map((f) => f.path);
+    if (back.length > 0) toasts.info(tr("engine.put_back", { files: back.join(", ") }));
+    // A plugin's tab waits for its program: it is opened from the Outline or the menu.
+    this.tools = kept.tools.filter((x): x is Tool => !x.startsWith("plugin:"));
+    this.active = this.files.find((f) => f.path === kept.active)?.path ?? this.files[0]?.path ?? null;
+    if (this.tools.includes(kept.view as Tool)) this.view = kept.view as Tool;
+    else if (this.files.length === 0 && this.tools.length > 0) this.view = this.tools[0];
   }
 
   async loadTree(): Promise<void> {
@@ -196,29 +301,53 @@ class EngineStore {
     }
   }
 
-  /** Opens a file in a tab, or shows its tab when it is open. */
+  /** Shows a tool, in its tab. */
+  show(tool: Tool | PluginTab): void {
+    if (!this.folder) return;
+    if (!this.tools.includes(tool)) this.tools = [...this.tools, tool];
+    this.view = tool;
+  }
+
+  /** Closes a tool's tab once its unsaved edits are settled. */
+  async hide(tool: Tool | PluginTab): Promise<void> {
+    const plugin = pluginOf(tool);
+    const dirty = plugin ? plugins.dirty.includes(plugin) : { studio: studio.dirty, sprites: sprites.dirty, vehicles: vehicleEdits.dirty, structures: structures.dirty, maps: mapEdits.dirty, table: false, release: false }[tool as Tool];
+    if (dirty && !(await this.confirmLeave())) return;
+    if (plugin) plugins.stop(plugin);
+    const i = this.tools.indexOf(tool);
+    this.tools = this.tools.filter((x) => x !== tool);
+    if (this.view === tool) this.view = this.active ? "files" : (this.tools[Math.max(0, i - 1)] ?? "files");
+  }
+
+  /** Opens a file in a tab and shows it. */
   async open(path: string): Promise<void> {
+    await this.#load(path);
     if (this.files.some((f) => f.path === path)) {
       this.active = path;
-      return;
+      this.view = "files";
     }
+  }
+
+  /** Gives a file a tab, without showing it. */
+  async #load(path: string): Promise<void> {
+    if (this.files.some((f) => f.path === path)) return;
     const t = this.target;
     if (!t) return;
     let file: OpenFile;
     if (t.kind === "workspace") {
       const f = await call(commands.engineFileRead(t.folder, path));
-      file = { ...f, savedText: f.text, readOnly: false, problems: [], luaChecked: true, docVersion: 0, changedOnDisk: false };
+      file = { ...f, savedText: f.text, readOnly: false, problems: [], luaChecked: true, changedOnDisk: false, past: [], future: [] };
     } else {
       const v = await call(commands.fileView(t.id, path));
       if (v.kind !== "text" || v.text === null) {
         toasts.info(tr("engine.not_text", { path }));
         return;
       }
-      file = { path, text: v.text, savedText: v.text, hash: "", crlf: false, bom: false, readOnly: true, problems: [], luaChecked: true, docVersion: 0, changedOnDisk: false };
+      file = { path, text: v.text, savedText: v.text, hash: "", crlf: false, bom: false, readOnly: true, problems: [], luaChecked: true, changedOnDisk: false, past: [], future: [] };
     }
-    if (this.target !== t) return;
+    if (this.target !== t || this.files.some((f) => f.path === path)) return;
     this.files = [...this.files, file];
-    this.active = path;
+    this.active ??= path;
     if (!file.readOnly) this.scheduleCheck(path, 0);
   }
 
@@ -226,8 +355,215 @@ class EngineStore {
   edit(path: string, text: string): void {
     const f = this.files.find((x) => x.path === path);
     if (!f || f.readOnly || f.text === text) return;
+    const now = Date.now();
+    if (this.#lastEdit.path === path && now - this.#lastEdit.at < STEP_MS) {
+      f.text = text;
+      f.future = [];
+      this.scheduleCheck(path, CHECK_DELAY_MS);
+    } else this.#step(f, text);
+    this.#lastEdit = { path, at: now };
+  }
+
+  /** The file's text changed as one step that can be taken back. */
+  #step(f: OpenFile, text: string): void {
+    if (f.text === text) return;
+    f.past = [...f.past.slice(-MAX_STEPS), f.text];
+    f.future = [];
     f.text = text;
+    this.#lastEdit = { path: "", at: 0 };
+    this.scheduleCheck(f.path, CHECK_DELAY_MS);
+  }
+
+  /** The front tool's own steps, when it keeps any. */
+  get #steps(): { undoSize: number; redoSize: number; undo: () => void; redo: () => void } | null {
+    const plugin = pluginOf(this.view);
+    if (plugin) {
+      const s = plugins.live[plugin]?.state;
+      return { undoSize: s?.undo ? 1 : 0, redoSize: s?.redo ? 1 : 0, undo: () => plugins.send(plugin, { type: "undo" }), redo: () => plugins.send(plugin, { type: "redo" }) };
+    }
+    return ({ sprites, structures, vehicles: vehicleEdits, maps: mapEdits } as Partial<Record<View, typeof sprites | typeof structures | typeof vehicleEdits | typeof mapEdits>>)[this.view] ?? null;
+  }
+
+  /** The file whose step comes next with Undo: the front one, or the one the inspector changed
+   * after the front tool's last step. */
+  get #undoFile(): OpenFile | null {
+    const front = this.view === "files" ? this.activeFile : null;
+    const last = this.#fieldSteps.at(-1);
+    if (last?.view !== this.view || (front?.path ?? null) !== last.front || this.#size > last.size) return front;
+    return this.files.find((f) => f.path === last.path && f.past.length === last.depth) ?? front;
+  }
+
+  get #redoFile(): OpenFile | null {
+    const front = this.view === "files" ? this.activeFile : null;
+    const next = this.#fieldBack.at(-1);
+    if (next?.view !== this.view || (front?.path ?? null) !== next.front || (front ? front.path !== next.path && front.future.length > 0 : this.#size < next.size)) return front;
+    return this.files.find((f) => f.path === next.path && f.future.length > 0 && f.past.length === next.depth - 1) ?? front;
+  }
+
+  /** How many steps what is in front has to take back. */
+  get #size(): number {
+    return this.view === "files" ? (this.activeFile?.past.length ?? 0) : (this.#steps?.undoSize ?? 0);
+  }
+
+  /** The front tool's or file's last step: whether there is one to take back or do again. */
+  get canUndo(): boolean {
+    return (this.#undoFile?.past.length ?? 0) > 0 || (this.#steps?.undoSize ?? 0) > 0;
+  }
+
+  get canRedo(): boolean {
+    return (this.#redoFile?.future.length ?? 0) > 0 || (this.#steps?.redoSize ?? 0) > 0;
+  }
+
+  undo(): void {
+    const f = this.#undoFile;
+    if (!f?.past.length) return this.#steps?.undo();
+    this.back(f.path);
+    const last = this.#fieldSteps.at(-1);
+    if (last?.path !== f.path || last.view !== this.view) return;
+    this.#fieldSteps = this.#fieldSteps.slice(0, -1);
+    this.#fieldBack = [...this.#fieldBack, last];
+    if (this.#fieldSteps.at(-1)?.batch === last.batch) this.undo();
+  }
+
+  redo(): void {
+    const f = this.#redoFile;
+    if (!f?.future.length) return this.#steps?.redo();
+    this.again(f.path);
+    const next = this.#fieldBack.at(-1);
+    if (next?.path !== f.path || next.view !== this.view) return;
+    this.#fieldBack = this.#fieldBack.slice(0, -1);
+    this.#fieldSteps = [...this.#fieldSteps, next];
+    if (this.#fieldBack.at(-1)?.batch === next.batch) this.redo();
+  }
+
+  /** Takes a file's last step back, whichever view made it. */
+  back(path: string): void {
+    const f = this.files.find((x) => x.path === path);
+    const text = f?.past.at(-1);
+    if (!f || text === undefined) return;
+    f.future = [...f.future, f.text];
+    f.past = f.past.slice(0, -1);
+    f.text = text;
+    this.#lastEdit = { path: "", at: 0 };
     this.scheduleCheck(path, CHECK_DELAY_MS);
+  }
+
+  again(path: string): void {
+    const f = this.files.find((x) => x.path === path);
+    const text = f?.future.at(-1);
+    if (!f || text === undefined) return;
+    f.past = [...f.past, f.text];
+    f.future = f.future.slice(0, -1);
+    f.text = text;
+    this.#lastEdit = { path: "", at: 0 };
+    this.scheduleCheck(path, CHECK_DELAY_MS);
+  }
+
+  /** The open files whose text is not on disk yet, for what reads the mod as it stands. */
+  get unsaved(): EngineText[] {
+    return this.files.filter(isDirty).map((f) => ({ path: f.path, text: f.text }));
+  }
+
+  /** A text of the mod as it stands; none when it has no such file. */
+  async textOf(path: string): Promise<string | null> {
+    if (!this.tree.some((e) => e.path === path) && !this.files.some((f) => f.path === path)) return null;
+    await this.#load(path);
+    return this.files.find((f) => f.path === path)?.text ?? null;
+  }
+
+  /** The same, only to look at: the file gets no tab. */
+  async peek(path: string): Promise<string | null> {
+    const open = this.files.find((f) => f.path === path);
+    if (open) return open.text;
+    if (!this.folder || !this.tree.some((e) => e.path === path)) return null;
+    return (await call(commands.engineFileRead(this.folder, path))).text;
+  }
+
+  /** Puts new texts into the mod's files, not saved yet: one step to take back. */
+  async put(texts: EngineText[]): Promise<void> {
+    const batch = ++this.#batch;
+    for (const t of texts) {
+      await this.#load(t.path);
+      const f = this.files.find((x) => x.path === t.path);
+      if (!f || f.text === t.text) continue;
+      this.#step(f, t.text);
+      this.#noted(t.path, batch);
+    }
+  }
+
+  /**
+   * Changes keys of one thing in a file, made when the mod has none. `thing` gets the text as it
+   * is by then and gives the thing's place and what a new one needs, so edits that follow one
+   * another all find it.
+   */
+  setFields(path: string, thing: (text: string) => Promise<{ key: KeyStep[]; first: FieldEdit[] }>, edits: FieldEdit[]): Promise<void> {
+    if (path === "mod.json") {
+      const f = this.files.find((x) => x.path === path);
+      if (f) {
+        this.#step(f, withJson(f.text, edits));
+        return Promise.resolve(this.#noted(path, ++this.#batch));
+      }
+      return this.#load(path).then(() => (this.files.some((x) => x.path === path) ? this.setFields(path, thing, edits) : undefined));
+    }
+    return this.change([
+      {
+        path,
+        changes: async (text) => {
+          const at = await thing(text);
+          return [{ thing: at.key, edits: [...at.first, ...edits] }];
+        },
+      },
+    ]);
+  }
+
+  /** Changes several things at once, in one file or more: one step to take back. */
+  change(files: { path: string; changes: (text: string) => Promise<FieldChange[]> }[]): Promise<void> {
+    const batch = ++this.#batch;
+    const run = files.reduce<Promise<unknown>>((after, f) => after.then(() => this.#change(f.path, f.changes, batch)), this.#editing).then(() => {});
+    this.#editing = run.catch(() => {});
+    return run;
+  }
+
+  async #change(path: string, changes: (text: string) => Promise<FieldChange[]>, batch: number): Promise<void> {
+    const folder = this.folder;
+    if (!folder) return;
+    if ((await this.textOf(path)) === null) {
+      await call(commands.engineFileCreate(folder, path, false));
+      await this.loadTree();
+      await this.#load(path);
+    }
+    let f: OpenFile | undefined;
+    let next = "";
+    // What is typed into the file meanwhile stays: then the change is made again, on the new text.
+    for (let from: string | null = null; from === null || f?.text !== from; ) {
+      f = this.folder === folder ? this.files.find((x) => x.path === path) : undefined;
+      if (!f) return;
+      from = f.text;
+      next = await call(commands.engineFieldEdits(from.trim() === "" ? await this.#head(path) : from, await changes(from)), { expect: ["invalid_input"] });
+    }
+    if (!f || f.text === next) return;
+    this.#wantsFeatures = true;
+    this.#step(f, next);
+    this.#noted(path, batch);
+  }
+
+  /** What a file starts with that is made on the way. The game leaves out a mod whose qm.toml
+   * states no version, so it gets mod.json's. */
+  async #head(path: string): Promise<string> {
+    if (path !== "qm.toml" && !/^qm\/.*\.toml$/.test(path)) return HEADS[path] ?? "";
+    let version: unknown;
+    try {
+      version = (JSON.parse((await this.peek("mod.json")) ?? "{}") as { version?: unknown }).version;
+    } catch {
+      // A mod.json in the middle of being typed.
+    }
+    return `${HEADS["qm.toml"]}\n[manifest]\nversion = ${JSON.stringify(typeof version === "string" && version ? version : "1.0.0")}\n`;
+  }
+
+  /** A step made from outside the text, for Undo to find. */
+  #noted(path: string, batch: number): void {
+    this.#fieldSteps = [...this.#fieldSteps.slice(-MAX_STEPS), { path, view: this.view, front: this.view === "files" ? this.active : null, size: this.#size, depth: this.files.find((f) => f.path === path)?.past.length ?? 0, batch }];
+    this.#fieldBack = [];
   }
 
   scheduleCheck(path: string, delay: number): void {
@@ -252,6 +588,7 @@ class EngineStore {
       const now = this.files.find((x) => x.path === path);
       if (!now) return;
       now.problems = result.diagnostics;
+      now.said = new Set([...(now.said ?? []), ...result.diagnostics.map((d) => d.message)]);
       now.luaChecked = result.lua_checked;
     } catch {
       // A file that cannot be checked keeps its last problems.
@@ -292,7 +629,15 @@ class EngineStore {
   }
 
   /** Saves every file with unsaved edits, then runs the mod's full check once. */
-  async saveAll(): Promise<void> {
+  /** Before the game or a release takes the mod from the disk: saves what is not saved, and asks
+   * only about what can't be. */
+  async onDisk(): Promise<boolean> {
+    await this.saveAll(false);
+    return !this.hasUnsaved || this.confirmLeave();
+  }
+
+  async saveAll(check = true): Promise<void> {
+    const typing = plugins.finish();
     const dirty = this.files.filter(isDirty).map((f) => f.path);
     let any = false;
     for (const p of dirty) any = (await this.save(p)) || any;
@@ -301,7 +646,8 @@ class EngineStore {
     if (structures.dirty) any = (await structures.save()) || any;
     if (vehicleEdits.dirty) any = (await vehicleEdits.save()) || any;
     if (mapEdits.dirty) any = (await mapEdits.save()) || any;
-    if (any) await this.runLint();
+    for (const p of new Set([...(typing ? [typing] : []), ...plugins.dirty])) any = (await plugins.save(p)) || any;
+    if (any && check) await this.runLint();
   }
 
   /** Saves the file and runs the full check. */
@@ -319,8 +665,8 @@ class EngineStore {
       const f = await call(commands.engineFileRead(folder, path), { expect: ["not_found"] });
       const now = this.files.find((x) => x.path === path);
       if (!now) return;
-      Object.assign(now, { text: f.text, savedText: f.text, hash: f.hash, crlf: f.crlf, bom: f.bom, changedOnDisk: false });
-      now.docVersion++;
+      this.#step(now, f.text);
+      Object.assign(now, { savedText: f.text, hash: f.hash, crlf: f.crlf, bom: f.bom, changedOnDisk: false });
       this.scheduleCheck(path, 0);
     } catch {
       // Deleted on disk: the tab stays with its text, marked unsaved.
@@ -340,21 +686,43 @@ class EngineStore {
     if (this.active === path) this.active = this.files[Math.max(0, i - 1)]?.path ?? null;
   }
 
-  async runLint(): Promise<void> {
+  /** The full check; `quiet` leaves the panes as they are. */
+  async runLint(quiet = false): Promise<void> {
     const folder = this.folder;
     if (!folder) return;
+    const n = ++this.#lints;
     this.linting = true;
+    plugins.check();
     try {
       const result = await call(commands.engineLint(folder));
+      // A check asked for since then knows more.
+      if (n !== this.#lints) return;
       if (this.folder === folder) this.lint = result;
+      if (result.diagnostics.some((d) => d.severity === "error") && !quiet) this.panel ??= "problems";
+      const wanted = [...new Set(result.diagnostics.flatMap((d) => (d.feature ? [d.feature] : [])))];
+      if (this.#wantsFeatures && this.folder === folder) {
+        this.#wantsFeatures = false;
+        if (wanted.length > 0) await this.addFeatures(wanted);
+      }
       call(commands.engineProjects())
         .then((p) => (this.projects = p))
         .catch(() => {});
     } catch {
       // call() reported it.
     } finally {
-      this.linting = false;
+      if (n === this.#lints) this.linting = false;
     }
+  }
+
+  /** Turns on parts of QuarterMaster in the mod's mod.json, then checks the mod again. */
+  async addFeatures(names: string[]): Promise<void> {
+    const folder = this.folder;
+    if (!folder) return;
+    if (this.files.some((f) => f.path === "mod.json" && isDirty(f)) && !(await this.save("mod.json"))) return;
+    if (!(await call(commands.engineAddFeatures(folder, names)))) return;
+    await this.reload("mod.json");
+    const result = await call(commands.engineLint(folder));
+    if (this.folder === folder) this.lint = result;
   }
 
   async create(path: string, folder: boolean): Promise<void> {
@@ -365,9 +733,40 @@ class EngineStore {
     if (!folder) await this.open(path);
   }
 
+  /** Brings files from outside into a folder of the mod; gives their paths there. */
+  async importFiles(into: string, files: EngineImport[]): Promise<string[]> {
+    const mod = this.folder;
+    if (!mod || files.length === 0) return [];
+    const made = await call(commands.engineFilesImport(mod, into, files));
+    await this.loadTree();
+    return made;
+  }
+
+  /** Brings files in where a mod keeps their kind: the folder its others are in, else the usual one. */
+  async bring(files: EngineImport[]): Promise<string[]> {
+    const into = new Map<string, EngineImport[]>();
+    for (const f of files) {
+      const kind = /\.(png|jpe?g|bmp)$/i.test(f.name) ? /\.(png|jpe?g|bmp)$/i : /\.(ogg|wav|mp3|flac)$/i.test(f.name) ? /\.(ogg|wav|mp3|flac)$/i : null;
+      const folder = !kind ? "" : (this.#usual(kind) ?? (/\.(png|jpe?g|bmp)$/i.test(f.name) ? "images" : "sounds"));
+      into.set(folder, [...(into.get(folder) ?? []), f]);
+    }
+    const made: string[] = [];
+    for (const [folder, some] of into) made.push(...(await this.importFiles(folder, some)));
+    if (made.length > 0) toasts.info(tr("engine.brought", { files: made.join(", ") }));
+    return made;
+  }
+
+  /** The folder most of the mod's files of a kind are in. */
+  #usual(kind: RegExp): string | null {
+    const count = new Map<string, number>();
+    for (const e of this.tree) if (!e.folder && kind.test(e.path) && e.path.includes("/")) count.set(e.path.slice(0, e.path.lastIndexOf("/")), (count.get(e.path.slice(0, e.path.lastIndexOf("/"))) ?? 0) + 1);
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  }
+
   async rename(from: string, to: string): Promise<void> {
     const mod = this.folder;
     if (!mod) return;
+    const named = await call(commands.engineRenamePath(mod, this.unsaved, from, to));
     await call(commands.engineFileRename(mod, from, to));
     // Open tabs under the old name follow it.
     for (const f of this.files) {
@@ -378,6 +777,9 @@ class EngineStore {
       }
     }
     await this.loadTree();
+    if (named.length === 0) return;
+    await this.put(named.map((t) => ({ ...t, path: t.path === from || t.path.startsWith(`${from}/`) ? to + t.path.slice(from.length) : t.path })));
+    toasts.info(tr("engine.path_changed", { files: named.map((t) => t.path).join(", ") }));
   }
 
   async remove(path: string): Promise<void> {
@@ -400,8 +802,9 @@ class EngineStore {
    * Opens the template dialog once unsaved edits are settled: a new mod would close the open
    * one, and an example may add to its open files.
    */
-  async openTemplates(mode: "new" | "add"): Promise<void> {
+  async openTemplates(mode: "new" | "add", at: string | null = null): Promise<void> {
     if (!(await this.confirmLeave())) return;
+    this.templateAsked = at;
     this.templateDialog = mode;
   }
 
@@ -446,30 +849,34 @@ class EngineStore {
   }
 
   /**
-   * Shows a mod in the Mod Engine: a workspace mod's folder to edit, else the library copy
+   * Shows a mod in QM Engine: a workspace mod's folder to edit, else the library copy
    * read-only. Unsaved edits are settled first.
    */
   async openMod(mod: { id: string; name: string; version: string }, workspace: boolean): Promise<void> {
-    if (!(await this.confirmLeave())) return;
+    const open = this.folder && this.projects?.projects.find((x) => x.folder === this.folder)?.id;
+    if (!(workspace && open === mod.id) && !(await this.confirmLeave())) return;
     if (workspace) {
       if (!this.projects) await this.load();
       const p = this.projects?.projects.find((x) => x.id === mod.id);
       if (p) {
-        await this.select({ kind: "workspace", folder: p.folder });
-        await app.goTo("engine");
+        if (this.folder !== p.folder) await this.select({ kind: "workspace", folder: p.folder });
         return;
       }
     }
     await this.select({ kind: "library", id: mod.id, version: mod.version, name: mod.name });
-    await app.goTo("engine");
   }
 
-  /** Opens a workspace mod's patch in the Patch Studio (from the mod's Patches tab). */
-  async openPatch(mod: { id: string; name: string; version: string }, patchId: string): Promise<void> {
-    await this.openMod(mod, true);
+  /** What the launcher asked for: a mod, and a patch of it in the Patch Studio. */
+  async openAsked(what: EngineOpen): Promise<void> {
+    await this.openMod(what, what.workspace);
+    if (what.patch) await this.openPatch(what, what.patch);
+  }
+
+  async openPatch(mod: { id: string }, patchId: string): Promise<void> {
     const folder = this.folder;
     if (!folder) return;
-    this.view = "studio";
+    this.show("studio");
+    if (studio.dirty && !(await this.confirmLeave())) return;
     await studio.load(folder);
     const bare = (id: string) => (id.startsWith(`${mod.id}:`) ? id.slice(mod.id.length + 1) : id);
     const p = studio.patches?.patches.find((x) => x.draft.id === patchId || bare(x.draft.id) === bare(patchId));
@@ -480,13 +887,13 @@ class EngineStore {
   /** Shows an image of the open workspace mod in the sprite line-up. */
   openSprite(path: string): void {
     if (!this.folder) return;
-    this.view = "sprites";
+    this.show("sprites");
     sprites.request = path;
   }
 
   /** Shows `line` of `path` in the editor (the file opens when it is not). */
-  jumpTo(path: string, line: number): void {
-    this.jumpRequest = { path, line, seq: ++this.#jumpSeq };
+  jumpTo(path: string, line: number, column: number | null = null, focus = true, near = false): void {
+    this.jumpRequest = { path, line, column, focus, near, seq: ++this.#jumpSeq };
   }
 
   async loadTestPlan(): Promise<void> {
@@ -496,14 +903,26 @@ class EngineStore {
     if (this.folder === folder) this.testPlan = plan;
   }
 
+  /** Test in game: what stands in its way is said in the panel. */
+  async test(): Promise<void> {
+    if (this.testPlan?.blocked) {
+      this.panel = "test";
+      return;
+    }
+    await this.startTest();
+  }
+
   /** Runs the test once unsaved edits are settled, so the game runs what the editor shows. */
   async startTest(): Promise<void> {
     const folder = this.folder;
     if (!folder) return;
-    if (!(await this.confirmLeave())) return;
+    if (!(await this.onDisk())) return;
+    this.testRun = null;
     const status = await call(commands.engineTestLaunch(folder), { expect: ["invalid_input", "conflict"] });
     game.started(status);
-    this.showTest = true;
+    this.panel = "test";
+    const runs = status.profile_id ? await call(commands.runsList(status.profile_id)).catch(() => []) : [];
+    this.testRun = runs[0]?.run_id ?? null;
   }
 
   async reveal(): Promise<void> {
@@ -512,12 +931,13 @@ class EngineStore {
   }
 
   handle(e: QmEvent): void {
-    // Nothing to keep current until the Mod Engine has been opened.
+    // Nothing to keep current until QM Engine has been opened.
     if (this.projects === null) return;
     if (e.type === "invalidated" && (e.scope === "settings" || e.scope === "mods")) this.load().catch(() => {});
     if (e.type !== "workspace_changed") return;
     sprites.handle(e);
     structures.handle(e);
+    mapEdits.handle(e);
     if (this.folder !== e.folder) {
       // Another mod changed: only the list may differ (a new mod.json, a new folder).
       this.load().catch(() => {});
@@ -545,12 +965,25 @@ class EngineStore {
     if (isDirty(f)) {
       f.changedOnDisk = true;
     } else {
-      Object.assign(f, { text: disk.text, savedText: disk.text, hash: disk.hash, crlf: disk.crlf, bom: disk.bom });
-      f.docVersion++;
+      this.#step(f, disk.text);
+      Object.assign(f, { savedText: disk.text, hash: disk.hash, crlf: disk.crlf, bom: disk.bom });
       this.scheduleCheck(path, 0);
     }
   }
 }
+
+/** A JSON file's text with keys set or taken out; its other keys keep their order. */
+function withJson(text: string, edits: FieldEdit[]): string {
+  let doc = JSON.parse(text) as Obj;
+  for (const e of edits) doc = e.value === null ? unsetAt(doc, e.key, 0) : setAt(doc, e.key, e.value as Json);
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/** What a file the inspector makes starts with, so other editors know its keys. */
+const HEADS: Record<string, string> = {
+  "qm.toml": "#:schema https://gamiseus.github.io/schemas/qm.schema.json\n",
+  "structures.toml": "#:schema https://gamiseus.github.io/schemas/structures.schema.json\n",
+};
 
 function kindOf(path: string): EngineEntry["kind"] {
   const l = languageOf(path);

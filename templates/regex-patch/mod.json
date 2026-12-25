@@ -9,5 +9,5 @@
   ],
   "description": "Regex patches: a number in the game's code set from a variable, and a line added inside a function.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0"
 }

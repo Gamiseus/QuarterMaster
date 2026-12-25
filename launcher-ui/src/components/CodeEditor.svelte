@@ -52,13 +52,20 @@
     problems?: EditorProblem[];
     complete?: CompletionSource;
     /** Moves the cursor there and scrolls it into view; a new `seq` repeats the jump. */
-    jump?: { offset: number; seq: number } | null;
+    jump?: { offset: number; seq: number; focus?: boolean; near?: boolean } | null;
     onchange?: (text: string) => void;
     onsave?: () => void;
+    /** Who keeps the steps to take back, when it is not the editor: its text is changed elsewhere too. */
+    onundo?: () => void;
+    onredo?: () => void;
     /** Lines drawn with a background, such as the lines a patch anchors on. */
     lineMarks?: LineMark[];
     /** The lines the selection covers, each time it changes (1-based, inclusive). */
     onselectlines?: (range: { from: number; to: number }) => void;
+    /** The cursor's line, where whoever writes put it. */
+    oncursor?: (line: number) => void;
+    /** F12 or Ctrl and a click: what is written there, and the key it is the value of. */
+    ongo?: (what: string, key: string) => void;
   }
 
   let {
@@ -72,8 +79,12 @@
     jump = null,
     onchange,
     onsave,
+    onundo,
+    onredo,
     lineMarks = [],
     onselectlines,
+    oncursor,
+    ongo,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -162,6 +173,17 @@
     return source ? autocompletion({ override: [source], activateOnTyping: true }) : [];
   }
 
+  /** The quoted text or the name at a place, whole. */
+  function goAt(v: EditorView, at: number): boolean {
+    if (!ongo) return false;
+    const line = v.state.doc.lineAt(at);
+    const on = [...line.text.matchAll(/"([^"]*)"|'([^']*)'|[\p{L}_][\p{L}\p{N}_.:]*/gu)].find((m) => line.from + m.index <= at && at <= line.from + m.index + m[0].length);
+    const what = on?.[1] ?? on?.[2] ?? on?.[0];
+    if (!on || !what) return false;
+    ongo(what, /([\w-]+)\s*=[^=]*$/.exec(line.text.slice(0, on.index))?.[1] ?? "");
+    return true;
+  }
+
   function stateFor(doc: string): EditorState {
     return EditorState.create({
       doc,
@@ -169,7 +191,7 @@
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
-        history(),
+        onundo ? [] : history(),
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
@@ -187,14 +209,30 @@
         EditorView.contentAttributes.of({ "aria-label": label }),
         keymap.of([
           { key: "Mod-s", preventDefault: true, run: () => (onsave?.(), true) },
+          { key: "F12", run: (v) => goAt(v, v.state.selection.main.head) },
           ...closeBracketsKeymap,
-          ...defaultKeymap,
+          // Alt and an arrow go back and forward in the window.
+          ...defaultKeymap.filter((k) => !/^Alt-Arrow(Left|Right)$/.test(k.key ?? "")),
           ...searchKeymap,
-          ...historyKeymap,
+          ...(onundo
+            ? [
+                { key: "Mod-z", preventDefault: true, run: () => (onundo(), true) },
+                { key: "Mod-y", preventDefault: true, run: () => (onredo?.(), true) },
+                { key: "Mod-Shift-z", preventDefault: true, run: () => (onredo?.(), true) },
+              ]
+            : historyKeymap),
           ...completionKeymap,
           indentWithTab,
         ]),
+        EditorView.domEventHandlers({
+          mousedown: (e, v) => {
+            if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return false;
+            const at = v.posAtCoords({ x: e.clientX, y: e.clientY });
+            return at !== null && goAt(v, at);
+          },
+        }),
         EditorView.updateListener.of((u) => {
+          if (oncursor && !replacing && (u.docChanged || u.transactions.some((t) => t.isUserEvent("select")))) oncursor(u.state.doc.lineAt(u.state.selection.main.head).number);
           if (u.docChanged && !replacing) onchange?.(u.state.doc.toString());
           if (u.selectionSet && !replacing && onselectlines && u.transactions.some((t) => t.isUserEvent("select") || t.isUserEvent("select.pointer"))) {
             const sel = u.state.selection.main;
@@ -236,6 +274,22 @@
     untrack(() => applyProblems(problems));
   });
 
+  // The same document changed elsewhere (the inspector, a step taken back, the file on disk): only
+  // what differs is replaced, so the cursor and the place on screen stay.
+  $effect(() => {
+    const next = text;
+    if (!view || !onundo) return;
+    const now = view.state.doc.toString();
+    if (now === next) return;
+    let from = 0;
+    while (from < now.length && now[from] === next[from]) from++;
+    let end = 0;
+    while (end < now.length - from && end < next.length - from && now[now.length - 1 - end] === next[next.length - 1 - end]) end++;
+    replacing = true;
+    view.dispatch({ changes: { from, to: now.length - end, insert: next.slice(from, next.length - end) } });
+    replacing = false;
+  });
+
   $effect(() => {
     const l = language;
     view?.dispatch({ effects: lang.reconfigure(languageExtension(l)) });
@@ -264,9 +318,9 @@
     const j = jump;
     if (!view || !j) return;
     const at = Math.min(j.offset, view.state.doc.length);
-    view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, j.near ? { y: "nearest", yMargin: 60 } : { y: "center" }) });
     // Only the editor scrolls; focusing must not move the screen around it.
-    view.contentDOM.focus({ preventScroll: true });
+    if (j.focus !== false) view.contentDOM.focus({ preventScroll: true });
   });
 </script>
 

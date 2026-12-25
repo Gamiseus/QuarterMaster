@@ -3,9 +3,10 @@
   import { Badge, Button, Callout, TextField } from "../../components/ui";
   import { call, errorText } from "../../lib/api";
   import { commands, type ReleaseInfo, type ReleaseZip } from "../../lib/bindings";
-  import { changelogLines, publishSnippet, registryText, releasePageUrl } from "../../lib/engine/release";
+  import { changeLines, changelogLines, registryText, releasePageUrl } from "../../lib/engine/release";
   import { openExternal } from "../../lib/external";
   import { formatBytes } from "../../lib/saves/format";
+  import { engine } from "../../lib/stores/engine.svelte";
   import { toasts } from "../../lib/stores/toasts.svelte";
 
   interface Props {
@@ -21,10 +22,30 @@
   let busy = $state(false);
   let zip = $state<ReleaseZip | null>(null);
   let packError = $state<string | null>(null);
+  /** The [publish] table to be: where the mod is published and its line in the list. */
+  let repository = $state("");
+  let summary = $state("");
+  const repo = $derived(repository.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/i, ""));
 
   async function load() {
     info = await call(commands.releaseInfo(folder));
     zip = info.last_zip;
+    repository ||= info.repository ?? "";
+  }
+
+  /** Writes [publish] into qm.toml, saved at once: the release reads the files on disk. */
+  async function publish() {
+    if (!info) return;
+    busy = true;
+    try {
+      const values = { repository: repo, asset: info.asset_name, ...(summary.trim() ? { summary: summary.trim() } : {}) };
+      await engine.setFields("qm.toml", async () => ({ key: ["publish"], first: [] }), Object.entries(values).map(([k, value]) => ({ key: [k], value })));
+      if (await engine.save("qm.toml")) await load();
+    } catch {
+      // call() reported it.
+    } finally {
+      busy = false;
+    }
   }
 
   $effect(() => {
@@ -32,6 +53,7 @@
     prepared = false;
     version = "";
     notes = "";
+    repository = summary = "";
     packError = null;
     load().catch(() => {});
   });
@@ -45,12 +67,30 @@
   async function prepare() {
     busy = true;
     try {
+      if (!(await engine.onDisk())) return;
       await call(commands.releasePrepare(folder, version.trim(), lines));
       prepared = true;
-      await load();
+      await Promise.all([load(), engine.load()]);
       // A zip of the version before is not this release's.
       if (zip && zip.version !== version.trim()) zip = null;
       toasts.info(t("modengine.release_view.versioned", { name: info?.name ?? folder, version: version.trim() }));
+    } catch {
+      // call() reported it.
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Adds a line for each thing that is not as it is in the last zip. */
+  async function suggest() {
+    busy = true;
+    try {
+      if (!(await engine.onDisk())) return;
+      const found = changeLines(await call(commands.releaseChanges(folder)));
+      const have = new Set(lines);
+      const more = found.filter((l) => !have.has(l));
+      notes = [...lines, ...more].join("\n");
+      toasts.info(found.length === 0 ? t("modengine.release_view.same_as_zip") : t("modengine.release_view.suggested", { count: more.length }));
     } catch {
       // call() reported it.
     } finally {
@@ -62,6 +102,7 @@
     busy = true;
     packError = null;
     try {
+      if (!(await engine.onDisk())) return;
       zip = await call(commands.releasePack(folder), { expect: ["invalid_input"] });
     } catch (e) {
       packError = errorText(e);
@@ -84,7 +125,7 @@
   {#if info}
     <ol class="steps">
       <li class="step">
-        <h2 class="qm-stencil head">{t("modengine.release_view.1_version")}</h2>
+        <h2 class="qm-band head">{t("modengine.release_view.1_version")}</h2>
         <p class="qm-muted">
           {mismatch
             ? t("modengine.release_view.now_mismatch", { version: current ?? t("setup.manual_install_dialog.no_version"), json: info.json_version, toml: info.toml_version })
@@ -101,19 +142,20 @@
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">{t("modengine.release_view.2_changelog")}</h2>
+        <h2 class="qm-band head">{t("modengine.release_view.2_changelog")}</h2>
         <label class="area">
           <span>{t("modengine.release_view.what_changed_one_line_each")}</span>
           <textarea rows="4" bind:value={notes} placeholder={t("modengine.release_view.what_a_player_notices_such")}></textarea>
         </label>
         <div class="row">
           <Button variant="primary" disabled={busy || !version.trim()} onclick={prepare}>{t("modengine.release_view.write_version_and_changelog")}</Button>
+          {#if zip && !prepared}<Button disabled={busy} title={t("modengine.release_view.suggest_title", { version: zip.version || zip.name })} onclick={suggest}>{t("modengine.release_view.suggest")}</Button>{/if}
           {#if prepared}<Badge tone="ok">{t("modengine.release_view.written")}</Badge>{/if}
         </div>
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">{t("modengine.release_view.3_check_and_pack")}</h2>
+        <h2 class="qm-band head">{t("modengine.release_view.3_check_and_pack")}</h2>
         <p class="qm-muted">{t("modengine.release_view.zip_text", { folder })}</p>
         <div class="row">
           <Button variant="primary" disabled={busy} aria-busy={busy} onclick={pack}>{t("modengine.release_view.check_and_pack")}</Button>
@@ -129,7 +171,7 @@
       </li>
 
       <li class="step">
-        <h2 class="qm-stencil head">{t("modengine.release_view.4_publish")}</h2>
+        <h2 class="qm-band head">{t("modengine.release_view.4_publish")}</h2>
         {#if info.repository}
           <p class="qm-muted">{t("modengine.release_view.github_text", { repo: info.repository })}</p>
           <div class="row">
@@ -141,14 +183,19 @@
               {t("modengine.release_view.open_new_release_page")}
             </Button>
           </div>
-        {:else}
-          <Callout tone="info" title={t("modengine.release_view.no_repository")}>{t("modengine.release_view.add_repository_to_the_publish")}</Callout>
         {/if}
         {#if !info.has_publish}
-          <p class="qm-muted">{t("modengine.release_view.to_be_listed_on_the")}</p>
-          <pre class="snippet">{publishSnippet(info.repository ?? "", info.asset_name)}</pre>
-          <Button size="sm" variant="ghost" onclick={() => copy(publishSnippet(info?.repository ?? "", info?.asset_name ?? ""), t("modengine.release_view.publish_table"))}>{t("common.copy")}</Button>
-          {@const reg = registryText(info.repository ?? "")}
+          <p class="qm-muted">{t("modengine.release_view.listed_with")}</p>
+          <div class="fields">
+            <TextField label={t("modengine.release_view.repository")} placeholder={t("modengine.common.such_as", { example: "your-name/your-repo" })} spellcheck="false" bind:value={repository} />
+            <TextField label={t("modengine.release_view.summary")} maxlength={200} bind:value={summary} />
+          </div>
+          <div class="row">
+            <Button disabled={busy || !/^[\w.-]+\/[\w.-]+$/.test(repo)} aria-busy={busy} onclick={publish}>{t("modengine.release_view.put_in_qm_toml")}</Button>
+          </div>
+        {/if}
+        {#if info.has_publish || info.repository}
+          {@const reg = registryText(info.repository ?? repo)}
           <p class="qm-muted">{t("modengine.release_view.register_text", { file: reg.file })}</p>
           <pre class="snippet">{reg.text}</pre>
           <Button size="sm" variant="ghost" onclick={() => copy(reg.text, t("modengine.release_view.registry_line"))}>{t("common.copy")}</Button>
@@ -165,14 +212,15 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding-right: var(--qm-space-2);
+    padding: var(--qm-space-3);
+    container-type: inline-size;
   }
 
   .steps {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-5);
-    max-width: calc(var(--qm-detail-w) * 1.4);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--qm-text-13) * 34)), 1fr));
+    align-items: start;
+    gap: var(--qm-space-3);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -181,17 +229,38 @@
   .step {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: var(--qm-space-2);
+    min-width: 0;
+    padding-bottom: var(--qm-space-3);
+    border: 1px solid var(--qm-border);
+    border-radius: var(--qm-radius-md);
+    background: var(--qm-canvas);
+  }
+
+  .step > :global(:not(.qm-band)) {
+    margin-inline: var(--qm-space-3);
+  }
+
+  .step > :global(button) {
+    align-self: flex-start;
   }
 
   .head {
     margin: 0;
-    font-size: var(--qm-text-14);
+    font-size: var(--qm-text-13);
+    font-weight: 600;
+  }
+
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr));
+    gap: var(--qm-space-2) var(--qm-space-3);
   }
 
   .step p {
-    margin: 0;
     font-size: var(--qm-text-13);
+    margin-block: 0;
   }
 
   .row {
@@ -202,7 +271,7 @@
   }
 
   .field {
-    width: 10rem;
+    width: calc(var(--qm-text-13) * 12.3);
   }
 
   .area {

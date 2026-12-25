@@ -533,9 +533,11 @@ Function QmFinishLeave
   ${If} $0 != ${BST_CHECKED}
     !if "${STARTMENUFOLDER}" != ""
       Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+      Delete "$SMPROGRAMS\$AppStartMenuFolder\QM Engine.lnk"
       RMDir "$SMPROGRAMS\$AppStartMenuFolder"
     !else
       Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+      Delete "$SMPROGRAMS\QM Engine.lnk"
     !endif
   ${EndIf}
 FunctionEnd
@@ -1001,6 +1003,7 @@ Section Uninstall
     Pop $0
     ${If} $0 = 1
       !insertmacro UnpinShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+      Delete "$SMPROGRAMS\$AppStartMenuFolder\QM Engine.lnk"
       Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
       RMDir "$SMPROGRAMS\$AppStartMenuFolder"
     ${EndIf}
@@ -1008,6 +1011,7 @@ Section Uninstall
     Pop $0
     ${If} $0 = 1
       !insertmacro UnpinShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+      Delete "$SMPROGRAMS\QM Engine.lnk"
       Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
     ${EndIf}
 
@@ -1119,9 +1123,11 @@ Function CreateOrUpdateStartMenuShortcut
     CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
     CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\QM Engine.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "--engine"
   !else
     CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro SetLnkAppUserModelId "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\QM Engine.lnk" "$INSTDIR\${MAINBINARYNAME}.exe" "--engine"
   !endif
 FunctionEnd
 

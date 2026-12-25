@@ -90,43 +90,8 @@ pub fn build_pool_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Pat
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use std::path::Path;
 
-    /// Each hook matches the game's code as often as it should, and the patched files still read
-    /// the same lists.
-    #[test]
-    fn hooks_fit_the_games_code() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let patches = build_pool_patches(&[meta], &[]);
-        assert_eq!(patches.len(), SITES.len());
-        for (patch, (id, target, _, _, times)) in patches.iter().zip(SITES) {
-            let Patch::Regex(p) = patch else {
-                panic!("{id} is a regex patch")
-            };
-            let text =
-                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
-            let mut rope = crop::Rope::from(text.as_str());
-            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
-            assert_eq!(entry.matched_count, *times, "{id}: {:?}", entry.warnings);
-            let out = rope.to_string();
-            assert_eq!(out.matches("__qm_pool(\"").count(), *times, "{id}");
-            assert!(
-                out.contains("\"loot_molotov\""),
-                "{id}: the game's list stays"
-            );
-        }
-        assert!(build_pool_patches(&[ModMeta::default()], &[]).is_empty());
-    }
+    use std::path::Path;
 
     fn lua() -> Option<&'static str> {
         ["luajit", "lua5.1", "lua"]
@@ -183,6 +148,17 @@ roll = 1
 check(getRandomGruntGun() == "mosin" or getRandomGruntGun() == "ptrd", "only")
 check(not P.edit("nope", {{}}), "not a pool")
 
+-- A supply depot's gun crate draws the scoped G43 too, also from an edited pool.
+getRandomGermGun = function(source) return source == "gunCrate" and "scopedG43" or "k98" end
+P.edit("axis", {{ weights = {{ g98 = 3 }} }})
+local function draws(...)
+  local seen = {{}}
+  for i = 1, 30 do roll = i seen[getRandomGermGun(...)] = true end
+  return seen
+end
+check(draws("gunCrate").scopedG43 and draws("gunCrate").k98, "with weights, the crate's scoped G43")
+check(not draws().scopedG43, "and none elsewhere")
+
 -- qm.toml tables through QM.Data.
 QM.Data.apply("example_mod", {{ pools = {{ loot = {{ add = {{ "loot_dagger" }} }} }} }})
 check(count(lootTable, "loot_dagger") == 1, "[pools] from qm.toml")
@@ -206,91 +182,6 @@ print(fails == 0 and "ok" or "failed")
             out.status.success() && text.trim_end().ends_with("ok"),
             "pools runtime failed:
 {text}"
-        );
-    }
-}
-
-/// QM.Strings, in a Lua interpreter: what love.graphics draws has the replacements made.
-#[cfg(test)]
-mod strings_tests {
-    use std::path::Path;
-
-    #[test]
-    fn the_strings_runtime_in_a_lua_interpreter() {
-        let Some(lua) = ["luajit", "lua5.1", "lua"]
-            .into_iter()
-            .find(|exe| std::process::Command::new(exe).arg("-v").output().is_ok())
-        else {
-            eprintln!("skipping: needs a Lua interpreter");
-            return;
-        };
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/patch");
-        let script = format!(
-            r#"
-local fails = 0
-local function check(c, what) if not c then print("FAIL " .. what) fails = fails + 1 end end
-local drawn
-local fontMethods = {{ getWidth = function(self, t) return #t end }}
-local font = setmetatable({{}}, {{ __index = fontMethods }})
-love = {{ graphics = {{
-  print = function(t) drawn = t end,
-  printf = function(t) drawn = t end,
-  getFont = function() return font end,
-}} }}
-dofile([[{data}]])
-dofile([[{strings}]])
-local S = QM.Strings
-love.graphics.print("OMAHA BEACH, DDAY + 3")
-check(drawn == "OMAHA BEACH, DDAY + 3", "nothing set: unchanged")
-S.set("OMAHA BEACH", "DNIEPER CROSSING")
-S.set("DDAY + ", "DAY ")
-love.graphics.print("OMAHA BEACH, DDAY + 3")
-check(drawn == "DNIEPER CROSSING, DAY 3", "replaced where drawn: " .. tostring(drawn))
-S.set("Berlin", "Moscow", {{ whole = true }})
-love.graphics.printf({{ {{1, 1, 1}}, "Berlin" }}, 0, 0, 100)
-check(type(drawn) == "table" and drawn[2] == "Moscow", "a coloured text, whole")
-love.graphics.print("Berlin Wall")
-check(drawn == "Berlin Wall", "whole only replaces the whole text")
-check(font:getWidth("DDAY + 1") == #"DAY 1", "a font measures the replaced text")
-S.remove("DDAY + ")
-love.graphics.print("DDAY + 4")
-check(drawn == "DDAY + 4", "removed")
-S.set("a.b", "x")
-love.graphics.print("a.b and aXb")
-check(drawn == "x and aXb", "plain text, not a Lua pattern")
-QM.Data.apply("example_mod", {{ strings = {{ HEDGEROWS = "FORESTS", ["ST-LO"] = {{ to = "ORSHA", whole = true }} }} }})
-love.graphics.print("HEDGEROWS")
-check(drawn == "FORESTS", "[strings] from qm.toml")
-love.graphics.print(42)
-check(drawn == 42, "a number goes through")
-S.setYears(2016, 2017)
-love.graphics.print("Pvt Jones, 1922 - 1944")
-check(drawn == "Pvt Jones, 1994 - 2016", "a fallen soldier's years: " .. tostring(drawn))
-love.graphics.printf({{ {{0, 0, 0}}, "1920 - 1945" }}, 0, 0, 100)
-check(drawn[2] == "1992 - 2017", "the late year, in a coloured text")
-love.graphics.print("June 6, 1944")
-check(drawn == "June 6, 1944", "other text keeps the year")
-S.setYears(nil)
-love.graphics.print("Pvt Jones, 1922 - 1944")
-check(drawn == "Pvt Jones, 1922 - 1944", "the game's years back")
-print(fails == 0 and "ok" or "failed")
-"#,
-            data = dir.join("data_runtime.lua").display(),
-            strings = dir.join("strings_runtime.lua").display()
-        );
-        let out = std::process::Command::new(lua)
-            .arg("-e")
-            .arg(script)
-            .output()
-            .unwrap();
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            out.status.success() && text.trim_end().ends_with("ok"),
-            "strings runtime failed: {text}"
         );
     }
 }

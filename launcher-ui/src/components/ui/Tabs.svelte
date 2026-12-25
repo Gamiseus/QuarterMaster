@@ -81,23 +81,23 @@
   }
 
   :global(.qm-tab-list) {
-    flex: none;
     display: flex;
-    gap: var(--qm-space-1);
-    border-bottom: 1px solid var(--qm-border);
+    flex: none;
+    flex-wrap: wrap;
+    column-gap: 18px;
+    box-shadow: inset 0 -1px var(--qm-border);
   }
 
+  /* Words that switch what is shown, with a line under the open one. */
   :global(.qm-tab) {
-    margin-bottom: -1px;
-    padding: var(--qm-space-2) var(--qm-space-4);
+    min-height: calc(var(--qm-row-h) + var(--qm-space-1));
+    padding: 0;
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--qm-text-muted);
     font-size: var(--qm-text-13);
-    transition:
-      color var(--qm-dur-fast) var(--qm-ease),
-      border-color var(--qm-dur-fast) var(--qm-ease);
+    white-space: nowrap;
   }
 
   :global(.qm-tab:hover) {
@@ -105,7 +105,7 @@
   }
 
   :global(.qm-tab[aria-selected="true"]) {
-    border-bottom-color: var(--qm-accent);
+    border-bottom-color: var(--qm-text);
     color: var(--qm-text);
   }
 </style>

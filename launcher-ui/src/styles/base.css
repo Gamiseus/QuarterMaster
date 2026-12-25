@@ -11,7 +11,7 @@ body {
 }
 
 body {
-  background: var(--qm-bg);
+  background: var(--qm-canvas);
   color: var(--qm-text);
   font-family: var(--qm-font-sans);
   font-size: var(--qm-text-14);
@@ -42,23 +42,23 @@ body {
   scrollbar-gutter: stable;
 }
 
+/* Rows that reach the region's edges: no strip beside them where the scrollbar would be. */
+.qm-scroll.edge {
+  scrollbar-gutter: auto;
+}
+
 h1,
 h2,
 h3,
-.qm-stencil {
+.qm-heading {
   margin: 0;
-  font-family: var(--qm-font-stencil);
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
+  font-size: var(--qm-text-14);
+  font-weight: 600;
 }
 
 h1 {
+  font-family: var(--qm-font-display);
   font-size: var(--qm-text-20);
-}
-
-h2 {
-  font-size: var(--qm-text-16);
 }
 
 button {
@@ -79,21 +79,214 @@ button:disabled {
 code,
 pre {
   font-family: var(--qm-font-mono);
+  font-weight: 350;
 }
 
-.qm-btn {
+::selection {
+  background: var(--qm-text-muted);
+  color: var(--qm-canvas);
+}
+
+/* The band at the top of a section or of a pane: its name on the left, its buttons on the right. */
+.qm-band {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--qm-space-1) var(--qm-space-3);
+  min-height: calc(var(--qm-row-h) + 6px);
+  padding: 3px var(--qm-space-3);
+  border-bottom: 1px solid var(--qm-border);
+  background: var(--qm-band);
+}
+
+/* Buttons that pick one of several views, joined into one control. */
+.qm-segments {
   display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--qm-edge);
+  border-radius: var(--qm-radius-sm);
+}
+
+.qm-segments.qm-segments > button {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.qm-segments.qm-segments > button:hover {
+  background: var(--qm-hover);
+}
+
+.qm-segments.qm-segments > button + button {
+  border-left: 1px solid var(--qm-edge);
+}
+
+.qm-segments.qm-segments > button[aria-pressed="true"] {
+  background: var(--qm-raised);
+  color: var(--qm-text);
+  font-weight: 600;
+}
+
+.qm-segments.qm-segments > button:focus-visible {
+  box-shadow: inset var(--qm-focus-ring);
+}
+
+/* A tool of QM Engine: a bar of controls, what it draws, and a line of help at the foot. */
+.qm-tool {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.qm-tool-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--qm-space-1) var(--qm-space-3);
+  padding: var(--qm-space-1) var(--qm-space-2);
+  border-bottom: 1px solid var(--qm-border);
+  background: var(--qm-popover);
+  font-size: var(--qm-text-12);
+}
+
+/* Lists in the bar keep to one line; the whole name shows on hover. */
+.qm-tool-bar .qm-select-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qm-tool-foot {
+  flex: none;
+  max-height: min(25%, 5em);
+  margin: 0;
+  overflow: auto;
+  padding: var(--qm-space-1) var(--qm-space-3);
+  border-top: 1px solid var(--qm-border);
+  color: var(--qm-text-muted);
+  font-size: var(--qm-text-12);
+}
+
+/* The panel's part that scrolls, above its foot. */
+.qm-panel-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+/* Short boxes with their names, as many beside each other as there is room for. */
+.qm-nums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr));
+  gap: var(--qm-space-1) var(--qm-space-3);
+}
+
+.qm-nums label {
+  display: grid;
+  grid-template-columns: minmax(2.4em, max-content) minmax(3.5em, 1fr);
   align-items: center;
   gap: var(--qm-space-2);
-  padding: var(--qm-space-2) var(--qm-space-4);
-  border: 1px solid var(--qm-border);
-  border-radius: var(--qm-radius-sm);
-  background: var(--qm-surface-raised);
-  transition: background var(--qm-dur-fast) var(--qm-ease), border-color var(--qm-dur-fast) var(--qm-ease);
 }
 
-.qm-btn:hover:not(:disabled) {
-  border-color: var(--qm-accent);
+.qm-nums label > span {
+  color: var(--qm-text-muted);
+}
+
+:where(.qm-panel-body) :where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea),
+.qm-field {
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--qm-row-h) - 4px);
+  padding: 0 var(--qm-space-2);
+  border: 1px solid var(--qm-edge);
+  border-radius: var(--qm-radius-sm);
+  background: var(--qm-field);
+  color: var(--qm-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A check box; Checkbox and Switch share it. */
+.qm-check {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: var(--qm-control-box);
+  height: var(--qm-control-box);
+  margin: 0;
+  border: 1.5px solid var(--qm-border-strong);
+  border-radius: 2px;
+  background: none;
+  cursor: pointer;
+}
+
+.qm-check:checked {
+  border-color: var(--qm-box);
+  background: var(--qm-box);
+}
+
+.qm-check:checked::before {
+  content: "";
+  width: calc(var(--qm-control-box) * .75);
+  height: calc(var(--qm-control-box) * .75);
+  background: var(--qm-tick);
+  clip-path: polygon(8% 52%, 19% 40%, 39% 61%, 81% 15%, 93% 26%, 40% 85%);
+}
+
+.qm-check:indeterminate::before {
+  content: "";
+  width: calc(var(--qm-control-box) * .5);
+  height: 2px;
+  background: var(--qm-text);
+}
+
+.qm-check:disabled {
+  opacity: .5;
+  cursor: default;
+}
+
+/* Words in a line of text that go somewhere. */
+.qm-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.qm-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+input[type="range"] {
+  appearance: none;
+  height: var(--qm-row-h);
+  margin: 0;
+  background: none;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--qm-border-strong);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 18px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--qm-text);
 }
 
 /* Hidden on screen, still read by screen readers. */
@@ -112,45 +305,15 @@ pre {
   color: var(--qm-text-muted);
 }
 
-.qm-card {
-  padding: var(--qm-space-4);
-  border: 1px solid var(--qm-border);
-  border-radius: var(--qm-radius-md);
-  background: var(--qm-surface);
-}
-
-.qm-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--qm-space-5);
-  padding: var(--qm-space-6);
-}
-
-/* Brass corner brackets (top-left and bottom-right); shared by Panel and Dialog.
-   The host must be positioned (Panel is relative, Dialog is fixed). */
-.qm-corners::before,
-.qm-corners::after {
-  content: "";
-  position: absolute;
-  width: var(--qm-space-3);
-  height: var(--qm-space-3);
-  border: 0 solid var(--qm-accent);
-  pointer-events: none;
-}
-
-.qm-corners::before {
-  top: calc(var(--qm-space-1) * -1);
-  left: calc(var(--qm-space-1) * -1);
-  border-top-width: 2px;
-  border-left-width: 2px;
-}
-
-.qm-corners::after {
-  right: calc(var(--qm-space-1) * -1);
-  bottom: calc(var(--qm-space-1) * -1);
-  border-right-width: 2px;
-  border-bottom-width: 2px;
-}
+/* A mod's colour (lib/stores/modcolours): what is inside draws it with var(--attr). */
+.qm-attr-1 { --attr: var(--qm-attr-1); }
+.qm-attr-2 { --attr: var(--qm-attr-2); }
+.qm-attr-3 { --attr: var(--qm-attr-3); }
+.qm-attr-4 { --attr: var(--qm-attr-4); }
+.qm-attr-5 { --attr: var(--qm-attr-5); }
+.qm-attr-6 { --attr: var(--qm-attr-6); }
+.qm-attr-7 { --attr: var(--qm-attr-7); }
+.qm-attr-8 { --attr: var(--qm-attr-8); }
 
 @media (prefers-reduced-motion: reduce) {
   * {

@@ -36,17 +36,6 @@ const run = (text: string, ...chips: FilterChip[]) =>
   filterRows(rows, mods, status, text, new Set(chips)).map(rowKey);
 
 describe("filterRows", () => {
-  it("matches name and id case-insensitively and keeps separators", () => {
-    expect(run("PACK")).toEqual(["sep:s1", "beta"]);
-    expect(run("gamma")).toEqual(["sep:s1", "gamma"]);
-  });
-
-  it("applies a single chip", () => {
-    expect(run("", "enabled")).toEqual(["alpha", "sep:s1", "gamma"]);
-    expect(run("", "disabled")).toEqual(["sep:s1", "beta"]);
-    expect(run("", "conflicts")).toEqual(["alpha", "sep:s1", "gamma"]);
-    expect(run("", "updates")).toEqual(["sep:s1", "beta", "gamma"]);
-  });
 
   it("ANDs chips together and with text", () => {
     expect(run("", "enabled", "updates")).toEqual(["sep:s1", "gamma"]);

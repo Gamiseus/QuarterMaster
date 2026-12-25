@@ -1,4 +1,4 @@
-/** Positions and languages for the Mod Engine's editor. Pure functions, unit-tested. */
+/** Positions and languages for QM Engine's editor. Pure functions, unit-tested. */
 
 export type EditorLanguage = "lua" | "toml" | "json" | "markdown" | "text";
 

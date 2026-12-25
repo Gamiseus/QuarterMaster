@@ -1,7 +1,7 @@
 <script lang="ts">
   import { qm, t } from "../../lib/i18n.svelte";
   import { IconMore } from "../../components/icons";
-  import { Badge, Button, ConfirmDialog, IconButton, Menu, Select, StencilHeading } from "../../components/ui";
+  import { Badge, Button, ConfirmDialog, IconButton, Menu, Select, Heading } from "../../components/ui";
   import type { SaveSlotSummary, SaveSummary } from "../../lib/bindings";
   import { dossierText } from "../../lib/saves/dossier";
   import { slotTags, tagText } from "../../lib/saves/tags";
@@ -38,6 +38,8 @@
 
   const p = $derived(slot.profile);
   const builtin = $derived(p.builtin ?? false);
+  /** The profiles that start the game on this slot. */
+  const players = $derived(profiles.list.filter((x) => (x.linked_save_profile_id ?? "") === p.id).map((x) => x.name));
   const startup = $derived(app.startupDone ? null : t("common.after_startup"));
   const vanillaMismatch = $derived(
     (p.id === "vanilla") !== (profiles.activeSummary?.is_builtin ?? false)
@@ -48,7 +50,7 @@
   );
   const switchBlocked = $derived(startup ?? (game.isBusy ? t("saves.slot_header.close_to_switch") : vanillaMismatch));
   const activeBusy = $derived(slot.is_active && game.isBusy);
-  const backupBlocked = $derived(startup ?? (activeBusy ? t("saves.common.close_to_back_up") : null));
+
   const cloneBlocked = $derived(startup ?? (activeBusy ? t("saves.slot_header.close_to_clone") : null));
   const resetBlocked = $derived(startup ?? (game.isBusy ? t("saves.slot_header.close_to_reset") : null));
   const cleanupBlocked = $derived(activeBusy ? t("saves.slot_header.close_to_clean") : null);
@@ -71,7 +73,7 @@
   }
 
   const switchSlot = () => act(() => saves.activate(p.id), t("saves.slot_header.switched", { name: p.name }));
-  const backUp = () => act(async () => void (await saves.backup(p.id, t("saves.common.manual_backup"))), t("saves.common.backed_up", { name: p.name }));
+
   const lock = () => act(() => saves.setLock(p.id, true), t("saves.slot_header.locked", { name: p.name }));
 
   async function exportDossier() {
@@ -122,12 +124,13 @@
 
 <header class="head">
   <div class="title">
-    <StencilHeading level={2}>{p.name}</StencilHeading>
+    <Heading level={1}>{p.name}</Heading>
     {#if slot.is_active}<Badge tone="accent">{t("saves.slot_header.active")}</Badge>{/if}
     {#each slotTags(p) as tag (tag.label)}
       <Badge tone={tag.tone} icon={false}>{tagText(tag.label)}</Badge>
     {/each}
   </div>
+  {#if players.length > 0}<p class="qm-muted reason">{t("saves.slot_header.played_by", { profiles: players.join(", ") })}</p>{/if}
   {#if slot.tamper_note}
     <p class="note" role="note">{qm(slot.tamper_note)}</p>
   {/if}
@@ -143,9 +146,7 @@
     <Button variant="primary" disabled={slot.is_active || switchBlocked !== null || busy} onclick={switchSlot}>
       {t("saves.slot_header.switch_to_this_slot")}
     </Button>
-    {#if builtin}
-      <Button disabled={backupBlocked !== null || busy} onclick={backUp}>{t("saves.slot_header.back_up_now")}</Button>
-    {:else}
+    {#if !builtin}
       <Button disabled={cloneBlocked !== null} onclick={() => (cloneOpen = true)}>{t("common.clone_more")}</Button>
       {#if p.locked_vanilla}
         <Button disabled={startup !== null || busy} onclick={() => (unlockOpen = true)}>{t("saves.slot_header.unlock")}</Button>
@@ -176,7 +177,7 @@
 
 <NameDialog
   bind:open={renameOpen}
-  title="Rename {p.name}"
+  title={t("saves.slot_header.rename_title", { name: p.name })}
   label={t("saves.slot_header.slot_name")}
   submitLabel={t("common.rename")}
   initial={p.name}
@@ -184,7 +185,7 @@
 />
 <NameDialog
   bind:open={cloneOpen}
-  title="Clone {p.name}"
+  title={t("saves.slot_header.clone_title", { name: p.name })}
   label={t("saves.slot_header.new_slot_name")}
   submitLabel={t("common.clone")}
   disabled={cloneBlocked !== null}
@@ -199,7 +200,7 @@
 />
 <ConfirmDialog
   bind:open={unlockOpen}
-  title="Unlock {p.name}?"
+  title={t("saves.slot_header.unlock_title", { name: p.name })}
   body={UNLOCK_WARNING}
   confirmLabel={t("saves.slot_header.unlock")}
   onconfirm={() => saves.setLock(p.id, false).then(() => toasts.info(t("saves.slot_header.unlocked", { name: p.name })))}
@@ -227,8 +228,8 @@
   .title {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--qm-space-2);
+    align-items: baseline;
+    gap: 0 var(--qm-space-3);
   }
 
   .actions {
@@ -239,7 +240,8 @@
   }
 
   .actions :global(.compare) {
-    width: calc(var(--qm-detail-w) * 0.6);
+    width: auto;
+    max-width: 100%;
   }
 
   .reason,

@@ -1,4 +1,5 @@
 //! Thin Tauri commands: each runs one `Service` call on the blocking pool.
+use crate::plugins::{PluginPlace, Plugins};
 use qm_core::handshake::{CrashReport, GluePatchEntry, StackMode};
 use qm_core::patch::order::OrderRule;
 use qm_core::patch::InsertPosition;
@@ -17,17 +18,24 @@ use qm_service::dto::{
 use qm_service::ops::crater::{CraterInfo, CraterSaveRequest, CraterSaved};
 use qm_service::ops::debris::{DebrisInfo, DebrisSaveRequest, DebrisSaved};
 use qm_service::ops::engine::{
-    EngineCheck, EngineFile, EngineLibraryMod, EngineLint, EngineProjects, EngineSymbol,
-    EngineTree, EngineWriteRequest,
+    EngineCheck, EngineFile, EngineImport, EngineLibraryMod, EngineLint, EngineProjects,
+    EngineSymbol, EngineTree, EngineWriteRequest,
 };
 use qm_service::ops::engine_test::EngineTestPlan;
 use qm_service::ops::extras::{FileView, LeftoverBackup, ModFileList};
+use qm_service::ops::fields::FieldChange;
+use qm_service::ops::game_values::GameThings;
 use qm_service::ops::languages::LanguageAdded;
 use qm_service::ops::map_edit::{MapLibraryGroup, MapPieceChoice, MapTypeDoc, MapTypeSaved};
 use qm_service::ops::map_preview::{MapGenerators, MapPreview, MapPreviewRequest};
 use qm_service::ops::map_types::MapTypesView;
 use qm_service::ops::modpacks::{ModpackPreview, ProfileCode};
-use qm_service::ops::release::{ReleaseInfo, ReleaseZip};
+use qm_service::ops::outline::{EngineOutline, EngineText, KeyStep, ThingKind};
+use qm_service::ops::painters::{PaintKind, Painters};
+use qm_service::ops::plugins::PluginInfo;
+use qm_service::ops::release::{ReleaseChange, ReleaseInfo, ReleaseZip};
+use qm_service::ops::rename::EngineRename;
+use qm_service::ops::search::{EngineHits, EngineSearch};
 use qm_service::ops::sprite_lineup::{
     SpriteCatalog, SpriteRef, SpriteSaveRequest, SpriteSaved, SpriteShelf, SpriteSource, SpriteUses,
 };
@@ -59,7 +67,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 
 const MSG_INTERNAL: &str = "Unexpected error. See the launcher log for details.";
 
@@ -189,19 +197,30 @@ pub async fn onboarding_complete(
     update_and_rewatch(&svc, &startup, move |s| s.onboarding_complete(patch)).await
 }
 
+fn open_folder(path: &std::path::Path) -> Result<(), QmError> {
+    std::process::Command::new(explorer_exe())
+        .arg(path)
+        .spawn()
+        .map(drop)
+        .map_err(|e| {
+            QmError::new(ErrorKind::Io, "Could not open Explorer.").with_details(e.to_string())
+        })
+}
+
+/// Opens a mod's folder in Explorer; the id is checked by the backend.
+#[tauri::command]
+#[specta::specta]
+pub async fn mod_reveal(svc: Svc<'_>, id: String) -> Result<(), QmError> {
+    run(&svc, move |s| open_folder(&s.mod_folder(&id)?)).await
+}
+
 /// Open one of a fixed set of folders in Explorer.
 #[tauri::command]
 #[specta::specta]
 pub async fn reveal(svc: Svc<'_>, kind: RevealKind) -> Result<(), QmError> {
     run(&svc, move |s| {
         let path = s.reveal_path(kind)?;
-        std::process::Command::new(explorer_exe())
-            .arg(&path)
-            .spawn()
-            .map(drop)
-            .map_err(|e| {
-                QmError::new(ErrorKind::Io, "Could not open Explorer.").with_details(e.to_string())
-            })
+        open_folder(&path)
     })
     .await
 }
@@ -327,6 +346,205 @@ pub async fn open_requests_take(
     Ok(std::mem::take(
         &mut *pending.0.lock().unwrap_or_else(|e| e.into_inner()),
     ))
+}
+
+/// Shows QM Engine's window, with a mod in it when one is given.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_window_open(
+    app: tauri::AppHandle,
+    what: Option<crate::windows::EngineOpen>,
+) -> Result<(), QmError> {
+    crate::windows::open_engine(&app, what)
+        .map_err(|e| QmError::new(ErrorKind::Internal, e.to_string()))
+}
+
+/// What QM Engine was asked to show since the last call.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_open_take(
+    pending: State<'_, crate::windows::EnginePending>,
+) -> Result<Option<crate::windows::EngineOpen>, QmError> {
+    Ok(pending.0.lock().unwrap_or_else(|e| e.into_inner()).take())
+}
+
+/// QM Engine's plugins, and which of them this project uses.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugins(svc: Svc<'_>, folder: String) -> Result<Vec<PluginInfo>, QmError> {
+    run(&svc, move |s| s.engine_plugins(&folder)).await
+}
+
+/// Turns a plugin on or off for a project.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_set(
+    svc: Svc<'_>,
+    folder: String,
+    id: String,
+    on: bool,
+    everywhere: bool,
+) -> Result<Vec<PluginInfo>, QmError> {
+    run(&svc, move |s| {
+        s.engine_plugin_set(&folder, &id, on, everywhere)
+    })
+    .await
+}
+
+/// Adds the plugin in a folder or a zip. Returns its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_add(
+    svc: Svc<'_>,
+    folder: String,
+    path: String,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_plugin_add(&folder, &path)).await
+}
+
+/// Makes a plugin to start from. Returns its id.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_new(
+    svc: Svc<'_>,
+    folder: String,
+    name: String,
+    in_mod: bool,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_plugin_new(&folder, &name, in_mod)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_remove(
+    app: tauri::AppHandle,
+    svc: Svc<'_>,
+    folder: String,
+    id: String,
+) -> Result<Vec<PluginInfo>, QmError> {
+    run(&svc, move |s| {
+        app.state::<Plugins>().stop(&id);
+        s.engine_plugin_remove(&folder, &id)
+    })
+    .await
+}
+
+/// Opens a plugin's folder in Explorer, or the folder plugins are kept in.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_reveal(
+    svc: Svc<'_>,
+    folder: String,
+    id: Option<String>,
+) -> Result<(), QmError> {
+    run(&svc, move |s| {
+        open_folder(&s.engine_plugin_folder(&folder, id.as_deref())?)
+    })
+    .await
+}
+
+/// The programs there are for pictures and for drawings, and the ones that were picked.
+#[tauri::command]
+#[specta::specta]
+pub async fn painters(svc: Svc<'_>) -> Result<Painters, QmError> {
+    run(&svc, |s| Ok(s.painters())).await
+}
+
+/// Picks the program pictures or drawings open in; without a path the one Windows has.
+#[tauri::command]
+#[specta::specta]
+pub async fn painter_set(
+    svc: Svc<'_>,
+    kind: PaintKind,
+    path: Option<String>,
+) -> Result<Painters, QmError> {
+    run(&svc, move |s| s.painter_set(kind, path.as_deref())).await
+}
+
+/// Opens a picture or drawing of the open mod in the picked program, or a sound or text in the
+/// program Windows has for it.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_file(svc: Svc<'_>, folder: String, path: String) -> Result<(), QmError> {
+    run(&svc, move |s| {
+        let file = s.engine_plugin_file(&folder, &path)?;
+        match s.painter_for(&file) {
+            Some(program) => crate::shell::open_file_in(program, file),
+            None => crate::shell::open_file(file),
+        }
+    })
+    .await
+}
+
+/// Has the open mod need another mod.
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_plugin_require(
+    svc: Svc<'_>,
+    folder: String,
+    id: String,
+    range: String,
+) -> Result<(), QmError> {
+    run(&svc, move |s| s.engine_plugin_require(&folder, &id, &range)).await
+}
+
+/// Starts a plugin for a project; `hello` is the first line it gets. Returns the number of this
+/// start, which its `qm://plugin` events carry.
+#[tauri::command]
+#[specta::specta]
+pub async fn plugin_start(
+    app: tauri::AppHandle,
+    svc: Svc<'_>,
+    folder: String,
+    id: String,
+    hello: String,
+) -> Result<u32, QmError> {
+    run(&svc, move |s| {
+        let with = s.engine_plugin_start(&folder, &id)?;
+        app.state::<Plugins>().start(&app, &id, &with, &hello)
+    })
+    .await
+}
+
+/// One line of JSON to a running plugin.
+#[tauri::command]
+#[specta::specta]
+pub async fn plugin_send(
+    plugins: State<'_, Plugins>,
+    id: String,
+    line: String,
+) -> Result<(), QmError> {
+    plugins.say(&id, &line)
+}
+
+/// Puts a plugin's window at its place, or away.
+#[tauri::command]
+#[specta::specta]
+pub async fn plugin_place(
+    plugins: State<'_, Plugins>,
+    id: String,
+    place: Option<PluginPlace>,
+) -> Result<(), QmError> {
+    plugins.place(&id, place);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn plugin_stop(app: tauri::AppHandle, svc: Svc<'_>, id: String) -> Result<(), QmError> {
+    run(&svc, move |_| {
+        app.state::<Plugins>().stop(&id);
+        Ok(())
+    })
+    .await
+}
+
+/// Shows the launcher's window on one of its pages, for QM Engine.
+#[tauri::command]
+#[specta::specta]
+pub async fn launcher_window_open(app: tauri::AppHandle, page: String) -> Result<(), QmError> {
+    crate::links::queue(&app, vec![crate::links::OpenRequest::Page { page }]);
+    Ok(())
 }
 
 /// Startup outcome, so the UI sees a recovery that ran before it listened for events.
@@ -526,6 +744,15 @@ pub async fn mod_patches_get(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn mods_patches_get(
+    svc: Svc<'_>,
+    ids: Vec<String>,
+) -> Result<Loadable<HashMap<String, Vec<ModPatchStatus>>>, QmError> {
+    run(&svc, move |s| Ok(s.mods_patches_get(&ids))).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn compat_changes_get(
     svc: Svc<'_>,
     mod_id: String,
@@ -559,12 +786,12 @@ pub async fn mod_detail(svc: Svc<'_>, id: String) -> Result<ModDetail, QmError> 
 
 #[tauri::command]
 #[specta::specta]
-pub async fn mod_set_enabled(
+pub async fn mods_set_enabled(
     svc: Svc<'_>,
-    id: String,
+    ids: Vec<String>,
     enabled: bool,
-) -> Result<ModSummary, QmError> {
-    run(&svc, move |s| s.mod_set_enabled(&id, enabled)).await
+) -> Result<(), QmError> {
+    run(&svc, move |s| s.mods_set_enabled(&ids, enabled)).await
 }
 
 #[tauri::command]
@@ -930,6 +1157,24 @@ pub async fn save_backup(
 #[specta::specta]
 pub async fn save_restore(svc: Svc<'_>, id: String, backup_id: String) -> Result<(), QmError> {
     run(&svc, move |s| s.save_restore(&id, &backup_id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_put_back_offer(
+    svc: Svc<'_>,
+) -> Result<Option<qm_service::ops::saves::SavePutBackOffer>, QmError> {
+    run(&svc, |s| Ok(s.save_put_back_offer())).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn save_put_back_answer(
+    svc: Svc<'_>,
+    offer: qm_service::ops::saves::SavePutBackOffer,
+    put_back: bool,
+) -> Result<(), QmError> {
+    run(&svc, move |s| s.save_put_back_answer(&offer, put_back)).await
 }
 
 #[tauri::command]
@@ -1374,17 +1619,25 @@ pub async fn window_settings_set(
     run(&svc, move |s| s.window_settings_set(window)).await
 }
 
-/// Stores the mods source and starts the launcher again, so it opens on the other set of
-/// mods and profiles.
+/// Stores the mods source, and the profile picked there, and starts the launcher again, so it
+/// opens on the other set of mods and profiles.
 #[tauri::command]
 #[specta::specta]
 pub async fn mods_source_set(
     app: tauri::AppHandle,
     svc: Svc<'_>,
     source: ModsSource,
+    profile: Option<String>,
 ) -> Result<(), QmError> {
-    run(&svc, move |s| s.mods_source_set(source)).await?;
+    run(&svc, move |s| s.mods_source_set(source, profile.as_deref())).await?;
     app.restart()
+}
+
+/// The profiles of the set of mods that is not in use.
+#[tauri::command]
+#[specta::specta]
+pub async fn profiles_other(svc: Svc<'_>) -> Result<Vec<ProfileSummary>, QmError> {
+    run(&svc, move |s| Ok(s.profiles_other())).await
 }
 
 #[tauri::command]
@@ -1453,7 +1706,7 @@ pub async fn mod_version_set(
     run(&svc, move |s| s.mod_version_set(&id, version)).await
 }
 
-// Mod Engine (sub-project 3)
+// QM Engine (sub-project 3)
 
 #[tauri::command]
 #[specta::specta]
@@ -1509,6 +1762,23 @@ pub async fn engine_file_create(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn engine_files_import(
+    svc: Svc<'_>,
+    folder: String,
+    into: String,
+    files: Vec<EngineImport>,
+) -> Result<Vec<String>, QmError> {
+    run(&svc, move |s| s.engine_files_import(&folder, &into, &files)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_sound(svc: Svc<'_>, folder: String, name: String) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_sound(&folder, &name)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn engine_file_rename(
     svc: Svc<'_>,
     folder: String,
@@ -1549,6 +1819,122 @@ pub async fn engine_symbols(svc: Svc<'_>) -> Result<Vec<EngineSymbol>, QmError> 
 
 #[tauri::command]
 #[specta::specta]
+pub async fn engine_outline(
+    svc: Svc<'_>,
+    folder: String,
+    unsaved: Vec<EngineText>,
+) -> Result<EngineOutline, QmError> {
+    run(&svc, move |s| s.engine_outline(&folder, &unsaved)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_rename_thing(
+    svc: Svc<'_>,
+    folder: String,
+    unsaved: Vec<EngineText>,
+    kind: ThingKind,
+    id: String,
+    to: String,
+) -> Result<EngineRename, QmError> {
+    run(&svc, move |s| {
+        s.engine_rename_thing(&folder, &unsaved, kind, &id, &to)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_rename_path(
+    svc: Svc<'_>,
+    folder: String,
+    unsaved: Vec<EngineText>,
+    from: String,
+    to: String,
+) -> Result<Vec<EngineText>, QmError> {
+    run(&svc, move |s| {
+        s.engine_rename_path(&folder, &unsaved, &from, &to)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_search(
+    svc: Svc<'_>,
+    folder: String,
+    unsaved: Vec<EngineText>,
+    ask: EngineSearch,
+) -> Result<EngineHits, QmError> {
+    run(&svc, move |s| s.engine_search(&folder, &unsaved, &ask)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_replace(
+    svc: Svc<'_>,
+    folder: String,
+    unsaved: Vec<EngineText>,
+    ask: EngineSearch,
+    to: String,
+) -> Result<Vec<EngineText>, QmError> {
+    run(&svc, move |s| {
+        s.engine_replace(&folder, &unsaved, &ask, &to)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_add_features(
+    svc: Svc<'_>,
+    folder: String,
+    features: Vec<String>,
+) -> Result<bool, QmError> {
+    run(&svc, move |s| s.engine_add_features(&folder, &features)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_game_things(svc: Svc<'_>, kind: ThingKind) -> Result<GameThings, QmError> {
+    run(&svc, move |s| {
+        Ok(s.engine_game_things(kind).as_ref().clone())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_field_values(
+    svc: Svc<'_>,
+    text: String,
+    key: Vec<KeyStep>,
+) -> Result<serde_json::Value, QmError> {
+    run(&svc, move |s| s.engine_field_values(&text, &key)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_field_line(
+    svc: Svc<'_>,
+    text: String,
+    key: Vec<KeyStep>,
+) -> Result<Option<u32>, QmError> {
+    run(&svc, move |s| Ok(s.engine_field_line(&text, &key))).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn engine_field_edits(
+    svc: Svc<'_>,
+    text: String,
+    changes: Vec<FieldChange>,
+) -> Result<String, QmError> {
+    run(&svc, move |s| s.engine_field_edits(&text, &changes)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn engine_copy_to_workspace(
     svc: Svc<'_>,
     mod_id: String,
@@ -1557,7 +1943,7 @@ pub async fn engine_copy_to_workspace(
     run(&svc, move |s| s.engine_copy_to_workspace(&mod_id, &version)).await
 }
 
-// ---- Map types (Mod Engine) ----
+// ---- Map types (QM Engine) ----
 
 #[tauri::command]
 #[specta::specta]
@@ -1587,7 +1973,7 @@ pub async fn engine_map_preview(
     run(&svc, move |s| s.engine_map_preview(&folder, req)).await
 }
 
-// ---- Map editor (Mod Engine) ----
+// ---- Map editor (QM Engine) ----
 
 /// A map type of the mod's qm.toml, as the map editor holds it (JSON).
 #[tauri::command]
@@ -1671,7 +2057,7 @@ pub async fn engine_map_library_take(
     run(&svc, move |s| s.engine_map_library_take(&folder, &name)).await
 }
 
-// ---- Sprite line-up (Mod Engine) ----
+// ---- Sprite line-up (QM Engine) ----
 
 #[tauri::command]
 #[specta::specta]
@@ -1718,7 +2104,7 @@ pub async fn engine_sprite_save(
     run(&svc, move |s| s.engine_sprite_save(&folder, req)).await
 }
 
-// ---- Structures (Mod Engine) ----
+// ---- Structures (QM Engine) ----
 
 /// The profiles of a workspace mod's structures.toml, and the game's buildings.
 #[tauri::command]
@@ -1877,18 +2263,12 @@ pub async fn engine_vehicle_turrets_run(
 pub async fn engine_reveal(svc: Svc<'_>, folder: String) -> Result<(), QmError> {
     run(&svc, move |s| {
         let path = s.engine_project_dir_public(&folder)?;
-        std::process::Command::new(explorer_exe())
-            .arg(&path)
-            .spawn()
-            .map(drop)
-            .map_err(|e| {
-                QmError::new(ErrorKind::Io, "Could not open Explorer.").with_details(e.to_string())
-            })
+        open_folder(&path)
     })
     .await
 }
 
-// ---- Patch Studio (Mod Engine, Stage B) ----
+// ---- Patch Studio (QM Engine, Stage B) ----
 
 #[tauri::command]
 #[specta::specta]
@@ -1973,7 +2353,7 @@ pub async fn studio_remove(
     .await
 }
 
-// ---- Test in game and Release helper (Mod Engine, Stages C and E) ----
+// ---- Test in game and Release helper (QM Engine, Stages C and E) ----
 
 #[tauri::command]
 #[specta::specta]
@@ -2010,24 +2390,24 @@ pub async fn release_pack(svc: Svc<'_>, folder: String) -> Result<ReleaseZip, Qm
     run(&svc, move |s| s.release_pack(&folder)).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn release_changes(svc: Svc<'_>, folder: String) -> Result<Vec<ReleaseChange>, QmError> {
+    run(&svc, move |s| s.release_changes(&folder)).await
+}
+
 /// Opens the folder a workspace mod's release zips go to; the path is the backend's.
 #[tauri::command]
 #[specta::specta]
 pub async fn release_reveal(svc: Svc<'_>, folder: String) -> Result<(), QmError> {
     run(&svc, move |s| {
         let path = s.release_folder(&folder)?;
-        std::process::Command::new(explorer_exe())
-            .arg(&path)
-            .spawn()
-            .map(drop)
-            .map_err(|e| {
-                QmError::new(ErrorKind::Io, "Could not open Explorer.").with_details(e.to_string())
-            })
+        open_folder(&path)
     })
     .await
 }
 
-// ---- Templates (Mod Engine, Stage D) ----
+// ---- Templates (QM Engine, Stage D) ----
 
 #[tauri::command]
 #[specta::specta]

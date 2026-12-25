@@ -2,18 +2,16 @@ import type { PatchDetail } from "../bindings";
 
 export type FetchDetail = (id: string) => Promise<PatchDetail | undefined>;
 
-/** Breadth-first from `rootId` along `next`, keeping the patches `wanted` accepts. */
+/** Breadth-first from `rootIds` along `next`, keeping the patches `wanted` accepts. */
 async function walk(
-  rootId: string,
+  rootIds: string[],
   fetch: FetchDetail,
   next: (d: PatchDetail) => string[],
   wanted: (d: PatchDetail) => boolean,
 ): Promise<PatchDetail[]> {
-  const root = await fetch(rootId).catch(() => undefined);
-  if (!root) return [];
-  const seen = new Set([rootId, root.patch_id]);
+  const queue = (await Promise.all(rootIds.map((id) => fetch(id).catch(() => undefined)))).filter((d) => d !== undefined);
+  const seen = new Set([...rootIds, ...queue.map((d) => d.patch_id)]);
   const out: PatchDetail[] = [];
-  const queue = [root];
   for (let d = queue.shift(); d; d = queue.shift()) {
     for (const id of next(d)) {
       if (seen.has(id)) continue;
@@ -28,12 +26,12 @@ async function walk(
   return out;
 }
 
-/** Every enabled patch that needs `rootId`, directly or through another patch, nearest first. */
-export function dependentsToDisable(rootId: string, fetch: FetchDetail): Promise<PatchDetail[]> {
-  return walk(rootId, fetch, (d) => d.required_by, (d) => !d.disabled);
+/** Every enabled patch that needs one of `rootIds`, directly or through another patch, nearest first. */
+export function dependentsToDisable(rootIds: string[], fetch: FetchDetail): Promise<PatchDetail[]> {
+  return walk(rootIds, fetch, (d) => d.required_by, (d) => !d.disabled);
 }
 
-/** Every disabled patch `rootId` needs, directly or through another patch, nearest first. */
-export function requirementsToEnable(rootId: string, fetch: FetchDetail): Promise<PatchDetail[]> {
-  return walk(rootId, fetch, (d) => d.requires, (d) => d.disabled);
+/** Every disabled patch one of `rootIds` needs, directly or through another patch, nearest first. */
+export function requirementsToEnable(rootIds: string[], fetch: FetchDetail): Promise<PatchDetail[]> {
+  return walk(rootIds, fetch, (d) => d.requires, (d) => d.disabled);
 }

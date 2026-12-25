@@ -86,7 +86,7 @@
 
   function openSaves() {
     prelaunch.open = false;
-    void app.goTo("launcher", "saves");
+    app.goTo("saves");
   }
 
   function launchWithoutMods() {

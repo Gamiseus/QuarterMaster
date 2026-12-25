@@ -1,6 +1,6 @@
 <script lang="ts">
   import { qm, t } from "../../lib/i18n.svelte";
-  import { Badge, Button, EmptyState, Inset, Panel, ScrollRegion, Skeleton, StencilHeading } from "../../components/ui";
+  import { Badge, Button, EmptyState, ScrollRegion, Skeleton, Heading } from "../../components/ui";
   import type { CrashReport } from "../../lib/bindings";
   import { runtimeContentNote, canDisableSuspect, confidenceText, crashKindText, confidenceTone, crashHint, frameOwner, unownedNote, valueText } from "../../lib/diagnostics/crash";
   import { formatTimestamp } from "../../lib/saves/format";
@@ -38,24 +38,25 @@
     c.crashing_file ? `${c.crashing_file}${c.crashing_line !== null ? `:${c.crashing_line}` : ""}` : null;
 </script>
 
-<Panel class="crashes">
-  <StencilHeading level={2}>{t("diagnostics.crash_list.crashes")}</StencilHeading>
+<section class="crashes" aria-label={t("diagnostics.crash_list.crashes")}>
+  <header class="qm-band"><Heading level={2}>{t("diagnostics.crash_list.crashes")}</Heading></header>
   {#if diagnostics.crashes === null}
-    <div aria-busy="true" aria-label={t("diagnostics.crash_list.loading_crashes")}><Skeleton lines={4} /></div>
+    <div class="pad" aria-busy="true" aria-label={t("diagnostics.crash_list.loading_crashes")}><Skeleton lines={4} /></div>
   {:else if diagnostics.crashes.length === 0}
     <EmptyState title={t("diagnostics.crash_list.no_crashes_recorded")} body={t("diagnostics.crash_list.empty_text")} />
   {:else}
-    <ScrollRegion class="card-scroll" label={t("diagnostics.crash_list.crashes")}>
+    <ScrollRegion class="card-scroll edge" label={t("diagnostics.crash_list.crashes")}>
       <ul class="list" aria-label={t("diagnostics.crash_list.crash_reports")}>
-        {#each diagnostics.crashes as c (c.id)}
+        {#each diagnostics.crashes as c, n (c.id)}
           {@const suspect = c.suspected_mod_id}
           <li>
-            <Inset class="crash">
-              <div class="top">
-                <span class="qm-muted when">{formatTimestamp(c.timestamp)}</span>
-                <Badge>{crashKindText(c.crash_kind)}</Badge>
-              </div>
-              <p class="message">{c.error_message}</p>
+            <!-- The latest is open; the older ones open with a click. -->
+            <details class="crash" open={n === 0}>
+              <summary>
+                <span class="message">{c.error_message}</span>
+                <span class="qm-muted when">{formatTimestamp(c.timestamp)}, {crashKindText(c.crash_kind)}</span>
+              </summary>
+              <div class="inside">
               {#if where(c)}<p class="qm-muted where">{where(c)}</p>{/if}
               {#if c.hint}<p class="hint">{crashHint(c.hint_id, c.hint)}</p>{/if}
               {#if (c.findings ?? []).length > 0}
@@ -126,42 +127,83 @@
                   {/if}
                 </div>
               {/if}
-            </Inset>
+              </div>
+            </details>
           </li>
         {/each}
       </ul>
     </ScrollRegion>
   {/if}
-</Panel>
+</section>
 
 <style>
-  .list {
+  .crashes {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-2);
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .crashes > .qm-band {
+    padding-inline: var(--qm-space-4);
+  }
+
+  .crashes > :global(.card-scroll) {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .pad {
+    padding: var(--qm-space-3) var(--qm-space-4);
+  }
+
+  .list {
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  /* Each report is its own inset box, so neighbouring reports never run together. */
-  .list :global(.crash) {
+  .list > li + li {
+    border-top: 1px solid var(--qm-border);
+  }
+
+  .crash > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 var(--qm-space-3);
+    padding: 6px var(--qm-space-4);
+    list-style: none;
+  }
+
+  .crash > summary:hover .message {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .inside {
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-1);
+    padding: 0 var(--qm-space-4) var(--qm-space-3);
   }
 
-  .top,
   .suspect {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
+    gap: var(--qm-space-2) var(--qm-space-3);
+    margin-top: var(--qm-space-1);
+    font-size: var(--qm-text-13);
   }
 
-  .suspect {
-    justify-content: space-between;
-    font-size: var(--qm-text-13);
+  /* It names a mod: a long one wraps. */
+  .suspect :global(button) {
+    padding-block: 2px;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .when,
@@ -170,14 +212,23 @@
   }
 
   .message {
-    margin: 0;
     font-size: var(--qm-text-13);
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
 
   .where {
     margin: 0;
     font-family: var(--qm-font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  /* How sure it is, then what it says; the words line up. */
+  .findings li {
+    display: grid;
+    grid-template-columns: minmax(4em, max-content) minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--qm-space-2);
   }
 
   .hint,

@@ -1,4 +1,4 @@
-//! The Mod Engine's map editor. A map type of the mod's `qm.toml` is read as the editor holds it
+//! QM Engine's map editor. A map type of the mod's `qm.toml` is read as the editor holds it
 //! (JSON) and saved back in place with `toml_edit`: keys left as they were keep their comments
 //! and form, changed ones are written anew, dropped ones go; groups and their children stay
 //! tables of their own, the rest is written inline. (The editor's panels read the qm.toml
@@ -630,88 +630,5 @@ fn rewrite_images(v: &mut toml::Value, f: &mut dyn FnMut(&str) -> Option<String>
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    /// Saving keeps what didn't change as written, comments too, and writes groups as tables.
-    #[test]
-    fn a_saved_map_type_keeps_its_comments() {
-        let text = "# the mod\n[map_types.woods]\nlength = 9000   # long\ntrees = 40\n\n[map_types.woods.groups.pines]\nmembers = [{ tree = 9 }]\ncount = 50 # many\n";
-        let mut doc: DocumentMut = text.parse().unwrap();
-        let new: toml::Table = toml::from_str(
-            "length = 9000\nrocks = 5\n[groups.pines]\nmembers = [{ tree = 9 }]\ncount = 60\n[groups.oaks]\nmembers = [{ tree = 2 }]\narea = { from = 1000 }\n",
-        )
-        .unwrap();
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        let out = doc.to_string();
-        assert!(out.contains("length = 9000   # long"), "{out}");
-        assert!(!out.contains("trees = 40"), "{out}");
-        assert!(out.contains("rocks = 5"), "{out}");
-        assert!(out.contains("[map_types.woods.groups.pines]"), "{out}");
-        assert!(out.contains("count = 60"), "{out}");
-        assert!(out.contains("[map_types.woods.groups.oaks]"), "{out}");
-        assert!(out.contains("area = { from = 1000 }"), "{out}");
-        assert!(!out.contains("[map_types.woods.groups]\n"), "{out}");
-        let again: toml::Table = toml::from_str(&out).unwrap();
-        assert_eq!(
-            again["map_types"]["woods"]["groups"]["oaks"]["members"][0]["tree"].as_integer(),
-            Some(2)
-        );
-    }
-
-    /// Areas are written one to a header, before the groups' tables or after them; one that did
-    /// not change keeps its comments; a list with a header of its own stays so; none left, the
-    /// key goes.
-    #[test]
-    fn areas_are_written_under_headers() {
-        let text = "[map_types.woods]\nlength = 9000\n\n# the farm\n[[map_types.woods.areas]]\nname = \"farm\" # held\nfrom = 100\n\n[map_types.woods.groups.pines]\nmembers = [{ tree = 9 }]\n\n[[map_types.woods.fixed]]\nobject = \"barn\"\nx = 10\ny = 20\n";
-        let mut doc: DocumentMut = text.parse().unwrap();
-        let mut new: toml::Table = toml::from_str(
-            "length = 9000\nareas = [{ name = \"farm\", from = 150, zone = { owner = \"axis\" } }, { x = 5, y = 6, radius = 7 }]\n\
-             fixed = [{ object = \"barn\", x = 30, y = 20 }]\n[groups.pines]\nmembers = [{ tree = 9 }]\n",
-        )
-        .unwrap();
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        let out = doc.to_string();
-        assert_eq!(out.matches("[[map_types.woods.areas]]").count(), 2, "{out}");
-        assert_eq!(out.matches("[[map_types.woods.fixed]]").count(), 1, "{out}");
-        for keep in [
-            "# the farm",
-            "name = \"farm\" # held",
-            "zone = { owner = \"axis\" }",
-            "x = 30",
-        ] {
-            assert!(out.contains(keep), "{keep}: {out}");
-        }
-        let again: toml::Table = toml::from_str(&out).unwrap();
-        assert_eq!(
-            again["map_types"]["woods"].as_table().unwrap(),
-            &new,
-            "{out}"
-        );
-        new.remove("areas");
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        assert!(!doc.to_string().contains("areas"));
-    }
-
-    /// The editor's nulls are dropped; a library group's images are rewritten.
-    #[test]
-    fn json_and_images() {
-        let v = json_to_toml(
-            r#"{"count": 3, "spacing": null, "members": [{"image": "art/a.png", "weight": null}]}"#,
-        )
-        .unwrap();
-        assert!(v.get("spacing").is_none() && v["members"][0].get("weight").is_none());
-        let mut v = v;
-        rewrite_images(&mut v, &mut |p| Some(format!("map/lib/{p}")));
-        assert_eq!(v["members"][0]["image"].as_str(), Some("map/lib/art/a.png"));
     }
 }

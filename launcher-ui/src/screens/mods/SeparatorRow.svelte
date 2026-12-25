@@ -1,48 +1,35 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import type { Attachment } from "svelte/attachments";
-  import { IconChevronDown, IconEdit, IconGrip, IconTrash } from "../../components/icons";
+  import { IconChevronDown, IconGrip, IconMore } from "../../components/icons";
   import { IconButton } from "../../components/ui";
   import type { ProfileSeparator } from "../../lib/bindings";
   import { sepColorIndex } from "../../lib/modlist/view";
 
   interface Props {
     sep: ProfileSeparator;
-    /** Mods in this section (shown while collapsed). */
+    /** Mods in this section. */
     count: number;
     selected: boolean;
     active: boolean;
     canMutate: boolean;
     handle: Attachment<HTMLElement>;
     ontogglecollapse: () => void;
-    onedit: () => void;
-    onremove: () => void;
+    onmenu: (at: HTMLElement) => void;
   }
 
-  let { sep, count, selected, active, canMutate, handle, ontogglecollapse, onedit, onremove }: Props = $props();
+  let { sep, count, selected, active, canMutate, handle, ontogglecollapse, onmenu }: Props = $props();
 
   const tab = $derived(active ? 0 : -1);
   const collapsed = $derived(sep.collapsed === true);
 </script>
 
-<div
-  role="row"
-  class={["row", `sep-${sepColorIndex(sep.color)}`, { selected }]}
-  tabindex={tab}
-  aria-selected={selected}
-  aria-label={t("mods.separator_row.label", { name: sep.title })}
-  data-key={`sep:${sep.id}`}
->
+<!-- The head of a group: the mods under it, down to the next one. -->
+<div role="row" class={["row", { selected }]} tabindex={tab} aria-selected={selected} aria-label={t("mods.separator_row.label", { name: sep.title })} data-key={`sep:${sep.id}`}>
   <div role="gridcell" class="cell">
     <span class="handle" aria-hidden="true" {@attach handle}><IconGrip /></span>
   </div>
-  <div role="gridcell" class="cell title">
-    <span class="qm-stencil label">{sep.title}</span>
-    {#if collapsed}
-      <span class="count">{t("mods.separator_row.hidden", { count })}</span>
-    {/if}
-  </div>
-  <div role="gridcell" class="cell actions">
+  <div role="gridcell" class="cell">
     <IconButton
       icon={IconChevronDown}
       label={collapsed ? t("mods.separator_row.expand") : t("mods.separator_row.collapse")}
@@ -52,76 +39,76 @@
       tabindex={tab}
       onclick={ontogglecollapse}
     />
-    <IconButton icon={IconEdit} label={t("mods.separator_row.edit_separator")} disabled={!canMutate} tabindex={tab} onclick={onedit} />
-    <IconButton icon={IconTrash} label={t("mods.separator_row.remove_separator")} disabled={!canMutate} tabindex={tab} onclick={onremove} />
+  </div>
+  <div role="gridcell" class="cell name">
+    <i style:background="var(--qm-sep-{sepColorIndex(sep.color)})" aria-hidden="true"></i>
+    <span class="label" title={sep.title}>{sep.title}</span>
+    <span class="count" title={collapsed ? t("mods.separator_row.hidden", { count }) : undefined}>{count}</span>
+  </div>
+  <div role="gridcell" class="cell end">
+    <IconButton icon={IconMore} label={t("mods.mod_row.menu_of", { name: sep.title })} aria-haspopup="menu" tabindex={tab} onclick={(e: MouseEvent) => onmenu(e.currentTarget as HTMLElement)} />
   </div>
 </div>
 
 <style>
   .row {
-    --sep: var(--qm-sep-1);
     display: grid;
-    grid-template-columns: var(--qm-space-5) minmax(0, 1fr) auto;
+    grid-template-columns: 18px calc(var(--qm-control-box, 16px) + 4px) minmax(0, 1fr) var(--qm-row-h);
     align-items: center;
-    gap: var(--qm-space-2);
-    min-height: var(--qm-row-h);
-    padding: 0 var(--qm-space-2);
+    column-gap: var(--qm-space-2);
+    padding: 0 var(--qm-space-2) 0 var(--qm-space-1);
     border-bottom: 1px solid var(--qm-border);
-    background: color-mix(in srgb, var(--sep) 16%, var(--qm-panel));
-    box-shadow: inset 4px 0 0 var(--sep);
+    background: var(--qm-band);
+    font-size: var(--qm-text-13);
     user-select: none;
   }
 
-  .sep-2 {
-    --sep: var(--qm-sep-2);
-  }
-
-  .sep-3 {
-    --sep: var(--qm-sep-3);
-  }
-
-  .sep-4 {
-    --sep: var(--qm-sep-4);
-  }
-
-  .sep-5 {
-    --sep: var(--qm-sep-5);
-  }
-
-  .sep-6 {
-    --sep: var(--qm-sep-6);
+  .row:hover {
+    background: var(--qm-hover);
   }
 
   .row.selected {
-    background: color-mix(in srgb, var(--sep) 30%, var(--qm-panel));
+    background: var(--qm-raised);
   }
 
   .row:focus-visible {
-    box-shadow:
-      inset 4px 0 0 var(--sep),
-      var(--qm-focus-ring);
+    box-shadow: inset 0 0 0 2px var(--qm-text);
   }
 
   .cell {
     display: flex;
     align-items: center;
     min-width: 0;
+    min-height: calc(var(--qm-row-h) + 2px);
   }
 
   .handle {
     display: inline-flex;
+    padding: var(--qm-space-1) 2px;
     color: var(--qm-text-muted);
     cursor: grab;
+    opacity: 0.45;
   }
 
-  .title {
-    gap: var(--qm-space-3);
+  .row:is(:hover, :focus-within) .handle {
+    opacity: 1;
+  }
+
+  .name {
+    gap: var(--qm-space-2);
+  }
+
+  i {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
   }
 
   .label {
+    min-width: 0;
     overflow: hidden;
-    color: var(--qm-text);
-    font-size: var(--qm-text-12);
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -129,17 +116,28 @@
   .count {
     color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
+    font-variant-numeric: tabular-nums;
   }
 
-  .actions {
-    gap: var(--qm-space-1);
+  .row :global(.icon-btn) {
+    width: calc(var(--qm-row-h) - 4px);
+    height: calc(var(--qm-row-h) - 4px);
+    background: none;
   }
 
-  .actions :global(.chevron .qm-icon) {
-    transition: transform var(--qm-dur-fast) var(--qm-ease);
+  .end :global(.icon-btn) {
+    opacity: 0;
   }
 
-  .actions :global(.chevron.collapsed .qm-icon) {
+  .row:is(:hover, :focus-within) .end :global(.icon-btn) {
+    opacity: 1;
+  }
+
+  .row :global(.chevron) {
+    margin-left: -4px;
+  }
+
+  .row :global(.chevron.collapsed .qm-icon) {
     transform: rotate(-90deg);
   }
 </style>

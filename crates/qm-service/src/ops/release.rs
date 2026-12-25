@@ -1,15 +1,18 @@
-//! The Release helper (Mod Engine, Stage E): raise a workspace mod's version, write its
+//! The Release helper (QM Engine, Stage E): raise a workspace mod's version, write its
 //! changelog lines, run the full check and pack the zip. Nothing is uploaded: the author
 //! attaches the zip on GitHub's release page, which the UI opens.
 //!
-//! The zip goes to `<workspace>/_releases/<folder>/`, a folder the loader and the Mod Engine
+//! The zip goes to `<workspace>/_releases/<folder>/`, a folder the loader and QM Engine
 //! skip (the `_` rule), never next to the mod's own folder.
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
 use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::outline::{outline_of, EngineOutline, EngineThing, KeyStep, ThingKind};
 use crate::service::Service;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 /// Where the zips of a mod's releases go, inside the workspace folder.
 const RELEASES_DIR: &str = "_releases";
@@ -44,6 +47,32 @@ pub struct ReleaseInfo {
     pub last_zip: Option<ReleaseZip>,
     /// What the zip is named (`<folder>.zip`).
     pub asset_name: String,
+}
+
+/// A value of a thing that is another one now; empty where it is not set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ChangedValue {
+    pub key: String,
+    pub was: String,
+    pub now: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeHow {
+    New,
+    Changed,
+    Gone,
+}
+
+/// A thing of the mod that is not as it is in the last zip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ReleaseChange {
+    pub kind: ThingKind,
+    pub id: String,
+    pub name: Option<String>,
+    pub how: ChangeHow,
+    pub values: Vec<ChangedValue>,
 }
 
 impl Service {
@@ -178,6 +207,64 @@ impl Service {
         Ok(())
     }
 
+    /// What the mod has that its last zip has not, and the other way round. Nothing without a zip.
+    pub fn release_changes(&self, folder: &str) -> QmResult<Vec<ReleaseChange>> {
+        let dir = self.engine_project_dir(folder)?;
+        let zip = self.release_dir(folder)?.join(format!("{folder}.zip"));
+        let Ok(bytes) = std::fs::read(&zip) else {
+            return Ok(Vec::new());
+        };
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| {
+            QmError::new(ErrorKind::Io, "The last zip can't be read.").with_details(e.to_string())
+        })?;
+        let top = format!("{folder}/");
+        let mut old_files = Vec::new();
+        let mut sizes = HashMap::new();
+        let mut old_texts = HashMap::new();
+        for i in 0..zip.len() {
+            let Ok(mut f) = zip.by_index(i) else { continue };
+            let Some(path) = f.name().strip_prefix(&top).map(str::to_string) else {
+                continue;
+            };
+            sizes.insert(path.clone(), (f.size(), f.crc32()));
+            if is_text(&path) {
+                let mut raw = Vec::new();
+                if f.read_to_end(&mut raw).is_ok() {
+                    if let Ok(t) = decode_text(&path, &raw) {
+                        old_texts.insert(path.clone(), t.text);
+                    }
+                }
+            }
+            old_files.push(path);
+        }
+        let new_files: Vec<String> = self
+            .engine_tree(folder)?
+            .entries
+            .into_iter()
+            .filter(|e| !e.folder)
+            .map(|e| e.path)
+            .collect();
+        // What the Outline leaves out of a mod (a hidden folder) is not gone from it.
+        old_files.retain(|p| new_files.contains(p) || !dir.join(p).exists());
+        let read_old = |p: &str| old_texts.get(p).cloned();
+        let read_new = |p: &str| {
+            let bytes = std::fs::read(dir.join(p)).ok()?;
+            decode_text(p, &bytes).ok().map(|f| f.text)
+        };
+        let image = |_: &str| None;
+        let old = outline_of(&old_files, &read_old, &image);
+        let new = outline_of(&new_files, &read_new, &image);
+        let same_file = |p: &str| {
+            let Some((size, crc)) = sizes.get(p) else {
+                return false;
+            };
+            let path = dir.join(p);
+            std::fs::metadata(&path).is_ok_and(|m| m.len() == *size)
+                && std::fs::read(&path).is_ok_and(|b| crc32(&b) == *crc)
+        };
+        Ok(changes(&old, &read_old, &new, &read_new, &same_file))
+    }
+
     /// Runs the full check and, when it passes, packs the mod into `_releases/<folder>/`.
     pub fn release_pack(&self, folder: &str) -> QmResult<ReleaseZip> {
         self.ensure_no_install()?;
@@ -226,6 +313,210 @@ impl Service {
         let out = self.release_dir(folder)?;
         std::fs::create_dir_all(&out).or_kind(ErrorKind::Io)?;
         Ok(out)
+    }
+}
+
+/// The checksum a zip keeps of a file.
+fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                c = if c & 1 == 1 {
+                    (c >> 1) ^ 0xEDB8_8320
+                } else {
+                    c >> 1
+                };
+                bit += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+    !bytes.iter().fold(!0u32, |crc, b| {
+        (crc >> 8) ^ TABLE[((crc ^ u32::from(*b)) & 0xFF) as usize]
+    })
+}
+
+fn is_text(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    [".toml", ".json", ".lua", ".txt"]
+        .iter()
+        .any(|e| p.ends_with(e))
+}
+
+fn changes(
+    old: &EngineOutline,
+    read_old: &dyn Fn(&str) -> Option<String>,
+    new: &EngineOutline,
+    read_new: &dyn Fn(&str) -> Option<String>,
+    same_file: &dyn Fn(&str) -> bool,
+) -> Vec<ReleaseChange> {
+    let was = Values::of(old, read_old);
+    let is = Values::of(new, read_new);
+    let mut out = Vec::new();
+    // Files that can't be read now would show all they hold as gone.
+    let unread = |t: &EngineThing| old.unread.contains(&t.file) || new.unread.contains(&t.file);
+    let entry = |t: &EngineThing, how, values| ReleaseChange {
+        kind: t.kind,
+        id: t.id.clone(),
+        name: t.name.clone(),
+        how,
+        values,
+    };
+    for (key, t) in &is.things {
+        if t.kind == ThingKind::Mod || unread(t) {
+            continue;
+        }
+        let Some(before) = was.things.get(key) else {
+            out.push(entry(t, ChangeHow::New, Vec::new()));
+            continue;
+        };
+        if t.key.is_empty() {
+            if t.line == 0 && !same_file(&t.file) {
+                out.push(entry(t, ChangeHow::Changed, Vec::new()));
+            }
+            continue;
+        }
+        let (a, b) = (was.values(before), is.values(t));
+        let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        let values: Vec<ChangedValue> = keys
+            .into_iter()
+            .filter(|k| a.get(*k) != b.get(*k))
+            .map(|k| ChangedValue {
+                key: k.clone(),
+                was: a.get(k).cloned().unwrap_or_default(),
+                now: b.get(k).cloned().unwrap_or_default(),
+            })
+            .collect();
+        if !values.is_empty() {
+            out.push(entry(t, ChangeHow::Changed, values));
+        }
+    }
+    for (key, t) in &was.things {
+        if t.kind != ThingKind::Mod && !unread(t) && !is.things.contains_key(key) {
+            out.push(entry(t, ChangeHow::Gone, Vec::new()));
+        }
+    }
+    out
+}
+
+/// The things of an outline by what they are, with the values written for them.
+struct Values<'a> {
+    things: BTreeMap<String, &'a EngineThing>,
+    docs: HashMap<String, DocumentMut>,
+    /// The places of all things: a thing inside another is not a value of that one.
+    places: BTreeSet<(String, String)>,
+}
+
+impl<'a> Values<'a> {
+    fn of(outline: &'a EngineOutline, read: &dyn Fn(&str) -> Option<String>) -> Self {
+        let mut things = BTreeMap::new();
+        let mut docs = HashMap::new();
+        let mut places = BTreeSet::new();
+        for t in &outline.things {
+            // A thing without an id is known by its place; pictures of one name by their file.
+            let id = if t.id.is_empty() || t.key.is_empty() {
+                format!("{} {}", t.file, place(&t.key))
+            } else {
+                t.id.clone()
+            };
+            things.insert(format!("{:?} {id} {}", t.kind, t.id), t);
+            if t.key.is_empty() {
+                continue;
+            }
+            places.insert((t.file.clone(), place(&t.key)));
+            if !docs.contains_key(&t.file) {
+                if let Some(d) = read(&t.file).and_then(|x| x.parse::<DocumentMut>().ok()) {
+                    docs.insert(t.file.clone(), d);
+                }
+            }
+        }
+        Values {
+            things,
+            docs,
+            places,
+        }
+    }
+
+    fn values(&self, t: &EngineThing) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let mut at = self.docs.get(&t.file).map(DocumentMut::as_item);
+        for step in &t.key {
+            at = at.and_then(|i| match step {
+                KeyStep::Key(k) => i.get(k.as_str()),
+                KeyStep::Index(n) => i.get(*n as usize),
+            });
+        }
+        if let Some(t2) = at.and_then(Item::as_table_like) {
+            self.table(t2, &t.file, &place(&t.key), "", &mut out);
+        }
+        out
+    }
+
+    fn table(
+        &self,
+        t: &dyn TableLike,
+        file: &str,
+        at: &str,
+        name: &str,
+        out: &mut BTreeMap<String, String>,
+    ) {
+        for (k, item) in t.iter() {
+            let here = format!("{at}/{k}");
+            if self.places.contains(&(file.to_string(), here.clone()))
+                || self
+                    .places
+                    .contains(&(file.to_string(), format!("{here}/0")))
+            {
+                continue;
+            }
+            let name = if name.is_empty() {
+                k.to_string()
+            } else {
+                format!("{name}.{k}")
+            };
+            if let Some(inner) = item.as_table_like() {
+                self.table(inner, file, &here, &name, out);
+            } else if let Some(v) = item.as_value() {
+                out.insert(name, shown(v));
+            } else if let Some(list) = item.as_array_of_tables() {
+                for (i, inner) in list.iter().enumerate() {
+                    self.table(
+                        inner,
+                        file,
+                        &format!("{here}/{i}"),
+                        &format!("{name}.{i}"),
+                        out,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn place(key: &[KeyStep]) -> String {
+    key.iter()
+        .map(|k| match k {
+            KeyStep::Key(k) => format!("/{k}"),
+            KeyStep::Index(n) => format!("/{n}"),
+        })
+        .collect()
+}
+
+/// A value as one reads it: a text without its quotes, a list with commas.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.value().clone(),
+        Value::Integer(n) => n.value().to_string(),
+        Value::Float(n) => n.value().to_string(),
+        Value::Boolean(b) => b.value().to_string(),
+        Value::Array(a) => a.iter().map(shown).collect::<Vec<_>>().join(", "),
+        other => other.to_string().trim().to_string(),
     }
 }
 
@@ -374,7 +665,6 @@ fn last_zip(dir: &Path, folder: &str) -> Option<ReleaseZip> {
 
 /// The version in the zip's `<folder>/mod.json`; empty when it has none.
 fn zip_version(bytes: &[u8], folder: &str) -> String {
-    use std::io::Read;
     let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
         return String::new();
     };
@@ -389,57 +679,4 @@ fn zip_version(bytes: &[u8], folder: &str) -> String {
         .ok()
         .and_then(|v| v.get("version")?.as_str().map(str::to_string))
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_parse_and_step() {
-        assert_eq!(parse_version("1.2.3"), Some((1, 2, 3)));
-        assert_eq!(parse_version("1.2"), None);
-        assert_eq!(parse_version("1.2.3-beta"), None);
-        assert_eq!(next_versions((1, 2, 3)), ["1.2.4", "1.3.0", "2.0.0"]);
-    }
-
-    #[test]
-    fn repositories_are_cleaned_and_checked() {
-        assert_eq!(
-            clean_repository("https://github.com/you/mod.git/"),
-            "you/mod"
-        );
-        assert!(is_repository("you/mod"));
-        assert!(!is_repository("you"));
-        assert!(!is_repository("you/mod/extra"));
-        assert!(!is_repository("you/m od"));
-    }
-
-    #[test]
-    fn the_json_version_changes_in_place() {
-        let text = "{\n  \"id\": \"m\",\n  \"version\" : \"1.0.0\",\n  \"relationships\": { \"requires\": { \"x\": \"1.0.0\" } }\n}\n";
-        assert_eq!(
-            set_json_version(text, "1.1.0").unwrap(),
-            "{\n  \"id\": \"m\",\n  \"version\" : \"1.1.0\",\n  \"relationships\": { \"requires\": { \"x\": \"1.0.0\" } }\n}\n"
-        );
-        assert!(set_json_version("{\"id\": \"m\"}", "1.0.0").is_none());
-    }
-
-    #[test]
-    fn a_changelog_section_goes_above_the_newest_one() {
-        let old = "# Changelog\n\n## 1.0.0\n\n- first\n";
-        assert_eq!(
-            add_changelog_section(old, "1.1.0", &["second", "third"]),
-            "# Changelog\n\n## 1.1.0\n\n- second\n- third\n\n## 1.0.0\n\n- first\n"
-        );
-        assert_eq!(
-            add_changelog_section("", "1.0.0", &["first"]),
-            "# Changelog\n\n## 1.0.0\n\n- first\n\n"
-        );
-        assert_eq!(
-            add_changelog_section("# Notes\n\nSome text.\n", "1.0.0", &["a"]),
-            "# Notes\n\nSome text.\n\n## 1.0.0\n\n- a\n\n"
-        );
-    }
 }

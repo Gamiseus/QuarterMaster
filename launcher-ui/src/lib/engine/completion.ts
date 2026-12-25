@@ -1,4 +1,4 @@
-/** CodeMirror completion sources for the Mod Engine's editor, built on the lists in complete.ts. */
+/** CodeMirror completion sources for QM Engine's editor, built on the lists in complete.ts. */
 import type { Completion, CompletionContext, CompletionResult, CompletionSource } from "@codemirror/autocomplete";
 import type { EngineSymbol } from "../bindings";
 import { luaNames, manifestKeys, tomlKeysFor, type Suggestion } from "./complete";
@@ -59,7 +59,7 @@ export function completionFor(path: string, symbols: () => EngineSymbol[]): Comp
   if (lang === "lua") return luaSource(symbols);
   if (lang === "toml") {
     const lower = path.toLowerCase();
-    const known = lower === "qm.toml" || lower === "quartermaster.toml" || lower === "faction.toml" || (lower.startsWith("qm/") && lower.endsWith(".toml"));
+    const known = ["qm.toml", "quartermaster.toml", "faction.toml", "structures.toml", "sounds.toml"].includes(lower) || (lower.startsWith("qm/") && lower.endsWith(".toml"));
     return known ? tomlSource(path) : undefined;
   }
   if (path.toLowerCase() === "mod.json") return manifestSource();

@@ -6,18 +6,13 @@
   import { commands } from "../../lib/bindings";
   import { app } from "../../lib/stores/app.svelte";
   import { loadOrder } from "../../lib/stores/loadorder.svelte";
+  import { showLauncher } from "../../lib/engine/windows";
   import { isProblemLine, linkOf } from "../../lib/engine/testlog";
   import { engine } from "../../lib/stores/engine.svelte";
   import { game } from "../../lib/stores/game.svelte";
   import { logs } from "../../lib/stores/logs.svelte";
   import { saves } from "../../lib/stores/saves.svelte";
   import { studio } from "../../lib/stores/studio.svelte";
-
-  interface Props {
-    onclose: () => void;
-  }
-
-  let { onclose }: Props = $props();
 
   let all = $state(false);
 
@@ -66,26 +61,28 @@
   let restoreAsked = $state(false);
   let restoring = $state(false);
   let restored = $state(false);
-  let ran = false;
 
-  // When a test ends, find the save backup it made.
+  // When the test ends, the save backup it made.
   $effect(() => {
-    if (stage !== "idle") {
-      ran = true;
-      return;
-    }
-    if (!ran) return;
-    ran = false;
-    untrack(() => void findBackup());
+    const id = engine.testRun;
+    backup = null;
+    if (id && stage === "idle") untrack(() => void findBackup(id));
   });
 
-  async function findBackup() {
+  // The names of the mod's modules, for the links of their log lines.
+  $effect(() => {
+    const folder = engine.folder;
+    if (folder && studio.folder !== folder) untrack(() => void studio.load(folder).catch(() => {}));
+  });
+
+  /** Only while the test is the profile's last run: a later one's progress is not the test's. */
+  async function findBackup(id: string) {
     const profileId = app.settings?.active_profile_id;
     if (!profileId) return;
-    const runs = await call(commands.runsList(profileId)).catch(() => []);
-    const tests = runs.filter((r) => r.trial?.label.startsWith("Test of ") && r.trial.save_slot_id && r.trial.save_backup_id);
-    const last = tests.sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.trial;
-    backup = last?.save_slot_id && last.save_backup_id ? { slot: last.save_slot_id, id: last.save_backup_id } : null;
+    const last = (await call(commands.runsList(profileId)).catch(() => []))[0];
+    if (last?.run_id !== id || engine.testRun !== id || game.isBusy) return;
+    const { save_slot_id: slot, save_backup_id: made } = last.trial ?? {};
+    backup = slot && made ? { slot, id: made } : null;
     restored = false;
     restoreAsked = false;
   }
@@ -105,7 +102,7 @@
   }
 
   async function turnOn(id: string) {
-    await loadOrder.whileChanging(() => call(commands.modSetEnabled(id, true))).catch(() => {});
+    await loadOrder.whileChanging(() => call(commands.modsSetEnabled([id], true))).catch(() => {});
     await engine.loadTestPlan().catch(() => {});
   }
 
@@ -116,7 +113,6 @@
   }
 
   async function open(path: string, line: number) {
-    engine.view = "files";
     await engine.open(path).catch(() => {});
     engine.jumpTo(path, line);
   }
@@ -124,11 +120,9 @@
 
 <section class="test" aria-label={t("modengine.test_panel.test_run")}>
   <header class="head">
-    <h2 class="qm-stencil title">{t("modengine.test_panel.test_run")}</h2>
     <Badge tone={STAGE[stage]?.tone ?? "info"}>{STAGE[stage]?.text ?? stage}</Badge>
     <span class="spacer"></span>
     <Switch label={t("modengine.test_panel.show_every_log_line")} checked={all} onCheckedChange={(v: boolean) => (all = v)} />
-    <Button size="sm" variant="ghost" onclick={onclose}>{t("common.hide")}</Button>
   </header>
   {#if plan?.blocked}
     <Callout tone="warn" title={t("modengine.test_panel.this_test_cannot_run_yet")}>
@@ -148,7 +142,7 @@
     <p class="qm-muted summary">
       {summary}
       {app.settings?.debug_mode ? t("modengine.test_panel.debug_on") : t("modengine.test_panel.debug_off")}
-      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => app.goTo("launcher", "settings")}>{t("common.settings")}</button>{/if}
+      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => showLauncher("settings")}>{t("common.settings")}</button>{/if}
     </p>
   {/if}
   {#if backup && stage === "idle"}
@@ -192,20 +186,14 @@
     min-width: 0;
     gap: var(--qm-space-1);
     min-height: 0;
-    padding-top: var(--qm-space-2);
-    border-top: 1px solid var(--qm-border);
+    padding: var(--qm-space-2) var(--qm-space-3);
   }
 
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--qm-space-3);
-  }
-
-  .title {
-    margin: 0;
-    font-size: var(--qm-text-13);
-    color: var(--qm-text-muted);
   }
 
   .spacer {
@@ -232,6 +220,8 @@
 
   .log {
     position: relative;
+    flex: 1;
+    min-height: 0;
     margin: 0;
     padding: 0;
     overflow: auto;

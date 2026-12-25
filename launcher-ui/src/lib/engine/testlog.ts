@@ -1,4 +1,4 @@
-/** Reading a test run's log for the Mod Engine: which lines name a file of the mod. */
+/** Reading a test run's log for QM Engine: which lines name a file of the mod. */
 
 export interface LogLink {
   /** The mod's file, as the editor knows it. */

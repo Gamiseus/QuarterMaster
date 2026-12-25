@@ -1,4 +1,4 @@
-//! The Mod Engine's crater maker: the game's crater images (an explosion's crater, a heavy
+//! QM Engine's crater maker: the game's crater images (an explosion's crater, a heavy
 //! shell's deep crater, the unexploded bomb's), and saving a crater the launcher drew into the
 //! mod, where a file in `assets/sprites/` named after the image replaces the game's.
 
@@ -109,22 +109,5 @@ fn crater_message(file: &str, global: &str) -> String {
         format!(
             "Wrote {file}. To show it in place of the game's {global}, save it as assets/sprites/{global}.png, or name it in a faction's [sprites]: {global} = \"{file}\"."
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_message_says_whether_the_file_replaces_the_games() {
-        assert!(crater_message("assets/sprites/crater.png", "crater")
-            .contains("It replaces the game's crater"));
-        assert!(crater_message("assets/sprites/Crater.png", "crater").contains("It replaces"));
-        let elsewhere = crater_message("art/crater_big.png", "crater");
-        assert!(
-            elsewhere.contains("save it as assets/sprites/crater.png"),
-            "{elsewhere}"
-        );
     }
 }

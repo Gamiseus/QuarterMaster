@@ -27,12 +27,11 @@
 <style>
   :global(.qm-tooltip) {
     z-index: var(--qm-z-tooltip);
-    max-width: calc(var(--qm-detail-w) - var(--qm-space-4));
+    max-width: min(32em, 90vw);
     padding: var(--qm-space-1) var(--qm-space-2);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-popover);
-    color: var(--qm-text);
+    border-radius: 2px;
+    background: var(--qm-text);
+    color: var(--qm-canvas);
     font-size: var(--qm-text-12);
     line-height: 1.4;
     pointer-events: none;

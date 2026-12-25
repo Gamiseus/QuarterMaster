@@ -9,7 +9,7 @@
   ],
   "description": "Heavier mortar rounds and barrages, a bomber run as a radio operator's skill, lighter strafing hits, and supply crates of the faction's own.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance",
     "ordnance_replaces",

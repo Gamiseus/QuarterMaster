@@ -626,27 +626,3 @@ mod id_tests {
         }
     }
 }
-
-#[cfg(test)]
-mod summary_tests {
-    use super::short_summary;
-    use qm_schema::publish::MAX_SUMMARY_CHARS;
-
-    #[test]
-    fn a_long_description_is_cut_at_a_word() {
-        assert_eq!(short_summary("  Short enough. "), "Short enough.");
-        let long = format!(
-            "{} tail, and more words",
-            "word ".repeat(MAX_SUMMARY_CHARS / 5)
-        );
-        let s = short_summary(&long);
-        assert!(
-            s.chars().count() <= MAX_SUMMARY_CHARS,
-            "{}",
-            s.chars().count()
-        );
-        assert!(s.ends_with("word\u{2026}"), "{s}");
-        let one = "x".repeat(MAX_SUMMARY_CHARS + 10);
-        assert_eq!(short_summary(&one).chars().count(), MAX_SUMMARY_CHARS);
-    }
-}

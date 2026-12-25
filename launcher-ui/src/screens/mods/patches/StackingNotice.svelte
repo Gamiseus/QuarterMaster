@@ -78,7 +78,7 @@
   }
 
   .review {
-    max-height: 280px;
+    max-height: 34vh;
     margin-top: var(--qm-space-2);
     overflow: auto;
   }

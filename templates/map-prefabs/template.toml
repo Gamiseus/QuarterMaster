@@ -5,7 +5,7 @@ section = "Groups: objects, trees and rocks by rules"
 summary = "Prefabs and lines in a map type, without Lua: farmyards of a barn, bales and a cart put down together, fenced round with gates where the farm lanes cross; a bending farm track the lanes end at; walled compounds with towers. Classic fights on them two battles in three."
 open = "qm.toml"
 aliases = ["map-prefabs", "prefabs", "farmstead", "compound", "fences"]
-try_next = ["Open the Mod Engine's Maps view and press New seed to see other farms.", "Turn the farmyards: rotation = 90 on the farmyards group.", "Give the fence a corner piece: pieces = { straight = \"rail\", gate = \"gate\", corner = \"post\" } and a member with id = \"post\".", "Straighten the track: curve = 0.", "More towers on the walls: tower_every = 3."]
+try_next = ["Open QM Engine's Maps view and press New seed to see other farms.", "Turn the farmyards: rotation = 90 on the farmyards group.", "Give the fence a corner piece: pieces = { straight = \"rail\", gate = \"gate\", corner = \"post\" } and a member with id = \"post\".", "Straighten the track: curve = 0.", "More towers on the walls: tower_every = 3."]
 [[examples]]
 section = "Groups: objects, trees and rocks by rules"
 block = 5

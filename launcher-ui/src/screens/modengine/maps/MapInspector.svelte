@@ -1,9 +1,10 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Badge, Button, Callout, ConfirmDialog, IconButton, Menu, Splitter, Tabs } from "../../../components/ui";
+  import { Button, Callout, ConfirmDialog, IconButton, Menu, Splitter, Tabs } from "../../../components/ui";
   import { IconMore } from "../../../components/icons";
   import type { MapGroupReport, MapPieceMark } from "../../../lib/bindings";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
+  import SaveBar from "../SaveBar.svelte";
   import GroupLibrary from "./GroupLibrary.svelte";
   import MapOutline from "./MapOutline.svelte";
   import MapProperties from "./MapProperties.svelte";
@@ -37,63 +38,29 @@
   ]);
   const title = $derived(typeof mapEdits.doc.name === "string" && mapEdits.doc.name ? mapEdits.doc.name : mapEdits.key);
 
-  // Ctrl+S saves, Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) undo and redo, unless a field has the keys.
-  function keys(e: KeyboardEvent) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-    const k = e.key.toLowerCase();
-    if (k === "s") {
-      e.preventDefault();
-      if (mapEdits.dirty) void mapEdits.save();
-      return;
-    }
-    const el = e.target as HTMLElement | null;
-    if (el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName))) return;
-    if (k === "z" && !e.shiftKey) {
-      e.preventDefault();
-      mapEdits.undo();
-    } else if (k === "y" || (k === "z" && e.shiftKey)) {
-      e.preventDefault();
-      mapEdits.redo();
-    }
-  }
-
   async function remove() {
     if (await mapEdits.remove()) onremoved();
   }
 </script>
 
-<svelte:window onkeydown={keys} />
-
 <section class="inspector" aria-label={t("modengine.maps_editor.label", { name: mapEdits.key })} aria-busy={mapEdits.loading} bind:clientHeight={allH}>
-  <header class="head">
-    <div class="title">
-      <h2 title={mapEdits.key}>{title}</h2>
-      {#if mapEdits.dirty}
-        <Badge tone="warn" title={t("modengine.maps_editor.unsaved")}>{t("modengine.maps_editor.unsaved_badge")}</Badge>
-      {:else}
-        <Badge tone="ok">{t("modengine.maps_editor.saved_badge")}</Badge>
-      {/if}
-    </div>
-    <div class="actions">
-      <Button size="sm" variant="primary" title={t("modengine.maps_editor.save_title")} onclick={() => void mapEdits.save()} disabled={!mapEdits.dirty || mapEdits.saving}>{t("modengine.maps_editor.save")}</Button>
-      <Button size="sm" variant="ghost" title={t("modengine.maps_editor.undo_title")} onclick={() => mapEdits.undo()} disabled={!mapEdits.canUndo}>{t("modengine.maps_editor.undo")}</Button>
-      <Button size="sm" variant="ghost" title={t("modengine.maps_editor.redo_title")} onclick={() => mapEdits.redo()} disabled={!mapEdits.canRedo}>{t("modengine.maps_editor.redo")}</Button>
-      <Menu
-        align="end"
-        items={[
-          { label: t("modengine.maps_editor.revert"), description: t("modengine.maps_editor.revert_text"), disabled: !mapEdits.dirty, onselect: () => mapEdits.discard() },
-          { label: t("modengine.maps_editor.delete"), description: t("modengine.maps_editor.delete_text"), danger: true, separatorBefore: true, onselect: () => (confirmDelete = true) },
-        ]}
-      >
-        {#snippet trigger({ props })}
-          <IconButton icon={IconMore} label={t("modengine.maps_editor.more")} {...props} />
-        {/snippet}
-      </Menu>
-    </div>
+  <header class="qm-band">
+    <h2 title={mapEdits.key}>{title}</h2>
+    <Menu align="end" items={[{ label: t("modengine.maps_editor.delete"), description: t("modengine.maps_editor.delete_text"), danger: true, onselect: () => (confirmDelete = true) }]}>
+      {#snippet trigger({ props })}
+        <IconButton icon={IconMore} label={t("modengine.maps_editor.more")} {...props} />
+      {/snippet}
+    </Menu>
   </header>
-  {#if mapEdits.error}<Callout tone="danger" title={t("modengine.maps_editor.problem")}>{qm(mapEdits.error) ?? mapEdits.error}</Callout>{/if}
-  {#if mapEdits.message}<p class="note" role="status">{qm(mapEdits.message) ?? mapEdits.message}</p>{/if}
-  {#each mapEdits.warnings as w, i (i)}<p class="note warn">{qm(w) ?? w}</p>{/each}
+  {#if mapEdits.changedOnDisk}
+    <Callout tone="warn" title={t("modengine.editor_pane.changed_on_disk")}>
+      {t("modengine.maps_editor.changed_text", { name: mapEdits.key })}
+      {#snippet action()}
+        <Button size="sm" onclick={() => void mapEdits.reload()}>{t("modengine.editor_pane.reload")}</Button>
+        <Button size="sm" variant="ghost" onclick={() => void mapEdits.save(true)}>{t("modengine.editor_pane.keep_mine")}</Button>
+      {/snippet}
+    </Callout>
+  {/if}
 
   <div class="outline-box" class:sized={outlineH !== null} class:short={allH > 0 && allH < 560} style:height={outlineH !== null ? `${outlineH}px` : undefined} bind:clientHeight={boxH}>
     <MapOutline />
@@ -120,6 +87,12 @@
       </div>
     {/snippet}
   </Tabs>
+
+  <SaveBar dirty={mapEdits.dirty} saving={mapEdits.saving} onrevert={() => mapEdits.discard()}>
+    {#if mapEdits.error}<Callout tone="danger" title={t("modengine.maps_editor.problem")}>{qm(mapEdits.error) ?? mapEdits.error}</Callout>{/if}
+    {#if mapEdits.message}<p role="status">{qm(mapEdits.message) ?? mapEdits.message}</p>{/if}
+    {#each mapEdits.warnings as w, i (i)}<p class="warn">{qm(w) ?? w}</p>{/each}
+  </SaveBar>
 </section>
 
 <ConfirmDialog
@@ -135,7 +108,6 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-2);
     min-height: 0;
   }
 
@@ -143,9 +115,9 @@
   .inspector :global(:is(input:not([type="range"], [type="checkbox"], [type="radio"]), select, textarea)) {
     min-height: 28px;
     padding: 2px var(--qm-space-2);
-    border: 1px solid var(--qm-border-strong);
+    border: 1px solid var(--qm-edge);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    background: var(--qm-field);
     color: var(--qm-text);
     font: inherit;
     font-size: var(--qm-text-12);
@@ -169,45 +141,13 @@
     accent-color: var(--qm-accent);
   }
 
-  .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--qm-space-2);
-  }
-
-  .title {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-2);
-    min-width: 0;
-  }
-
   h2 {
     margin: 0;
     overflow: hidden;
     font-family: var(--qm-font-sans);
-    font-size: var(--qm-text-16);
-    letter-spacing: normal;
-    text-transform: none;
+    font-size: var(--qm-text-13);
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .actions {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-1);
-  }
-
-  .note {
-    margin: 0;
-    font-size: var(--qm-text-12);
-  }
-
-  .note.warn {
-    color: var(--qm-warn);
   }
 
   /* The outline takes what it needs up to a third of the panel; the tabs take the rest. */
@@ -215,12 +155,9 @@
     display: flex;
     flex: 0 1 auto;
     flex-direction: column;
-    min-height: 4.5rem;
+    min-height: calc(var(--qm-text-13) * 5.5);
     max-height: 34%;
-    padding: var(--qm-space-1);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-surface);
+    border-bottom: 1px solid var(--qm-border);
   }
 
   /* A short panel (a small window) keeps most of its height for the properties. */
@@ -228,14 +165,17 @@
     max-height: 22%;
   }
 
+  .inspector :global(.qm-tabs) {
+    gap: 0;
+  }
+
+  .inspector :global(.qm-tab-list) {
+    padding: 0 var(--qm-space-3);
+  }
+
   .outline-box.sized {
     flex: none;
     max-height: none;
-  }
-
-  /* The splitter sits in the gap between the outline and the tabs. */
-  .inspector > :global(.qm-splitter) {
-    margin: calc(-1 * var(--qm-space-2)) 0;
   }
 
   .outline-box > :global(.outline) {
@@ -247,7 +187,11 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding-right: var(--qm-space-1);
+    padding: var(--qm-space-2) var(--qm-space-3);
     container: props / inline-size;
+  }
+
+  .warn {
+    color: var(--qm-warn);
   }
 </style>

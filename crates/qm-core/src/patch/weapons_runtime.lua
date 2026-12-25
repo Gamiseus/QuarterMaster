@@ -12,6 +12,8 @@
 --   QM.Weapons.clear(tag)         back to the game's
 --   QM.Weapons.game(tag)          a game weapon's own behaviour, every key set
 --   QM.Weapons.rounds(weapon)     the ordnance rounds a weapon table has left (fires_ammo), or nil
+--   QM.Weapons.volley({ who, x, y, radius, weapons, stagger, side })   fires one now
+--   QM.Weapons.define(tag, keys)  a weapon of the mod's own ([[weapons]]), or a game one changed
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Weapons then
@@ -35,8 +37,7 @@ do
     W.KEYS = {
       ammo = set_of({ "magazine", "charges" }),
       when_empty = set_of({ "reload", "switch_back" }),
-      casing = set_of({ "shell", "small_shell", "big_shell", "shotgun_shell", "none" }),
-      tracer = set_of({ "normal", "red", "armor_piercing", "incendiary", "heavy" }),
+      casing = "look", tracer = "look", beam = "look",
       counts_as = set_of({ "smg", "lmg", "rifle" }),
       pellets = "boolean", miss_morale = "boolean", breaks_trees = "boolean", heavy_hits = "boolean",
       gibs = "boolean", armor_hit = "boolean", close_range = "boolean", suppressed = "boolean",
@@ -46,6 +47,7 @@ do
       melee_defense = "number", vehicle_damage = "dice table", buff = "buff", cost = "cost",
       ranged = "boolean", charge = "boolean", reload_time = "number", muzzle_smoke = "number",
       volley_stagger = "number", noise = "number", pose = "pose",
+      obstruction = "number",
     }
 
     -- pose: how a soldier with the weapon is drawn. name: his unit's frames of that pose
@@ -143,6 +145,14 @@ do
             local R = _G.QM.Resources
             if R and R.install then R.install() end
           end
+        elseif want == "look" then
+          -- beam, tracer, casing: a game one by name, or a look of the mod's own (looks_runtime.lua).
+          local L = _G.QM.Looks
+          if L then
+            if k == "beam" then out[k] = L.beam(v, where .. ": beam")
+            else out[k] = L.look(v, where .. ": " .. k, k == "tracer" and L.TRACERS or L.CASINGS) end
+            if k ~= "casing" and out[k] ~= nil then L.use() end
+          end
         elseif want == "pose" then
           out[k] = pose_of(v, where)
         elseif want == "dice table" then
@@ -158,8 +168,11 @@ do
           if next(t) ~= nil then out[k] = t end
         elseif type(v) ~= want then
           warn(where .. ": " .. k .. " takes a " .. want .. "; left out")
+        elseif k == "obstruction" and v < 0 then
+          warn(where .. ": obstruction is 0 or more; left out")
         else
           out[k] = v
+          if k == "obstruction" then W.watch_obstruction() end
         end
       end
       -- ammo alone brings its own when_empty: a magazine reloads, charges switch back.
@@ -250,7 +263,11 @@ do
 
     function _G.__qm_wk_can_fire(d)
       local b = of(d.weapon)
-      if b and b.ranged == false then return false end
+      if b and b.ranged == false then
+        -- Aiming at a vehicle already (a save from before, or a gun just swapped): he lets it go.
+        if d.vehicleTarget == 1 then __qm_wk_leaves_vehicle(d) end
+        return false
+      end
       if __qm_wk_charges(d.weapon) then return d.atRifleShot > 0 end
       return d.weapon.ammo > 0
     end
@@ -268,6 +285,17 @@ do
         d.targetx, d.targety = target.x, target.y
         d.aim = 0
       end
+      return true
+    end
+
+    -- The same where the game would aim at a vehicle (infantryVsVehicle, after its grenades and
+    -- launchers): he drops it as his target and goes on.
+    function _G.__qm_wk_leaves_vehicle(d)
+      local b = type(d) == "table" and of(d.weapon)
+      if not (b and b.ranged == false) then return false end
+      d.targetPointer, d.vehicleTarget, d.targetDistance = 0, 0, 99999
+      d.aim, d.currentROF, d.temporaryStop = 0, 0, 0
+      if d.state == "aim" or d.state == "proneAim" then d.state = "idle" end
       return true
     end
 
@@ -369,6 +397,10 @@ do
     function _G.__qm_wk_fired(d, target, hit)
       if type(d) ~= "table" then return end
       local b = of(d.weapon)
+      -- With fires, a shot that left as the ordnance has no hit of its own yet, nor a beam.
+      local launched = W.launched == d
+      W.launched = nil
+      if b and b.beam and hit ~= nil and not launched then __qm_wk_beam(d, target, hit) end
       if b and b.fires then hit = nil end
       local events = _G.QM.Events
       if events and events.emit then
@@ -380,12 +412,15 @@ do
       if s and s > 0 then W.smoke(d, s) end
     end
 
-    -- A volley: every soldier picked (the player's side unless `side` says, each with a weapon
-    -- that has volley_stagger, or the weapons listed), able to fire and with an enemy in his
-    -- weapon's range (four times its range, as the game's aim reaches), fires at the nearest
-    -- one, the shots spread over the longest volley_stagger among them. The game's own shot
-    -- (weaponFiring) is fired for each, so it hits, misses and costs a round as any other.
-    -- Returns how many fire.
+    -- A shot with a beam (the game's own roll said whether it hit).
+    function _G.__qm_wk_beam(d, target, hit)
+      local b = of(d.weapon)
+      if not (b and b.beam) or type(target) ~= "table" then return end
+      local L = _G.QM.Looks
+      local x, y = L.muzzle(d.x, d.y, target, 24)
+      L.draw_shot(b.beam, x, y, target, hit)
+    end
+
     W.pending = {}
     -- Whether d can see e (the game's los2); yes where the game has none (tests).
     local function sees(d, e)
@@ -394,36 +429,76 @@ do
       local ok, r = pcall(los2, d, e)
       return not ok or r ~= false
     end
+    -- Whether a soldier is one `who` means: one, a list, a function(soldier), or
+    -- { side, unit, class }. Nil: nothing that means anybody.
+    local function picked_of(who)
+      if type(who) == "function" then return who end
+      if type(who) ~= "table" then return nil end
+      if type(who.weapon) == "table" then who = { who } end
+      if who[1] ~= nil or next(who) == nil then
+        local set = {}
+        for _, d in ipairs(who) do set[d] = true end
+        return function(d) return set[d] == true end
+      end
+      return _G.QM.AI and _G.QM.AI.filter(who)
+    end
+
+    -- The nearest enemy d can see within four times his weapon's range, as the game's aim reaches.
+    local function enemy_of(d, troops)
+      local best, bd
+      local reach = (tonumber(d.weapon.range) or 600) * 4
+      for _, e in ipairs(troops) do
+        if type(e) == "table" and e.faction ~= d.faction and e.state ~= "dead" and (tonumber(e.health) or 0) > 10 then
+          local dist = math.sqrt((e.x - d.x) ^ 2 + (e.y - d.y) ^ 2)
+          if dist < reach and (not bd or dist < bd) and sees(d, e) then best, bd = e, dist end
+        end
+      end
+      return best
+    end
+
+    -- A volley: every soldier picked, able to fire and with an enemy in reach, fires at the nearest
+    -- one, the shots spread over the longest volley_stagger among them. Picked: those of `who` and
+    -- of the spot (x, y, radius) with any gun, or with one of `weapons`; with neither, the player's
+    -- side (or `side`) with a volley weapon. at: the enemy to fire at, by those who see him. The game's own shot (weaponFiring) is fired for each,
+    -- so it hits, misses and costs a round as any other. Returns how many fire.
     function W.volley(opts)
       opts = type(opts) == "table" and opts or {}
       if type(player) ~= "table" or type(player.deployedTroops) ~= "table" then return 0 end
-      local side = opts.side or "allied"
+      local troops = player.deployedTroops
       local only
       if type(opts.weapons) == "table" and #opts.weapons > 0 then
         only = {}
         for _, t in ipairs(opts.weapons) do only[t] = true end
       end
-      local troops = player.deployedTroops
+      local picks
+      if opts.who ~= nil then
+        picks = picked_of(opts.who)
+        if not picks then warn("volley: who is a soldier, a list of them, a function or { side, unit, class }") return 0 end
+      end
+      local x, y, radius = tonumber(opts.x), tonumber(opts.y), tonumber(opts.radius)
+      local near = x and y and radius
+      if not near and (opts.x or opts.y or opts.radius) then warn("volley: a spot is x, y and radius") return 0 end
+      local side = opts.side or not picks and "allied" or nil
       local shooters, stagger = {}, 0
       for _, d in ipairs(troops) do
         local w = type(d) == "table" and d.weapon or nil
         local b = w and of(w) or nil
-        local picked = false
-        if type(w) ~= "table" then picked = false
-        elseif only then picked = only[w.tag] == true
-        else picked = b ~= nil and b.volley_stagger ~= nil end
-        if picked and d.faction == side and d.state ~= "dead" and (tonumber(d.health) or 0) > 10
-          and __qm_wk_can_fire(d) then
-          local best, bd
-          local reach = (tonumber(w.range) or 600) * 4
-          for _, e in ipairs(troops) do
-            if type(e) == "table" and e.faction ~= side and e.state ~= "dead" and (tonumber(e.health) or 0) > 10 then
-              local dist = math.sqrt((e.x - d.x) ^ 2 + (e.y - d.y) ^ 2)
-              if dist < reach and (not bd or dist < bd) and sees(d, e) then best, bd = e, dist end
-            end
-          end
-          if best then
-            shooters[#shooters + 1] = { d = d, e = best }
+        local picked = type(w) == "table" and (side == nil or d.faction == side) and d.state ~= "dead" and (tonumber(d.health) or 0) > 10
+        if picked then
+          if only then picked = only[w.tag] == true
+          elseif not picks and not near then picked = b ~= nil and b.volley_stagger ~= nil end
+        end
+        if picked and near then picked = (d.x - x) ^ 2 + (d.y - y) ^ 2 <= radius * radius end
+        if picked and picks then
+          local ok, r = pcall(picks, d)
+          if not ok then warn("volley: who failed: " .. tostring(r)) return 0 end
+          picked = r
+        end
+        if picked and __qm_wk_can_fire(d) then
+          local e
+          if opts.at then e = sees(d, opts.at) and opts.at else e = enemy_of(d, troops) end
+          if e then
+            shooters[#shooters + 1] = { d = d, e = e }
             stagger = math.max(stagger, tonumber(b and b.volley_stagger) or tonumber(opts.stagger) or 0)
           end
         end
@@ -450,12 +525,19 @@ do
           local idz
           for j, x in ipairs(troops) do if x == d then idz = j break end end
           if idz and d.state ~= "dead" and e.state ~= "dead" and __qm_wk_can_fire(d) then
-            d.targetPointer = e.id
+            d.targetPointer, d.vehicleTarget = e.id, 0
             d.rotation = (math.atan2 or math.atan)(d.y - e.y, d.x - e.x) + math.pi / 2
             d.aim = 1
             local fire = rawget(_G, "weaponFiring")
             if type(fire) == "function" then
+              -- A gunner's shot goes at one of his own list, whatever he aims at: this one.
+              local list = d.targetOpportunities
+              if d.spec == "gunner" then d.targetOpportunities = { e.id } end
+              -- An order to fire: one who holds his fire (QM.AI.fire) does.
+              W.ordered = d
               local ok, err = pcall(fire, idz)
+              d.targetOpportunities = list
+              W.ordered = nil
               if not ok then warn("volley: " .. tostring(err)) end
             end
           end
@@ -478,6 +560,15 @@ do
         return (table.unpack or unpack)(r, 2)
       end
       E.on("battle_end", function() W.muzzle, W.pending = {}, {} end, "qm:weapons")
+      -- A saved battle keeps the smoke's sight-blockers, not when each clears: they go.
+      E.on("game_loaded", function()
+        W.muzzle, W.pending = {}, {}
+        local list = type(player) == "table" and player.losBlockers
+        for i = type(list) == "table" and #list or 0, 1, -1 do
+          if type(list[i]) == "table" and list[i].type == "qmMuzzle" then table.remove(list, i) end
+        end
+        if type(player) == "table" and player.qmBattle then W.watch_battles() end
+      end, "qm:weapons")
     end
 
     function _G.__qm_wk_empty(d)
@@ -498,16 +589,10 @@ do
     end
 
     -- The casing: true when it dropped it (and showed the shots left of charges) itself.
-    local CASINGS = { shell = "shell", small_shell = "smallShell", big_shell = "bigShell", shotgun_shell = "shotGunShell" }
     function _G.__qm_wk_casing(d)
       local b = of(d.weapon)
       if not (b and b.casing) then return false end
-      local name = CASINGS[b.casing]
-      if name then
-        local part = {}
-        addParticle(part, name, d.x, d.y, d.rotation)
-        table.insert(player.particles, part)
-      end
+      _G.QM.Looks.draw_casing(b.casing, d.x, d.y, d.rotation)
       if __qm_wk_charges(d.weapon) then floatyText(d, d.atRifleShot .. " shots left") end
       return true
     end
@@ -528,10 +613,9 @@ do
     function _G.__qm_wk_suppressed(w) return flag(w, "suppressed", w.tag == "stenMKVI") end
     function _G.__qm_wk_night_sight(w) return flag(w, "night_sight", w.tag == "irstg44") end
 
-    local TRACERS = { normal = "tracer", red = "tracerRed", armor_piercing = "tracerAP", incendiary = "tracerInc", heavy = "tracerAA" }
     function _G.__qm_wk_tracer(w)
       local b = of(w)
-      if b and b.tracer then return TRACERS[b.tracer] or "tracer" end
+      if b and (b.tracer or b.beam) then return _G.QM.Looks.TRACERS[b.tracer] or "tracer" end
       return w.class == "atRifle" and "tracerAA" or "tracer"
     end
 
@@ -565,6 +649,13 @@ do
     function _G.__qm_wk_prone(d)
       if d.bipod == 1 then return true end
       return flag(d.weapon, "prone", d.primarySwap ~= "")
+    end
+
+    -- Whether he lies down with an AT rifle he readied, asked each frame he stands still: a
+    -- magazine on its way in is left to its reload, as the game's bipod guns.
+    function _G.__qm_wk_prone_ready(d)
+      if d.primarySwap == "" or not flag(d.weapon, "prone", true) then return false end
+      return __qm_wk_charges(d.weapon) or (tonumber(d.weapon.ammo) or 0) > 0
     end
 
     -- The firing frame: the game keeps a soldier with a bipod set up on his prone frames.
@@ -614,6 +705,7 @@ do
       if d == nil then return end
       local damage = roll(d)
       if damage <= 0 then return end
+      if __qm_veh_rifle then damage = __qm_veh_rifle(v, damage, shooter) end
       v.health = v.health - damage
       for _ = 1, math.floor(damage / 2) do
         local part = {}
@@ -623,9 +715,12 @@ do
     end
 
     -- Battles, counted: a weapon's own ordnance rounds (fires_ammo) are full again in each one.
-    -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires.
-    -- Started from the clock so a count saved on a weapon in an earlier session never matches.
-    W.battle = os.time()
+    -- mapReset starts a battle; it is wrapped the first time a weapon with rounds fires, or as
+    -- a save loads. The count is in the save (player.qmBattle), so a battle taken up again
+    -- goes on with the rounds it had; a career that never fires such a weapon has none.
+    local function battle()
+      return type(player) == "table" and tonumber(player.qmBattle) or 0
+    end
     -- A game function wrapped through the startup code's __qm_wrap, which puts QuarterMaster's
     -- part back around a mod's function when a mod replaces it later; a plain wrap when the
     -- startup code is not there.
@@ -636,24 +731,205 @@ do
       rawset(_G, name, f)
       return f
     end
-    local function watch_battles()
+
+    -- Soldiers in each other's way: the game takes 25 points off the chance to hit (5 of its
+    -- "obstruction" times 5, though its text says 5%) for each man of the shooter's side within 20
+    -- pixels, and its AI steps aside. obstruction multiplies that, on a weapon, a unit ([bodies])
+    -- or a formation; 0: neither, and no text. A mortar man's own check, whether his mortar may
+    -- fire at all, stays the game's.
+    function W.read_obstruction(d)
+      local b = of(d.weapon)
+      local k = b and b.obstruction or 1
+      local B, F = _G.QM.Bodies, _G.QM.Formations
+      if B then k = k * B.get(d).obstruction end
+      if F then k = k * F.obstruction(d) end
+      return math.max(0, k)
+    end
+    function W.watch_obstruction()
+      W.obstruction_wanted = true
+      if W.obstruction_on or type(rawget(_G, "checkObstruction")) ~= "function" then return end
+      W.obstruction_on = true
+      wrap_game("checkObstruction", function(game) return function(d, ...)
+        if type(d) ~= "table" or d.spec == "mortarMan" then return game(d, ...) end
+        local k = W.read_obstruction(d)
+        if k == 0 then return 0 end
+        return game(d, ...) * k
+      end end)
+    end
+    if E and type(E.on) == "function" then
+      E.on("battle_start", function() if W.obstruction_wanted then W.watch_obstruction() end end, "qm:weapons_crowd")
+    end
+
+    -- Weapons of a mod's own ([[weapons]], QM.Weapons.define) ------------------------------------
+    -- A new tag is a copy of a game weapon with its own numbers, pictures, sound and behaviour; a
+    -- game weapon's own tag changes that one. weaponCreator makes them, wherever the game hands a
+    -- weapon out.
+    --   based_on (a new one's game weapon), name, description, top, side (images, or globals'
+    --   names), sound (a game sound's name, a Source, or a list of them), sound_most (how many of its
+    --   shots are heard at once, the near ones first), mag (a sprite's name or an
+    --   image), stats { ammo, maxAmmo, damage ... }, pools { "allied" ... }, and every key of set
+    W.defs = {}
+    W.STATS = { "action", "class", "ammo", "maxAmmo", "range", "damage", "recoil", "bulk", "rof", "rofTime", "jam", "rgCapable" }
+    local MAGS = set_of({ "genericMag", "m3Mag", "g43Mag", "mg15Mag", "ammoBox", "ammoPan", "barMag", "brenMag",
+      "tommyMag", "m1CarbineMag", "mp40Mag", "stgMag", "ppshMag" })
+    local OWN = set_of({ "based_on", "name", "description", "top", "side", "sound", "sound_most", "mag", "stats", "pools",
+      "top_file", "side_file", "sound_files", "mag_file" })
+    local GAME = set_of({ "m1", "g98", "k98", "springfield", "boysRifle", "pz39", "g33", "mas36", "m1Carbine", "matchGarand",
+      "m1941", "t20", "t22", "scopedK98", "1917", "scopedGarand", "scopedSpringfield", "scopedEnfield", "g43", "scopedG43",
+      "svt40", "vg15", "irstg44", "m1CarbinePara", "m2Carbine", "m2CarbineA1", "bren", "chauchat", "zb26", "m1919", "vicker",
+      "mg42", "mg15", "mg34", "tommy", "stenMKVI", "sten", "bar", "johnson", "m3", "m38", "mp40", "mp41", "ppsh41", "stg44",
+      "fg42", "shotgun", "slamShotgun" })
+
+    local function picture(v, file)
+      if file then
+        local D = _G.QM.Data
+        return D and D.image and D.image(file) or nil
+      end
+      if type(v) == "string" then return rawget(_G, v) end
+      return v
+    end
+    local function source(file)
+      local f = io.open(file, "rb")
+      if not f then return nil end
+      local bytes = f:read("*a")
+      f:close()
+      local ok, src = pcall(function() return love.audio.newSource(love.filesystem.newFileData(bytes, file:match("[^/]+$")), "static") end)
+      return ok and src or nil
+    end
+
+    function W.wrap_creator()
+      if W.creator_wrapped or type(rawget(_G, "weaponCreator")) ~= "function" then return end
+      W.creator_wrapped = true
+      wrap_game("weaponCreator", function(game) return function(weapon, tag, ...)
+        local def = type(weapon) == "table" and W.defs[tag]
+        if not def then return game(weapon, tag, ...) end
+        local r = game(weapon, def.based_on or tag, ...)
+        weapon.tag = tag
+        for k, v in pairs(def.stats) do weapon[k] = v end
+        if def.stats.maxAmmo and not def.stats.ammo then weapon.ammo = def.stats.maxAmmo end
+        weapon.sound, weapon.magSprite = def.sound or weapon.sound, def.mag or weapon.magSprite
+        return r
+      end end)
+    end
+
+    function W.define(tag, keys, owner)
+      if type(tag) ~= "string" or not tag:match("^[%w_]+$") or type(keys) ~= "table" then
+        warn("define: a tag of letters, digits and underscores, and a table")
+        return nil
+      end
+      local where, base = "weapon " .. tag, keys.based_on
+      if GAME[tag] then
+        if base ~= nil then warn(where .. ": it is one of the game's, so based_on is left out") base = nil end
+      elseif not GAME[base] then
+        warn(where .. ": a new weapon needs based_on, a game weapon's tag")
+        return nil
+      end
+      local def, behaviour = { based_on = base, stats = {} }, {}
+      for k, v in pairs(keys) do if not OWN[k] then behaviour[k] = v end end
+      local known = set_of(W.STATS)
+      for k, v in pairs(type(keys.stats) == "table" and keys.stats or {}) do
+        if known[k] then def.stats[k] = v else warn(where .. ": stats." .. tostring(k) .. " is not one of " .. table.concat(W.STATS, ", ") .. "; left out") end
+      end
+      for _, view in ipairs({ "top", "side" }) do
+        local img = picture(keys[view], keys[view .. "_file"])
+        if img == nil and (keys[view] or keys[view .. "_file"]) then warn(where .. ": its " .. view .. " picture is not loaded; the game weapon's is drawn") end
+        if img == nil and base then img = rawget(_G, view .. "_" .. base) end
+        if img ~= nil then rawset(_G, view .. "_" .. tag, img) end
+      end
+      local text = keys.description or keys.name or base and rawget(_G, "weaponText_" .. tag) == nil and tag
+      if text then rawset(_G, "weaponText_" .. tag, text) end
+      -- Its sound under a name of its own, which the weapon table (and a save) holds.
+      local sounds = {}
+      for _, f in ipairs(keys.sound_files or {}) do
+        local s = source(f)
+        if s then sounds[#sounds + 1] = s else warn(where .. ": can't read sound " .. tostring(f)) end
+      end
+      -- A name's sound, or nil with a warning.
+      local function named(name)
+        local s = _G[name]
+        if s == nil then warn(where .. ": sound " .. name .. " is not loaded; without another, the game weapon's is kept") end
+        return s
+      end
+      if type(keys.sound) == "string" then
+        def.sound = named(keys.sound) and keys.sound
+        -- A copy of its own to count: other weapons with this sound keep theirs.
+        if def.sound and keys.sound_most then sounds[1] = _G[keys.sound]:clone() end
+      elseif type(keys.sound) == "table" and keys.sound[1] ~= nil then
+        for _, s in ipairs(keys.sound) do
+          if type(s) == "string" then s = named(s) end
+          sounds[#sounds + 1] = s
+        end
+      elseif keys.sound ~= nil then sounds = { keys.sound } end
+      if keys.sound_most then
+        if #sounds > 0 and _G.QM.Sounds then _G.QM.Sounds.limit(sounds, keys.sound_most)
+        else warn(where .. ": sound_most needs a sound") end
+      end
+      if #sounds > 0 then
+        def.sound = "qmweapon:" .. tag .. ":fire"
+        if #sounds > 1 and type(rawget(_G, "__qm_register_pool")) == "function" then __qm_register_pool(def.sound, sounds)
+        else rawset(_G, def.sound, sounds[1]) end
+      end
+      if def.sound and GAME[tag] then
+        _G.__qm_sound_by_tag = _G.__qm_sound_by_tag or {}
+        _G.__qm_sound_by_tag[tag] = true
+      end
+      if type(keys.mag) == "string" and not keys.mag_file then def.mag = keys.mag
+      elseif keys.mag or keys.mag_file then
+        local img = picture(keys.mag, keys.mag_file)
+        if img then
+          def.mag = "qmweapon:" .. tag .. ":mag"
+          rawset(_G, def.mag, img)
+        end
+      end
+      if def.mag and not MAGS[def.mag] then
+        if rawget(_G, def.mag) == nil then
+          warn(where .. ": magazine sprite " .. def.mag .. " is not loaded; the game weapon's is kept")
+          def.mag = nil
+        else
+          _G.__qm_mag_sprites = _G.__qm_mag_sprites or {}
+          _G.__qm_mag_sprites[def.mag] = true
+        end
+      end
+      W.defs[tag] = def
+      W.wrap_creator()
+      if next(behaviour) ~= nil then W.set(tag, behaviour, owner) end
+      for _, pool in ipairs(type(keys.pools) == "table" and keys.pools or {}) do
+        local P = _G.QM.Pools
+        if P and P.WEAPON[pool] then P.edit(pool, { add = { tag } }) else warn(where .. ": there is no weapon pool " .. tostring(pool)) end
+      end
+      return true
+    end
+    -- [[weapons]] in qm.toml, as the loader hands it on: a list, each with its tag.
+    function W.load(mod_id, list)
+      for _, w in ipairs(list or {}) do
+        local keys = {}
+        for k, v in pairs(w) do if k ~= "tag" and k ~= "behaviour" then keys[k] = v end end
+        for k, v in pairs(w.behaviour or {}) do keys[k] = v end
+        W.define(w.tag, keys, mod_id)
+      end
+    end
+    if E and type(E.on) == "function" then
+      E.on("battle_start", function() if next(W.defs) then W.wrap_creator() end end, "qm:weapons_own")
+    end
+
+    function W.watch_battles()
       if W.watching then return end
       local reset = rawget(_G, "mapReset")
       if type(reset) ~= "function" then return end
       W.watching = true
       wrap_game("mapReset", function(reset) return function(...)
-        W.battle = W.battle + 1
+        if type(player) == "table" and player.qmBattle then player.qmBattle = battle() + 1 end
         return reset(...)
       end end)
     end
 
     -- The rounds left for a weapon's ordnance, or nil when it has no count of its own. Kept on
-    -- the weapon table, full again in a new battle, after a load, or when it becomes another gun.
+    -- the weapon table, full again in a new battle, or when it becomes another gun.
     local function rounds(w, b)
       local full = tonumber(b.fires_ammo)
       if not full then return nil end
-      if w.qmRoundsTag ~= w.tag or w.qmRoundsBattle ~= W.battle or type(w.qmRounds) ~= "number" then
-        w.qmRoundsTag, w.qmRoundsBattle, w.qmRounds = w.tag, W.battle, full
+      if w.qmRoundsTag ~= w.tag or w.qmRoundsBattle ~= battle() or type(w.qmRounds) ~= "number" then
+        w.qmRoundsTag, w.qmRoundsBattle, w.qmRounds = w.tag, battle(), full
       end
       return w.qmRounds
     end
@@ -667,11 +943,12 @@ do
     -- percent of shots do, and with fires_ammo only while its own rounds last (an ordnance shot
     -- then costs a round, not a bullet from the magazine). False: fire as a gun.
     function _G.__qm_wk_fires(d, target)
+      W.launched = nil
       local b = of(d.weapon)
       local id = b and b.fires
       if not id or type(target) ~= "table" then return false end
       local G = _G.QM.Ordnance
-      local g = G and G.byId and G.byId[id]
+      local g = G and G.byId and (G.byId[id] or G.byId[tostring(W.owners.weapon[d.weapon.tag]) .. ":" .. id])
       if not (g and G.launch) then
         if not W.warned[id] then
           warn("weapon " .. tostring(d.weapon.tag) .. ": there is no ordnance " .. id .. "; it fires bullets")
@@ -683,7 +960,8 @@ do
       if chance and randNbr(100) > chance then return false end
       local left = rounds(d.weapon, b)
       if left then
-        watch_battles()
+        W.watch_battles()
+        if type(player) == "table" then player.qmBattle = battle() end
         if left <= 0 then return false end
       end
       local spread = math.max(5, 100 - (tonumber(d.skill) or 50))
@@ -706,6 +984,7 @@ do
       end
       local events = _G.QM.Events
       if events and events.emit then events.emit("ordnance_fired", g.id, d) end
+      W.launched = d
       return true
     end
   end

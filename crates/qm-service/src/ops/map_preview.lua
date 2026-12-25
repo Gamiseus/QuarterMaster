@@ -1,4 +1,4 @@
--- The Mod Engine's map preview: a battle map built by the game's own code (a sector of the
+-- QM Engine's map preview: a battle map built by the game's own code (a sector of the
 -- Campaign, a battle or event of the Classic mode, or a mod's map type through QM.Maps), with the mod's data
 -- tables applied as the game applies them, then drawn by the game's own drawState0 with every
 -- draw recorded. The service puts RUN at the top (data only: the game's Lua folder, its images
@@ -261,6 +261,10 @@ if QM.Data and QM.Data.image then
 end
 QM.Log = QM.Log or {}
 QM.Log.warn = function(_, text) warn(text) end
+-- Only what draws a map runs here: the mod's tables for the rest of the game have no reader.
+for name, reader in pairs(QM.Data and QM.Data.readers or {}) do
+  if type(reader) == "string" and type(QM[reader]) ~= "table" then QM.Data.readers[name] = function() end end
+end
 if RUN.data then
   local chunk, err = loadstring(RUN.data, "=the mod's data tables")
   if not chunk then warn(err) else

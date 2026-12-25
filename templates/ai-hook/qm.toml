@@ -1,6 +1,6 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: the AI hook.
-# ai.lua steers the Axis with QM.AI. mod.json lists "ai_hook" and "events" in qm_features.
+# ai.lua steers the Axis with QM.AI. mod.json lists the features it uses in qm_features.
 # Change first: who each hook picks and what it orders.
 # Wiki: https://gamiseus.github.io/wiki/events-saves-and-the-ai/#the-ai-hook-qmai
 
@@ -22,3 +22,13 @@ target = "main.lua"
 pattern = 'require "includes/directives"'
 position = "after"
 payload = 'ExampleMod = require "includes/example_mod_ai"'
+
+# The places of a section (ai.lua gives it to some soldiers at each wave).
+[formations.example_section]
+spacing = 45
+slots = [
+  "..P..",                         # the front
+  ".R.R.",
+  "G.M.G",
+]
+roles = { P = "leader", G = "gunner", M = "medic" }   # R: anybody

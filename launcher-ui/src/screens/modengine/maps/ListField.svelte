@@ -3,6 +3,7 @@
   import { Button, IconButton, Menu } from "../../../components/ui";
   import { IconChevronDown, IconChevronRight, IconClose, IconMore } from "../../../components/icons";
   import { getAt, startOf, summaryOf, type Field, type Json, type Path } from "../../../lib/engine/mapedit";
+  import { editDoc } from "../../../lib/engine/editdoc";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
   import SchemaField from "./SchemaField.svelte";
 
@@ -18,16 +19,18 @@
 
   let { field, at, label, keep }: Props = $props();
 
+  const edits = editDoc(mapEdits);
+
   const list = $derived.by(() => {
-    const v = getAt(mapEdits.doc, at);
+    const v = getAt(edits.doc, at);
     return Array.isArray(v) ? v : [];
   });
   /** Items opened by hand; a new one opens. */
   let open = $state<Record<number, boolean>>({});
 
   function write(next: Json[]) {
-    if (next.length === 0) mapEdits.unset(at, keep);
-    else mapEdits.set(at, next);
+    if (next.length === 0) edits.unset(at, keep);
+    else edits.set(at, next);
   }
   function add() {
     const item = field.item ? startOf(field.item, undefined) : {};
@@ -103,7 +106,7 @@
   .card {
     border: 1px solid var(--qm-border);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-surface);
+    background: var(--qm-panel);
   }
 
   .card.open {

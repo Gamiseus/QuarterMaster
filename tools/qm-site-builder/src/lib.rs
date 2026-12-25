@@ -139,7 +139,8 @@ pub fn known_owners(state: &State) -> Owners {
 }
 
 fn readme_of(src: &dyn Source, repo: &RepoInfo, dir: &str) -> String {
-    let readme = ["README.md", "readme.md", "Readme.md"]
+    // The repository's own README has its pictures beside it, not in the mod's folder.
+    let (readme, dir) = ["README.md", "readme.md", "Readme.md"]
         .iter()
         .map(|n| {
             if dir.is_empty() {
@@ -149,7 +150,11 @@ fn readme_of(src: &dyn Source, repo: &RepoInfo, dir: &str) -> String {
             }
         })
         .find_map(|p| src.file(repo, &p).ok().flatten())
-        .or_else(|| src.file(repo, "README.md").ok().flatten())
+        .map(|text| (text, dir))
+        .or_else(|| {
+            let text = src.file(repo, "README.md").ok().flatten()?;
+            Some((text, ""))
+        })
         .unwrap_or_default();
     let base = format!(
         "https://raw.githubusercontent.com/{}/{}/{}",

@@ -9,7 +9,7 @@
   ],
   "description": "Weapons of another era: a sabre that charges, a bow that shoots arrows, a musket that is slow to load, smokes and fires in volleys, and a cannon ball.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance",
     "weapon_kinds",

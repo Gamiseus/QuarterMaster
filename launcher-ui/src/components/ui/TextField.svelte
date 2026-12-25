@@ -49,23 +49,19 @@
   }
 
   input {
+    min-width: 0;
     min-height: var(--qm-row-h);
-    padding: var(--qm-space-1) var(--qm-space-3);
-    border: 1px solid var(--qm-border-strong);
+    padding: 0 10px;
+    border: 1px solid var(--qm-edge);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    background: var(--qm-field);
     color: var(--qm-text);
     font: inherit;
     font-size: var(--qm-text-13);
-    transition: border-color var(--qm-dur-fast) var(--qm-ease);
   }
 
   input::placeholder {
     color: var(--qm-text-muted);
-  }
-
-  input:hover:not(:disabled) {
-    border-color: var(--qm-accent);
   }
 
   input:disabled {

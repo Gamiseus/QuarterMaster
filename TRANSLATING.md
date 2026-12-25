@@ -38,9 +38,11 @@ A pack with any other file in it is refused.
 - The English has to stay exactly as it is. It is how the game's text is found, whole: a translation of `mine` never touches `a bounding mine`.
 - `{1}`, `{2}` stand for what the game fills in: a name, a weapon, a number. `{1#}` is always a number. Use each of them in your text, in the order your sentence needs.
 - What is filled in is translated too when it has an entry of its own.
+- An entry has one translation, with no forms for different numbers. Some texts have an entry for one and another for several (`{1#} more kill`, `{1#} more kills`). Where a text has a single entry, word yours so that it fits any number.
 - The game shows some texts in capitals. You don't need a second entry for those.
 - A long text without an entry of its own, such as a letter home, is put together from entries for its lines or its sentences. If one of its sentences has no entry, all of that paragraph stays in English.
 - `\n` is a line break. Break your text where it reads well: the game's boxes don't grow.
+- Quotation marks inside a text need a `\` before them: `"magnum ammo": "\"magnum\" ammo"`. Without it the whole file can't be read. Curly quotes (“ ”) need none.
 - When a word means two things in the game, you can give another translation for one place, named after the game file that shows it:
 
 ```json
@@ -64,7 +66,7 @@ Some messages change with a number:
 "mods.installed_tab.selected": { "one": "{count} mod selected", "other": "{count} mods selected" }
 ```
 
-Your language may need other forms (`zero`, `two`, `few`, `many`): add the ones it uses, and keep `other`. The [CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) list them for each language.
+Your language may need other forms (`zero`, `two`, `few`, `many`): add the ones it uses, and keep `other`. The [CLDR plural rules](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html) list them for each language. You can also take out a form your language doesn't use. Nothing else changes with them: no file holds a count of lines or forms.
 
 The keys that start with `qm.` are the messages QuarterMaster writes while it checks mods and runs the game. There are a lot of them, and many are only seen by mod authors. Translate the ones you want. Their placeholders are numbers, `{1}` and `{2}`. When one of these messages changes in English its key changes too, and the old translation is dropped.
 

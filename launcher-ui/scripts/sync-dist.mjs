@@ -1,6 +1,6 @@
 // Copies a fresh Vite build into dist/, writing only files whose bytes changed and removing
 // files the build no longer has. The launcher's release build watches dist/ by file time, so
-// rewriting identical files made every `cargo tauri build` recompile and relink the launcher.
+// rewriting identical files made every build link the launcher again.
 // Usage: node scripts/sync-dist.mjs <build dir> <dist dir>
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";

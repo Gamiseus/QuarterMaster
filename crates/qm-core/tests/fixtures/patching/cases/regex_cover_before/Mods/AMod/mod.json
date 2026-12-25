@@ -1,1 +1,0 @@
-{"schema_version":1,"id":"a_mod","name":"AMod","version":"1.0.0","authors":["t"],"description":"t","load_priority":40,"entry_patch":"qm.toml","relationships":{"requires":{"p_mod":">=1.0.0"},"load_after":["p_mod"]}}

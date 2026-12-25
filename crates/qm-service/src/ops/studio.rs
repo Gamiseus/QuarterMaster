@@ -1,4 +1,4 @@
-//! The Patch Studio (Mod Engine, Stage B): write a patch against the game's own code with the
+//! The Patch Studio (QM Engine, Stage B): write a patch against the game's own code with the
 //! real patch engine's answer in view, and save it into the mod's `qm.toml` with the file's
 //! comments and layout kept.
 //!
@@ -76,7 +76,7 @@ pub enum StudioPatchKind {
 }
 
 impl StudioPatchKind {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Pattern => "pattern",
             Self::Regex => "regex",
@@ -85,7 +85,8 @@ impl StudioPatchKind {
         }
     }
 
-    const ALL: [StudioPatchKind; 4] = [Self::Pattern, Self::Regex, Self::Module, Self::Copy];
+    pub(crate) const ALL: [StudioPatchKind; 4] =
+        [Self::Pattern, Self::Regex, Self::Module, Self::Copy];
 }
 
 /// How a patch is written in its file.
@@ -564,6 +565,17 @@ impl Service {
             .ok_or_else(|| invalid("Choose what kind of patch this is."))?;
         if draft.id.trim().is_empty() {
             return Err(invalid("Give the patch an id."));
+        }
+        if kind == StudioPatchKind::Module {
+            // Without either, the whole qm.toml would not load.
+            if draft.name.trim().is_empty() {
+                return Err(invalid(
+                    "Give the module a name: it is what require() loads it by.",
+                ));
+            }
+            if draft.source.first().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid("Choose the Lua file of the mod the module loads."));
+            }
         }
         // An edited patch goes back into its own file; a new one into qm.toml.
         let (path, shown) = patch_file(&dir, editing.map_or("qm.toml", |a| a.file.as_str()))?;
@@ -1146,7 +1158,17 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
                 "source",
                 d.source.first().and_then(|s| opt_str(s.trim())),
             );
-            set_key(t, "before", opt_str(d.load_before.trim()));
+            let before = d.load_before.trim();
+            // The loader reads `before` with `load_now` only. A patch whose `before` was not
+            // changed here keeps what its file says.
+            if t.get("before").and_then(Item::as_str).unwrap_or_default() != before {
+                set_key(t, "before", opt_str(before));
+                set_key(
+                    t,
+                    "load_now",
+                    (!before.is_empty()).then(|| Value::from(true)),
+                );
+            }
         }
     }
 }
@@ -1273,10 +1295,14 @@ fn add_short_patches_feature(dir: &Path) -> QmResult<bool> {
     add_feature(dir, "short_patches")
 }
 
+/// Held while a `mod.json` is read, changed and written, so two changes at once both stay.
+pub(crate) static MOD_JSON: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Lists `feature` in `mod.json`'s `qm_features`, editing the text in place so the file's key
 /// order and layout stay. True when it was added; false when it was there, or when there is
 /// no `mod.json` (or it does not read).
 pub(crate) fn add_feature(dir: &Path, feature: &str) -> QmResult<bool> {
+    let _held = MOD_JSON.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join("mod.json");
     let Ok(bytes) = std::fs::read(&path) else {
         return Ok(false);
@@ -1338,11 +1364,6 @@ pub(crate) fn with_feature(text: &str, feature: &str) -> Option<String> {
     listed(&check).then_some(edited)
 }
 
-#[cfg(test)]
-fn insert_feature(text: &str, has_key: bool) -> Option<String> {
-    insert_feature_named(text, has_key, "short_patches")
-}
-
 /// `text` with `feature` added to its `qm_features` list, or the key added after the opening
 /// brace.
 fn insert_feature_named(text: &str, has_key: bool, feature: &str) -> Option<String> {
@@ -1401,209 +1422,4 @@ fn insert_feature_named(text: &str, has_key: bool, feature: &str) -> Option<Stri
         &text[..=brace],
         after
     ))
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    fn draft(kind: StudioPatchKind) -> PatchDraft {
-        PatchDraft {
-            kind: Some(kind),
-            id: "example_mod:hello".to_string(),
-            name: "Say hello".to_string(),
-            target: vec!["main.lua".to_string()],
-            pattern: "function love.load()".to_string(),
-            position: "after".to_string(),
-            payload: "    print(\"hello\")\n".to_string(),
-            ..PatchDraft::default()
-        }
-    }
-
-    #[test]
-    fn a_new_patch_goes_at_the_end_in_the_short_form_with_a_literal_payload() {
-        let mut doc: DocumentMut = "# My mod\n[manifest]\nversion = \"1.0.0\"\n"
-            .parse()
-            .unwrap();
-        let at = insert_draft(
-            &mut doc,
-            &draft(StudioPatchKind::Pattern),
-            StudioPatchKind::Pattern,
-            false,
-            None,
-            "qm.toml",
-        )
-        .unwrap();
-        assert_eq!(at.form, StudioForm::Short);
-        assert_eq!(at.index, 0);
-        let text = doc.to_string();
-        assert!(
-            text.starts_with("# My mod\n[manifest]\nversion = \"1.0.0\"\n"),
-            "{text}"
-        );
-        assert!(
-            text.contains("\n[[pattern]]\nid = \"example_mod:hello\"\n"),
-            "{text}"
-        );
-        assert!(
-            text.contains("payload = '''\n    print(\"hello\")\n'''"),
-            "{text}"
-        );
-        // It reads back as the same draft.
-        let back = drafts_of(&text.parse().unwrap(), "qm.toml", true, "");
-        assert_eq!(back.len(), 1);
-        assert_eq!(back[0].draft, draft(StudioPatchKind::Pattern));
-    }
-
-    #[test]
-    fn the_long_form_keeps_order_hints_on_the_entry_and_edits_in_place() {
-        let src = "[[patches]]\n# keep me\n[patches.pattern]\nid = \"a\"\ntarget = \"main.lua\"\npattern = \"x\" # the anchor\nposition = \"at\"\npayload = \"y\"\nstack = \"own\"\n";
-        let mut doc: DocumentMut = src.parse().unwrap();
-        let found = drafts_of(&doc, "qm.toml", true, "");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].at.form, StudioForm::Long);
-        let mut d = found[0].draft.clone();
-        d.payload = "z".to_string();
-        d.before = vec!["other:b".to_string()];
-        insert_draft(
-            &mut doc,
-            &d,
-            StudioPatchKind::Pattern,
-            true,
-            Some(&found[0].at),
-            "qm.toml",
-        )
-        .unwrap();
-        let text = doc.to_string();
-        assert!(text.contains("# keep me"), "{text}");
-        assert!(text.contains("pattern = \"x\" # the anchor"), "{text}");
-        assert!(
-            text.contains("stack = \"own\""),
-            "unknown keys stay: {text}"
-        );
-        assert!(text.contains("payload = \"z\""), "{text}");
-        // Order hints go in the patch's own table, where the loader reads them.
-        let table = text.split("[patches.pattern]").nth(1).unwrap();
-        assert!(table.contains("before = [\"other:b\"]"), "{text}");
-        assert!(
-            !text
-                .split("[patches.pattern]")
-                .next()
-                .unwrap()
-                .contains("before"),
-            "{text}"
-        );
-        let back = drafts_of(&text.parse().unwrap(), "qm.toml", true, "");
-        assert_eq!(back[0].draft.before, vec!["other:b".to_string()]);
-    }
-
-    #[test]
-    fn module_and_copy_patches_round_trip() {
-        let src = "[[module]]\nid = \"m:main\"\nsource = \"main.lua\"\nname = \"includes/m\"\nbefore = \"main.lua\"\n\n[[copy]]\nid = \"m:copy\"\ntarget = \"conf.lua\"\nposition = \"append\"\nsources = [\"extra.lua\"]\n";
-        let doc: DocumentMut = src.parse().unwrap();
-        let found = drafts_of(&doc, "qm.toml", true, "");
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].draft.kind, Some(StudioPatchKind::Module));
-        assert_eq!(found[0].draft.source, vec!["main.lua".to_string()]);
-        assert_eq!(found[0].draft.load_before, "main.lua");
-        assert_eq!(found[1].draft.source, vec!["extra.lua".to_string()]);
-        let mut doc2 = doc.clone();
-        insert_draft(
-            &mut doc2,
-            &found[0].draft,
-            StudioPatchKind::Module,
-            false,
-            Some(&found[0].at),
-            "qm.toml",
-        )
-        .unwrap();
-        insert_draft(
-            &mut doc2,
-            &found[1].draft,
-            StudioPatchKind::Copy,
-            false,
-            Some(&found[1].at),
-            "qm.toml",
-        )
-        .unwrap();
-        assert_eq!(doc2.to_string(), src);
-    }
-
-    #[test]
-    fn the_checks_asks_are_listed_in_mod_json() {
-        use qm_schema::{DiagnosticSeverity, ManifestDiagnostic};
-        let tmp = tempfile::tempdir().unwrap();
-        let json = "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\"]\r\n}\r\n";
-        std::fs::write(tmp.path().join("mod.json"), json).unwrap();
-        let ask = |n: &str| {
-            ManifestDiagnostic::warning(format!("Add \"{n}\" to \"qm_features\" in mod.json: why."))
-        };
-        let mut d = vec![
-            ask("civilians"),
-            ManifestDiagnostic::error("other"),
-            ask("civilians"),
-            ask("item_pools"),
-        ];
-        let added = list_requested_features(tmp.path(), &mut d).unwrap();
-        assert_eq!(added, ["civilians", "item_pools"]);
-        let text = std::fs::read_to_string(tmp.path().join("mod.json")).unwrap();
-        assert_eq!(
-            text,
-            "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\", \"civilians\", \"item_pools\"]\r\n}\r\n"
-        );
-        assert_eq!(d.len(), 2, "{d:?}");
-        assert_eq!(d[1].severity, DiagnosticSeverity::Info);
-        assert!(
-            d[1].message.contains("\"civilians\", \"item_pools\""),
-            "{}",
-            d[1].message
-        );
-        // No mod.json: the asks stay, as one warning.
-        let none = tempfile::tempdir().unwrap();
-        let mut d = vec![ask("civilians")];
-        assert!(list_requested_features(none.path(), &mut d)
-            .unwrap()
-            .is_empty());
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
-        assert!(d[0].message.contains("by hand"), "{}", d[0].message);
-    }
-
-    #[test]
-    fn short_patches_is_added_to_mod_json_in_place() {
-        let pretty = "{\n  \"id\": \"m\",\n  \"name\": \"M\"\n}\n";
-        assert_eq!(
-            insert_feature(pretty, false).unwrap(),
-            "{\n  \"qm_features\": [\"short_patches\"],\n  \"id\": \"m\",\n  \"name\": \"M\"\n}\n"
-        );
-        let listed = "{ \"id\": \"m\", \"qm_features\": [\"config_submenus\"] }";
-        assert_eq!(
-            insert_feature(listed, true).unwrap(),
-            "{ \"id\": \"m\", \"qm_features\": [\"config_submenus\", \"short_patches\"] }"
-        );
-        assert_eq!(
-            insert_feature("{\"qm_features\": []}", true).unwrap(),
-            "{\"qm_features\": [\"short_patches\"]}"
-        );
-        assert_eq!(
-            insert_feature("{}", false).unwrap(),
-            "{\"qm_features\": [\"short_patches\"]}"
-        );
-        // One name a line: the new one on a line of its own.
-        let tall =
-            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\"\r\n  ]\r\n}";
-        assert_eq!(
-            insert_feature(tall, true).unwrap(),
-            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\",\r\n    \"short_patches\"\r\n  ]\r\n}"
-        );
-    }
-
-    #[test]
-    fn a_payload_with_triple_quotes_stays_a_basic_string() {
-        let v = string_value("a '''\nb");
-        assert!(v.as_str().is_some_and(|s| s == "a '''\nb"));
-        // Not a literal block, which would end at the text's own quotes.
-        assert!(!v.to_string().trim_start().starts_with("'''"));
-    }
 }

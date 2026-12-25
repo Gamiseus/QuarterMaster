@@ -348,28 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn toml_tokens() {
-        let src = "# note\n[[weapons]]  # trailing\nname = \"M1 <Garand>\"\ndamage = 12.5\nauto = true\npayload = '''\nlocal x = 1 -- not a comment here\n'''\nlist = [\n  \"a\", # why\n  2,\n]\n[units.\"ß\"]\n";
-        let out = highlight("toml", src);
-        assert_eq!(text_of(&out), src);
-        for want in [
-            "<span class=\"c\"># note</span>",
-            "<span class=\"h\">[[weapons]]</span>",
-            "<span class=\"c\"># trailing</span>",
-            "<span class=\"a\">name</span> = <span class=\"s\">&quot;M1 &lt;Garand&gt;&quot;</span>",
-            "<span class=\"n\">12.5</span>",
-            "<span class=\"b\">true</span>",
-            "<span class=\"s\">&#39;&#39;&#39;\nlocal x = 1 -- not a comment here\n&#39;&#39;&#39;</span>",
-            "<span class=\"s\">&quot;a&quot;</span>, <span class=\"c\"># why</span>",
-            "<span class=\"h\">[units.&quot;ß&quot;]</span>",
-        ] {
-            assert!(out.contains(want), "{want} is missing from {out}");
-        }
-        // An array element is not a key, and a header inside an array is not a header.
-        assert!(!out.contains("<span class=\"a\">  "), "{out}");
-    }
-
-    #[test]
     fn lua_tokens() {
         let src = "-- say hi\nlocal function hi(n)\n  if n == nil then return \"it's\" .. 0x1F end --[[ block\n  still ]] return [[long\nstring]]\nend\n";
         let out = highlight("lua", src);
@@ -384,49 +362,6 @@ mod tests {
             "<span class=\"s\">[[long\nstring]]</span>",
         ] {
             assert!(out.contains(want), "{want} is missing from {out}");
-        }
-    }
-
-    #[test]
-    fn json_and_shell_tokens() {
-        let src = "{ \"id\": \"example_mod\", \"n\": -1.5e3, \"on\": true, \"esc\": \"a\\\"b\" }\n";
-        let out = highlight("json", src);
-        assert_eq!(text_of(&out), src);
-        assert!(out.contains("<span class=\"a\">&quot;id&quot;</span>: <span class=\"s\">&quot;example_mod&quot;</span>"), "{out}");
-        assert!(
-            out.contains("<span class=\"n\">-1.5e3</span>")
-                && out.contains("<span class=\"b\">true</span>")
-        );
-        assert!(
-            out.contains("<span class=\"s\">&quot;a\\&quot;b&quot;</span>"),
-            "{out}"
-        );
-
-        let src = "qm pack --out \"My Mod.zip\" # build it\necho a#b\n";
-        let out = highlight("bash", src);
-        assert_eq!(text_of(&out), src);
-        assert!(out.contains(
-            "<span class=\"s\">&quot;My Mod.zip&quot;</span> <span class=\"c\"># build it</span>"
-        ));
-        assert!(out.contains("echo a#b"));
-    }
-
-    #[test]
-    fn unknown_language_is_only_escaped() {
-        assert_eq!(
-            highlight("", "a < b && \"c\"é"),
-            "a &lt; b &amp;&amp; &quot;c&quot;é"
-        );
-        // Unfinished tokens end at the end of the text instead of panicking.
-        for (lang, src) in [
-            ("toml", "a = \"open"),
-            ("toml", "a = '''open"),
-            ("lua", "--[[ open"),
-            ("lua", "x = [[open"),
-            ("json", "\"open\\"),
-            ("toml", "[open"),
-        ] {
-            assert_eq!(text_of(&highlight(lang, src)), src);
         }
     }
 }

@@ -10,6 +10,8 @@ pub mod commands;
 pub mod links;
 pub mod logging;
 pub mod navigation;
+pub mod plugins;
 pub mod shell;
 pub mod sink;
 pub mod window_state;
+pub mod windows;

@@ -1,4 +1,34 @@
 /** Pure helpers for the Release view: GitHub's new-release page and the site listing text. */
+import { t } from "../i18n.svelte";
+import type { ReleaseChange } from "../bindings";
+import { nameOf } from "./keys";
+import { words } from "./things";
+
+/** Values named in one line before the rest is only counted. */
+const VALUES = 4;
+
+/** A line for each thing that changed, and one for all pictures and sounds, as a start for the changelog. */
+export function changeLines(changes: ReleaseChange[]): string[] {
+  const art = (c: ReleaseChange) => c.kind === "sprite" || c.kind === "sound" || c.kind === "font";
+  const name = (c: ReleaseChange) => c.name || (c.id ? words(c.id) : c.kind);
+  const all = changes.filter((c) => !art(c));
+  const of = (how: ReleaseChange["how"]) => all.filter((c) => c.how === how);
+  const out = [
+    ...of("new").map((c) => t("modengine.release_view.line_new", { name: name(c) })),
+    ...of("changed").map((c) => {
+      const said = c.values.slice(0, VALUES).map((v) => {
+        const key = nameOf(v.key.split(".").at(-1) ?? v.key, false).toLowerCase();
+        return v.was && v.now && v.was.length + v.now.length < 60 ? t("modengine.release_view.from_to", { key, was: v.was, now: v.now }) : key;
+      });
+      const rest = c.values.length - said.length;
+      return t("modengine.release_view.line_changed", { name: name(c), values: [...said, ...(rest > 0 ? [t("modengine.release_view.and_more", { count: rest })] : [])].join(", ") });
+    }),
+    ...of("gone").map((c) => t("modengine.release_view.line_gone", { name: name(c) })),
+  ];
+  const drawn = changes.filter((c) => art(c) && c.how !== "gone").length;
+  if (drawn > 0) out.push(t("modengine.release_view.line_art", { count: drawn }));
+  return [...new Set(out)];
+}
 
 /** GitHub's new-release page for `owner/repo`, with the tag, title and notes filled in. */
 export function releasePageUrl(repository: string, version: string, name: string, lines: string[]): string {
@@ -8,11 +38,6 @@ export function releasePageUrl(repository: string, version: string, name: string
     body: lines.map((l) => `- ${l}`).join("\n"),
   });
   return `https://github.com/${repository}/releases/new?${params.toString()}`;
-}
-
-/** The `[publish]` table that asks the site to list the mod. */
-export function publishSnippet(repository: string, asset: string): string {
-  return ["[publish]", `repository = ${JSON.stringify(repository || "your-name/your-repo")}`, `asset = ${JSON.stringify(asset)}`, 'summary = "One line shown in the mod list."', ""].join("\n");
 }
 
 /** The site registry file's line for the repository, and the file's name. */

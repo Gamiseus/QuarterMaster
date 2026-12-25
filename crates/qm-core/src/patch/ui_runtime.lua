@@ -34,11 +34,11 @@ do
     local NAMES = { "main", "career", "squad", "won", "lost", "briefing", "ability", "options", "demo",
       "classic_debrief", "first_visit", "credits", "classic", "war_won", "war_lost", "options", "reset",
       "memorial", "difficulty", "trench_debrief", "records", "mazocore", [24] = "trench", [25] = "trench",
-      [26] = "trench", [27] = "trench", [28] = "mods" }
+      [26] = "trench", [27] = "trench", [28] = "mods", [88] = "mode" }
     U.PAGES = { "main", "first_visit", "career", "squad", "options", "difficulty", "reset", "credits", "mods",
       "briefing", "ability", "won", "lost", "war_won", "war_lost", "demo", "memorial", "letter", "classic",
       "classic_debrief", "records", "mazocore", "trench", "trench_deck", "trench_book", "trench_supply",
-      "trench_debrief", "pause", "pause_options" }
+      "trench_debrief", "pause", "pause_options", "keyboard", "mode" }
     local known = { ["*"] = true }
     for _, n in ipairs(U.PAGES) do known[n] = true end
 
@@ -46,8 +46,10 @@ do
       local p, page = G("player"), G("menuPage")
       if type(p) ~= "table" then return nil end
       if p.gameState == 0 then
-        local pause = module("pauseMenu")
-        if not (pause and pause.active()) or G("keyBoardShow") == 1 then return nil end
+        local pause, scenes = module("pauseMenu"), _G.QM.Scenes
+        if not (pause and pause.active()) then return scenes and scenes.page() end
+        -- The game draws its keyboard map with the battle: it is a page once a mod draws it.
+        if G("keyBoardShow") == 1 then return (U.registered.replace.keyboard or U.registered.over.keyboard) and "keyboard" or nil end
         return pause.inOptions() and "pause_options" or "pause"
       end
       local view = G("MemorialView")
@@ -60,6 +62,7 @@ do
       end
       local own = _G.QM.Menu and _G.QM.Menu.customPages and _G.QM.Menu.customPages[page]
       if own then return tostring(own.modId) .. ":" .. tostring(own.id) end
+      if _G.QM.Scenes and page == _G.QM.Scenes.PAGE then return _G.QM.Scenes.page() end
       if page == 20 and not TrenchFeatures.active(p) then return nil end
       return NAMES[page]
     end
@@ -84,6 +87,7 @@ do
     -- The mods' places in the load order. One that isn't in it (a test's) comes after the rest.
     local places
     local function place_in_order(mod)
+      if mod == "quartermaster" then return 0 end
       if not places then
         places = {}
         local ok, qm = pcall(require, "qm")
@@ -112,6 +116,12 @@ do
       check("replace", mod, page, draw)
       input = input or {}
       add(claims, page, { mod = mod, draw = draw, press = input.press, release = input.release, wheel = input.wheel, key = input.key })
+    end
+    --- The page of mods' game modes (modes_runtime.lua): drawn as if the game had it, under mods'.
+    function U._mode_page(draw, key)
+      claims.mode = claims.mode or {}
+      table.insert(claims.mode, 1, { mod = "quartermaster", page = "mode", draw = draw, key = key })
+      if U.ready then install() end
     end
     function U.over(mod, page, draw)
       check("over", mod, page, draw)
@@ -181,6 +191,8 @@ do
     local function live(page)
       return U.drawn_by(page) ~= nil
     end
+    --- Whether the page last drawn is this one and has the game's own drawing in it.
+    function U._game_drew(page) return shown ~= nil and shown.page == page and shown.game end
     --- Whether a mod's page, with buttons of its own, stands in for the game's.
     local function owns(page) return shown and shown.page == page and not shown.game and shown.own > 0 end
     --- The game's making of a page's buttons, or the page's own.
@@ -279,7 +291,7 @@ do
       for _, key in ipairs({ name, "*" }) do
         for _, o in ipairs(overs[key] or {}) do if not o.broken then run(o, name) end end
       end
-      if tip then guarded(popup) end
+      if tip then guarded(popup, tip) end
       drawing = false
     end
     local function wanted(name)
@@ -296,6 +308,9 @@ do
       end
       return paint(name, game, ...)
     end
+
+    --- Draws the page `name` where the game has none (QM.Scenes over a battle), as U.screen names it then.
+    U.stand_in = host
 
     --- A piece of a page. True if a mod drew it.
     function U.draw_part(name, ...)
@@ -641,9 +656,8 @@ do
     function U.tip(title, body, rows, at)
       if not blocked then tip = { title or "", (tostring(body or ""):gsub("%s+", " ")), rows or {}, at or under } end
     end
-    popup = function()
-      local title, body, rows, at = tip[1], tip[2], tip[3], tip[4]
-      tip = nil
+    popup = function(words)
+      local title, body, rows, at = words[1], words[2], words[3], words[4]
       if not at then return end
       plain_state()
       local w, f = 320, kit().font(17)
@@ -669,6 +683,18 @@ do
         U.text(r[2], x + 100, ry, w - 114, 17, c.tip_text or c.text, "right")
       end
     end
+    --- Draws f(...) with a list of buttons of its own, away from any page (QM.Hud's panels).
+    --- Returns the buttons ({ x, y, w, h, more }), the tip it asked for, and an error or nil.
+    function U._apart(f, ...)
+      local was_hits, was_blocked, was_under, was_tip = hits, blocked, under, tip
+      hits, blocked, under, tip = {}, false, nil, nil
+      local ok, err = guarded(f, ...)
+      local mine, words = hits, tip
+      hits, blocked, under, tip = was_hits, was_blocked, was_under, was_tip
+      return mine, words, not ok and tostring(err) or nil
+    end
+    --- Draws a tip: { title, text, { { name, value } ... }, { x, y, w, h } }, beside that box.
+    function U._draw_tip(words) guarded(popup, words) end
     --- Draws `f` with nothing in it under the mouse: the page behind a question.
     function U.behind(f, ...)
       local was = blocked

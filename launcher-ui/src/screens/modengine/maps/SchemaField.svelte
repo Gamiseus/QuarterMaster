@@ -3,6 +3,7 @@
   import { IconButton } from "../../../components/ui";
   import { IconClose, IconLock, IconUnlock } from "../../../components/icons";
   import { GIVES_WAY, GROUP_REFS, sharesOf, axisRange, getAt, groupTree, labelOf, missingOf, pairsOf, shownFields, startOf, variantOf, type Field, type Json, type Obj, type Pair, type Path } from "../../../lib/engine/mapedit";
+  import { editDoc } from "../../../lib/engine/editdoc";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
   import BoxDiagram from "./BoxDiagram.svelte";
   import FreeValue from "./FreeValue.svelte";
@@ -28,10 +29,12 @@
 
   let { field = { key: "", kind: "object", help: "" }, table, path = [], keep, parent = "", within = "" }: Props = $props();
 
+  const edits = editDoc(mapEdits);
+
   /** Its accessible name, in the words its label shows ("Clumps count"), so voice control finds it. */
   const label = $derived(within ? `${within} ${labelOf(field.key).toLowerCase()}` : labelOf(field.key));
   const at = $derived([...path, field.key]);
-  const value = $derived(getAt(mapEdits.doc, at));
+  const value = $derived(getAt(edits.doc, at));
   const isSet = $derived(value !== undefined);
   /** Text typed in the JSON box that isn't JSON: kept on show until it is fixed. */
   let bad = $state(false);
@@ -53,35 +56,35 @@
     return () => ro.disconnect();
   });
 
-  const put = (v: Json | undefined) => (v === undefined ? mapEdits.unset(at, keep) : mapEdits.set(at, v));
+  const put = (v: Json | undefined) => (v === undefined ? edits.unset(at, keep) : edits.set(at, v));
 
   /** The map type's groups: what a key naming a group is picked from. */
-  const groupNames = $derived(groupTree(mapEdits.doc).map((n) => n.name));
-  const namesGroup = $derived(GROUP_REFS.has(parent ? `${parent}.${field.key}` : field.key) || GROUP_REFS.has(field.key));
+  const groupNames = $derived(groupTree(edits.doc).map((n) => n.name));
+  const namesGroup = $derived(edits === mapEdits && (GROUP_REFS.has(parent ? `${parent}.${field.key}` : field.key) || GROUP_REFS.has(field.key)));
   /** link.to names another hand placement: picked from those with a name. */
   const placementNames = $derived.by(() => {
     if (!(parent === "link" && field.key === "to")) return null;
-    const fixed = Array.isArray(mapEdits.doc.fixed) ? mapEdits.doc.fixed : [];
+    const fixed = Array.isArray(edits.doc.fixed) ? edits.doc.fixed : [];
     return fixed.flatMap((f) => (f !== null && typeof f === "object" && !Array.isArray(f) && typeof f.name === "string" ? [f.name] : []));
   });
   const missing = $derived(missingOf(field, value));
   /** A member's weight: its share of the group's picks, beside it. */
   const share = $derived.by(() => {
     if (field.key !== "weight" || path[path.length - 2] !== "members") return null;
-    const list = getAt(mapEdits.doc, path.slice(0, -1));
+    const list = getAt(edits.doc, path.slice(0, -1));
     const all = sharesOf(list);
     const i = Number(path[path.length - 1]);
     return Array.isArray(list) && list.length > 1 && Number.isFinite(all[i]) ? Math.round(all[i]) : null;
   });
   /** The map type's height: locked until unlocked by hand (a taller map needs a mod to show it). */
-  const lockable = $derived(field.key === "height" && path.length === 0);
-  const locked = $derived(lockable && mapEdits.heightLocked);
+  const lockable = $derived(edits === mapEdits && field.key === "height" && path.length === 0);
+  const locked = $derived(lockable && edits.heightLocked);
   /** What the control's help is, for screen readers. */
   const describe = $derived(field.help ? helpId : undefined);
   /** Pixels, for a key measured on the map. */
-  const unitOf = (f: Field) => (axisRange(parent, f.key, mapEdits.length, mapEdits.height) ? t("modengine.maps_editor.px") : "");
+  const unitOf = (f: Field) => (axisRange(parent, f.key, edits.length, edits.height) ? t("modengine.maps_editor.px") : "");
   /** Another key of its table that the generator reads in its place, when set. */
-  const overruled = $derived(GIVES_WAY[field.key] !== undefined && getAt(mapEdits.doc, [...path, GIVES_WAY[field.key]]) !== undefined ? GIVES_WAY[field.key] : null);
+  const overruled = $derived(GIVES_WAY[field.key] !== undefined && getAt(edits.doc, [...path, GIVES_WAY[field.key]]) !== undefined ? GIVES_WAY[field.key] : null);
 
   /** The spans among a table's keys (from and to, min and max), each shown as one row. */
   function layoutOf(fields: Field[]): { field?: Field; pair?: Pair }[] {
@@ -102,8 +105,8 @@
   const box = $derived.by(() => {
     if (field.kind !== "object") return null;
     const ps = pairsOf(shownFields(field, value));
-    const L = mapEdits.length;
-    const H = mapEdits.height;
+    const L = edits.length;
+    const H = edits.height;
     const along = ps.find((p) => (p.lo.key === "from" || p.lo.key === "x0") && axisRange(field.key, p.lo.key, L, H));
     const down = ps.find((p) => (p.lo.key === "top" || p.lo.key === "y0") && axisRange(field.key, p.lo.key, L, H));
     if (!along || !down) return null;
@@ -127,18 +130,18 @@
   };
   function pairHelp(p: Pair, on: string): string {
     const k = PAIR_HELP[p.lo.key];
-    if (k && axisRange(on, p.lo.key, mapEdits.length, mapEdits.height)) return t(k, { length: Math.round(mapEdits.length), height: Math.round(mapEdits.height) });
+    if (k && axisRange(on, p.lo.key, edits.length, edits.height)) return t(k, { length: Math.round(edits.length), height: Math.round(edits.height) });
     return [p.lo.help, p.hi.help].filter(Boolean).join(" ");
   }
   /** Takes both ends of a span out: one step; the table too once it is empty. */
   function resetPair(tablePath: Path, p: Pair) {
-    const tbl = getAt(mapEdits.doc, tablePath);
+    const tbl = getAt(edits.doc, tablePath);
     if (!tbl || typeof tbl !== "object" || Array.isArray(tbl)) return;
     const next = { ...(tbl as Obj) };
     delete next[p.lo.key];
     delete next[p.hi.key];
-    if (Object.keys(next).length === 0) mapEdits.unset(tablePath, keep);
-    else mapEdits.set(tablePath, next as Json);
+    if (Object.keys(next).length === 0) edits.unset(tablePath, keep);
+    else edits.set(tablePath, next as Json);
   }
 
   function numberOf(e: Event): number | undefined {
@@ -165,7 +168,7 @@
 
   /** A slider's range: the schema's, or the map's length or height for a key measured on it. */
   function rangeOf(f: Field): { lo: number; hi: number; step: number | "any"; at: number } | null {
-    const axis = axisRange(parent, f.key, mapEdits.length, mapEdits.height);
+    const axis = axisRange(parent, f.key, edits.length, edits.height);
     if (axis) {
       // Unset: where its default puts it; a far side (to, bottom) with none is the map's edge.
       const far = f.key === "to" || f.key === "bottom";
@@ -239,7 +242,7 @@
         icon={locked ? IconLock : IconUnlock}
         label={locked ? t("modengine.maps_editor.height_unlock") : t("modengine.maps_editor.height_lock")}
         aria-pressed={locked}
-        onclick={() => (mapEdits.heightLocked = !mapEdits.heightLocked)}
+        onclick={() => (edits.heightLocked = !edits.heightLocked)}
       />
     {/if}
   {:else if f.kind === "enum"}
@@ -360,7 +363,7 @@
   {#each layoutOf(fields) as row (row.field?.key)}
     {#if row.pair}
       {@const p = row.pair}
-      {@const tbl = getAt(mapEdits.doc, tablePath)}
+      {@const tbl = getAt(edits.doc, tablePath)}
       {@const pairSet = !!tbl && typeof tbl === "object" && !Array.isArray(tbl) && ((tbl as Obj)[p.lo.key] !== undefined || (tbl as Obj)[p.hi.key] !== undefined)}
       {@const hid = `${uid}-${p.lo.key}-help`}
       <div class="field" class:set={pairSet}>
@@ -410,7 +413,7 @@
       {@render reset()}
     </legend>
     <div class="ohelp">{@render help()}</div>
-    {#if box}<BoxDiagram {...box} length={mapEdits.length} height={mapEdits.height} />{/if}
+    {#if box}<BoxDiagram {...box} length={edits.length} height={edits.height} />{/if}
     {#if missing.length > 0}<p class="error" role="alert">{t("modengine.maps_editor.needs", { keys: missing.join(", ") })}</p>{/if}
     {@render subfields(shownFields(field, value), at, field.key, label)}
   </fieldset>
@@ -448,7 +451,7 @@
   .field {
     display: grid;
     /* The last column fits the reset button, there or not, so rows line up. */
-    grid-template-columns: minmax(5.5rem, 8rem) minmax(0, 1fr) 28px;
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 6.8), calc(var(--qm-text-13) * 9.8)) minmax(0, 1fr) 28px;
     align-items: center;
     gap: 2px var(--qm-space-2);
     padding: 6px 0;
@@ -490,7 +493,7 @@
   }
 
   .control .num {
-    flex: 0 0 5.5rem;
+    flex: 0 0 calc(var(--qm-text-13) * 6.8);
   }
 
   .control .unit {
@@ -500,7 +503,7 @@
   }
 
   .control .way {
-    flex: 1 1 8rem;
+    flex: 1 1 calc(var(--qm-text-13) * 9.8);
   }
 
   .control .way + * {
@@ -508,7 +511,7 @@
   }
 
   .control .way + .num {
-    flex: 0 0 5.5rem;
+    flex: 0 0 calc(var(--qm-text-13) * 6.8);
   }
 
   .control input[type="range"] {

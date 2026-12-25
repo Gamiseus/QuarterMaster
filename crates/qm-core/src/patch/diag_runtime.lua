@@ -57,7 +57,9 @@ do
 
     local function add(level, area, text, mod_id, at)
       area, text = tostring(area or "QM"), tostring(text)
-      print("[QM][" .. area .. "] " .. text)
+      -- The log takes a printed line for an error by the word in it (override_print in sys.rs).
+      local word = level == "error" and not text:lower():find("error", 1, true) and "error: " or ""
+      print("[QM][" .. area .. "] " .. word .. text)
       if #L.entries >= L.MAX then
         L.dropped = L.dropped + 1
         return
@@ -87,7 +89,7 @@ do
       variant = true, launcher = true, base = true, class_look = true, register = true,
       registerAction = true, change = true, set = true }
     -- Setters of live state (a soldier's resources, a save's values), not registrations.
-    local SKIP = { ["Resources.set"] = true, ["Save.set"] = true }
+    local SKIP = { ["Resources.set"] = true, ["Save.set"] = true, ["Bodies.set"] = true }
     local function note(v, at, api, depth, budget)
       if budget.n <= 0 or L.nowned >= 20000 then return end
       budget.n = budget.n - 1

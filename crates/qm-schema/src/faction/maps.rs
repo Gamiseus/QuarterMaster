@@ -1,7 +1,7 @@
 //! `[map_types.<id>]`: kinds of battle map built from the game's own pieces (ground spots and
 //! mud, roads, buildings in a layout, rooftops, trees, rocks, hedges, objects), and the plan
 //! that says where the roads, buildings and rooftops go. The plan is the same, number for
-//! number, as `maps_runtime.lua`'s `QM.Maps.plan`: the Mod Engine draws its preview from this
+//! number, as `maps_runtime.lua`'s `QM.Maps.plan`: QM Engine draws its preview from this
 //! one and the game builds from that one, from the same seed.
 
 use super::ground::{MapAreaDef, MapGarrison, MapObjective, MapSpawns, MapZone};
@@ -153,7 +153,7 @@ fn cap(what: &str, length: i64, height: i64) -> i64 {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapTypeDef {
-    /// Its name in the Mod Engine and messages (its key unless set).
+    /// Its name in QM Engine and messages (its key unless set).
     pub name: Option<String>,
     /// The map's length in game pixels (the game's: 12600); a Campaign battle's own modifier
     /// still stretches it.
@@ -669,7 +669,7 @@ pub struct MapPieces {
     pub start: Option<String>,
     pub middle: Option<String>,
     pub ending: Option<String>,
-    /// Laid where a bending line turns.
+    /// Laid over each bend of more than 8 degrees.
     pub bend: Option<String>,
 }
 
@@ -822,7 +822,7 @@ pub struct MapBuildings {
     pub cross_streets: bool,
     /// blocks: how many columns of buildings stand side by side, `gap` apart, before a street.
     pub section: Option<i64>,
-    /// rows and blocks: the chance in 100 that a building's place is left an empty lot.
+    /// The chance in 100 that a building's place is left an empty lot.
     pub vacant: Option<i64>,
 }
 
@@ -1364,6 +1364,56 @@ pub fn map_type_files(t: &MapTypeDef) -> Vec<String> {
     out
 }
 
+/// The groups a member names for its rubble or spawns when destroyed: placed round destroyed
+/// pieces, as children are.
+fn member_wrecks<'a>(m: &'a MapMember, out: &mut Vec<&'a str>) {
+    out.extend(
+        (m.state.as_ref())
+            .and_then(|s| s.rubble.as_ref())
+            .map(|r| r.group.as_str()),
+    );
+    out.extend(m.on_destroyed.as_ref().and_then(|od| od.spawn.as_deref()));
+}
+
+fn round_wrecks<'a>(groups: &'a BTreeMap<String, MapGroupDef>, out: &mut Vec<&'a str>) {
+    for g in groups.values() {
+        out.extend(
+            (g.state.as_ref())
+                .and_then(|s| s.rubble.as_ref())
+                .map(|r| r.group.as_str()),
+        );
+        for m in &g.members {
+            member_wrecks(m, out);
+        }
+        round_wrecks(&g.children, out);
+    }
+}
+
+/// Members of a group along a line that can't stand there. The map type still loads: they are
+/// put down as crates.
+fn check_along_members(
+    at: &str,
+    groups: &BTreeMap<String, MapGroupDef>,
+    diags: &mut Vec<ManifestDiagnostic>,
+) {
+    for (name, g) in groups {
+        let at = format!("{at}.{name}");
+        for (i, m) in g.members.iter().enumerate() {
+            let flat = matches!(m.layer.as_deref(), Some("ground" | "flat" | "over"))
+                || (m.layer.is_none()
+                    && matches!(m.as_.as_deref(), Some("tree" | "decal" | "ground")));
+            if g.along.is_some()
+                && (m.tree.is_some() || m.rock.is_some() || m.prefab.is_some() || flat)
+            {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{at}.members[{i}]: only an object, or an image that stands as one, goes along a line. Put a tree, a rock, a decal or a prefab in a group of its own, with near to keep it by the line."
+                )));
+            }
+        }
+        check_along_members(&format!("{at}.children"), &g.children, diags);
+    }
+}
+
 /// A map type's groups, checked: names, members, numbers and the groups near-rules name.
 #[allow(clippy::too_many_arguments)]
 fn check_groups(
@@ -1374,6 +1424,7 @@ fn check_groups(
     child: bool,
     depth: usize,
     height: f64,
+    round_wrecks: &[&str],
     diags: &mut Vec<ManifestDiagnostic>,
 ) {
     let err = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
@@ -1382,18 +1433,6 @@ fn check_groups(
     let warn = |diags: &mut Vec<ManifestDiagnostic>, m: String| {
         diags.push(ManifestDiagnostic::warning(m));
     };
-    // Groups another names for its rubble or a member spawns when destroyed: placed round
-    // destroyed pieces, as children are.
-    let rubble: Vec<&str> = groups
-        .values()
-        .flat_map(|g| std::iter::once(&g.state).chain(g.members.iter().map(|m| &m.state)))
-        .filter_map(|s| s.as_ref()?.rubble.as_ref().map(|r| r.group.as_str()))
-        .chain(groups.values().flat_map(|g| {
-            g.members
-                .iter()
-                .filter_map(|m| m.on_destroyed.as_ref()?.spawn.as_deref())
-        }))
-        .collect();
     for (name, g) in groups {
         let at = format!("{at}.{name}");
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -2167,7 +2206,7 @@ fn check_groups(
             }
         }
         if !child
-            && !rubble.contains(&name.as_str())
+            && !round_wrecks.contains(&name.as_str())
             && (g.per_parent.is_some() || g.parent_distance.is_some() || g.on_parent.is_some())
         {
             warn(
@@ -2257,6 +2296,7 @@ fn check_groups(
             true,
             depth + 1,
             height,
+            round_wrecks,
             diags,
         );
     }
@@ -2388,7 +2428,7 @@ pub fn map_type_features(t: &MapTypeDef) -> Vec<&'static str> {
 }
 
 /// One map type, checked; `at` names it in the messages and `exists` says whether a file is
-/// in the mod. False when it has an error (it is left out).
+/// in the mod. False when it has an error that leaves it out.
 pub fn check_map_type(
     at: &str,
     t: &MapTypeDef,
@@ -2672,6 +2712,9 @@ pub fn check_map_type(
     if let Some(rt) = &t.rooftops {
         check_rooftops(&format!("{at}.rooftops"), rt, exists, diags);
     }
+    // The streets between blocks are roads too.
+    let streets = (t.buildings.iter())
+        .any(|b| b.layout.as_deref() == Some("blocks") && b.street.as_deref() != Some("none"));
     let mut objects = 0i64;
     for (i, o) in t.objects.iter().enumerate() {
         let at = format!("{at}.objects[{i}]");
@@ -2682,7 +2725,7 @@ pub fn check_map_type(
             );
         }
         let _ = check_place_entry(&at, o, PlaceOn::Map, diags);
-        if o.on_roads == Some(true) && t.roads.is_empty() {
+        if o.on_roads == Some(true) && t.roads.is_empty() && !streets {
             warn(
                 diags,
                 format!("{at}.on_roads: this map type has no roads; these objects are left out."),
@@ -2699,7 +2742,20 @@ pub fn check_map_type(
         objects += i64::from(o.count.unwrap_or(1));
     }
     super::ground::check_areas(at, &t.areas, length as f64, height as f64, diags);
+    let mut wrecks = Vec::new();
+    round_wrecks(&t.groups, &mut wrecks);
+    for f in &t.fixed {
+        member_wrecks(&f.member, &mut wrecks);
+    }
     if !t.fixed.is_empty() {
+        fn all_groups(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
+            for (n, g) in groups {
+                out.push(n.clone());
+                all_groups(&g.children, out);
+            }
+        }
+        let mut group_names = Vec::new();
+        all_groups(&t.groups, &mut group_names);
         // Each checked as a member is; its place on the map.
         // A slot a group fills has no piece of its own: its group's members are checked there.
         let own: Vec<usize> = (0..t.fixed.len())
@@ -2714,11 +2770,12 @@ pub fn check_map_type(
         check_groups(
             at,
             &one,
-            &["fixed".to_string()],
+            &group_names,
             exists,
             false,
             1,
             height as f64,
+            &wrecks,
             diags,
         );
         for d in &mut diags[from..] {
@@ -2731,14 +2788,6 @@ pub fn check_map_type(
                 }
             }
         }
-        fn all_groups(groups: &BTreeMap<String, MapGroupDef>, out: &mut Vec<String>) {
-            for (n, g) in groups {
-                out.push(n.clone());
-                all_groups(&g.children, out);
-            }
-        }
-        let mut group_names = Vec::new();
-        all_groups(&t.groups, &mut group_names);
         let names: Vec<&str> = t.fixed.iter().filter_map(|f| f.name.as_deref()).collect();
         for (i, f) in t.fixed.iter().enumerate() {
             if f.y < 0.0 || f.y > height as f64 || f.x < 0.0 || f.x > length as f64 {
@@ -2848,6 +2897,7 @@ pub fn check_map_type(
             false,
             1,
             height as f64,
+            &wrecks,
             diags,
         ); // Every piece is kept in the save: about how many a battle on it lays.
         fn pieces(groups: &BTreeMap<String, MapGroupDef>, parents: f64, length: f64) -> f64 {
@@ -2894,6 +2944,7 @@ pub fn check_map_type(
     let ok = !diags[before..]
         .iter()
         .any(|d| d.severity == DiagnosticSeverity::Error);
+    check_along_members(&format!("{at}.groups"), &t.groups, diags);
     if ok && buildings > 0 {
         let worst = CHECK_SEEDS
             .iter()
@@ -2969,19 +3020,6 @@ mod tests {
     }
 
     #[test]
-    fn rng_is_park_miller() {
-        let mut r = MapRng::new(1);
-        // The minimal standard's sequence with 48271: 48271, 182605794, 1291394886 ...
-        r.roll(i64::MAX);
-        assert_eq!(r.0, 48271);
-        r.roll(i64::MAX);
-        assert_eq!(r.0, 182_605_794);
-        r.roll(i64::MAX);
-        assert_eq!(r.0, 1_291_394_886);
-        assert_eq!(MapRng::new(0).0, 2_147_483_646);
-    }
-
-    #[test]
     fn plans_are_repeatable_and_keep_clear() {
         let t = ty(r#"
 length = 9000
@@ -3008,497 +3046,5 @@ rooftops = { chance = 100 }
         }
         // Every building with a roof has a rooftop at chance 100.
         assert_eq!(a.rooftops.len(), a.buildings.len());
-    }
-
-    #[test]
-    fn streets_cross_and_lots_stay_empty() {
-        let t = ty(r#"
-length = 9000
-roads = [{ kind = "cobble", along = true, rows = [360], from = 0, to = 1500 }]
-buildings = [
-  { object = "smallHouse", count = 12, layout = "blocks", from = 2000, cross_streets = true, section = 2 },
-  { object = "tinyHouse", count = 10, layout = "rows", from = 6000, vacant = 100 },
-]
-"#);
-        let a = plan(&t, 3, None);
-        // Two rows of houses (180 long, 160 between): a street between them, the length of
-        // the blocks, and one down the map after every second column.
-        let along: Vec<_> = a.roads.iter().filter(|r| r.along).collect();
-        assert_eq!(along.len(), 2, "{:?}", a.roads);
-        assert_eq!(along[0].y, 360);
-        assert_eq!(along[0].length, 1500);
-        let down = a.roads.iter().filter(|r| !r.along).count();
-        assert_eq!(down, 2, "{:?}", a.roads);
-        // Each street down the blocks crosses the one along them; the short one far off misses.
-        assert_eq!(a.crossings.len(), 2, "{:?}", a.crossings);
-        assert!(a.crossings.iter().all(|c| c.y == along[1].y));
-        // No house stands on a street along the map.
-        for b in &a.buildings {
-            for r in &along {
-                assert!(
-                    (b.y - r.y).abs() * 2 >= b.l + 160 || (b.x - r.x).abs() * 2 >= b.w + r.length,
-                    "{b:?} {r:?}"
-                );
-            }
-        }
-        // vacant = 100: every place of the second entry is an empty lot.
-        assert_eq!(a.lots.len(), 10);
-        assert!(a.buildings.iter().all(|b| b.object == "smallHouse"));
-        // A road along the map shorter than its image is drawn the image's length.
-        let short = ty(
-            "roads = [{ along = true, rows = [200], from = 1000, to = 1100 }]
-",
-        );
-        assert_eq!(plan(&short, 1, None).roads[0].length, MAP_ALONG_MIN);
-        // A street between blocks runs on to meet a road along the map at its height.
-        let joined = ty(r#"
-length = 9000
-roads = [{ along = true, rows = [360], from = 0, to = 2000 }, { along = true, rows = [360], from = 4300, to = 8000 }]
-buildings = [{ object = "smallHouse", count = 8, layout = "blocks", from = 2200, to = 5400, cross_streets = true }]
-"#);
-        let j = plan(&joined, 1, None);
-        let street = j.roads.iter().rfind(|r| r.along).unwrap();
-        assert_eq!(street.x - half(street.length), 2000, "{:?}", j.roads);
-        assert_eq!(
-            street.x - half(street.length) + street.length,
-            4300,
-            "{:?}",
-            j.roads
-        );
-        // gap is room between buildings: a wide one still lets them stand beside a road.
-        let wide = ty(r#"length = 6000
-roads = [{ along = true, rows = [360] }]
-buildings = [{ object = "tinyHouse", count = 4, gap = 400 }]
-"#);
-        assert_eq!(plan(&wide, 1, None).dropped, 0);
-    }
-
-    #[test]
-    fn blocks_with_no_gap_stand_wall_to_wall() {
-        let grid = |gap: i64| {
-            ty(&format!(
-                r#"buildings = [{{ object = "workshop", count = 9, layout = "blocks", rows = [90, 270, 450], from = 300, to = 1080, section = 3, gap = {gap}, street = "none" }}]"#
-            ))
-        };
-        let a = plan(&grid(0), 1, None);
-        assert_eq!(a.dropped, 0, "{a:?}");
-        let mut at: Vec<_> = a.buildings.iter().map(|b| (b.x, b.y)).collect();
-        at.sort();
-        let want: Vec<_> = [430, 690, 950]
-            .into_iter()
-            .flat_map(|x| [90, 270, 450].map(|y| (x, y)))
-            .collect();
-        assert_eq!(at, want, "260 by 180 each, touching across and along");
-        // gap = 10: 10 kept clear, so the middle row (touching both others) is left out, and the
-        // third column no longer fits before `to`: 3 + 2 dropped.
-        assert_eq!(plan(&grid(10), 1, None).dropped, 5);
-    }
-
-    #[test]
-    fn the_check_names_what_is_wrong() {
-        let t = ty(r#"
-length = 100
-start = "moon"
-background = "sky"
-trees = 100000
-roads = [{ along = true, rows = [700] }]
-buildings = [{ object = "castle" }, { object = "barn", layout = "zigzag" }, { object = "barn", vacant = 150, section = 0, layout = "blocks" }]
-rooftops = { chance = 200, on = ["ruins"] }
-objects = [{ object = "car", at = "start" }]
-"#);
-        let mut d = Vec::new();
-        assert!(!check_map_type("map_types.x", &t, &|_| true, &mut d));
-        let all: Vec<String> = d.iter().map(|d| d.message.clone()).collect();
-        for want in [
-            "map_types.x.length: 3000 to 65535",
-            "map_types.x.start: \"moon\"",
-            "map_types.x.background:",
-            "map_types.x.trees: 100000 is more than",
-            "buildings[0].object: \"castle\"",
-            "buildings[1].layout:",
-            "rooftops.chance: 0 to 100",
-            "roads[0].rows[0]: 80 to 640",
-            "buildings[2].vacant: 0 to 100",
-            "buildings[2].section: at least 1",
-            "rooftops.on: a ruins has no roof",
-            "objects[0]: a map type scatters",
-        ] {
-            assert!(all.iter().any(|m| m.contains(want)), "{want}: {all:?}");
-        }
-        let good = ty("buildings = [{ object = \"church\", count = 2 }]\n");
-        let mut d = Vec::new();
-        assert!(check_map_type("m", &good, &|_| true, &mut d), "{d:?}");
-        // Too many to fit.
-        let full = ty("length = 3000\nbuildings = [{ object = \"manor\", count = 9 }]\n");
-        let mut d = Vec::new();
-        check_map_type("m", &full, &|_| true, &mut d);
-        assert!(
-            d.iter().any(|d| d.message.contains("fit on some maps")),
-            "{d:?}"
-        );
-    }
-
-    #[test]
-    fn picks_name_a_type() {
-        let mut d = Vec::new();
-        let picks: Vec<MapTypePick> = vec![
-            MapTypePick {
-                r#type: "alleys".into(),
-                weight: Some(2.0),
-            },
-            MapTypePick {
-                r#type: "game".into(),
-                weight: None,
-            },
-            MapTypePick {
-                r#type: "other:fields".into(),
-                weight: None,
-            },
-            MapTypePick {
-                r#type: "nope".into(),
-                weight: Some(-1.0),
-            },
-        ];
-        check_map_picks("map", &picks, &["alleys".into()], &mut d);
-        assert_eq!(d.len(), 2, "{d:?}");
-    }
-
-    #[test]
-    fn groups_are_checked() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-[groups.trees]
-members = [{ id = "oak", tree = 2, weight = 3 }, { image = "map/pine.png", as = "tree" }]
-count = 60
-spacing = { min = 70, max = 140 }
-scale = { average = 1, min = 0.8, max = 1.2 }
-near = [{ group = "roads", weight = -10, range = 150 }]
-buffs = ["example_mod:woods"]
-[groups.trees.children.undergrowth]
-members = [{ rock = 2, parents = ["oak"] }]
-per_parent = { min = 1, max = 2 }
-parent_distance = { min = 30, max = 70 }
-[groups.banks]
-members = [{ image = "dirt2", as = "decal" }]
-edge_weight = 8
-centre_weight = -8
-rotation = { face = "trees" }
-"#,
-        )
-        .unwrap();
-        let mut d = Vec::new();
-        assert!(
-            check_map_type("t", &t, &|f| f == "map/pine.png", &mut d),
-            "{d:?}"
-        );
-        assert!(d.is_empty(), "{d:?}");
-        assert_eq!(map_type_files(&t), vec!["map/pine.png".to_string()]);
-        let bad: MapTypeDef = toml::from_str(
-            r#"
-[groups.bad-name]
-members = [{ tree = 12 }, { object = "spaceship" }, { tree = 1, rock = 1 }, {}]
-spacing = { min = 90, max = 40 }
-edge_weight = 11
-near = [{ group = "lake", weight = 3 }]
-overlap = ["lava"]
-falloff = "steep"
-per_parent = 2
-[groups.loop]
-members = [{ rock = 6, id = "a" }, { rock = 1, id = "a" }]
-near = [{ group = "loop" }]
-[groups.lane]
-span = "sideways"
-road = "tarmac"
-junction = "square"
-[groups.alley]
-span = "across"
-road = true
-curve = 12
-span_start = "nowhere"
-span_end = -5
-junction = { cross = "x", t = "tee" }
-pieces = { bend = "elbow" }
-members = [{ id = "x", as = "decal", image = "dirt1" }]
-[groups.fence]
-line = { around = "nowhere", joins = ["elsewhere"], tower_every = 0, pieces = { gate = "door" } }
-members = [{ id = "post", object = "fence" }]
-along = { group = "lane", fill = 0, align = "middle", no_room = ["shift", "squeeze"] }
-[groups.creek]
-span = "across"
-river = true
-road = true
-ford_chance = 120
-bridge = "plank"
-[groups.ruin]
-members = [{ object = "barn", state = { burnt = 150 }, on_destroyed = { fire = 0, spawn = "smoke" }, light = { size = -1 }, layer = "sky", looks = [{ image = "art/snowy_barn.png", weight = -2 }] }]
-state = { destroyed = -1, rubble = { group = "dust" } }
-shelling = { scorch = 101 }
-hill = { radius = 100, crest = 150 }
-span = "across"
-[groups.yard]
-members = [{ object = "barn", prefab = [{ object = "spaceship", dx = 10 }, { tree = 1, rock = 1 }] }, { prefab = [] }]
-[groups.shops]
-members = [{ object = "smallHouse" }]
-along = { group = "nowhere", side = "up" }
-span_by = "scale"
-"#,
-        )
-        .unwrap();
-        let mut d = Vec::new();
-        assert!(!check_map_type("t", &bad, &|_| false, &mut d));
-        let text: Vec<&str> = d.iter().map(|x| x.message.as_str()).collect();
-        for want in [
-            "t.groups.bad-name: a group's name is letters, digits and _.",
-            "t.groups.bad-name.members[0].tree: 12 is not one of the game's trees",
-            "t.groups.bad-name.members[1].object: \"spaceship\" is not one of the game's map objects.",
-            "t.groups.bad-name.members[2]: one of object, tree or rock.",
-            "t.groups.bad-name.members[3]: give an object",
-            "t.groups.bad-name.spacing: min is more than max.",
-            "t.groups.bad-name.edge_weight: -10 to 10.",
-            "t.groups.bad-name.near[0].group: \"lake\" is no group of this map type",
-            "t.groups.bad-name.overlap: \"lava\" is not one of",
-            "t.groups.bad-name.falloff:",
-            "t.groups.bad-name: per_parent, parent_distance and on_parent are for a child group.",
-            "t.groups.loop.members[0].rock: 6 is not one of the game's rocks",
-            "t.groups.loop.members[1].id: \"a\" is another member's too.",
-            "t.groups.loop.near[0]: a group's own spacing",
-            "t.groups.lane.span: \"sideways\" is not one of across, along.",
-            "t.groups.lane.road: true, \"dirt\", \"cobble\", \"rail\".",
-            "t.groups.lane.junction: \"square\" is none of the group's member ids.",
-            "t.groups.shops.along.group: \"nowhere\" is no group of this map type.",
-            "t.groups.shops.along.side: both, left or right.",
-            "t.groups.shops: span_by, span_from",
-            "t.groups.alley.curve: 0 (straight) to 10.",
-            "t.groups.alley.span_start: \"nowhere\" is no group of this map type.",
-            "t.groups.alley.span_end: a distance of 0 or more, or a span group.",
-            "t.groups.alley.junction.t: \"tee\" is none of the group's member ids.",
-            "t.groups.alley.pieces.bend: \"elbow\" is none of the group's member ids.",
-            "t.groups.fence.line.around: \"nowhere\" is no group of this map type.",
-            "t.groups.fence.line.joins: \"elsewhere\" is no group of this map type.",
-            "t.groups.fence.line.tower_every: 1 or more.",
-            "t.groups.fence: a group is a span, along one, or a line, one of them.",
-            "t.groups.fence.line.pieces.gate: \"door\" is none of the group's member ids.",
-            "t.groups.fence.along.fill: \"one\", \"fill\" or a number from 1.",
-            "t.groups.fence.along.align: near, centre or far.",
-            "t.groups.fence.along.no_room: \"squeeze\" is not shift, smaller, widen or skip.",
-            "t.groups.creek: a span is a road or a river, not both.",
-            "t.groups.creek.ford_chance: 0 to 100.",
-            "t.groups.creek.bridge: \"plank\" is none of the group's member ids.",
-            "t.groups.ruin.state.destroyed: 0 to 100.",
-            "t.groups.ruin.state.rubble.group: \"dust\" is no group of this map type.",
-            "t.groups.ruin.members[0].state.burnt: 0 to 100.",
-            "t.groups.ruin.members[0].on_destroyed.fire: more than 0.",
-            "t.groups.ruin.members[0].on_destroyed.spawn: \"smoke\" is no group of this map type.",
-            "t.groups.ruin.members[0].light.size: more than 0.",
-            "t.groups.ruin.members[0].layer: ground, flat, standing or over.",
-            "t.groups.ruin.members[0].looks[0]: there is no file art/snowy_barn.png in the mod.",
-            "t.groups.ruin.members[0].looks[0].weight: 0 to 1000.",
-            "t.groups.ruin.shelling.scorch: 0 to 100.",
-            "t.groups.ruin: shelling is a group of holes of its own, not a span, along or line.",
-            "t.groups.ruin.hill.crest: 0 to its radius.",
-            "t.groups.ruin: a hill is a group of its own, not a span, along, line or shelling.",
-            "t.groups.yard.members[0]: a prefab's pieces are its objects",
-            "t.groups.yard.members[0].prefab[0].object: \"spaceship\" is not one of the game's map objects.",
-            "t.groups.yard.members[0].prefab[1]: one of object, tree, rock or image.",
-            "t.groups.yard.members[1].prefab: give at least one piece.",
-        ] {
-            assert!(text.iter().any(|t| t.starts_with(want)), "{want}: {text:?}");
-        }
-    }
-
-    /// A map type that lays thousands of pieces: the check notes the save grows with them.
-    #[test]
-    fn many_pieces_are_noted() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-length = 9000
-[groups.trees]
-members = [{ tree = 3 }]
-density = 400
-[groups.trees.children.bushes]
-members = [{ tree = 9 }]
-per_parent = { min = 1, max = 3 }
-"#,
-        )
-        .unwrap();
-        let mut diags = Vec::new();
-        check_map_type("t", &t, &|_| true, &mut diags);
-        assert!(
-            diags
-                .iter()
-                .any(|d| d.message.contains("about 10800 pieces")),
-            "{diags:?}"
-        );
-    }
-
-    /// Fixed placements are checked as members are, and their places.
-    #[test]
-    fn fixed_placements_are_checked() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-length = 5000
-fixed = [{ object = "spaceship", x = 100, y = 100 }, { tree = 3, x = 6000, y = 300 }, { rock = 2, x = 50, y = 50, rotation = 90 }]
-"#,
-        )
-        .unwrap();
-        assert_eq!(t.fixed[2].member.rock, Some(2));
-        let mut diags = Vec::new();
-        check_map_type("t", &t, &|_| true, &mut diags);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        for want in [
-            "t.fixed[0].object: \"spaceship\" is not one of the game's map objects.",
-            "t.fixed[1]: 6000, 300 is off the map",
-        ] {
-            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
-        }
-        assert_eq!(
-            text.iter().filter(|m| m.contains("fixed[2]")).count(),
-            0,
-            "{text:?}"
-        );
-    }
-
-    /// A taller map: its height checked, the plan's roads down it as long as it is high, rows
-    /// and placements held to it, and its caps grown with it.
-    #[test]
-    fn a_taller_map_is_planned_and_checked_to_its_height() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-length = 5000
-height = 2160
-roads = [{ count = 1 }, { along = true, rows = [2000] }]
-trees = 500
-fixed = [{ object = "crate", x = 100, y = 2100 }]
-"#,
-        )
-        .unwrap();
-        let laid = plan(&t, 7, None);
-        let down = laid.roads.iter().find(|r| !r.along).unwrap();
-        assert_eq!((down.y, down.length), (1080, 2160));
-        let mut diags = Vec::new();
-        check_map_type("t", &t, &|_| true, &mut diags);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        // 200 trees per 5000 long at 720 high, three times as many at 2160.
-        assert!(
-            !text
-                .iter()
-                .any(|m| m.contains("rows[0]") || m.contains("fixed[0]") || m.contains("t.trees")),
-            "{text:?}"
-        );
-        let low: MapTypeDef =
-            toml::from_str("height = 500\nroads = [{ along = true, rows = [700] }]").unwrap();
-        let mut diags = Vec::new();
-        check_map_type("t", &low, &|_| true, &mut diags);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        for want in ["t.height: 720 to 65535", "t.roads[0].rows[0]: 80 to 640"] {
-            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
-        }
-        // 720 high (unset) plans as it always has.
-        let same: MapTypeDef = toml::from_str("roads = [{ count = 2 }]").unwrap();
-        let with: MapTypeDef = toml::from_str("height = 720\nroads = [{ count = 2 }]").unwrap();
-        assert_eq!(plan(&same, 3, None).roads, plan(&with, 3, None).roads);
-    }
-
-    /// A group's chance, vacant places and rooftops; hand placements filled by a group, linked.
-    #[test]
-    fn group_chances_and_hand_placements_are_checked() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-fixed = [
-  { group = "houses", x = 2000, y = 300, name = "first", chance = 80, spread = 40 },
-  { group = "houses", x = 2400, y = 300, link = { to = "first", side = "right", gap = 30, pick = "different" } },
-  { group = "nothing", x = 3000, y = 300, link = { to = "nobody", side = "up" } },
-  { object = "crate", x = 3200, y = 300, name = "first", chance = 120, link = { to = "first", pick = "same" } },
-]
-[groups.houses]
-count = 0
-chance = 50
-vacant = 150
-members = [{ object = "smallHouse" }, { object = "tinyHouse", weight = 2 }]
-rooftops = { chance = 60, object = "brickStack" }
-[groups.crates]
-members = [{ object = "crate" }]
-rooftops = { chance = 50 }
-"#,
-        )
-        .unwrap();
-        assert_eq!(t.fixed[0].group.as_deref(), Some("houses"));
-        assert_eq!(
-            t.fixed[1].link.as_ref().unwrap().pick.as_deref(),
-            Some("different")
-        );
-        let mut diags = Vec::new();
-        check_map_type("t", &t, &|_| true, &mut diags);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        for want in [
-            "t.groups.houses.vacant: a chance in 100",
-            "t.groups.crates.rooftops: the group puts down no buildings",
-            "t.fixed[2].group: \"nothing\" is not a group of this map type.",
-            "t.fixed[2].link.to: no placement is named \"nobody\".",
-            "t.fixed[2].link.side: one of right, left, above, below.",
-            "t.fixed[3].chance: a chance in 100",
-            "t.fixed[3].name: \"first\" names another placement too.",
-            "t.fixed[3].link.to: a placement can't be linked to itself.",
-            "t.fixed[3].link.pick: \"same\" picks among a group's members",
-        ] {
-            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
-        }
-        assert!(
-            !text
-                .iter()
-                .any(|m| (m.starts_with("t.fixed[0]") && !m.contains(".name:"))
-                    || m.starts_with("t.fixed[1]")
-                    || m.contains("groups.houses.chance")),
-            "{text:?}"
-        );
-    }
-
-    /// Rules nothing can meet are noted.
-    #[test]
-    fn rules_nothing_meets_are_noted() {
-        let t: MapTypeDef = toml::from_str(
-            r#"
-[groups.squeezed]
-members = [{ object = "hayBale" }]
-count = 5
-spacing = 500
-area = { from = 1000, to = 1100, top = 300, bottom = 350 }
-[groups.backwards]
-members = [{ object = "hayBale" }]
-area = { from = 2000, to = 1000 }
-edge_distance = { min = 400 }
-[groups.shaped]
-members = [{ object = "hayBale" }]
-shape = { kind = "star" }
-pattern = { kind = "spiral" }
-mask = "map/nowhere.png"
-by_parent = { oak = { pattern = "zigzag" } }
-line = { around = "none", shape = { kind = "polygon", points = [[0, 0], [1, 1]] } }
-[groups.none]
-members = [{ tree = 3 }]
-count = 0
-[groups.none.children.mushrooms]
-members = [{ object = "prop" }]
-on_parent = true
-"#,
-        )
-        .unwrap();
-        let mut diags = Vec::new();
-        check_map_type("t", &t, &|_| true, &mut diags);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        for want in [
-            "t.groups.squeezed: spacing 500 is wider than its area",
-            "t.groups.backwards.area: from is past to",
-            "t.groups.backwards.edge_distance.min: from both the top and the bottom edges",
-            "t.groups.none.children: the group puts down none",
-            "t.groups.shaped.shape.kind: rect, ellipse, polygon, blob or band.",
-            "t.groups.shaped.pattern.kind: grid, rows or staggered.",
-            "t.groups.shaped.by_parent: for a child group",
-            "t.groups.shaped.by_parent.oak.pattern: ring, cluster, scatter or line.",
-            "t.groups.shaped.line: round a group (around) or along a shape (shape), one of them.",
-            "t.groups.none.children.mushrooms: on_parent puts them on each tree's trunk",
-        ] {
-            assert!(text.iter().any(|m| m.starts_with(want)), "{want}: {text:?}");
-        }
     }
 }

@@ -12,6 +12,10 @@ members = [
     "tools/qm-release-sign"
 ]
 
+# The version of everything here. This line is the only place it is set.
+[workspace.package]
+version = "4.0.0"
+
 [workspace.dependencies]
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json"] }
 zip = { version = "6.0.0" }
@@ -26,17 +30,20 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Made to build fast: an edit compiles only what it touches again. Full link-time optimization
+# (lto = true, codegen-units = 1) makes the programs smaller and each build many times slower.
 [profile.release]
 opt-level = "s"
-lto = true
+codegen-units = 16
+incremental = true
+lto = "off"
 strip = true
-codegen-units = 1
 
-# Third-party dependencies (including those of the injected DLL) are optimized for size;
-# workspace crates keep the profile default above.
 [profile.release.package."*"]
-opt-level = "z"
+opt-level = "s"
 
-# The injected DLL crate itself runs in the game process; optimize it for speed.
+# The loader works while the game starts and runs, so its own code is made for speed.
 [profile.release.package.qm-win]
+opt-level = 3
+[profile.release.package.qm-core]
 opt-level = 3

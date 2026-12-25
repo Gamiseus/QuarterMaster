@@ -10,7 +10,6 @@ export const TEXT_SCALE_STEP = 0.125;
 
 /** The `--qm-text-*` tokens at 100% (tokens.css holds the same values as its defaults). */
 export const BASE_TEXT: Record<string, number> = {
-  "--qm-text-11": 11,
   "--qm-text-12": 12,
   "--qm-text-13": 13,
   "--qm-text-14": 14,
@@ -21,11 +20,8 @@ export const BASE_TEXT: Record<string, number> = {
 
 /** Control sizes at 100%; they grow by `controlScale` so controls keep fitting their labels. */
 export const BASE_CONTROLS: Record<string, number> = {
-  "--qm-row-h": 34,
-  "--qm-control-box": 18,
-  "--qm-switch-w": 36,
-  "--qm-switch-h": 20,
-  "--qm-switch-thumb": 14,
+  "--qm-row-h": 28,
+  "--qm-control-box": 16,
   "--qm-kbd-min": 20,
   "--qm-icon-size": 16,
 };

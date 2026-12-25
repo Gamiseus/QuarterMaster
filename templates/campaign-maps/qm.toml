@@ -2,8 +2,8 @@
 # Example Mod: the Campaign's maps, no Lua.
 # The first battle is fought in a ruined town with no landing, the three sectors from the
 # Siegfried Line to the Hurtgen Forest are towns or ruins (towns twice as often), the Ardennes
-# are a town every battle, no map snows, and the Hurtgen Forest's ground is sand whatever map
-# it gets. The images in art/ are placeholders.
+# are a town every battle, no map snows, and two of the Hurtgen Forest's ground patches are sand
+# whatever map it gets. The images in art/ are placeholders.
 # mod.json lists "campaign_maps" for [campaign] and "campaign_where" for the where blocks.
 # Change first: which steps and sectors get which builder.
 # Wiki: https://gamiseus.github.io/wiki/campaign-maps-and-waves/#campaign-maps-campaign
@@ -37,4 +37,4 @@ builder = "town"                        # every battle of the Ardennes
 
 [[campaign.maps]]
 where = { sectors = ["hurtgen_forest"] }
-sprites = { bg1 = "art/sand1.png", bg2 = "art/sand2.png" }   # the ground there, whatever the map
+sprites = { bg1 = "art/sand1.png", bg2 = "art/sand2.png" }   # two of the ground patches there, whatever the map

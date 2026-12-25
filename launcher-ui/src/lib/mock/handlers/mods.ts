@@ -20,13 +20,13 @@ function setLoadOrder(update: LoadOrderUpdate) {
   return loadOrderFor(p);
 }
 
-function setEnabled(id: string, enabled: boolean) {
+function setEnabled(ids: string[], enabled: boolean): null {
   ensureNotRunning();
-  const m = mods.find((x) => x.id === id) ?? fail("not_found", `No mod ${id}.`);
+  for (const id of ids) if (!mods.some((x) => x.id === id)) fail("not_found", `No mod ${id}.`);
   const p = activeProfile();
-  p.enabled_mods = enabled ? [...new Set([...p.enabled_mods, id])] : p.enabled_mods.filter((x) => x !== id);
+  p.enabled_mods = enabled ? [...new Set([...p.enabled_mods, ...ids])] : p.enabled_mods.filter((x) => !ids.includes(x));
   profileChanged(p);
-  return { ...m, enabled };
+  return null;
 }
 
 /** Legacy patch toggles: a Disable fix on a migrated profile, the legacy field otherwise. */
@@ -133,7 +133,7 @@ export const handlers: Handlers = {
   patch_set_enabled: (args) => setPatchesEnabled([String(args.patchId)], Boolean(args.enabled)),
   conflict_resolve: (args) =>
     resolveConflict(args.suggestion as ConflictResolutionSuggestion, (args.winnerIndex as number | null | undefined) ?? null),
-  mod_set_enabled: (args) => setEnabled(String(args.id), Boolean(args.enabled)),
+  mods_set_enabled: (args) => setEnabled(args.ids as string[], Boolean(args.enabled)),
   load_order_set: (args) => setLoadOrder(args.update as LoadOrderUpdate),
   load_order_get: () => ready(loadOrderFor(activeProfile())),
   // Loading while the simulation a profile write started runs, as the service answers.
@@ -147,6 +147,10 @@ export const handlers: Handlers = {
           ...(state.init.lineRulesUnseen && activeProfile().line_rules_v2 == null ? { line_rules_change: LINE_RULES_CHANGE } : {}),
         }),
   mod_patches_get: (args) => ready(patchesFor(String(args.modId), activeProfile())),
+  mods_patches_get: (args) => {
+    const p = activeProfile();
+    return ready(Object.fromEntries((args.ids as string[]).map((id) => [id, patchesFor(id, p)])));
+  },
   compat_changes_get: (args) => {
     const id = String(args.modId);
     if (!mods.some((m) => m.id === id)) fail("not_found", `Mod '${id}' is not installed.`);

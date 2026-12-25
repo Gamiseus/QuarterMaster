@@ -241,7 +241,8 @@ do
     end
 
     -- The profile for an object and the state it is in: its own profile first (standing or
-    -- fortified), else, for a wreck, the destroyed zones of what it was.
+    -- fortified), else, for a wreck, the destroyed zones of what it was: the image of a mod's it
+    -- was drawn with (qmWas, which QM.Map keeps on the wreck), then the game's.
     local function profile_of(o, list)
       local fort = o.fortified == 1 and "fortified" or "standing"
       local a = art_key(o)
@@ -253,6 +254,10 @@ do
       local ruin = name:match("^fortified_(.+)$")
       if ruin and S.profiles[ruin] then return S.profiles[ruin], ruin, "fortified" end
       if list == "deco" or list == "placeables" then
+        local mine = art_key({ qmArt = o.qmWas })
+        for _, z in ipairs(mine and S.profiles[mine] and S.profiles[mine].zones or {}) do
+          if z.states.destroyed then return S.profiles[mine], mine, "destroyed" end
+        end
         local was = name:match("^(.+)_destroyed$")
         if was and S.profiles[was] then return S.profiles[was], was, "destroyed" end
         for _, img in ipairs(wrecks()[name] or {}) do
@@ -401,18 +406,22 @@ do
     end
     S.strip = strip
 
+    -- The game knows some of its own ground by a whole cover value (65 is a bunker, 47 an anti-tank
+    -- ditch, a circle of 60 a mortar pit, 40, 45, 75 and 76 a trench); an area of ours is none of
+    -- them, so a whole value goes a hundredth down, which leaves the roll on whole numbers as it
+    -- is. In Classic its engineers blow up dirt between 40 and 75 other than 44, so those two
+    -- don't come into it: 44 stays, 75 goes up.
     local function cover_area(w)
+      local cover = w.cover
+      if cover == 75 then cover = 75.01 elseif cover % 1 == 0 and cover ~= 44 then cover = cover - 0.01 end
       local g = { name = "dirt", incline = 0, offSet = 0, noisy = "yes", noiseRange = 300, slowy = "no",
-        parts = "no", smoke = "no", water = "no", cover = w.cover, midpoint = 0,
+        parts = "no", smoke = "no", water = "no", cover = cover, midpoint = 0,
         cheeseID = w.object.cheeseID, qmStructure = w.key }
       if w.shape == "circle" then
         g.x, g.y, g.radius, g.width, g.length = w.cx, w.cy, w.r, 0, 0
       else
         g.x, g.y, g.radius = w.minx, w.miny, 0
         g.width, g.length = w.maxx - w.minx, w.maxy - w.miny
-        -- The game's insideBuilding counts a dirt box of cover 65 as a building; the roll is
-        -- the same at 64.99 (it compares whole numbers).
-        if g.cover == 65 then g.cover = 64.99 end
       end
       if w.nx then
         g.qmFacing, g.qmNx, g.qmNy, g.qmPx, g.qmPy = w.facing, w.nx, w.ny, w.cx, w.cy

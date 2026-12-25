@@ -1,17 +1,30 @@
 <script lang="ts">
-  import { qm, t } from "../../lib/i18n.svelte";
+  import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import CodeEditor, { type EditorProblem } from "../../components/CodeEditor.svelte";
-  import { IconClose, IconDanger, IconInfo, IconWarn } from "../../components/icons";
-  import { Button, Callout, ConfirmDialog, EmptyState, Kbd } from "../../components/ui";
-  import type { EngineDiagnostic } from "../../lib/bindings";
+  import { Button, Callout, EmptyState } from "../../components/ui";
+  import { changesOf } from "../../lib/engine/changes";
   import { completionFor } from "../../lib/engine/completion";
+  import { namedKind } from "../../lib/engine/inspect";
+  import { pictureKey, soundKey } from "../../lib/engine/keys";
+  import type { Field } from "../../lib/engine/mapedit";
+  import { GROUPS, groupOf } from "../../lib/engine/things";
   import { languageOf, offsetOf, rangeOf } from "../../lib/engine/text";
-  import { engine, isDirty, type OpenFile } from "../../lib/stores/engine.svelte";
+  import { isMain } from "../../lib/engine/tree";
+  import { engine, isDirty } from "../../lib/stores/engine.svelte";
+  import { outline } from "../../lib/stores/outline.svelte";
+  import { search } from "../../lib/stores/search.svelte";
 
-  let jump = $state<{ offset: number; seq: number } | null>(null);
+  interface Props {
+    onnew: () => void;
+    /** Opens a file of the mod where it belongs. */
+    onfile: (path: string) => void;
+  }
+
+  let { onnew, onfile }: Props = $props();
+
+  let jump = $state<{ offset: number; seq: number; focus: boolean; near: boolean } | null>(null);
   let jumpSeq = 0;
-  let closing = $state<string | null>(null);
 
   // A line asked for from elsewhere (a test run's log): shown once, then forgotten.
   $effect(() => {
@@ -22,29 +35,45 @@
       engine.jumpRequest = null;
       if (!f) return;
       engine.active = r.path;
-      jump = { offset: offsetOf(f.text, r.line, null), seq: ++jumpSeq };
+      jump = { offset: offsetOf(f.text, r.line, r.column ?? null), seq: ++jumpSeq, focus: r.focus, near: r.near };
     });
   });
 
   const file = $derived(engine.activeFile);
+
+  // The Inspector goes along with the cursor.
+  let following: ReturnType<typeof setTimeout> | undefined;
+  function follow(path: string, line: number) {
+    clearTimeout(following);
+    following = setTimeout(() => engine.folder && engine.active === path && outline.follow(path, line), 200);
+  }
+
+  /** To what a name stands for: a file of the mod, one of its things or the game's, a line of the
+   * game's code; else every place that has it. */
+  async function go(what: string, key: string): Promise<void> {
+    if (!engine.folder) return;
+    clearTimeout(following);
+    const near = file?.path.split("/").slice(0, -1).join("/");
+    const path = [what, `${near}/${what}`].find((p) => engine.tree.some((e) => !e.folder && e.path === p));
+    if (path) return onfile(path);
+    const field: Field = { key, kind: "string", help: "" };
+    const kind = namedKind(field, "") ?? (soundKey(field) ? "sound" : pictureKey(field) ? "sprite" : null);
+    const rows = [...outline.mine.values()].flat().filter((r) => r.id === what && r.things.length > 0);
+    const own = rows.find((r) => kind && r.group === groupOf(kind)) ?? rows[0];
+    if (own && !(own.key === outline.picked && file && own.things.some((x) => x.file === file.path))) return outline.show(own);
+    const groups = kind ? [groupOf(kind)] : GROUPS.map((g) => g[0]);
+    await Promise.all(groups.map((g) => outline.readGame(g)));
+    const games = groups.flatMap((g) => outline.games(g)).find((r) => r.id === what);
+    if (games && file?.path.endsWith(".toml")) return outline.show(games);
+    const code = engine.symbols.find((s) => s.name === what);
+    if (code) return search.show({ path: code.file, line: code.line, column: 1 }, true);
+    search.open(what, false);
+  }
   const library = $derived(engine.target?.kind === "library" ? engine.target : null);
   const complete = $derived(file && !file.readOnly ? completionFor(file.path, () => engine.symbols) : undefined);
 
-  /** Fast checks of what is typed, then the last full check's findings not already among them. */
-  const problems = $derived.by(() => {
-    const out: EngineDiagnostic[] = [];
-    const seen = new Set<string>();
-    const add = (d: EngineDiagnostic) => {
-      const key = `${d.path}|${d.line}|${d.message}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      out.push(d);
-    };
-    for (const f of engine.files) for (const d of f.problems) add(d);
-    for (const d of engine.lint?.diagnostics ?? []) add(d);
-    const rank = { error: 0, warning: 1, info: 2 } as const;
-    return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
-  });
+  /** The lines that are not in the file yet. */
+  const fresh = $derived(file && isDirty(file) ? changesOf(file.savedText, file.text).filter((c) => c.now.length > 0).map((c) => ({ from: c.line, to: c.line + c.now.length - 1, kind: "changed" as const })) : []);
 
   /** The underlines: the fast checks, and the full check's findings while the file is as it was saved. */
   const marks = $derived.by((): EditorProblem[] => {
@@ -60,64 +89,9 @@
       return r ? [{ ...r, severity: d.severity, message: d.message }] : [];
     });
   });
-
-  const counts = $derived({
-    errors: problems.filter((p) => p.severity === "error").length,
-    warnings: problems.filter((p) => p.severity === "warning").length,
-  });
-
-  async function goToProblem(d: EngineDiagnostic) {
-    if (!d.path) return;
-    await engine.open(d.path).catch(() => {});
-    const f = engine.files.find((x) => x.path === d.path);
-    if (!f || d.line === null) return;
-    jump = { offset: offsetOf(f.text, d.line, d.column), seq: ++jumpSeq };
-  }
-
-  function requestClose(f: OpenFile) {
-    if (isDirty(f)) closing = f.path;
-    else engine.close(f.path);
-  }
-
-  function place(d: EngineDiagnostic): string {
-    if (!d.path) return t("modengine.editor_pane.the_mod");
-    return d.line === null ? d.path : `${d.path}:${d.line}`;
-  }
 </script>
 
 <section class="pane" aria-label={t("modengine.editor_pane.editor")}>
-  {#if engine.files.length > 0}
-    <div class="tabs" role="tablist" aria-label={t("modengine.editor_pane.open_files")}>
-      {#each engine.files as f (f.path)}
-        {@const dirty = isDirty(f)}
-        <div class={["tab", { active: f.path === engine.active }]}>
-          <button
-            type="button"
-            role="tab"
-            class="tab-name"
-            aria-selected={f.path === engine.active}
-            title={f.path}
-            onclick={() => (engine.active = f.path)}
-          >
-            {f.path.split("/").pop()}{#if dirty}<span class="unsaved" aria-label={t("modengine.editor_pane.unsaved_changes")}>*</span>{/if}
-          </button>
-          <button type="button" class="tab-close" aria-label={t("modengine.editor_pane.close_tab", { path: f.path })} onclick={() => requestClose(f)}>
-            <IconClose />
-          </button>
-        </div>
-      {/each}
-      <span class="spacer"></span>
-      {#if !library}
-        <div class="save">
-          <Button size="sm" variant="ghost" disabled={!file || !isDirty(file)} onclick={() => file && engine.saveAndCheck(file.path)}>
-            {t("common.save")} <Kbd>Ctrl+S</Kbd>
-          </Button>
-          <Button size="sm" variant="ghost" disabled={!engine.hasUnsaved} onclick={() => engine.saveAll()}>{t("modengine.editor_pane.save_all")}</Button>
-        </div>
-      {/if}
-    </div>
-  {/if}
-
   {#if library}
     <Callout tone="info" title={t("modengine.editor_pane.read_only")}>
       {t("modengine.editor_pane.library_text", { name: library.name })}
@@ -143,151 +117,46 @@
     {#if file}
       <CodeEditor
         text={file.text}
-        docKey={`${file.path}#${file.docVersion}`}
+        docKey={file.path}
         language={languageOf(file.path)}
         label={file.readOnly ? t("modengine.editor_pane.viewing", { path: file.path }) : t("modengine.editor_pane.editing", { path: file.path })}
         readOnly={file.readOnly}
         problems={marks}
+        lineMarks={fresh}
         {complete}
         {jump}
+        oncursor={(line) => follow(file.path, line)}
+        ongo={(what, key) => void go(what, key).catch(() => {})}
         onchange={(t) => engine.edit(file.path, t)}
         onsave={() => engine.saveAndCheck(file.path)}
+        onundo={() => engine.back(file.path)}
+        onredo={() => engine.again(file.path)}
       />
     {:else}
-      <EmptyState title={t("modengine.editor_pane.no_file_open")} body={t("modengine.editor_pane.no_file_text")} />
+      <EmptyState title={t("modengine.editor_pane.no_file_open")} body={t("modengine.editor_pane.no_file_text")}>
+        {#snippet action()}
+          <div class="row">
+            {#each engine.tree.filter((e) => isMain(e.path)) as e (e.path)}<Button size="sm" onclick={() => void engine.open(e.path).catch(() => {})}>{t("common.open")} {e.path}</Button>{/each}
+            {#if engine.folder}<Button size="sm" onclick={onnew}>{t("modengine.frame.new")}</Button>{/if}
+          </div>
+        {/snippet}
+      </EmptyState>
     {/if}
   </div>
-
-  {#if !library}
-    <section class="problems" aria-label={t("modengine.editor_pane.problems")}>
-      <header class="problems-head">
-        <h2 class="qm-stencil head">{t("modengine.editor_pane.problems")}</h2>
-        <span class="qm-muted count">
-          {#if problems.length === 0}{t("common.none")}{:else}{t("modengine.common.errors", { count: counts.errors })}, {t("modengine.common.warnings", { count: counts.warnings })}{/if}
-        </span>
-        {#if engine.lint}
-          <span class="qm-muted summary">
-            {#if engine.lint.game_checked}
-              {engine.lint.zero_match_patches > 0
-                ? t("modengine.editor_pane.last_check_none", { count: engine.lint.patch_count, matched: engine.lint.matched_patches, none: engine.lint.zero_match_patches })
-                : t("modengine.editor_pane.last_check", { count: engine.lint.patch_count, matched: engine.lint.matched_patches })}
-            {:else}
-              {t("modengine.editor_pane.last_check_no_game")}
-            {/if}
-          </span>
-        {/if}
-      </header>
-      {#if file && languageOf(file.path) === "lua" && !file.luaChecked}
-        <p class="note qm-muted">{t("modengine.editor_pane.lua_is_checked_with_the")}</p>
-      {/if}
-      {#if problems.length > 0}
-        <ul class="list">
-          {#each problems as d, i (i)}
-            <li>
-              <button type="button" class={["problem", `s-${d.severity}`]} disabled={!d.path} onclick={() => goToProblem(d)}>
-                <span class="icon" aria-hidden="true">
-                  {#if d.severity === "error"}<IconDanger />{:else if d.severity === "warning"}<IconWarn />{:else}<IconInfo />{/if}
-                </span>
-                <span class="qm-visually-hidden">{d.severity}:</span>
-                <span class="message">{qm(d.message)}</span>
-                <span class="where qm-muted">{place(d)}</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
-  {/if}
 </section>
-
-<ConfirmDialog
-  bind:open={() => closing !== null, (v) => !v && (closing = null)}
-  title={t("modengine.editor_pane.close_without_saving_2")}
-  body={closing ? t("modengine.editor_pane.close_body", { name: closing }) : ""}
-  confirmLabel={t("modengine.editor_pane.close_without_saving")}
-  onconfirm={() => closing && engine.close(closing)}
-/>
 
 <style>
   .pane {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-2);
     min-width: 0;
     min-height: 0;
   }
 
-  .tabs {
-    display: flex;
-    flex: none;
-    align-items: stretch;
-    gap: 2px;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--qm-border);
-  }
-
-  .tab {
-    display: flex;
-    align-items: center;
-    border: 1px solid transparent;
-    border-bottom: 0;
-    border-radius: var(--qm-radius-sm) var(--qm-radius-sm) 0 0;
-    color: var(--qm-text-muted);
-  }
-
-  .tab.active {
-    border-color: var(--qm-border);
-    background: var(--qm-panel);
-    color: var(--qm-text);
-    box-shadow: inset 0 2px 0 var(--qm-accent);
-  }
-
-  .tab-name {
-    padding: var(--qm-space-2) var(--qm-space-1) var(--qm-space-2) var(--qm-space-3);
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    font-size: var(--qm-text-13);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .unsaved {
-    margin-left: 2px;
-    color: var(--qm-accent-text);
-    font-weight: 700;
-  }
-
-  .tab-close {
-    display: inline-flex;
-    margin-right: var(--qm-space-1);
-    padding: 2px;
-    border: 0;
-    border-radius: var(--qm-radius-sm);
-    background: none;
-    color: var(--qm-text-muted);
-    cursor: pointer;
-  }
-
-  .tab-close:hover {
-    background: var(--qm-raised);
-    color: var(--qm-text);
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  .save {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--qm-space-1);
-  }
-
   .row {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--qm-space-2);
   }
 
@@ -295,94 +164,4 @@
     flex: 1;
     min-height: 0;
   }
-
-  .problems {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: var(--qm-space-1);
-    max-height: 30%;
-    min-height: calc(var(--qm-row-h) * 1.5);
-    border-top: 1px solid var(--qm-border);
-    padding-top: var(--qm-space-2);
-  }
-
-  .problems-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--qm-space-1) var(--qm-space-3);
-  }
-
-  .head {
-    font-size: var(--qm-text-13);
-    color: var(--qm-text-muted);
-  }
-
-  .count,
-  .summary,
-  .note {
-    font-size: var(--qm-text-12);
-  }
-
-  .note {
-    margin: 0;
-  }
-
-  .list {
-    position: relative;
-    margin: 0;
-    padding: 0;
-    overflow: auto;
-    list-style: none;
-  }
-
-  .problem {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: baseline;
-    gap: var(--qm-space-2);
-    width: 100%;
-    padding: var(--qm-space-1) var(--qm-space-2);
-    border: 0;
-    border-radius: var(--qm-radius-sm);
-    background: none;
-    color: var(--qm-text);
-    font: inherit;
-    font-size: var(--qm-text-13);
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .problem:hover:not(:disabled) {
-    background: var(--qm-raised);
-  }
-
-  .problem:disabled {
-    cursor: default;
-  }
-
-  .icon {
-    display: inline-flex;
-    align-self: center;
-  }
-
-  .s-error .icon {
-    color: var(--qm-danger);
-  }
-
-  .s-warning .icon {
-    color: var(--qm-warn);
-  }
-
-  .s-info .icon {
-    color: var(--qm-info);
-  }
-
-  .where {
-    font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-12);
-    white-space: nowrap;
-  }
-
 </style>

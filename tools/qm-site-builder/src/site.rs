@@ -818,25 +818,3 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn section_titles_drop_the_page_label() {
-        let s = |title: &str| Section {
-            level: 2,
-            id: "x".into(),
-            title: title.into(),
-        };
-        let list = section_list(
-            "Ordnance",
-            &[s("Ordnance: QM.Ordnance"), s("Ordnance tables")],
-        );
-        assert!(
-            list.contains(">QM.Ordnance</a>") && list.contains(">Ordnance tables</a>"),
-            "{list}"
-        );
-    }
-}

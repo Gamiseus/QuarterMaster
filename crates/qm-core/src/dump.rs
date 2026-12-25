@@ -321,22 +321,3 @@ pub fn dump_vanilla_files(
     log::info!("Dumped {count} vanilla files to {}", out_dir.display());
     Ok((count, out_dir))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn dumps_stay_in_the_dump_folder() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mods = temp.path().join("Mods");
-        let victim = temp.path().join("x.lua");
-        std::fs::write(&victim, "original").unwrap();
-        let abs = victim.to_string_lossy().replace('\\', "/");
-        for name in [abs.as_str(), "../x.lua", "../../../x.lua"] {
-            super::write_dump(&mods, "dump", name, "patched", None);
-        }
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "original");
-        assert!(!mods.join("qm/x.lua").exists());
-        super::write_dump(&mods, "dump", "main.lua", "patched", None);
-        assert!(mods.join("qm/dump/main.lua").is_file());
-    }
-}

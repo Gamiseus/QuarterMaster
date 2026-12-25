@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
   import { axisRange, getAt, type Field, type Json, type Obj, type Path, type Pair } from "../../../lib/engine/mapedit";
+  import { editDoc } from "../../../lib/engine/editdoc";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
 
   interface Props {
@@ -21,13 +22,15 @@
 
   let { pair, path, parent, within, keep, describedby, row = "" }: Props = $props();
 
-  const table = $derived(getAt(mapEdits.doc, path));
+  const edits = editDoc(mapEdits);
+
+  const table = $derived(getAt(edits.doc, path));
   const obj = $derived(table !== null && typeof table === "object" && !Array.isArray(table) ? (table as Obj) : {});
   const numAt = (k: string) => (typeof obj[k] === "number" ? (obj[k] as number) : undefined);
   const lo = $derived(numAt(pair.lo.key));
   const hi = $derived(numAt(pair.hi.key));
   /** Measured on the map: over its length or height, in pixels. */
-  const axis = $derived(axisRange(parent, pair.lo.key, mapEdits.length, mapEdits.height));
+  const axis = $derived(axisRange(parent, pair.lo.key, edits.length, edits.height));
   const range = $derived.by((): [number, number] | null => {
     if (axis) return axis;
     const a = pair.lo.min ?? pair.hi.min;
@@ -52,8 +55,8 @@
     else next[k] = v;
     const near = pair.lo.key;
     if (axis && k === pair.hi.key && v !== undefined && next[near] === undefined) next[near] = axis[0];
-    if (Object.keys(next).length === 0) mapEdits.unset(path, keep);
-    else mapEdits.set(path, next as Json);
+    if (Object.keys(next).length === 0) edits.unset(path, keep);
+    else edits.set(path, next as Json);
   }
 
   function numberOf(e: Event): number | undefined {
@@ -159,7 +162,7 @@
   .num {
     flex: 1 1 0;
     min-width: 0;
-    max-width: 7rem;
+    max-width: calc(var(--qm-text-13) * 8.6);
   }
 
   .to,

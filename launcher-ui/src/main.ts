@@ -1,7 +1,7 @@
 import { mount } from "svelte";
 import App from "./App.svelte";
+import { inEngine } from "./lib/engine/windows";
 import { i18n } from "./lib/i18n.svelte";
-import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/themes.css";
 import "./styles/cvd.css";
@@ -22,6 +22,10 @@ await i18n.boot();
 if (import.meta.env.VITE_MOCK === "1" && new URLSearchParams(location.search).get("harness") === "diff") {
   const { default: DiffHarness } = await import("./lib/mock/DiffHarness.svelte");
   mount(DiffHarness, { target });
+} else if (inEngine) {
+  // QM Engine's window: another program of the same pages, loaded only there.
+  const { default: EngineApp } = await import("./EngineApp.svelte");
+  mount(EngineApp, { target });
 } else {
   mount(App, { target });
 }

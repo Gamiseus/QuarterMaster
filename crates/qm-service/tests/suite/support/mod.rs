@@ -1,13 +1,13 @@
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 pub mod http;
 use qm_manager::QuarterMasterPaths;
 use qm_service::net::NetPolicy;
 use qm_service::testing::{FakeProbe, RecordingSink};
-use qm_service::{HealthReport, Loadable, ModPatchStatus, Service};
+use qm_service::{Loadable, ModPatchStatus, Service};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub struct Fixture {
     pub tmp: tempfile::TempDir,
@@ -224,26 +224,19 @@ impl Drop for Shared {
 // Helpers several areas use
 // ---------------------------------------------------------------------------
 
-/// The plain context of a test: a fixture, the event sink, the process probe and a service.
+/// The plain context of a test: a fixture, the event sink and a service.
 pub struct Ctx {
     pub fx: Fixture,
     pub sink: Arc<RecordingSink>,
-    pub probe: Arc<FakeProbe>,
     pub svc: Service,
 }
 
 pub fn ctx() -> Ctx {
     let fx = Fixture::new();
     let sink = Arc::new(RecordingSink::new());
-    let probe = Arc::new(FakeProbe::new());
-    let svc =
-        Service::new(fx.paths.clone(), sink.clone(), probe.clone()).with_net(NetPolicy::deny_all());
-    Ctx {
-        fx,
-        sink,
-        probe,
-        svc,
-    }
+    let svc = Service::new(fx.paths.clone(), sink.clone(), Arc::new(FakeProbe::new()))
+        .with_net(NetPolicy::deny_all());
+    Ctx { fx, sink, svc }
 }
 
 pub fn idle(svc: &Service) {
@@ -253,34 +246,6 @@ pub fn idle(svc: &Service) {
 pub const FAKE_PID: u32 = 4242;
 
 pub const QM_DLL: &[u8] = b"quartermaster-test-winmm-build";
-
-/// Poll `health_get` until the background refresh stores a report.
-pub fn wait_health(svc: &Service) -> HealthReport {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if let Loadable::Ready(h) = svc.health_get() {
-            return h;
-        }
-        assert!(Instant::now() < deadline, "health never became ready");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// Copies the game's `lua51.dll` into the fixture's game folder; false when it is not on this
-/// machine (the compile check is then skipped, as in the app).
-pub fn with_game_lua(fx: &Fixture) -> bool {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let found = [
-        qm_schema::dev_game!().join("lua51.dll"),
-        root.join("../../game/lua51.dll"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file());
-    match found {
-        Some(p) => std::fs::copy(p, fx.game_dir.join("lua51.dll")).is_ok(),
-        None => false,
-    }
-}
 
 /// `t.console = false` -> `t.console = true`.
 pub const CONSOLE: &str = r#"[manifest]
@@ -313,12 +278,4 @@ pub fn patches(svc: &Service, id: &str) -> Vec<ModPatchStatus> {
         Loadable::Ready(v) => v,
         Loadable::Loading => panic!("patches still loading"),
     }
-}
-
-pub fn svc() -> (Fixture, Arc<RecordingSink>, Service) {
-    let fx = Fixture::new();
-    let sink = Arc::new(RecordingSink::new());
-    let s = Service::new(fx.paths.clone(), sink.clone(), Arc::new(FakeProbe::new()))
-        .with_net(NetPolicy::deny_all());
-    (fx, sink, s)
 }

@@ -88,7 +88,7 @@
   }
 </script>
 
-<Section title={t("mods.mod_files.included_files")} description={summary} class="mod-files">
+<Section title={t("mods.mod_files.included_files")} description={summary} class="mod-files" flush>
   {#snippet actions()}
     {#if folders.length > 0 && !filtering}
       {#if open.size > 0}
@@ -107,7 +107,7 @@
       <p class="qm-muted note">{t("mods.mod_files.this_mod_s_folder_has")}</p>
     {:else}
       {#if files.length >= FILTER_FROM}
-        <TextField bind:value={query} label={t("mods.mod_files.filter_files")} hideLabel placeholder={t("mods.mod_files.filter_files")} autocomplete="off" spellcheck={false} />
+        <div class="find"><TextField bind:value={query} label={t("mods.mod_files.filter_files")} hideLabel placeholder={t("mods.mod_files.filter_files")} autocomplete="off" spellcheck={false} /></div>
       {/if}
       {#if rows.length === 0}
         <p class="qm-muted note" role="status">{t("mods.mod_files.no_match", { query: query.trim() })}</p>
@@ -119,7 +119,7 @@
                 <button type="button" class="row folder" style:--depth={r.depth} aria-expanded={r.open} aria-label={t("mods.mod_files.folder", { path: r.path })} onclick={() => toggle(r.path)}>
                   <IconChevronRight class={r.open ? "chev open" : "chev"} />
                   <span class="name">{r.name}</span>
-                  <span class="meta">{r.files} {r.files === 1 ? "file" : "files"}</span>
+                  <span class="meta">{t("mods.file_list.files", { count: r.files })}</span>
                   <span class="size">{formatBytes(r.size)}</span>
                 </button>
               {:else}
@@ -152,27 +152,28 @@
   .files {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-2);
     min-width: 0;
+  }
+
+  .files > div:not(.find) {
+    padding: var(--qm-space-3);
+  }
+
+  .find {
+    padding: var(--qm-space-2) var(--qm-space-3);
+    border-bottom: 1px solid var(--qm-border);
   }
 
   .note {
     margin: 0;
+    padding: var(--qm-space-2) var(--qm-space-3);
     font-size: var(--qm-text-12);
   }
 
   .tree {
     margin: 0;
     padding: 0;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
     list-style: none;
-    overflow: hidden;
-  }
-
-  li + li {
-    border-top: 1px solid var(--qm-border);
   }
 
   .row {
@@ -180,10 +181,11 @@
     align-items: center;
     gap: var(--qm-space-2);
     width: 100%;
-    min-height: 28px;
-    padding: var(--qm-space-1) var(--qm-space-2);
-    padding-left: calc(var(--qm-space-2) + var(--depth, 0) * var(--qm-space-4));
+    min-height: calc(var(--qm-row-h) - 4px);
+    padding: 2px var(--qm-space-3);
+    padding-left: calc(var(--depth, 0) * var(--qm-space-4) + var(--qm-space-3));
     border: 0;
+    border-bottom: 1px solid var(--qm-border);
     background: none;
     color: inherit;
     font: inherit;
@@ -193,16 +195,12 @@
   }
 
   .row:hover {
-    background: var(--qm-raised);
+    background: var(--qm-hover);
   }
 
   .row:focus-visible {
     outline: none;
     box-shadow: inset var(--qm-focus-ring);
-  }
-
-  .folder {
-    background: var(--qm-panel);
   }
 
   .row :global(.chev) {

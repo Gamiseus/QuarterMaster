@@ -43,7 +43,7 @@ do
       E.on("battle_won", function(why) how = why shown = nil end, "qm:debrief")
       E.on("battle_lost", function(why) how = why shown = nil end, "qm:debrief")
       E.on("battle_start", function()
-        how, shown = nil, nil
+        how, shown, D.prepared = nil, nil, nil
         mode = _G.QM.Mode and _G.QM.Mode.name() or nil
       end, "qm:debrief")
     end
@@ -58,6 +58,12 @@ do
       D.handlers[#D.handlers + 1] = { id = next_id, owner = tostring(owner or "?"), fn = fn }
       shown = nil
       return next_id
+    end
+
+    -- As a Classic battle ends, before the game goes back to the Campaign's profile (QM.Events):
+    -- the lines of its end screen, asked for while the battle's is in play.
+    function D.prepare()
+      if #D.handlers > 0 then D.prepared = D.lines({ won = false, how = how, screen = "classic", mode = mode }) end
     end
 
     function D.remove(id)
@@ -102,7 +108,12 @@ do
       if shown == nil or shown.kind ~= kind or t - last_draw > 0.5 then
         local won = kind == "won" or (kind == "trench" and how == "held")
         local m = mode or (_G.QM.Mode and _G.QM.Mode.name()) or nil
-        local lines = D.lines({ won = won, how = how, screen = kind, mode = m })
+        local lines = {}
+        if kind == "classic" and D.prepared then
+          for i, line in ipairs(D.prepared) do lines[i] = line end
+        else
+          lines = D.lines({ won = won, how = how, screen = kind, mode = m })
+        end
         local max = D.MAX[kind] or 3
         while #lines > max do table.remove(lines) end
         shown = { kind = kind, lines = lines }

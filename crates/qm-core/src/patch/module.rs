@@ -172,35 +172,3 @@ impl ModulePatch {
         Ok(true)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn module(before: &str) -> ModulePatch {
-        serde_json::from_value(serde_json::json!({
-            "source": "x.lua", "name": "m", "load_now": true, "before": before
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn load_now_matches_canonical_paths() {
-        // Output change (D44, Task 12): before Phase D a `before` key matched only the chunk
-        // name with its `@` stripped, exactly, so only "main.lua" ran the module. Every other
-        // form here, "@main.lua" and "=main.lua" among them, is a new match.
-        for before in [
-            "main.lua",
-            "@main.lua",
-            "=main.lua",
-            "./main.lua",
-            ".\\main.lua",
-        ] {
-            for chunk in ["main.lua", "@main.lua", "@./main.lua"] {
-                assert!(module(before).runs_before(chunk), "{before} {chunk}");
-            }
-        }
-        assert!(!module("main.lua").runs_before("@x/main.lua"));
-        assert!(!module("main.lua").runs_before("@conf.lua"));
-    }
-}

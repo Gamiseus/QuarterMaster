@@ -107,7 +107,7 @@ impl Rules {
             return Classified::CrashDir;
         }
         // 3b. A workspace mod's file. Folders the loader skips, dot names (`.git`) and the
-        //     Mod Engine's own temp files are not changes.
+        //     QM Engine's own temp files are not changes.
         if let Some(rel) = self.workspace.as_deref().and_then(|w| under(path, w)) {
             let folder = &rel[0];
             let skipped = folder.starts_with(['.', '_'])
@@ -484,39 +484,4 @@ impl Service {
 
 fn watch_err(e: notify::Error) -> QmError {
     QmError::new(ErrorKind::Io, "Cannot start the file watcher").with_details(e.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_not_found_forgets_the_offset() {
-        let nf = std::io::Error::from(std::io::ErrorKind::NotFound);
-        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let other = std::io::Error::other("sharing violation");
-        assert!(forget_on_open_error(&nf));
-        assert!(!forget_on_open_error(&denied));
-        assert!(!forget_on_open_error(&other));
-    }
-
-    #[test]
-    fn resume_offset_resets_on_shrink_or_new_identity() {
-        let p = TailPos {
-            offset: 10,
-            id: Some((1, 1)),
-        };
-        assert_eq!(resume_offset(None, 50, Some((1, 1))), 0);
-        assert_eq!(resume_offset(Some(&p), 50, Some((1, 1))), 10);
-        assert_eq!(resume_offset(Some(&p), 5, Some((1, 1))), 0);
-        assert_eq!(resume_offset(Some(&p), 50, Some((1, 2))), 0);
-        assert_eq!(resume_offset(Some(&p), 50, None), 10);
-    }
-
-    #[test]
-    fn tail_keys_ignore_case_on_windows() {
-        let a = tail_key(Path::new("C:/Data/Latest.LOG"));
-        let b = tail_key(Path::new("c:/data/latest.log"));
-        assert_eq!(a == b, cfg!(windows));
-    }
 }

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { untrack } from "svelte";
-  import { Button, VirtualList } from "../../../components/ui";
+  import { tick, untrack } from "svelte";
+  import { IconChevronDown } from "../../../components/icons";
+  import { Button, IconButton, TextField, VirtualList } from "../../../components/ui";
   import { cssVars } from "../../../lib/actions/cssVars";
   import type { FileDiff } from "../../../lib/bindings";
   import { modColours } from "../../../lib/stores/modcolours.svelte";
@@ -17,11 +18,17 @@
     modFilter?: string;
     /** The picked patch: the view scrolls to its first change when it is picked or the file loads. */
     focusPatch?: string | null;
+    /** The picked patch when the view should stay where it is: clicked in it, or picked by itself. */
+    still?: string | null;
     /** Unchanged lines kept around each change before the rest fold away. */
     context?: number;
+    /** Clicking a changed line picks its patch. */
+    onpick?: (patchId: string) => void;
+    /** Fills its place without a frame. */
+    flush?: boolean;
   }
 
-  let { diff, modNames = {}, mode = $bindable("split"), context = 3, focusPatch = null, modFilter = "" }: Props = $props();
+  let { diff, modNames = {}, mode = $bindable("split"), context = 3, focusPatch = null, still = null, modFilter = "", onpick, flush = false }: Props = $props();
 
   let expanded = $state<ReadonlySet<number>>(new Set());
   /** The line the last Next or Previous went to; -1 before any. */
@@ -34,8 +41,17 @@
   const SPLIT_MIN_EM = 32;
   let root: HTMLElement | undefined = $state();
   let width = $state(0);
-  /** False once the user picked a layout: their pick stays. */
-  let auto = $state(true);
+  const MODE_KEY = "qm.diff.mode";
+  function storedMode(): string | null {
+    try {
+      return localStorage.getItem(MODE_KEY);
+    } catch {
+      return null;
+    }
+  }
+  /** False once the user picked a layout: their pick stays. A remembered split still gives way where it doesn't fit. */
+  let auto = $state(storedMode() !== "unified");
+  if (storedMode() === "unified") mode = "unified";
   $effect(() => {
     if (!auto || !root || width === 0) return;
     const em = parseFloat(getComputedStyle(root).fontSize) || 13;
@@ -47,6 +63,11 @@
   function pick(m: "split" | "unified") {
     auto = false;
     mode = m;
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {
+      // The choice then lasts for this visit only.
+    }
   }
 
   const WRAP_KEY = "qm.diff.wrap";
@@ -70,15 +91,11 @@
   /** A run of 50 code characters, to measure one. */
   let ruler: HTMLElement | undefined = $state();
   let rulerW = $state(0);
-  /** How many characters fit one code column. Line numbers, the sign and the scrollbar take about 16 characters. */
-  const codeCols = $derived.by(() => {
+  /** The view's width in code characters. */
+  const viewCols = $derived.by(() => {
     void ruler;
-    const ch = rulerW > 0 ? rulerW / 50 : 7.3;
-    return width / ch - 16;
+    return width / (rulerW > 0 ? rulerW / 50 : 7.3);
   });
-  /** One column of the split layout, in characters. */
-  const splitCols = $derived(Math.max(16, Math.floor(codeCols / 2) - 1));
-  const cols = $derived(mode === "split" ? splitCols : Math.max(16, Math.floor(codeCols) - 1));
   /** A line's width in characters; a tab can take up to eight. */
   const span = (text: string | undefined) => {
     if (!text) return 0;
@@ -92,10 +109,46 @@
   const rows = $derived(
     alignRows(diff.original_lines, diff.result.attributed_lines, diff.result.records, diff.result.patched_line_count),
   );
-  const lines = $derived(viewLines(collapse(rows, context, expanded), mode));
+  /** What is looked for in the code; the lines that have it stay out of the folds. */
+  let query = $state("");
+  const wanted = $derived(query.trim().toLowerCase());
+  const has = (r: { left?: { text: string }; right?: { text: string } }) => !!(r.left?.text.toLowerCase().includes(wanted) || r.right?.text.toLowerCase().includes(wanted));
+  const found = $derived(new Set(wanted ? rows.flatMap((r, i) => (has(r) ? [i] : [])) : []));
+  const lines = $derived(viewLines(collapse(rows, context, expanded, found), mode));
+  /** The lines that have it, and the one the search stands at. */
+  const hits = $derived(wanted ? lines.flatMap((l, i) => (!l.fold && has(l) ? [i] : [])) : []);
+  let hit = $state(0);
+  async function toHit(n: number) {
+    hit = hits.length > 0 ? (n + hits.length) % hits.length : 0;
+    await tick();
+    if (hits[hit] !== undefined) list?.scrollToIndex(hits[hit]);
+  }
+  function onfindkey(e: KeyboardEvent) {
+    if (e.key === "Enter") void toHit(hit + (e.shiftKey ? -1 : 1));
+    else if (e.key === "Escape" && query) query = "";
+    else return;
+    e.preventDefault();
+  }
+  function onwindowkey(e: KeyboardEvent) {
+    if (!flush || e.key.toLowerCase() !== "f" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    root?.querySelector<HTMLInputElement>(".find input")?.select();
+    root?.querySelector<HTMLInputElement>(".find input")?.focus();
+  }
   // Over the file's mods, like the patch strip, so a mod has one colour on the whole tab.
   const colours = $derived(modColours([...diff.result.mods_touching, ...rows.flatMap((r) => (r.mod ? [r.mod] : []))]));
   const name = (mod?: string) => (mod ? (modNames[mod] ?? mod) : "");
+
+  /** With room, the names of the mods stand in a column after the code, and always when lines wrap, so none hides under one. */
+  const named = $derived(viewCols >= 110 || (wrap && viewCols >= 50));
+  /** The room a name takes, in characters. */
+  const nameCols = $derived(Math.min(viewCols >= 110 ? 24 : 14, Math.max(0, ...[...colours.keys()].map((m) => name(m).length))) + 5);
+  const tagCols = $derived(named ? nameCols : 0);
+  /** How many characters fit one code column. Line numbers, the sign and the scrollbar take about 16 characters. */
+  const codeCols = $derived(viewCols - 16 - tagCols);
+  /** One column of the split layout, in characters. */
+  const splitCols = $derived(Math.max(16, Math.floor(codeCols / 2) - 1));
+  const cols = $derived(mode === "split" ? splitCols : Math.max(16, Math.floor(codeCols) - 1));
 
   const matches = (l: ViewLine) => !modFilter || l.mod === modFilter;
   const filtering = $derived(modFilter !== "");
@@ -142,6 +195,17 @@
     }
   }
 
+  /** Lines are copied from the side the selection starts on. */
+  let side = $state<"left" | "right">("right");
+  function onpointerdown(e: PointerEvent) {
+    side = (e.target as HTMLElement).closest?.(".left") ? "left" : "right";
+  }
+
+  /** A click that ends a selection picks nothing. */
+  function pickLine(l: ViewLine) {
+    if (l.patch && document.getSelection()?.isCollapsed !== false) onpick?.(l.patch);
+  }
+
   function expand(start: number) {
     expanded = new Set([...expanded, start]);
   }
@@ -159,7 +223,7 @@
   $effect(() => {
     const id = focusPatch;
     void diff;
-    if (!id || !list) return;
+    if (!id || !list || id === untrack(() => still)) return;
     untrack(() => showPatch(id));
   });
 
@@ -168,20 +232,27 @@
     void diff;
     expanded = new Set();
     cursor = -1;
+    hit = 0;
   });
 </script>
 
+<svelte:window onkeydown={onwindowkey} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="diff-view"
+  class={["diff-view", `copy-${side}`, { flush }]}
+  {onpointerdown}
   bind:this={root}
   bind:clientWidth={width}
-  use:cssVars={{ "--diff-len": wrap ? "0" : String(longest), "--diff-cols": mode === "split" ? "2" : "1" }}
+  use:cssVars={{ "--diff-len": wrap ? "0" : String(longest), "--diff-cols": mode === "split" ? "2" : "1", "--diff-tag": `${tagCols}ch`, "--diff-end": `${named ? 0 : nameCols * (mode === "split" ? 2 : 1)}ch` }}
 >
   <span class="ruler" aria-hidden="true" bind:this={ruler} bind:clientWidth={rulerW}>{"0".repeat(50)}</span>
   <div class="toolbar">
     <div class="modes" role="group" aria-label={t("mods.diff_view.layout")}>
-      <Button size="sm" variant={mode === "split" ? "secondary" : "ghost"} aria-pressed={mode === "split"} onclick={() => pick("split")}>{t("mods.diff_view.split")}</Button>
-      <Button size="sm" variant={mode === "unified" ? "secondary" : "ghost"} aria-pressed={mode === "unified"} onclick={() => pick("unified")}>{t("mods.diff_view.unified")}</Button>
+      <span class="qm-segments">
+        <Button size="sm" variant="ghost" aria-pressed={mode === "split"} onclick={() => pick("split")}>{t("mods.diff_view.split")}</Button>
+        <Button size="sm" variant="ghost" aria-pressed={mode === "unified"} onclick={() => pick("unified")}>{t("mods.diff_view.unified")}</Button>
+      </span>
       <Button size="sm" variant={wrap ? "secondary" : "ghost"} aria-pressed={wrap} onclick={toggleWrap} title={t("mods.diff_view.wrap_long_lines_instead_of")}>{t("mods.diff_view.wrap")}</Button>
     </div>
     <span class="qm-muted status" role="status">
@@ -192,10 +263,18 @@
       {:else}
         {t("mods.diff_view.changes", { count: changes.length })}
       {/if}
+      {#if flush}<span class="size">{t("mods.file_list.lines", { from: diff.original_lines.length, to: diff.result.patched_line_count })}</span>{/if}
     </span>
+    {#if flush}
+      <div class="search">
+        <TextField class="find" label={t("modengine.keys.find_in_file")} hideLabel placeholder={t("modengine.keys.find_in_file")} title="Ctrl+F" bind:value={query} oninput={() => void toHit(0)} onkeydown={onfindkey} />
+        {#if wanted}<span class="qm-muted status" role="status">{hits.length > 0 ? t("modengine.layer_card.n_of", { n: hit + 1, count: hits.length }) : t("components.search_box.nothing")}</span>{/if}
+      </div>
+    {/if}
     <div class="nav">
-      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(-1)} title={t("mods.diff_view.previous_change_p")}>{t("mods.diff_view.previous_change")}</Button>
-      <Button size="sm" variant="ghost" disabled={changes.length === 0} onclick={() => go(1)} title={t("mods.diff_view.next_change_n")}>{t("mods.diff_view.next_change")}</Button>
+      {#if expanded.size > 0}<Button size="sm" variant="ghost" onclick={() => (expanded = new Set())}>{t("mods.diff_view.fold_again")}</Button>{/if}
+      <IconButton class="up" icon={IconChevronDown} label={t("mods.diff_view.previous_change_p")} disabled={changes.length === 0} onclick={() => go(-1)} />
+      <IconButton icon={IconChevronDown} label={t("mods.diff_view.next_change_n")} disabled={changes.length === 0} onclick={() => go(1)} />
     </div>
   </div>
   <VirtualList
@@ -213,8 +292,13 @@
         {mode}
         colour={l.mod ? (colours.get(l.mod) ?? 0) : 0}
         tag={tagFor(i)}
+        {named}
         {wrap}
+        query={wanted}
+        current={hits[hit] === i}
         dimmed={filtering && l.kind !== "same" && l.kind !== "fold" && !matches(l)}
+        picked={focusPatch !== null && l.patch === focusPatch}
+        onpick={onpick && l.patch ? () => pickLine(l) : undefined}
         onexpand={() => l.fold && expand(l.fold.start)}
       />
     {/snippet}
@@ -228,6 +312,25 @@
     min-height: 0;
     height: 100%;
     gap: var(--qm-space-2);
+  }
+
+  .flush {
+    gap: 0;
+  }
+
+  .flush .toolbar {
+    min-height: calc(var(--qm-row-h) + 12px);
+    padding: 3px var(--qm-space-3);
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .copy-left :global(.row.split .right),
+  .copy-right :global(.row.split .left) {
+    user-select: none;
+  }
+
+  .size {
+    margin-left: var(--qm-space-3);
   }
 
   .toolbar {
@@ -247,6 +350,30 @@
     margin-left: auto;
   }
 
+  .search {
+    display: flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: var(--qm-space-2);
+    margin-left: auto;
+  }
+
+  .search :global(.find) {
+    width: 13em;
+  }
+
+  .search :global(.find input) {
+    min-height: calc(var(--qm-row-h) - 2px);
+  }
+
+  .search + .nav {
+    margin-left: 0;
+  }
+
+  .nav :global(.up svg) {
+    transform: rotate(180deg);
+  }
+
   .status {
     font-size: var(--qm-text-12);
   }
@@ -261,11 +388,16 @@
 
   /* Wide enough for the longest line in each code column (a monospace character is about 0.61em). */
   .diff-view :global(.lines) {
-    --vl-min-w: calc(var(--diff-len, 0) * var(--diff-cols, 1) * var(--qm-text-12) * 0.61 + 30ch);
+    --vl-min-w: calc(var(--diff-len, 0) * var(--diff-cols, 1) * var(--qm-text-12) * 0.61 + 22ch + var(--diff-tag, 0ch) + var(--diff-end, 0ch));
     flex: 1;
     --vl-row-h: var(--qm-diff-row-h);
     border: 1px solid var(--qm-border);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-panel);
+    background: var(--qm-code);
+  }
+
+  .flush :global(.lines) {
+    border: 0;
+    border-radius: 0;
   }
 </style>

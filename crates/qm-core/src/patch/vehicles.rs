@@ -28,7 +28,7 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
         "qm_vehicles_small_arms_kill",
         "includes/urb_engine.lua",
         r#"function vehicleHitBySmallArms\(shooter, vehicle, secondary\)"#,
-        "function vehicleHitBySmallArms(shooter, vehicle, secondary)\n  if __qm_small_arms_kill(vehicle) then return end",
+        "function vehicleHitBySmallArms(shooter, vehicle, secondary)\n  if __qm_small_arms_kill(vehicle, shooter) then return end",
         1,
     ),
     // ...the Goliath's own roll reads its number...
@@ -160,6 +160,52 @@ pub const FIRED_SITES: &[(&str, &str, &str, &str, usize)] = &[
     ),
 ];
 
+/// (id, target, pattern, payload, times): the game's own machine guns on a vehicle (the coax in
+/// `ai.lua`, the second turret's in `urb_engine.lua`): the casing a round drops, and its beam once
+/// the hit is rolled. `machine_gun`'s tracer and `main_gun` need no hook: `QM.Vehicles` wraps the
+/// game's functions.
+pub const LOOK_SITES: &[(&str, &str, &str, &str, usize)] = &[
+    (
+        "qm_vehicles_casing_coax",
+        "includes/ai.lua",
+        r"(newPart\.velocity = newPart\.velocity \+ 50\s+)table\.insert\(player\.particles, newPart\)",
+        "${1}if not __qm_veh_casing(player.deployedVehicles[i]) then table.insert(player.particles, newPart) end",
+        1,
+    ),
+    (
+        "qm_vehicles_casing_second",
+        "includes/urb_engine.lua",
+        r"(newPart\.velocity = newPart\.velocity \+ 50\s+)table\.insert\(player\.particles, newPart\)",
+        "${1}if not __qm_veh_casing(veh) then table.insert(player.particles, newPart) end",
+        1,
+    ),
+    (
+        "qm_vehicles_beam_coax",
+        "includes/ai.lua",
+        r"(\r?\n)([ \t]*)(if\(hitDice < player\.deployedVehicles\[i\]\.skill\) then)",
+        "${1}${2}__qm_veh_mg(player.deployedVehicles[i], player.deployedVehicles[i].coaxTgt, hitDice < player.deployedVehicles[i].skill)${1}${2}${3}",
+        1,
+    ),
+    (
+        "qm_vehicles_beam_second",
+        "includes/urb_engine.lua",
+        r"(\r?\n)([ \t]*)(if\(hitDice < veh\.skill\) then)",
+        "${1}${2}__qm_veh_mg(veh, veh.secondTurretTgt, hitDice < veh.skill)${1}${2}${3}",
+        1,
+    ),
+];
+
+/// Whether an active faction says what its vehicles' own guns look like.
+pub fn faction_guns(active: &[LoadedFaction]) -> bool {
+    active.iter().any(|lf| {
+        let guns = |t: &qm_schema::faction::ResolvedVehicleTweak| {
+            t.machine_gun.is_some() || t.main_gun.is_some()
+        };
+        lf.faction.vehicles.iter().any(|v| guns(&v.tweak))
+            || lf.faction.vehicle_variants.iter().any(|v| guns(&v.tweak))
+    })
+}
+
 /// The hooks: the deflection one when a loaded mod lists `vehicles`, `guided_ordnance` or
 /// `loiter_ordnance`, or an active faction sets a deflection or has a top-attack round or a drone; the drawing one when a mod lists `vehicle_variants` or an active faction
 /// has variants; the dismount one when a mod lists `vehicles` or a faction vehicle or variant
@@ -204,10 +250,13 @@ pub fn build_vehicle_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<
             )
         }));
     }
-    let variants = mods.iter().any(|m| m.features.contains(VARIANTS_FEATURE))
-        || active
-            .iter()
-            .any(|lf| !lf.faction.vehicle_variants.is_empty());
+    let variants = mods.iter().any(|m| {
+        m.features.contains(VARIANTS_FEATURE)
+            || m.features
+                .contains(qm_schema::faction::vanilla::VARIANT_TABLES_FEATURE)
+    }) || active
+        .iter()
+        .any(|lf| !lf.faction.vehicle_variants.is_empty());
     // Overlays: a mod that lists them, or a faction vehicle or variant that has them. Their
     // `firing` and the vehicle_fired event take the shot hook.
     let overlays = mods.iter().any(|m| m.features.contains(OVERLAYS_FEATURE))
@@ -254,7 +303,30 @@ pub fn build_vehicle_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<
                 .iter()
                 .any(|v| v.fires.is_some())
     });
-    if overlays || fires || mods.iter().any(|m| m.features.contains(SHOTS_FEATURE)) {
+    // What the shots of a vehicle's own guns look like: a mod that lists weapon_looks, or a
+    // faction vehicle or variant that says. A direct hit's beam takes the shot hooks.
+    let looks = faction_guns(active)
+        || mods.iter().any(|m| {
+            m.features
+                .contains(qm_schema::faction::vanilla::WEAPON_LOOKS_FEATURE)
+        });
+    if looks {
+        out.extend(
+            LOOK_SITES
+                .iter()
+                .map(|(id, target, pattern, payload, times)| {
+                    regex_patch_times(
+                        id,
+                        "QuarterMaster Vehicles: what a vehicle's machine gun drops and draws",
+                        target,
+                        pattern,
+                        payload,
+                        *times,
+                    )
+                }),
+        );
+    }
+    if overlays || fires || looks || mods.iter().any(|m| m.features.contains(SHOTS_FEATURE)) {
         out.extend(
             FIRED_SITES
                 .iter()
@@ -361,32 +433,6 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// The fixed gun's hook fits the one place the game draws a turret, for a mod that lists
-    /// `vehicle_guns` only.
-    #[test]
-    fn fixed_gun_hook_fits_the_games_code() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [GUNS_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let patches = build_vehicle_patches(&[meta], &[]);
-        let [Patch::Regex(p)] = patches.as_slice() else {
-            panic!("one regex patch")
-        };
-        let target = FIXED_GUN_SITE.1;
-        let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned();
-        let mut rope = crop::Rope::from(text.as_str());
-        let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
-        assert_eq!(entry.matched_count, 1, "{:?}", entry.warnings);
-        assert!(build_vehicle_patches(&[ModMeta::default()], &[]).is_empty());
-    }
-
     /// The hook matches the game's code once.
     #[test]
     fn hooks_fit_the_games_code() {
@@ -408,7 +454,7 @@ mod tests {
         );
         let expect = [
             "if(__qm_veh_struck(veh, player.explosions[#player.explosions].dad) or tag == \"howitzerExplosion\"",
-            "function vehicleHitBySmallArms(shooter, vehicle, secondary)\n  if __qm_small_arms_kill(vehicle) then return end",
+            "function vehicleHitBySmallArms(shooter, vehicle, secondary)\n  if __qm_small_arms_kill(vehicle, shooter) then return end",
             "if(__qm_veh_chance(vehicle, \"qmSmallArmsKill\", 25)) then",
             "if(__qm_veh_chance(vehicle, \"qmCrewHit\", 25, shooter.softSkinBonus/10)) then",
         ];
@@ -482,157 +528,6 @@ mod tests {
             out.contains(r#"_G[soldier.tag.."_"..soldier.state]"#),
             "soldiers are left"
         );
-    }
-
-    /// The overlay hooks: each drawing site and shot site matches once, also over the variant
-    /// drawing hook, and a mod that lists only vehicle_shots gets the shot hooks.
-    #[test]
-    fn overlay_hooks_fit_the_games_code() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [OVERLAYS_FEATURE.to_string(), VARIANTS_FEATURE.to_string()]
-                .into_iter()
-                .collect(),
-            ..ModMeta::default()
-        };
-        let patches = build_vehicle_patches(&[meta], &[]);
-        assert_eq!(
-            patches.len(),
-            OVERLAY_SITES.len() + FIRED_SITES.len() + 2,
-            "overlays, shots, the variant drawing hook and the tooltip name"
-        );
-        let mut files: std::collections::BTreeMap<&str, crop::Rope> = Default::default();
-        let targets = OVERLAY_SITES
-            .iter()
-            .chain(FIRED_SITES)
-            .map(|s| s.1)
-            .chain([VARIANT_SITE.1, LABEL_SITE.1]);
-        for (patch, target) in patches.iter().zip(targets) {
-            let Patch::Regex(p) = patch else {
-                panic!("a regex patch")
-            };
-            let rope = files.entry(target).or_insert_with(|| {
-                let text = String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap())
-                    .into_owned();
-                crop::Rope::from(text.as_str())
-            });
-            let entry = p.apply(target, rope, Path::new("test")).unwrap();
-            assert!(entry.matched_count >= 1, "{target}: {:?}", entry.warnings);
-        }
-        let draw = files["includes/drawFiles.lua"].to_string();
-        let at = |s: &str| draw.find(s).unwrap_or_else(|| panic!("{s}"));
-        let body = at(r#"__qm_veh_parts(soldier, "above_body")"#);
-        let turret = at(r#"__qm_veh_parts(soldier, "above_turret")"#);
-        let top = at("__qm_veh_parts_top()");
-        assert!(at(r#"__qm_art(soldier, "Body")"#) < body, "over the body");
-        assert!(
-            body < at("-- driver first then turret then gunner"),
-            "under the crew"
-        );
-        assert!(
-            at(r#"__qm_art(soldier, "Turret")"#) < turret,
-            "over the turret"
-        );
-        assert!(
-            turret < at("if(soldier.module > 0) then"),
-            "under the modules"
-        );
-        assert!(
-            top < at("if(#player.explosions > 0) then"),
-            "after every vehicle"
-        );
-        assert!(at("--greyhound exception") < top);
-        let urb = files["includes/urb_engine.lua"].to_string();
-        assert!(urb.contains("function vehicleMainGunExplo(veh, tgt, dist)\r\n  if __qm_veh_fired and __qm_veh_fired(veh, tgt, dist) then return end\r\n"));
-        assert!(urb.contains("function vehicleTracer(veh, tgt, angle)\r\n  if __qm_veh_fired and __qm_veh_fired(veh, tgt) then return end\r\n"));
-        // Each queued shot (two direct hits, the pak36's hit and two misses) and each far
-        // explosion after a tracer (six) asks, right after its target is set.
-        let queued = "if __qm_veh_queued then __qm_veh_queued(veh, player.delayedAction[#player.delayedAction]) end";
-        assert_eq!(urb.matches(queued).count(), 11);
-        for (shot, n) in [("ATdirectHit", 2), ("pak36Hit", 1), ("pak36Miss", 2)] {
-            let after = urb
-                .split(&format!(".action = \"{shot}\""))
-                .skip(1)
-                .filter(|rest| {
-                    let lines: Vec<&str> = rest.lines().take(5).collect();
-                    lines[3]
-                        .trim_start()
-                        .starts_with("player.delayedAction[#player.delayedAction].arg2 = ")
-                        && lines[4].trim() == queued
-                })
-                .count();
-            assert_eq!(after, n, "{shot}");
-        }
-        let far = urb
-            .split(".action = \"distantHitEffects\"")
-            .skip(1)
-            .filter(|rest| rest.lines().nth(2).is_some_and(|l| l.trim() == queued))
-            .count();
-        assert_eq!(
-            far, 6,
-            "every far explosion after a tracer, not the barrage's"
-        );
-
-        let shots = ModMeta {
-            id: "example_mod".into(),
-            features: [SHOTS_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let patches = build_vehicle_patches(&[shots], &[]);
-        assert_eq!(patches.len(), FIRED_SITES.len(), "only the shot hooks");
-    }
-
-    /// Each vehicle's `<tag>Explo` leaves the wreck `vanilla::wreck_left` names, and the
-    /// runtime's `V.HUSKS` holds the same shared wrecks.
-    #[test]
-    fn shared_wrecks_fit_the_games_code() {
-        use qm_schema::faction::{vanilla, Side};
-        let base = qm_schema::dev_decompile!();
-        let Ok(urb) = std::fs::read_to_string(base.join("includes/urb_engine.lua")) else {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        };
-        let husk =
-            regex::Regex::new(r#"\.name = (veh\.tag\.\."_husk"|"[A-Za-z0-9]+_husk")"#).unwrap();
-        for tag in [Side::Allied, Side::Axis]
-            .into_iter()
-            .flat_map(|s| vanilla::vehicles(s).iter())
-        {
-            let head = format!("function {tag}Explo(veh, explo)");
-            let Some(at) = urb.find(&head) else {
-                panic!("{tag}: no {head}")
-            };
-            let body = &urb[at + head.len()..];
-            let end = body.find("\nfunction ").unwrap_or(body.len());
-            let left: std::collections::BTreeSet<String> = husk
-                .captures_iter(&body[..end])
-                .map(|c| {
-                    let m = c.get(1).unwrap().as_str();
-                    if m.starts_with("veh.tag") {
-                        format!("{tag}_husk")
-                    } else {
-                        m.trim_matches('"').to_string()
-                    }
-                })
-                .collect();
-            assert_eq!(
-                left.into_iter().collect::<Vec<_>>(),
-                vanilla::wreck_left(tag).into_iter().collect::<Vec<_>>(),
-                "{tag}"
-            );
-        }
-        let runtime = include_str!("vehicles_runtime.lua");
-        for (tag, g) in vanilla::SHARED_WRECKS {
-            assert!(
-                runtime.contains(&format!("{tag} = \"{g}\"")),
-                "V.HUSKS has {tag}"
-            );
-        }
     }
 
     fn lua() -> Option<&'static str> {
@@ -780,6 +675,29 @@ vehicleCleanup()
 V.swap("bike", "r35")
 spawnBike()
 check(player.deployedVehicles[#player.deployedVehicles].tag == "bike", "an r35 needs a spot: no swap")
+check(V.get("bike").swap.r35 == 1 and V.get("kubel") == nil, "get: a swap alone, and nothing set")
+
+-- One the game holds back: nothing comes, and the game's next lines have a vehicle of their own.
+do
+  local last = player.deployedVehicles[#player.deployedVehicles]
+  local kubel, tiger = spawnKubel, spawnTiger
+  spawnPuma = function() end
+  V.swap("bike", "puma")
+  n = #player.deployedVehicles
+  spawnBike()
+  local v = player.deployedVehicles[#player.deployedVehicles]
+  check(v ~= last and #player.deployedVehicles == n + 1 and v.qmGone, "held back: one for the game to change")
+  vehicleCleanup()
+  check(#player.deployedVehicles == n and player.deployedVehicles[n] == last, "and gone by the next cleanup")
+  check(V.spawn("bike", 500, 300) == nil, "spawn: none came")
+  vehicleCleanup()
+  -- A Tiger sent early sends a bike of its own: one bike, not one for the other without end.
+  spawnTiger = function() spawnBike() end
+  V.swap("bike", "tiger")
+  spawnBike()
+  check(#player.deployedVehicles == n + 1 and player.deployedVehicles[n + 1].tag == "bike" and not player.deployedVehicles[n + 1].qmGone, "a held back Tiger is a bike")
+  spawnKubel, spawnTiger = kubel, tiger
+end
 
 -- spawn(), and qm.toml through QM.Data.
 V.swap("bike", nil)

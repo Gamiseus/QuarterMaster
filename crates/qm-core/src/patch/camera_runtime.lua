@@ -40,6 +40,9 @@ do
       end
       return listed:find("," .. name .. ",", 1, true) ~= nil
     end
+    M._feature = feature
+    -- Whether the hooks in the game's code are there (camera.rs): these features bring them.
+    local function hooked() return feature("camera") or feature("tall_maps") or feature("hud") end
 
     -- Laid out for the game's own screen: the landing and Mazocore's moving world. The camera there
     -- stays the game's.
@@ -155,10 +158,11 @@ do
 
     -- Buttons that stand on the map; the rest are the bar's and its menus'. A mod's own on the map
     -- carries qmMap.
+    local ON_MAP = { buildingz = true, gunCratez = true, supplyCratez = true, cargoCratez = true, lootClick = true, lootCratez = true }
     local function on_map(b)
       if b.qmMap ~= nil then return b.qmMap end
       local l = type(b.label) == "string" and b.label or ""
-      return l:find("^troop_") ~= nil or l:find("^veh_") ~= nil or l:find("^tipCuez") ~= nil or l == "buildingz"
+      return l:find("^troop_") ~= nil or l:find("^veh_") ~= nil or l:find("^tipCuez") ~= nil or ON_MAP[l] == true
     end
     -- Buttons of the bar the game makes at a bare height, while hovering and clicking count the
     -- camera in.
@@ -177,6 +181,16 @@ do
       if z ~= 1 and on_map(b) then x, y = seen_as(x, y) end
       level(b)
       return x + p.screenx, y + p.screeny
+    end
+    --- Whether the pointer is on one of the bar's buttons (not one on the map).
+    function M._over_bar()
+      for _, b in ipairs(type(rawget(_G, "buttons")) == "table" and buttons or {}) do
+        if not on_map(b) then
+          local x, y = __qm_point(b)
+          if x > b.X and x < b.X + b.width and y > b.Y and y < b.Y + b.height then return true end
+        end
+      end
+      return false
     end
 
     -- Drawing ------------------------------------------------------------------------------------
@@ -285,7 +299,8 @@ do
       end
       if stage == "map" then __qm_flat(true) end
       stage, phase = stage and "flat" or nil, nil
-      if #M.drawers.screen > 0 then run("screen") end
+      -- A battle's interface has no place on a scene's map.
+      if #M.drawers.screen > 0 and not (_G.QM.Scenes and _G.QM.Scenes.on_map()) then run("screen") end
       stage = nil
     end
     -- The start and end lines' pictures stop part way down a taller map: laid on below.
@@ -650,7 +665,7 @@ do
     -- A mod's interface --------------------------------------------------------------------------
     local function take(where, fn, owner)
       if type(fn) ~= "function" then warn("on_" .. where .. " needs a function") return nil end
-      if not feature("camera") and not feature("tall_maps") then warn("on_" .. where .. " needs \"camera\" in the mod's qm_features") return nil end
+      if not hooked() then warn("on_" .. where .. " needs \"camera\" in the mod's qm_features") return nil end
       if in_battle(game()) then M.install() end
       local list = M.drawers[where]
       list[#list + 1] = { fn = fn, owner = owner }
@@ -693,7 +708,7 @@ do
         if feature("tall_maps") then M.install() end
       end, "qm:camera")
       E.on("battle_start", function()
-        if not (feature("tall_maps") or feature("camera")) then return end
+        if not hooked() then return end
         M.install()
         if M.cfg.zoom then install_zoom() end
         local p = game()

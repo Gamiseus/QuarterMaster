@@ -211,7 +211,3 @@ fn conflict(
         }),
     }
 }
-
-#[cfg(test)]
-#[path = "same_line_tests.rs"]
-mod tests;

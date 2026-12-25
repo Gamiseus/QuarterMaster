@@ -2,8 +2,10 @@
   import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
   import { IconClose, IconMore } from "../../../components/icons";
-  import { Button, Checkbox, EmptyState, IconButton, Menu, Panel, ScrollRegion, Skeleton, StencilHeading, Tabs } from "../../../components/ui";
+  import { Button, Checkbox, Badge, EmptyState, IconButton, Menu, ScrollRegion, Skeleton, Heading, Tabs } from "../../../components/ui";
   import { call, errorText } from "../../../lib/api";
+  import { modStates, type ModStatus } from "../../../lib/modlist/status";
+  import { showEngine } from "../../../lib/engine/windows";
   import { commands, type ConfigValue, type ModDetail, type ModSummary } from "../../../lib/bindings";
   import { onEvent } from "../../../lib/events";
   import { stableJson } from "../../../lib/json";
@@ -14,6 +16,8 @@
   import OptionsTab from "./OptionsTab.svelte";
   import OverviewTab from "./OverviewTab.svelte";
   import PatchesTab from "./PatchesTab.svelte";
+  import AssetFiles from "./AssetFiles.svelte";
+  import ModFiles from "./ModFiles.svelte";
   import SecurityTab from "./SecurityTab.svelte";
   import UninstallDialog from "./UninstallDialog.svelte";
   import UpdateAction from "./UpdateAction.svelte";
@@ -21,13 +25,14 @@
   interface Props {
     /** The focused mod, with the list's current enabled flag. */
     mod: ModSummary | null;
+    status?: ModStatus;
     canMutate: boolean;
     onenabledchange?: (enabled: boolean) => void;
     /** Shown as a Close button in the header (the narrow-window overlay). */
     onclose?: () => void;
   }
 
-  let { mod, canMutate, onenabledchange, onclose }: Props = $props();
+  let { mod, status, canMutate, onenabledchange, onclose }: Props = $props();
 
   type DetailState = { status: "loading" } | { status: "ready"; data: ModDetail } | { status: "error"; message: string };
 
@@ -36,9 +41,21 @@
   let uninstallOpen = $state(false);
   let uninstallTarget = $state<ModSummary | null>(null);
 
-  const uninstallReason = $derived(installs.blockReason("uninstall") ?? undefined);
+  const uninstallReason = $derived(installs.blockReason("uninstall") ?? (mod?.is_workspace_linked ? t("mods.mod_list.workspace_mod") : undefined));
+  const states = $derived(mod ? modStates(status, mod.enabled) : []);
+  const highRisk = $derived(detail.status === "ready" && detail.data.security_report.has_high_risk);
   const actions = $derived([
+    ...(mod
+      ? [
+          { label: t("modengine.mod_engine_screen.open_folder"), onselect: () => void call(commands.modReveal(mod.id)).catch(() => {}) },
+          {
+            label: mod.is_workspace_linked ? t("mods.overview_tab.edit_engine") : t("mods.overview_tab.open_engine"),
+            onselect: () => void showEngine(mod, mod.is_workspace_linked).catch(() => {}),
+          },
+        ]
+      : []),
     {
+      separatorBefore: true,
       label: t("mods.common.uninstall_more"),
       danger: true,
       disabled: uninstallReason !== undefined,
@@ -56,6 +73,7 @@
     ...(mod?.has_config ? [{ value: "options", label: t("mods.detail_panel.options") }] : []),
     { value: "load-order", label: t("mods.detail_panel.load_order") },
     { value: "patches", label: t("mods.detail_panel.patches") },
+    { value: "files", label: t("mods.asset_files.files") },
     { value: "security", label: t("mods.detail_panel.security") },
   ]);
 
@@ -105,23 +123,17 @@
 </script>
 
 {#if !mod}
-  <Panel>
-    <EmptyState title={t("mods.detail_panel.select")} body={t("mods.detail_panel.select_text")} />
-  </Panel>
+  <div class="pick"><EmptyState title={t("mods.detail_panel.select")} body={t("mods.detail_panel.select_text")} /></div>
 {:else}
-  <Panel corners class="detail-panel">
+  <div class="detail-panel">
     <header class="head">
       <div class="title">
-        <StencilHeading level={2}>{mod.name}</StencilHeading>
-        <span class="qm-muted version">{mod.kind === "assets" ? t("mods.common.assets_only") : t("mods.detail_panel.version", { version: mod.version })}</span>
+        <Heading level={2} class="mod-name">{mod.name}</Heading>
+        <p class="qm-muted">
+          {mod.kind === "assets" ? t("mods.common.assets_only") : t("mods.detail_panel.version", { version: mod.version })}{#if mod.authors.length > 0}, {mod.authors.join(", ")}{/if}
+        </p>
       </div>
-      <div class="head-actions">
-        <Checkbox
-          checked={mod.enabled}
-          label={t("mods.detail_panel.enabled")}
-          disabled={!canMutate}
-          onCheckedChange={(v: boolean) => onenabledchange?.(v)}
-        />
+      <div class="corner">
         <Menu items={actions} align="end">
           {#snippet trigger({ props })}
             <IconButton icon={IconMore} label={t("mods.detail_panel.more_actions")} {...props} />
@@ -131,10 +143,22 @@
           <IconButton icon={IconClose} label={t("mods.detail_panel.close")} onclick={onclose} />
         {/if}
       </div>
+      <div class="controls">
+        <!-- Beside the list its row has the tick and the states; over it, this is the only place to see them. -->
+        {#if onclose}
+          <Checkbox checked={mod.enabled} label={t("mods.detail_panel.enabled")} disabled={!canMutate} onCheckedChange={(v: boolean) => onenabledchange?.(v)} />
+          {#each states as s (s.kind)}
+            <button type="button" class="qm-link" title={s.hint} onclick={() => (modsView.detailTab = "patches")}><Badge tone={s.tone}>{s.text}</Badge></button>
+          {/each}
+        {/if}
+        {#if highRisk}
+          <button type="button" class="qm-link" title={t("mods.security_tab.high_risk_text")} onclick={() => (modsView.detailTab = "security")}><Badge tone="danger">{t("mods.security_tab.high_risk")}</Badge></button>
+        {/if}
+        <UpdateAction {mod} />
+      </div>
     </header>
-    <UpdateAction {mod} />
     {#if detail.status === "loading"}
-      <div aria-busy="true" aria-label={t("mods.detail_panel.loading")}>
+      <div class="wait" aria-busy="true" aria-label={t("mods.detail_panel.loading")}>
         <Skeleton lines={6} />
       </div>
     {:else if detail.status === "error"}
@@ -164,6 +188,11 @@
               <LoadOrderTab modId={mod.id} enabled={mod.enabled} manifest={data.manifest} />
             {:else if value === "patches"}
               <PatchesTab modId={mod.id} {canMutate} workspaceMod={mod.is_workspace_linked ? mod : null} />
+            {:else if value === "files"}
+              <div class="files-tab">
+                {#if data.asset_files.length > 0}<AssetFiles files={data.asset_files} modId={mod.id} modName={mod.name} />{/if}
+                {#if mod.kind !== "assets" || data.asset_files.length === 0}<ModFiles modId={mod.id} modName={mod.name} version={mod.version} />{/if}
+              </div>
             {:else}
               <SecurityTab report={data.security_report} integrity={data.integrity} />
             {/if}
@@ -171,56 +200,75 @@
         {/snippet}
       </Tabs>
     {/if}
-  </Panel>
+  </div>
 {/if}
 
 <UninstallDialog bind:open={uninstallOpen} target={uninstallTarget} />
 
 <style>
-  /* Fills the detail column; the header stays and the tab body scrolls. */
-  :global(.detail-panel) {
+  /* Fills the column; the head and the tabs stay and the tab's body scrolls. */
+  .detail-panel {
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-3);
     min-height: 0;
   }
 
-  .head {
-    flex: none;
-  }
-
-  /* Five tabs share the fixed panel width. */
-  :global(.detail-tabs .qm-tab) {
-    flex: 1 1 auto;
-    padding-inline: var(--qm-space-1);
-    white-space: nowrap;
+  .pick,
+  .wait {
+    padding: var(--qm-space-4);
   }
 
   .head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--qm-space-3);
-  }
-
-  .head-actions {
-    display: flex;
+    display: grid;
     flex: none;
-    align-items: center;
-    gap: var(--qm-space-2);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    padding: var(--qm-space-3) var(--qm-space-4) var(--qm-space-2);
   }
 
   .title {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-1);
     min-width: 0;
     overflow-wrap: anywhere;
   }
 
-  .version {
-    font-size: var(--qm-text-12);
+  .title :global(.mod-name) {
+    font-family: var(--qm-font-display);
+    font-size: var(--qm-text-20);
+  }
+
+  .title p {
+    margin: 0;
+    font-size: var(--qm-text-13);
+  }
+
+  .corner {
+    display: flex;
+  }
+
+  .controls {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--qm-space-1) var(--qm-space-3);
+    margin-top: var(--qm-space-1);
+  }
+
+  .controls:not(:has(*)) {
+    display: none;
+  }
+
+  .controls :global(.badge) {
+    font-size: var(--qm-text-13);
+  }
+
+  .detail-panel :global(.detail-tabs) {
+    gap: 0;
+  }
+
+  .detail-panel :global(.detail-tabs > .qm-tab-list) {
+    padding: 0 var(--qm-space-4);
   }
 
   .error {
@@ -228,6 +276,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--qm-space-2);
+    padding: var(--qm-space-4);
     font-size: var(--qm-text-13);
   }
 
@@ -235,10 +284,17 @@
     margin: 0;
   }
 
-  /* Each tab lays itself out in as many columns as the panel has room for; running text
+  .files-tab {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qm-space-3);
+  }
+
+  /* Each tab lays itself out in as many columns as the page has room for; running text
      (a readme, a note) keeps a readable line length inside its column. */
-  :global(.detail-panel .body) {
+  .detail-panel :global(.body) {
     container-type: inline-size;
+    padding: var(--qm-space-3) var(--qm-space-4) var(--qm-space-5);
     font-size: var(--qm-text-13);
   }
 </style>

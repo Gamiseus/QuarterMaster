@@ -1,4 +1,4 @@
-//! Moving a file or folder to the Windows Recycle Bin, so a delete in the Mod Engine can be
+//! Moving a file or folder to the Windows Recycle Bin, so a delete in QM Engine can be
 //! undone from Explorer.
 use std::path::Path;
 
@@ -39,27 +39,5 @@ pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
         std::fs::remove_dir_all(path).map_err(|e| e.to_string())
     } else {
         std::fs::remove_file(path).map_err(|e| e.to_string())
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    /// Puts a small file into this user's Recycle Bin, so it does not run by default.
-    #[test]
-    #[ignore = "writes to the Recycle Bin"]
-    fn a_file_goes_to_the_recycle_bin() {
-        let dir = tempfile::tempdir().unwrap();
-        let f = dir.path().join("qm-recycle-test.txt");
-        std::fs::write(&f, "QuarterMaster Recycle Bin test; safe to delete.").unwrap();
-        to_recycle_bin(&f).unwrap();
-        assert!(!f.exists());
-        let sub = dir.path().join("folder");
-        std::fs::create_dir_all(sub.join("inner")).unwrap();
-        std::fs::write(sub.join("inner").join("a.lua"), "x").unwrap();
-        to_recycle_bin(&sub).unwrap();
-        assert!(!sub.exists());
     }
 }

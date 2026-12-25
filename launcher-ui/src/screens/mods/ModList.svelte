@@ -2,7 +2,6 @@
   import { t } from "../../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
   import type { Action } from "svelte/action";
-  import { flip } from "svelte/animate";
   import type { Attachment } from "svelte/attachments";
   import {
     dndzone,
@@ -14,7 +13,17 @@
   import type { ModSummary, ProfileSeparator } from "../../lib/bindings";
   import { rowKey, type OrderRow } from "../../lib/modlist/order";
   import type { ModStatus } from "../../lib/modlist/status";
-  import { dropTarget, sectionCounts, stepTarget } from "../../lib/modlist/view";
+  import type { SortColumn } from "../../lib/modlist/filter";
+  import { dropTarget, groupTarget, sectionCounts, sectionKeys, sectionStep, stepTarget } from "../../lib/modlist/view";
+  import { IconChevronDown } from "../../components/icons";
+  import { Menu } from "../../components/ui";
+  import { call } from "../../lib/api";
+  import { commands } from "../../lib/bindings";
+  import { app } from "../../lib/stores/app.svelte";
+  import { showEngine } from "../../lib/engine/windows";
+  import { installs } from "../../lib/stores/installs.svelte";
+  import { updates } from "../../lib/stores/updates.svelte";
+  import { columnsFor } from "./columns";
   import { selection, type SelectMode } from "../../lib/stores/selection.svelte";
   import type { ModListController } from "./modlist-controller.svelte";
   import ModRow from "./ModRow.svelte";
@@ -30,10 +39,13 @@
     canMutate: boolean;
     oneditseparator: (sep: ProfileSeparator) => void;
     onremoveseparator: (sep: ProfileSeparator) => void;
-    onuninstall: (mod: ModSummary) => void;
+    onaddseparator: () => void;
+    onuninstall: (mods: ModSummary[]) => void;
     uninstallBlocked?: string | null;
     /** Keyboard cursor row key (bindable; the screen inserts new separators before it). */
     cursor?: string | null;
+    /** The column the mods are sorted by; null is the load order, the only one that counts in the game. */
+    sort?: { by: SortColumn; down: boolean } | null;
   }
 
   let {
@@ -46,18 +58,38 @@
     canMutate,
     oneditseparator,
     onremoveseparator,
+    onaddseparator,
     onuninstall,
     uninstallBlocked = null,
     cursor = $bindable(null),
+    sort = $bindable(null),
   }: Props = $props();
 
-  /** Some mod has more than one installed version, so the rows show a version picker. */
-  const anyVersions = $derived([...modsById.values()].some((m) => m.installed_versions.length > 1 && m.kind !== "assets"));
+  let width = $state(0);
+  const columns = $derived(columnsFor(width, 13 * (app.settings?.text_scale ?? 1)));
+  const heads = $derived<{ by: SortColumn; label: string }[]>([
+    { by: "name", label: t("components.search_box.mod") },
+    ...(columns.author ? [{ by: "author" as const, label: t("mods.overview_tab.authors") }] : []),
+    ...(columns.category ? [{ by: "category" as const, label: t("mods.overview_tab.category") }] : []),
+    ...(columns.changes ? [{ by: "changes" as const, label: t("mods.mod_list.changes") }] : []),
+    { by: "version", label: t("common.version") },
+  ]);
+
+  /** A column's head: sorts by it, then the other way round, then back to the load order. */
+  function sortBy(by: SortColumn) {
+    sort = sort?.by !== by ? { by, down: false } : sort.down ? null : { by, down: true };
+  }
 
   /** Matches --qm-dur-fast (120ms) in tokens.css; dnd needs the number. */
   const FLIP_MS = 120;
   const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const flipMs = reducedMotion ? 0 : FLIP_MS;
+
+  /** Rows slide to their new place; unlike svelte's flip they are not stretched when a row's height changes. */
+  const shift = (_: Element, { from, to }: { from: DOMRect; to: DOMRect }) => ({
+    duration: flipMs,
+    css: (_t: number, u: number) => `transform: translateY(${u * (from.top - to.top)}px)`,
+  });
 
   type Item = { id: string; row: OrderRow; [SHADOW_ITEM_MARKER_PROPERTY_NAME]?: boolean };
 
@@ -77,12 +109,17 @@
   const options = $derived<Options<Item>>({
     items,
     flipDurationMs: flipMs,
-    dragDisabled: !armed || !canMutate,
+    dragDisabled: !armed || !canMutate || sort !== null,
     zoneTabIndex: -1,
     zoneItemTabIndex: -1,
     autoAriaDisabled: true,
     dropTargetStyle: {},
     type: "qm-mod-rows",
+    // The row under the pointer hangs on the page, outside the table that sets the columns.
+    transformDraggedElement: (el) => {
+      el?.style.setProperty("--qm-mod-columns", columns.css);
+      el?.classList.add("qm-dragged-row");
+    },
   });
 
   let zoneApi: { update: (o: Options<Item>) => void } | null = null;
@@ -178,13 +215,117 @@
   }
 
   async function step(key: string, dir: -1 | 1) {
-    if (!canMutate) return;
+    if (!canMutate || sort !== null) return;
     const group = targets(key);
     const to = stepTarget(controller.rows, group, keys, dir, controller.locked);
     if (to === null) return;
     void controller.move(group, to);
     await tick();
     focusKey(key);
+  }
+
+  // ---- the menu of a row: its button, a right click, or Shift+F10 ----
+
+  let menuKey = $state<string | null>(null);
+  let menuOpen = $state(false);
+  let menuAt = $state.raw<{ getBoundingClientRect: () => DOMRect } | null>(null);
+
+  export const menuShows = () => menuOpen;
+
+  function openMenu(key: string, at: { getBoundingClientRect: () => DOMRect }) {
+    if (!selection.selected.has(key)) selection.select(key, "replace", keys);
+    cursor = key;
+    menuKey = key;
+    menuAt = at;
+    menuOpen = true;
+  }
+
+  function oncontextmenu(e: MouseEvent) {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('[role="row"]');
+    const key = row?.dataset.key;
+    if (!row || !key) return;
+    e.preventDefault();
+    const { clientX: x, clientY: y } = e;
+    // From the keyboard there is no pointer: the menu opens at the row.
+    openMenu(key, e.button === 2 && (x || y) ? { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) } : row);
+  }
+
+  const seps = $derived(controller.rows.flatMap((r) => (r.kind === "separator" ? [r.sep] : [])));
+  const later = $derived(canMutate ? undefined : t("common.after_startup"));
+
+  /** The groups the mods can go to, for the row's menu and the bar over several mods. */
+  export function groupItems(ids: string[]) {
+    const to = (sep: string | null) => () => void controller.move(ids, groupTarget(controller.rows, ids, sep, controller.locked));
+    return [...seps.map((s) => ({ label: s.title, onselect: to(s.id) })), { label: t("mods.mod_list.no_group"), separatorBefore: true, onselect: to(null) }];
+  }
+
+  function modMenu(key: string, mod: ModSummary) {
+    const ids = targets(key).filter((k) => modsById.has(k));
+    const one = ids.length === 1;
+    const on = controller.enabled[key] ?? mod.enabled;
+    const locked = controller.locked.has(key);
+    const still = later ?? (sort !== null ? t("mods.mod_list.sorted_no_move") : ids.every((i) => controller.locked.has(i)) ? t("mods.mod_list.locked_no_move") : undefined);
+    const update = one && !mod.is_workspace_linked ? updates.available.find((u) => u.mod_id === key) : undefined;
+    const held = installs.blockReason();
+    const kept = uninstallBlocked ?? (ids.some((i) => modsById.get(i)?.is_workspace_linked) ? t("mods.mod_list.workspace_mod") : null) ?? later;
+    return [
+      { label: on ? t("common.disable") : t("common.enable"), disabled: !canMutate, disabledReason: later, onselect: () => void controller.setEnabled(ids, !on) },
+      ...(update ? [{ label: t("mods.update_action.update_to", { version: update.latest_version }), disabled: held !== null, disabledReason: held ?? undefined, onselect: () => void updates.install(key).catch(() => {}) }] : []),
+      { label: t("modengine.vehicles_view.move_up"), separatorBefore: true, disabled: still !== undefined, disabledReason: still, onselect: () => void step(key, -1) },
+      { label: t("modengine.vehicles_view.move_down"), disabled: still !== undefined, onselect: () => void step(key, 1) },
+      ...(seps.length > 0 ? [{ label: t("mods.mod_list.move_to_group"), disabled: later !== undefined, disabledReason: later, items: groupItems(ids) }] : []),
+      ...(one ? [{ label: locked ? t("mods.mod_row.unlock") : t("mods.mod_row.lock"), disabled: !canMutate, onselect: () => void controller.toggleLock(key) }] : []),
+      { label: t("mods.filter_bar.add_separator"), disabled: !canMutate, onselect: onaddseparator },
+      ...(one
+        ? [
+            { label: t("modengine.mod_engine_screen.open_folder"), separatorBefore: true, onselect: () => void call(commands.modReveal(key)).catch(() => {}) },
+            { label: mod.is_workspace_linked ? t("mods.overview_tab.edit_engine") : t("mods.overview_tab.open_engine"), onselect: () => void showEngine(mod, mod.is_workspace_linked).catch(() => {}) },
+          ]
+        : []),
+      {
+        label: t("mods.common.uninstall_more"),
+        danger: true,
+        separatorBefore: true,
+        disabled: kept !== undefined && kept !== null,
+        disabledReason: kept ?? undefined,
+        onselect: () => onuninstall(ids.flatMap((i) => modsById.get(i) ?? [])),
+      },
+    ];
+  }
+
+  function groupMenu(sep: ProfileSeparator) {
+    const own = sectionKeys(controller.rows, sep.id);
+    const ids = own.slice(1);
+    const move = (dir: -1 | 1) => {
+      const to = sectionStep(controller.rows, sep.id, dir);
+      return { disabled: !canMutate || to === null, onselect: () => to !== null && void controller.move(own, to) };
+    };
+    const off = { disabled: !canMutate, disabledReason: later };
+    return [
+      { label: sep.collapsed ? t("mods.separator_row.expand") : t("mods.separator_row.collapse"), ...off, onselect: () => void controller.updateSeparator(sep.id, { collapsed: !sep.collapsed }) },
+      { label: t("mods.mod_list.fold_all"), disabled: !canMutate, onselect: () => void controller.collapseAll(true) },
+      { label: t("mods.mod_list.open_all"), disabled: !canMutate, onselect: () => void controller.collapseAll(false) },
+      { label: t("mods.mod_list.enable_group"), separatorBefore: true, disabled: !canMutate || ids.length === 0, onselect: () => void controller.setEnabled(ids, true) },
+      { label: t("mods.mod_list.disable_group"), disabled: !canMutate || ids.length === 0, onselect: () => void controller.setEnabled(ids, false) },
+      { label: t("mods.mod_list.section_up"), separatorBefore: true, ...move(-1) },
+      { label: t("mods.mod_list.section_down"), ...move(1) },
+      { label: t("mods.filter_bar.add_separator"), separatorBefore: true, disabled: !canMutate, onselect: onaddseparator },
+      { label: t("mods.separator_row.edit_separator"), disabled: !canMutate, onselect: () => oneditseparator(sep) },
+      { label: t("mods.separator_row.remove_separator"), danger: true, disabled: !canMutate, onselect: () => onremoveseparator(sep) },
+    ];
+  }
+
+  const menuItems = $derived.by(() => {
+    if (!menuOpen || menuKey === null) return [];
+    const sep = separatorOf(menuKey);
+    const mod = modsById.get(menuKey);
+    return sep ? groupMenu(sep) : mod ? modMenu(menuKey, mod) : [];
+  });
+
+  export function selectAll() {
+    const ids = visible.flatMap((r) => (r.kind === "mod" ? [r.id] : []));
+    selection.selected = new Set(ids);
+    if (!selection.focused || !ids.includes(selection.focused)) selection.focused = ids[0] ?? null;
   }
 
   function goTo(key: string, mode: SelectMode | null) {
@@ -220,6 +361,13 @@
         if (ctrl) selection.select(key, "toggle", keys);
         else if (e.shiftKey) selection.select(key, "range", keys);
         else if (canMutate) toggleRow(key);
+        break;
+      }
+      case "a":
+      case "A": {
+        if (!ctrl) break;
+        e.preventDefault();
+        selectAll();
         break;
       }
       case "Enter": {
@@ -271,13 +419,25 @@
   }
 </script>
 
+<div class="table" role="grid" tabindex="-1" aria-label={t("mods.mod_list.mods")} aria-multiselectable="true" bind:clientWidth={width} style:--qm-mod-columns={columns.css}>
+  <div class="head" role="row">
+    <span role="columnheader" aria-label={t("mods.mod_list.grip")}></span>
+    <span role="columnheader" aria-label={t("mods.detail_panel.enabled")}></span>
+    <span role="columnheader" class="order" aria-sort={sort ? "none" : "ascending"}>
+      <button type="button" onclick={() => (sort = null)}>{t("mods.patches_tab.order")}</button>
+    </span>
+    {#each heads as h (h.by)}
+      <span role="columnheader" aria-sort={sort?.by === h.by ? (sort.down ? "descending" : "ascending") : "none"}>
+        <button type="button" onclick={() => sortBy(h.by)}><span class="cut">{h.label}</span>{#if sort?.by === h.by}<IconChevronDown class={sort.down ? "" : "up"} />{/if}</button>
+      </span>
+    {/each}
+    <span role="columnheader" aria-label={t("mods.filter_bar.more_actions")}></span>
+  </div>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={container}
-  class="grid"
-  role="grid"
-  tabindex="-1"
-  aria-label={t("mods.mod_list.mods")}
-  aria-multiselectable="true"
+  class="rows"
+  role="rowgroup"
   use:zone={options}
   {onconsider}
   {onfinalize}
@@ -286,10 +446,11 @@
   {ondblclick}
   {onfocusin}
   {onfocusout}
+  {oncontextmenu}
 >
   {#each items as item (item.id)}
     {@const row = item.row}
-    <div class={["item", { shadow: item[SHADOW_ITEM_MARKER_PROPERTY_NAME] }]} role="presentation" animate:flip={{ duration: flipMs }}>
+    <div class={["item", { shadow: item[SHADOW_ITEM_MARKER_PROPERTY_NAME] }]} role="presentation" animate:shift>
       {#if row.kind === "separator"}
         <SeparatorRow
           sep={row.sep}
@@ -299,14 +460,14 @@
           {canMutate}
           {handle}
           ontogglecollapse={() => controller.updateSeparator(row.sep.id, { collapsed: !row.sep.collapsed })}
-          onedit={() => oneditseparator(row.sep)}
-          onremove={() => onremoveseparator(row.sep)}
+          onmenu={(at) => openMenu(item.id, at)}
         />
       {:else}
         {@const mod = modsById.get(row.id)}
         {#if mod}
           <ModRow
             {mod}
+            {columns}
             enabled={controller.enabled[row.id] ?? mod.enabled}
             status={status.get(row.id)}
             position={positions.get(row.id)?.index ?? null}
@@ -315,37 +476,94 @@
             selected={selection.selected.has(item.id)}
             active={activeKey === item.id}
             {canMutate}
-            {handle}
+            handle={sort ? null : handle}
             onenabledchange={(v) => controller.setEnabled([row.id], v)}
             ontogglelock={() => controller.toggleLock(row.id)}
-            onuninstall={() => onuninstall(mod)}
-            uninstallBlocked={mod.is_workspace_linked ? t("mods.mod_list.workspace_mod") : uninstallBlocked}
+            onmenu={(at) => openMenu(item.id, at)}
             onversionchange={(v) => controller.setVersion(row.id, v)}
-            versionPicker={anyVersions}
           />
         {/if}
       {/if}
     </div>
   {/each}
 </div>
+</div>
+
+<Menu bind:open={menuOpen} anchor={menuAt} items={menuItems} label={t("mods.filter_bar.more_actions")} onclosed={() => menuKey && rowEl(menuKey)?.focus()} />
 
 <style>
-  .grid {
-    display: flex;
-    flex-direction: column;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-md);
-    overflow: hidden;
-    background: var(--qm-panel);
+  .head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: var(--qm-mod-columns);
+    align-items: center;
+    column-gap: var(--qm-space-2);
+    min-height: var(--qm-row-h);
+    padding: 0 var(--qm-space-2) 0 var(--qm-space-1);
+    border-bottom: 1px solid var(--qm-border);
+    background: linear-gradient(var(--qm-band), var(--qm-band)) var(--qm-canvas);
+    color: var(--qm-text-muted);
+    font-size: var(--qm-text-12);
   }
 
-  .item:last-child :global([role="row"]) {
-    border-bottom: 0;
+  .head > span {
+    display: flex;
+    min-width: 0;
+  }
+
+  .head > .order {
+    justify-content: flex-end;
+  }
+
+  .head button {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: calc(var(--qm-row-h) - 4px);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+    white-space: nowrap;
+  }
+
+  .head button:hover {
+    color: var(--qm-text);
+  }
+
+  .head :global(.up) {
+    transform: rotate(180deg);
+  }
+
+  .cut {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rows {
+    min-height: 100%;
+    padding-bottom: var(--qm-space-4);
+  }
+
+  :global(.qm-dragged-row) {
+    opacity: 1 !important;
+    background: var(--qm-raised) !important;
+    outline: 1px solid var(--qm-menu-edge) !important;
+  }
+
+  /* Rows out of view are not laid out: a list of hundreds opens as fast as a short one. */
+  .item {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(var(--qm-row-h) + 3px);
   }
 
   .item.shadow {
     opacity: 0.4;
-    outline: 1px dashed var(--qm-accent);
+    outline: 1px dashed var(--qm-text);
     outline-offset: -1px;
   }
 </style>

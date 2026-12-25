@@ -2,7 +2,7 @@
   "$id": "https://gamiseus.github.io/schemas/sounds.schema.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
-  "description": "A mod's sound lines, beside qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+  "description": "A mod's sound lines, with or without a qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
   "properties": {
     "sound_lines": {
       "additionalProperties": {
@@ -38,6 +38,11 @@
               ]
             },
             "type": "array"
+          },
+          "most": {
+            "description": "How many of this line may play at once, whichever sounds it replaces: a nearer one takes the place of the one farthest off, and one that isn't nearer isn't played. No limit unless set. Needs \"sound_limits\" in qm_features.",
+            "minimum": 1,
+            "type": "integer"
           },
           "replaces": {
             "description": "The game's sounds it plays in place of: a single sound (rainSound), a numbered set (contact: contact1 to contact35), or one number of a set (contact7).",

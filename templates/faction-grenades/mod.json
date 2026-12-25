@@ -9,7 +9,7 @@
   ],
   "description": "A grenade with its own explosion, thrown by a class skill and in place of the frag, a rifle grenade in place of the game's, and the contact frag reskinned.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance",
     "ordnance_replaces",

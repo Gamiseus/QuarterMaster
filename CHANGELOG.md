@@ -2,6 +2,182 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 4.0.0
+
+- the launcher has a new look. Launch, your profiles and every page are in one pane on the left, which folds to icons. Mods, Browse and Patches are pages of their own, and each page uses the whole window
+- the default theme is Graphite. A theme you picked stays
+- the search box in the title bar (Ctrl+K) finds pages, mods, profiles, patches, changed files, saves and settings. "theme", "broken" or "conflict" bring up what you mean
+- the launcher is much faster with many mods. With 200 mods, turning one on or off is saved in half a second (it took five), the check of all patches takes three to four seconds (twelve), and adding them all at once takes a few seconds in place of minutes
+- Mods is a table: sort it by any column without touching the load order. Each mod's page beside it also lists its files. A mod or modpack can be dropped on any page of the launcher
+- Patches: turn a patch on or off wherever it is listed, and take it back with Ctrl+Z. If other patches need it, you are asked first. Fixes and Assets show the code, picture or sound beside the list. Ctrl+F looks through the code, the words that changed in a line are marked, and "2 conflicts" goes from one conflict to the next
+- Browse is a list with a page for each mod, its versions included, and can show only what you have installed. Saves and Settings are one page each
+- a new profile can start as a copy of another one, on the save slot you pick
+- the Mod Engine is now QM Engine and has a window of its own, opened from the launcher or the Start menu. Its Outline lists what a mod has by kind (soldiers, weapons, vehicles, patches, sounds), whichever file it is in, and the game's own beside it. The Inspector shows every value of the picked thing, the game's next to yours: type a number and it is written into the right file
+- QM Engine: New asks what to make and whether it changes one of the game's, is a new one, comes from an example or has your own code. Things can be renamed, duplicated and deleted, and undo covers the text and the Inspector alike
+- QM Engine: a mod opens as you left it, unsaved edits included. Pictures, sounds and names are picked from lists, and files can be dropped on the window. An added example shows what it added
+- QM Engine: Go to anything (Ctrl+P) also finds the game's things, and Search (Ctrl+Shift+F) looks through all files of the mod or the game's code. A line of the game's code opens in Patch Studio, where Enter starts a patch on it. Back and forward, F12 to what a name stands for, F1 for all keys
+- QM Engine: "Show as a table" lists all things of a kind with their values. A value typed goes into every row picked, and `+10%` works beside `x1.2` and `+25`
+- QM Engine: what isn't saved is marked and listed, and each place can be put back. Test in game and Release save by themselves first, and a mod is checked when it opens
+- QM Engine: Release suggests changelog lines from what changed since the last zip, and writes the `[publish]` part of `qm.toml`
+- QM Engine: common mistakes in a TOML file are told in plain words, with what to do
+- fixed: jumps to a line in Patch Studio landed too far down in some of the game's files
+- QM Engine: plugins add views of their own for making things. A mod can bring one (`editor/plugin.toml`), and a folder or zip with one can be added or dropped under Mod > Plugins, where you also turn them on for one mod or all. "Make a plugin" writes a small one to start from
+- fixed: QM Engine wrote new tables above the comments at the top of a file that held nothing else
+- `QM.Draw` (feature `draw_layers`): also hands over soldiers, animals, vehicles and planes, draws any of these four again later in the frame (`run`), and draws over the roofs or the night (`at`). Template `draw-layers`
+- `[bodies]` and `QM.Bodies` (feature `bodies`): how easily a soldier is hit, what cover does for him, and his size for blasts, mines, fire, clicks and his selection circle
+- `[soldiers]` and `QM.Soldiers` (feature `soldiers`): the health, skill, speed, morale, sight, hand-to-hand damage and gun a unit's soldiers are made with. Template `wounds`
+- `replaces` on `[[explosions]]` (feature `game_explosions`): changes the numbers of one of the game's own explosions
+- `[[vehicle_variants]]` and a vehicle's `weight` in `qm.toml` (feature `variant_tables`): variants of the game's vehicles for a mod that isn't a faction
+- `[[game_modes]]` and `QM.Mode` (feature `game_modes`): game modes of a mod's own, with a card on the main menu, a page, a save apart from the player's, and battles started from a table: map, conditions, enemy, squad, and what wins and loses. The mod gets each result and says what comes next, another battle at once too. Template `own-game-mode`
+- saves: the saves of mods' game modes belong to their slot, and are in its backups
+- `[hud]` and `QM.Hud` (feature `hud`): the battle's screen. Hide the faces, columns, abilities, minimap and more, drop lines such as "Obstructed by", and add buttons with prices, cooldowns, uses, keys, menus and targets, portraits, panels, and clicks on soldiers, objects or the ground. Template `battle-screen`
+- `QM.Input.registerAction` takes `when`, a function: the key is the game's while it returns false
+- fixed: leaving a battle and going on with it from its save refilled `[resources]`
+- fixed: with the camera zoomed, hovering loot and crates only worked beside them
+- `QM.Damage.deal` names the killer and the weapon to `soldier_killed`; new `QM.Damage.kill` kills a soldier whatever his health. Template `wounds`
+- `QM.Damage.on_vehicle` (feature `vehicle_hits`): every hit on a vehicle before it lands, with who did it, with what, from where and on which side, blasts against the end of a long hull included; refuse it or change what it costs. `deal` and `kill` take vehicles. Template `wounds`
+- `damage_from` on a vehicle or variant (feature `vehicle_hits`): how much of a hit's damage it takes from the front, the side and the rear
+- `at = "middle"` for a battle condition's call-ins and loot, and for placed objects: around half the map's length
+- fixed: turrets of a mod aimed and fired through houses and woods. They need to see their target now, as the game's guns do; one that fires a thrown ordnance still lobs it over
+- fixed: after the game was started again, a battle went on with the game's wreck in place of a vehicle variant's own, and pieces in the air could be without a picture
+- fixed: `vehicle_destroyed` named nobody when a vehicle blew up a moment after the hit that finished it, and a stand-in soldier when a turret's or main gun's ordnance did it
+- fixed: a mod that took one of QuarterMaster's own drawing layers with `QM.Draw.take` was skipped while nothing was on it
+- fixed: `qm lint` refused a buff whose `held_by` `classes` name a class of the mod's own
+- `QM.Files` (feature `mod_files`): the mods in the game, their folders, files and pictures, zipped or not
+- weapons: `beam` draws a line from the muzzle to where a shot ended, and `tracer` and `casing` take your own image, scale and colour; vehicles take them for their own guns (`machine_gun`, `main_gun`) and turrets (feature `weapon_looks`)
+- `[[weapons]]` and `[weapon_kinds]` in `qm.toml`, and `QM.Weapons.define`: weapons for a mod that isn't a faction (feature `weapon_tables`)
+- `[formations]` and `QM.Formations` (feature `formations`): soldiers take a pattern you draw as text, turn with their leader and keep it; `formation` on waves, spawn zones and garrisons. Templates `ai-hook`, `weapon-behaviour`
+- `QM.AI.fire` (feature `hold_fire`): soldiers hold their fire or only return it; `QM.AI.shoot` has them fire once
+- `QM.Weapons.volley` takes soldiers (`who`) or a spot with a radius; `QM.AI.follow` takes a list, and `turns = true`
+- `QM.Vehicles.spawn` takes a `variant` and a `side`
+- `obstruction` on a weapon (feature `obstruction`), a body or a formation: how much soldiers in each other's way spoil their aim
+- a buff with an `aura` given with `QM.Buffs.give` spreads as a held one does
+- `qm lint` checks the files in `qm/` as it checks `qm.toml`, and fails on one without a `[manifest]`
+- fixed: `[[waves]]`, `[[civilians]]`, `[[spawn_zones]]`, `[campaign]` or `[map]` types in two files of one mod: the later file's replaced or clashed with the first one's
+- factions: `own_size = true` on a class's look, as on a unit (feature `class_own_size`): each frame at its file's own size, not stretched to the game frame's box. `QM.Art.class_look` takes it too
+- unit art: looks may have a `deadBBQ` frame for the burnt body. Fixed: blasts and fire left bodies in a unit's own art, and a burnt soldier lost his look
+- scenes (feature `scenes`): places between battles, or over one, from `[scenes]` in `qm.toml` and `QM.Scenes`. Pictures in layers to pan, zoom and click in, or maps to walk on with people, things to use, rooms, locked doors and talks; shops with prices in a resource, music, a fight and back, overlays, and the way out to a battle with its result. What is open is in the save. A card opens one with `on_click = "scene:<key>"`. Template `scenes`
+- `QM.Save.shared` (feature `shared_save`): a store of a mod's that all modes and profiles of a save slot share, for medals, records and settings. The launcher keeps it with the slot and in its backups. Template `mod-save`
+- sounds: `most` on a sound line and `sound_most` on a weapon (feature `sound_limits`): how many of it play at once, the near ones first. `QM.Sounds.limit` for a mod's own. Template `sound-lines`
+- `QM.Conditions.set` (feature `change_conditions`): other battle conditions while a battle runs, with their night, rain and clouds; event `condition_end`
+- `QM.AI.on_sight` (feature `on_sight`): a mod says who doesn't see whom, and whom smoke doesn't stop. `QM.AI.sees` also takes a vehicle and a spot. Template `ai-hook`
+- `QM.UI`: the pause menu's keyboard map is a page, `keyboard`
+- `[resources]`: `keep = true` carries the commander's from battle to battle
+- fixed: when two mods drew the same page with `QM.UI`, the folder's name decided which one showed; now it is the load order. The About page lists mods in load order too
+- fixed: the same picture used for two placed objects showed at its file's own size
+- fixed: aircraft that land were not drawn beside a mod with `camera`
+- fixed: a mod's top particles vanished while the game had none of its own
+- Browse: a mod's Versions lists each version once. Repositories that attach all their mods to every release had the same version there many times
+- Browse: why a mod or a version isn't loaded is a whole sentence, above the buttons or under its version, and said once when it holds for every version. Half a sentence stood under the Install button and in place of each version's date
+- Browse: a release found before the mod list names it no longer takes the version before it off Versions, nor shows "Updated" without a date
+- mod options: only what you changed is saved, so a mod update's new defaults reach every option you left alone. Until now saving one option stored them all, and later defaults never applied. Values from before that differ from a mod's defaults are kept as yours
+- saves: a save whose last write was lost loads from its previous copy again. The game could then refuse to save and to close
+- fixed: a mod's battle conditions (buffs, vehicle swaps, images, `like`) could act in Classic and Mazocore battles
+- fixed: the vehicles of a `[[waves]]` entry were missing from a new Campaign battle and came only when it was fought again
+- fixed: a commander ability's `uses` came back when a battle was left and resumed
+- fixed: a mod's ribbon earned in Classic was lost on its way to the Campaign, and one was hidden after a Campaign reset until the next load
+- fixed: `QM.Save.get` gave `nil` for a stored `false`
+- fixed: `QM.Vehicles.spawn("priest")` and swaps from or to the Priest did nothing
+- fixed: `impact` and `solid_shot` in `qm.toml`'s `[[explosions]]` were ignored
+- `[campaign] snow = "patchy"` keeps the map's patches and mud; it acted as `true`
+- map types: a member's `looks` go by the battle's snow, a river span needs no `members`, `fixed` images load on a type without `groups`, and an `over` piece leaves its `destroyed` image on every map
+- QM Engine suggests keys in `structures.toml` and `sounds.toml`, and **Don't save** drops an unsaved structure profile too
+- Settings > Backups lists every copy of an old `Mods` folder, also those made at launch
+- syncing the workspace leaves out folders whose name starts with `_`
+- editor schemas: the Magdeburg Corridor and its builder, a map type's key as a `[campaign]` `builder`, and many descriptions corrected against Mud and Blood 1.0
+- templates checked against Mud and Blood 1.0: several showed code that did nothing there, and all ask for game version 1.0
+- changed: the patches and assets of a mod that `requires` or loads after another now come after that mod's, whatever `load_priority` says. A patch's own `priority`, `before` and `after`, and the player's choices, still win
+- changed: a `prepend` copy patch keeps the order of its `sources`, with `payload` last; it turned them round
+- changed: when two compatibility patches change the same thing, or two stack rules contradict each other, the later in the load order wins
+- changed: a patch that found another number of matches than its `times` but was applied counts as applied for `requires`
+- changed: a sector weight of 0 in a `where` block means never, in every table
+- changed: `battle_lost`, `battle_end` and `QM.Debrief` after a Classic battle come with that battle's profile, and what `QM.Save` keeps there is saved with it. They came with the Campaign's
+- changed: resetting a career in the game removes its `QM.Save` values
+- changed: `on_soldier_created` comes once the game has finished a soldier, with his real unit (`para`, `grunt` ...); every Allied soldier was `"base"`, and the game wrote over what the hook set
+- changed: a faction weapon's `name` is its title on the squad screen, in letters and in loot messages
+- changed: `[resources]` in a faction file with both sides are kept by both sides' soldiers unless `side` is set
+- changed: an explosion based on `frag` or `rifle_grenade` hurts soldiers under the same roof, as those do
+- changed: a bullet stopped by a plate or a shield no longer kills, sets alight or makes bleed, an anti-tank rifle's included
+- changed: `vehicle_destroyed` names the tank or gun whose direct hit destroyed a vehicle, with the weapon `"vehicle_gun"`. Such a kill had no killer, or an earlier hit's
+- changed: `cooldown`, `per_rarity.cooldown`, `sound` and `announce` count on a game ability left as it is
+- changed: a building put on a map with no `rotation` keeps in line with its floors
+- changed: two repairs of the game itself are in SNAFU now, with the other fixes of the game's bugs: the pictures of a fortified barn, workshop and Magdeburg house, and the fortified box car's place on its wagon
+- fixed: `deflect_behind` and the game's Tigers and Churchills never counted a hit as from behind when the game gives only the shot's direction, beside a mod that corrects that check
+- launching without mods from a profile that has mods always backs up the save slot first, and offers to put the save back afterwards. If the backup fails, it asks before going on
+- the launcher's log says when the game was started, with which profile and how many mods
+- `qm launch --vanilla` starts the game without mods; it started it with them
+- saves: Mod data and Clean up cover the Classic and Mazocore saves too
+- a `blacklist.txt` in the profile's folder is used at each launch and stays when the overwrite folder is cleared
+- mod options: `type = "slider"` works in the game, and `type = "separator"` is a heading in the game and the launcher
+- keybinds: the Controls list shows what each action does, and changing a key no longer loses the rebound keys of mods that are off
+- fixed: a control group moved to another key could not be assigned with Ctrl and that key
+- log: an error in an option's, a card's or a page's function names the mod; a `config.toml` that cannot be read is named with its line, on the Health card too; an image in the wrong one of `sprites`, `ui` and `cheevos` is named; a patch turned off by a compatibility patch says so
+- zip mods placed by hand read `quartermaster.toml`, `languages/` and a `config.toml` alone, as a folder does. A mod in a version folder with only a `sounds.toml` is found
+- fixed: a comment after a patch header gave the patches below it the wrong names
+- Lua: `qm.set_var` reaches the payloads of files loaded after it, and `qm.reload_patches` gives `qm.get_var` the new values
+- Lua: `condition_start` and `map_built` reach a mod that only listens for them, and a mod's wrapper around `trenchAI`, `germanCommanderAI` or `menu_mazocoreButton` stays in place
+- Lua: a Mod Operations card added again gets its new icon and place, and `QM.Sprites.reset` holds when the game loads the image again
+- `[strings]` also reaches text the game draws through `love.graphics.newText`
+- map types: `state = { destroyed }` works on houses and concrete bunkers, which leave their ruins. A member's own `state.rubble` works, and so do `where`, `state` and `buffs` on `fixed` entries
+- map types: `on_destroyed.spawn` works on members of child groups, and a group spawned by a `fixed` entry waits until then
+- map types: hedges no longer pull trees and rocks into buildings, and a type's buildings keep off those of its `start` builder
+- map types: `pieces.bend` is laid from 4 degrees, a railway laid by a group brings no vehicles, and a ridge blocks sight over its whole top
+- map types: the buffs of groups, members and `fixed` entries stay when a battle is resumed after the game was closed
+- placed objects: a `cisternWagon` or `boxCar` near other objects keeps its image, aura and cover, a line at a named place stays on the map, and a bunker's gun stands in the bunker
+- placed objects: `QM.Map.remove` also takes what the builder put down with the object, and `[map] place` objects are not put down again when a Mazocore run is resumed
+- structures: `destroyed` zones hold on the wreck of an object drawn with a mod's image, and cover zones no longer count as the game's trenches, ditches or mortar pits
+- battle conditions: a removed one never comes by way of another (Tip of the Spear, Rear Echelon, Warm Meal). With fewer than three left to draw from, the briefing shows empty cards; it drew removed ones
+- fixed: a battle condition's `axis_max_health` was added to the Germans again at every retry
+- objectives: a crate brought to a `carry` target is used up, so the next `carry` isn't met by it. A `carry` with no target can be met beside the game's Secondary Duties
+- spawn zones: in Mazocore, one whose ground is behind the squad stops, and one without an area covers the map as it is now
+- `QM.Draw`: a registered particle turns about the middle of the `sprite` its `setup` gives and keeps the direction it is given. The landing's soldiers move as the game has them when a mod reorders their drawing
+- buffs: a class can have one for each side, `held_by.ranks` takes rank 4 (Classic's veterans), `like = "hold fast"` gives the game's aim bonus, and one for objects from vehicles keeps to its `side`
+- abilities: one that only places objects works without `ability_kinds`, one with `ordnance` heals at the place its `heal` names, and `QM.Abilities.define` takes a buff written in place
+- skills: `cooldown` on the sniper's mark holds after the target is marked, and a radio call that goes through only after many tries takes the mod's `cooldown` and `cost`. One with `ordnance` keeps its slot's icon when its `unlock` is changed
+- resources: costs and drains in `qm.toml` always mean the mod's own resources
+- fixed: gun crates of supply depots lost the scoped G43 when a mod changed the `axis` pool
+- weapons: `prone = false` works with a picked-up AT rifle, a picked-up weapon that fires from a magazine reloads, and `night_sight` works in Mazocore's nights
+- weapons: a soldier with a hand-to-hand weapon leaves vehicles alone, a gunner in a volley fires at the enemy it picked for him, and `reload_time` also scales the first step of a reload with an empty gun
+- weapons: `fires_ammo` rounds stay used up when a battle is resumed after the game was closed
+- fixed: soldiers who had wounded each other stayed in memory for good beside a mod with combat events
+- fixed: the ground image of every battle stayed in memory until the game was closed, 4 MB a battle and 7 in the Campaign
+- fixed: muzzle smoke blocked sight for good after a battle was loaded from a save
+- ordnance: the game's grenade effects (`smoke`, `molotov` ...) work as the `explosion` of mortars, artillery, air strikes and aircraft
+- ordnance: a guided rifle round steers on a class skill and in place of `rifle_grenade`, a guided rifle or launcher round goes off at the end of its fuse, and `shots` sets how many guided rounds come when they are called in
+- ordnance: every explosion of a mod's ordnance carries `qmOrdnance`, a registered `sound` without `sounds` is one sound, and with the Slugger perk a mod's grenade lands as far as it can be aimed
+- vehicles: `fixed_gun` acts only on vehicles with a main gun in a turret; on the M20 it made the car fire a cannon
+- vehicles: a swap to one the game holds back early in the Campaign no longer changes another vehicle on the field. Swapping bikes for Tigers there crashed the game
+- vehicles: `QM.Vehicles.get` answers for one that has only a swap, a wreck or debris
+- factions: `call_signs` work on German vehicles and the Priest, and `[standard_issue]` can keep and issue the Springfield
+- unit art: variants keep their size on every unit that wears them, held launchers fit frames with `own_size` or a `[sprites]` place, and `own_size` and class looks work for `tank_crew`
+- soldiers' AI: `QM.AI.target` refuses a soldier who is down, and an order on one waits until he is up again; `hear` also hears shots at vehicles, and `QM.AI.sight_of` gives `nil` for one set back to the game's own sight
+- `QM.Damage`: a blast has `source.by` whenever the game knows who made it, a lethal one too
+- lint: compiles the mod's Lua files, reports mistakes in `config.toml`, and warns when a pattern is found another number of times than `times`. Check mod does the same
+- lint: finds feature names in the files in `qm/` too, and asks for all but `min_qm` and `tall_maps`. It no longer asks for `era_weapons` for `soldier_fired` alone
+- lint: warns of keys the loader ignores, a misspelled one in an anchor included, and of an option that overwrites one of the game's own settings
+- lint: names the sectors a short Campaign never reaches, guns in `[[waves]]` that need a place, `like` on a game condition, a wrong vehicle in a group of the player's side, and what can't stand along a line
+- lint: warns of vehicle numbers without effect, `[names]` and `[ranks]` of a German side, names in `[sounds]` the game does not have, and `resist` or `cover` where they do nothing
+- lint: an error for an ability or condition that calls in a mortar or an unguided grenade
+- fixed: false warnings in the log about taller maps at each start
+- `qm watch --relaunch` closes the game it started and starts it again; any other game is left alone. On the Workspace side, `qm watch` and `qm sync-workspace` keep the links to your folders
+- `qm validate --mod-dir` shows the load order of the folder it checks
+- QM Engine: suggestions in `qm.toml` and `faction.toml` cover tables you name, such as `[abilities.fire_by_rank]`, and lists such as `[[ordnance]]`. A finding about a patch in `qm/` opens its file
+- QM Engine: **Test in game** always backs up the save first, and **Put the save back** belongs to the test it was made for. The test panel links a module patch's log lines without opening Patch Studio
+- QM Engine: a map type changed in `qm.toml` outside the Maps editor is read again, or asked about when there are unsaved changes. In Vehicles, the game's turret aims as it does in the game
+- QM Engine: Make debris and Make wreck no longer offer the game's file names for a new image under `assets/`
+- Patch Studio: **Load before** on a module patch works, one with no name or file is refused (it kept `qm.toml` from loading), and **Match the game's indentation** shows off where a patch does not set it
+- template `faction-era-weapons`: the Allied riflemen get the sabre, the bow and the musket
+- fixed: a battle condition's shells with `at = "squad"` missed a squad low on a taller map
+- fixed: `QM.Vehicles.spawn` moved a vehicle up to y 660 on a taller map
+- fixed: `QM.Log.error` was in the log as INFO unless its text had "error" in it
+- fixed: an explosion with `impact` hurt soldiers without asking the `QM.Damage` functions
+- fixed: a particle that spawned another from its `on_death` broke the drawing of particles
+- a faction weapon's `sound` the game does not have: lint warns, and the weapon keeps its base weapon's sound. The game stopped at the first shot
+- fixed: a click on the button of a skill with `use` also sent the soldier to the spot under it
+- `QM.AI.state` refuses a pose the soldier has no picture for, which stopped the game: `analyze` and `brief` for Germans. `point`, which nobody has one for, is gone
+- map types: a group with `count = 0` no longer searches the map, which took about 0.2 seconds
+- fixed: soldiers away from the screen kept falling on the slopes of a map type's `hill` and never got up them
+
 ## 3.2.0
 
 - `QM.UI` (feature `ui`): mods that change the game's menus work together. `replace` draws a page, `over` adds to one whoever draws it, `part` draws a piece such as the paper of a letter home, and clicks go only to what is on the screen. The mod loaded last shows; when it passes or fails, the next one does, then the game's page

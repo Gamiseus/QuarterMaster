@@ -4,7 +4,8 @@
 # turns to its targets by itself and flashes when it fires, and dust behind it while it moves.
 # The half-track gets a searchlight that sweeps round and round. The images in vehicles/ are
 # placeholders, drawn as the game draws vehicles: seen from above, the front at the bottom.
-# mod.json lists "vehicles" for [vehicles] and "vehicle_overlays" for overlays.
+# mod.json lists "vehicles" for [vehicles] "vehicle_overlays" for overlays and
+# "variant_tables" for [[vehicle_variants]] and weight.
 # Change first: where each image sits (offset) and when it shows (when).
 # Wiki: https://gamiseus.github.io/wiki/vehicle-turrets-overlays-and-guns/#overlays-images-on-a-vehicle
 
@@ -25,3 +26,15 @@ overlays = [
 overlays = [
   { file = "vehicles/halftrack/searchlight.png", offset = [0, -50], pivot = [0, -30], spin = 45, layer = "top" },
 ]
+
+# One Stuart in four is a variant with other numbers. It can have images of its own too.
+# Wiki: https://gamiseus.github.io/wiki/vehicle-numbers/#variants-from-any-mod-vehicle_variants
+[vehicles.stuart]
+weight = 3                              # as itself three times as often as the variant (1 unless set)
+
+[[vehicle_variants]]
+of = "stuart"                           # behaves as a Stuart
+id = "example_late_stuart"              # yours alone, so start it with your mod's id
+name = "Late Stuart"                    # shown in the vehicle tooltip
+weight = 1
+stats = { health = 180, reload_time = 5 }

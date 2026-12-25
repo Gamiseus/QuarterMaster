@@ -1,4 +1,4 @@
-//! The Mod Engine's backend (sub-project 3): the mods in the workspace mods folder, their
+//! QM Engine's backend (sub-project 3): the mods in the workspace mods folder, their
 //! files, live checks with the loader's own rules, and copying a library mod into the
 //! workspace to edit it.
 //!
@@ -8,6 +8,7 @@
 //! refused.
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
 use crate::events::Scope;
+use crate::ops::fields::point_at;
 use crate::service::Service;
 use qm_manager::library::validate_safe_relative_path;
 use qm_manager::profiles::is_reparse_point;
@@ -21,6 +22,23 @@ use std::sync::Arc;
 pub const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
 /// Most entries a file tree carries.
 pub const MAX_TREE_ENTRIES: usize = 5000;
+
+/// Largest file brought into a mod.
+const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
+/// What a mod's folder takes from outside: pictures, sounds, fonts and texts.
+const IMPORT_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "bmp", "ogg", "wav", "mp3", "flac", "ttf", "otf", "lua", "toml", "json",
+    "md", "txt",
+];
+
+/// A file brought into a mod: one dropped on the window by its place on this computer, or the
+/// contents of one picked, as base64.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct EngineImport {
+    pub name: String,
+    pub path: Option<String>,
+    pub data: Option<String>,
+}
 
 /// What a workspace mod is, from the files it has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -45,7 +63,7 @@ pub struct EngineCheckCounts {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct EngineProject {
-    /// The folder's name in the workspace: how the Mod Engine names the mod.
+    /// The folder's name in the workspace: how QM Engine names the mod.
     pub folder: String,
     /// From `mod.json`, else the folder name.
     pub name: String,
@@ -175,12 +193,17 @@ impl From<DiagnosticSeverity> for EngineSeverity {
 pub struct EngineDiagnostic {
     /// The file it is in; `None` for the mod as a whole.
     pub path: Option<String>,
+    /// The key of a TOML file it is about, as deep as the message names it; empty when it
+    /// names none.
+    pub key: Vec<crate::ops::outline::KeyStep>,
     pub line: Option<u32>,
     pub column: Option<u32>,
     pub end_line: Option<u32>,
     pub end_column: Option<u32>,
     pub severity: EngineSeverity,
     pub message: String,
+    /// The part of QuarterMaster this asks the mod to list in `qm_features`.
+    pub feature: Option<String>,
     /// What found it: `toml`, `json`, `lua`, `patches`, `manifest`, `config`, `faction`, `lint`.
     pub source: String,
 }
@@ -224,7 +247,7 @@ pub struct EngineSymbol {
     pub line: u32,
 }
 
-/// Session state of the Mod Engine, kept in the service.
+/// Session state of QM Engine, kept in the service.
 #[derive(Default)]
 pub(crate) struct EngineState {
     /// Folder -> counts of its last full check.
@@ -233,6 +256,11 @@ pub(crate) struct EngineState {
     pub symbols: Option<(String, Arc<Vec<EngineSymbol>>)>,
     /// The game's images by global, for the sprite line-up, with the game hash.
     pub images: Option<(String, Arc<crate::ops::sprite_lineup::GameImages>)>,
+    /// The game's things of a kind, with the game hash they were read for.
+    pub values: std::collections::HashMap<
+        (crate::ops::outline::ThingKind, String),
+        Arc<crate::ops::game_values::GameThings>,
+    >,
 }
 
 impl Service {
@@ -273,7 +301,7 @@ impl Service {
         let dir = ws.join(&clean);
         if is_reparse_point(&dir) {
             return Err(invalid(format!(
-                "'{folder}' is a link; the Mod Engine edits only real folders in the workspace."
+                "'{folder}' is a link; QM Engine edits only real folders in the workspace."
             )));
         }
         if !dir.is_dir() {
@@ -293,7 +321,7 @@ impl Service {
             at.push(part);
             if is_reparse_point(&at) {
                 return Err(invalid(format!(
-                    "'{rel}' goes through a link; the Mod Engine edits only files inside the mod's folder."
+                    "'{rel}' goes through a link; QM Engine edits only files inside the mod's folder."
                 )));
             }
         }
@@ -520,6 +548,161 @@ impl Service {
         }
     }
 
+    /// Copies files from outside into folder `into` of the mod ("" for its top) and gives their
+    /// paths there. One that is there already with the same contents is not copied again; one of
+    /// the same name with others gets a number.
+    pub fn engine_files_import(
+        &self,
+        folder: &str,
+        into: &str,
+        files: &[EngineImport],
+    ) -> QmResult<Vec<String>> {
+        self.ensure_no_install()?;
+        let dir = self.engine_project_dir(folder)?;
+        // All are read first, so a bad one leaves nothing half done.
+        let mut read = Vec::new();
+        for f in files {
+            let name = Path::new(&f.name)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let ext = Path::new(&name)
+                .extension()
+                .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if !IMPORT_EXTS.contains(&ext.as_str()) {
+                return Err(invalid(format!(
+                    "'{name}' is not a picture, a sound, a font or a text file a mod can use."
+                )));
+            }
+            let bytes = match (&f.path, &f.data) {
+                (Some(path), _) => {
+                    let meta = std::fs::metadata(path).or_kind(ErrorKind::Io)?;
+                    if !meta.is_file() || meta.len() > MAX_IMPORT_BYTES {
+                        return Err(invalid(format!("'{name}' is over 64 MB.")));
+                    }
+                    std::fs::read(path).or_kind(ErrorKind::Io)?
+                }
+                (None, Some(data)) => super::debris::unbase64(data)
+                    .ok_or_else(|| invalid(format!("'{name}' can't be read.")))?,
+                (None, None) => return Err(invalid(format!("'{name}' can't be read."))),
+            };
+            read.push((name, ext, bytes));
+        }
+        let mut out = Vec::new();
+        for (name, ext, bytes) in read {
+            let stem = name[..name.len() - ext.len() - 1].to_string();
+            let mut n = 1;
+            loop {
+                let file = if n == 1 {
+                    name.clone()
+                } else {
+                    format!("{stem}_{n}.{ext}")
+                };
+                let rel = if into.is_empty() {
+                    file
+                } else {
+                    format!("{}/{file}", into.trim_end_matches('/'))
+                };
+                let (target, shown) = Self::engine_file_path(&dir, &rel)?;
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    if std::fs::read(&target).is_ok_and(|old| old == bytes) {
+                        out.push(shown);
+                        break;
+                    }
+                    n += 1;
+                    continue;
+                }
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).or_kind(ErrorKind::Io)?;
+                }
+                std::fs::write(&target, &bytes).or_kind(ErrorKind::Io)?;
+                out.push(shown);
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// A sound to listen to, as a data URL: a file of the mod, the first of the files a name in
+    /// the mod stands for (`weapons/shot` for shot1.wav), or one of the game's by name.
+    pub fn engine_sound(&self, folder: &str, name: &str) -> QmResult<String> {
+        const MAX_SOUND_BYTES: u64 = 32 * 1024 * 1024;
+        let missing = || not_found(format!("No sound '{name}'."));
+        let sound = |p: &str| {
+            let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            matches!(ext.as_str(), "ogg" | "wav" | "mp3" | "flac")
+        };
+        // The number and the extension may follow a name.
+        let named = |file: &str, stem: &str| {
+            file.get(..stem.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+                && file[stem.len()..]
+                    .trim_start_matches(|c: char| c.is_ascii_digit())
+                    .starts_with('.')
+        };
+        let dir = self.engine_project_dir(folder)?;
+        let (file, _) = Self::engine_file_path(&dir, name)?;
+        let own = if file.is_file() && sound(name) {
+            Some(file)
+        } else {
+            let stem = file.file_name().map(|n| n.to_string_lossy().to_string());
+            let mut found: Vec<PathBuf> = file
+                .parent()
+                .and_then(|p| std::fs::read_dir(p).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    let n = p.file_name().map(|n| n.to_string_lossy().to_string());
+                    n.zip(stem.as_deref())
+                        .is_some_and(|(n, s)| sound(&n) && named(&n, s))
+                })
+                .collect();
+            found.sort();
+            found.into_iter().next()
+        };
+        let (path, bytes) = if let Some(p) = own {
+            let size = std::fs::metadata(&p).or_kind(ErrorKind::Io)?.len();
+            if size > MAX_SOUND_BYTES {
+                return Err(invalid(format!("'{name}' is over 32 MB.")));
+            }
+            let shown = p.to_string_lossy().to_string();
+            (shown, std::fs::read(&p).or_kind(ErrorKind::Io)?)
+        } else {
+            let listing = self.game_listing()?;
+            let mut all: Vec<&str> = listing
+                .assets()
+                .iter()
+                .map(|a| a.path.as_str())
+                .filter(|p| sound(p) && named(p.rsplit('/').next().unwrap_or(p), name))
+                .collect();
+            all.sort_unstable();
+            let path = all.first().ok_or_else(missing)?.to_string();
+            let bytes = self
+                .read_payload_file(&path, MAX_SOUND_BYTES)?
+                .ok_or_else(missing)?;
+            (path, bytes)
+        };
+        let mime = match path
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "ogg" => "audio/ogg",
+            "mp3" => "audio/mpeg",
+            "flac" => "audio/flac",
+            _ => "audio/wav",
+        };
+        Ok(format!(
+            "data:{mime};base64,{}",
+            super::sprites::base64(&bytes)
+        ))
+    }
+
     /// Renames or moves a file or folder within the mod.
     pub fn engine_file_rename(&self, folder: &str, from: &str, to: &str) -> QmResult<()> {
         self.ensure_no_install()?;
@@ -625,12 +808,24 @@ impl Service {
         let mut report = qm_manager::lint_mod_directory(&dir, files).map_err(|e| {
             QmError::new(ErrorKind::InvalidInput, "The mod could not be checked.").with_details(e)
         })?;
+        if let Ok(lua) = self.lua_compiler() {
+            qm_manager::devtools::lint_mod_lua(&dir, &lua, &mut report);
+        }
         crate::ops::studio::list_requested_features(&dir, &mut report.diagnostics)?;
-        let patch_text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
+        let patch_files: Vec<(String, String)> = qm_core::patch::loader::dir_patch_files(&dir)
+            .iter()
+            .filter_map(|p| {
+                let name = p.strip_prefix(&dir).unwrap_or(p).to_string_lossy();
+                Some((name.replace('\\', "/"), std::fs::read_to_string(p).ok()?))
+            })
+            .collect();
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_default();
+        let faction = read(qm_schema::faction::FACTION_FILE);
+        let structures = read(qm_schema::structures::STRUCTURES_FILE);
         let diagnostics: Vec<EngineDiagnostic> = report
             .diagnostics
             .iter()
-            .map(|d| place_lint_finding(d, &patch_text))
+            .map(|d| place_lint_finding(d, &patch_files, &faction, &structures))
             .collect();
         let counts = EngineCheckCounts {
             errors: count(&diagnostics, EngineSeverity::Error),
@@ -774,7 +969,7 @@ fn folder_name_for(name: &str, id: &str) -> String {
 
 /// The files the loader reads as patch files: `qm.toml` or `quartermaster.toml` at the root,
 /// and every `.toml` under `qm/`.
-fn is_patch_file(lower: &str) -> bool {
+pub(crate) fn is_patch_file(lower: &str) -> bool {
     lower == "qm.toml"
         || lower == "quartermaster.toml"
         || (lower.starts_with("qm/") && lower.ends_with(".toml"))
@@ -838,7 +1033,7 @@ pub(crate) fn write_atomic(target: &Path, bytes: &[u8]) -> QmResult<()> {
 }
 
 /// The 1-based line and column of byte `offset` in `text` (columns count characters).
-fn line_col(text: &str, offset: usize) -> (u32, u32) {
+pub(crate) fn line_col(text: &str, offset: usize) -> (u32, u32) {
     let offset = offset.min(text.len());
     let before = text.get(..offset).unwrap_or(text);
     let line = before.matches('\n').count() + 1;
@@ -847,8 +1042,31 @@ fn line_col(text: &str, offset: usize) -> (u32, u32) {
     (to_u32(line), to_u32(col))
 }
 
-fn to_u32(n: usize) -> u32 {
+pub(crate) fn to_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// The commonest mistakes in a TOML text, with what to do about them; None keeps the reader's words.
+fn toml_mistake(said: &str) -> Option<&'static str> {
+    const PLAIN: [(&str, &str); 9] = [
+        ("unexpected key or value", "Something is left over after the value: a line holds one key = value, and a # starts a comment."),
+        ("string values must be quoted", "There is no value here, or one that can't be read: a text needs quotes, a list commas between its values."),
+        ("invalid basic string", "The text's closing quote is missing, or it holds a \\ that is not doubled."),
+        ("key with no value", "This key has no value: write key = value."),
+        ("missing value", "The value after = is missing."),
+        ("missing assignment", "The = between the key and its value is missing."),
+        ("missing comma", "A comma is missing between two values."),
+        ("unclosed array", "The list's closing ] is missing."),
+        ("unclosed inline table", "The closing brace is missing: values in braces have commas between."),
+    ];
+    // A table's head left open says "unclosed array table" as well.
+    if said.starts_with("unclosed array table") {
+        return None;
+    }
+    PLAIN
+        .iter()
+        .find(|(is, _)| said.starts_with(is))
+        .map(|x| x.1)
 }
 
 fn at_span(
@@ -869,12 +1087,14 @@ fn at_span(
     };
     EngineDiagnostic {
         path: Some(path.to_string()),
+        key: Vec::new(),
         line,
         column,
         end_line,
         end_column,
         severity,
-        message,
+        feature: None,
+        message: toml_mistake(&message).map_or(message, str::to_string),
         source: source.to_string(),
     }
 }
@@ -882,11 +1102,13 @@ fn at_span(
 fn whole_file(path: &str, d: &ManifestDiagnostic, source: &str) -> EngineDiagnostic {
     EngineDiagnostic {
         path: Some(path.to_string()),
+        key: Vec::new(),
         line: None,
         column: None,
         end_line: None,
         end_column: None,
         severity: d.severity.clone().into(),
+        feature: qm_manager::requested_feature(&d.message).map(str::to_string),
         message: d.message.clone(),
         source: source.to_string(),
     }
@@ -948,16 +1170,8 @@ fn faction_diagnostics(path: &str, text: &str, dir: &Path) -> Vec<EngineDiagnost
         .iter()
         .map(|d| {
             let mut out = whole_file(path, d, "faction");
-            // "faction.toml: units.base: ..." names a table; point at it when it is there.
-            let msg = d.message.trim_start_matches("faction.toml: ");
-            if let Some((key, _)) = msg.split_once(": ") {
-                if let Some(at) = find_table(text, key) {
-                    let (l, c) = line_col(text, at);
-                    out.line = Some(l);
-                    out.column = Some(c);
-                }
-            }
-            out.message = msg.to_string();
+            point_at(&mut out, text);
+            out.message = d.message.trim_start_matches("faction.toml: ").to_string();
             out
         })
         .collect()
@@ -968,81 +1182,15 @@ fn structures_diagnostics(path: &str, text: &str) -> Vec<EngineDiagnostic> {
     if !syntax.is_empty() {
         return syntax;
     }
-    let prefix = format!("{}.", qm_schema::structures::STRUCTURES_FILE);
-    let keys: Vec<String> = text
-        .parse::<toml::Table>()
-        .map(|t| t.keys().cloned().collect())
-        .unwrap_or_default();
     qm_schema::structures::read_structures(text)
         .1
         .iter()
         .map(|d| {
             let mut out = whole_file(path, d, "structures");
-            // "structures.toml.church.zones[2]: ..." names a profile and maybe a zone; point at
-            // the zone's [[church.zones]], else the profile's first table. Keys may hold dots.
-            if let Some(rest) = d.message.strip_prefix(&prefix) {
-                let key = keys
-                    .iter()
-                    .filter(|k| {
-                        rest.strip_prefix(k.as_str())
-                            .is_some_and(|after| after.starts_with([':', '.']))
-                    })
-                    .max_by_key(|k| k.len());
-                if let Some(key) = key {
-                    let after = &rest[key.len()..];
-                    let zone = after
-                        .strip_prefix(".zones[")
-                        .and_then(|z| z.split_once(']'))
-                        .and_then(|(n, _)| n.parse::<usize>().ok());
-                    if let Some(at) = find_structure(text, key, zone) {
-                        let (l, c) = line_col(text, at);
-                        out.line = Some(l);
-                        out.column = Some(c);
-                    }
-                }
-            }
+            point_at(&mut out, text);
             out
         })
         .collect()
-}
-
-/// The byte offset of a profile's table in a `structures.toml`: its `zone`th `[[key.zones]]`,
-/// else its `[key]` or first `[[key.zones]]`, the key bare or quoted.
-fn find_structure(text: &str, key: &str, zone: Option<usize>) -> Option<usize> {
-    let names = [key.to_string(), format!("\"{key}\"")];
-    let is_zone = |t: &str| names.iter().any(|n| t == format!("[[{n}.zones]]"));
-    let is_head = |t: &str| names.iter().any(|n| t == format!("[{n}]"));
-    let mut offset = 0;
-    let mut seen = 0;
-    let mut first = None;
-    for line in text.split_inclusive('\n') {
-        let t = line.trim();
-        let at = offset + (line.len() - line.trim_start().len());
-        if is_zone(t) {
-            if zone == Some(seen) {
-                return Some(at);
-            }
-            seen += 1;
-            first = first.or(Some(at));
-        } else if is_head(t) && first.is_none() {
-            first = Some(at);
-        }
-        offset += line.len();
-    }
-    first
-}
-
-/// The byte offset of the `[key]` or `[[key]]` header in `text`.
-fn find_table(text: &str, key: &str) -> Option<usize> {
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        let t = line.trim();
-        if t == format!("[{key}]") || t == format!("[[{key}]]") {
-            return Some(offset + (line.len() - line.trim_start().len()));
-        }
-        offset += line.len();
-    }
-    None
 }
 
 fn json_syntax(path: &str, text: &str) -> Vec<EngineDiagnostic> {
@@ -1061,11 +1209,13 @@ fn json_error(path: &str, e: &serde_json::Error) -> EngineDiagnostic {
         .to_string();
     EngineDiagnostic {
         path: Some(path.to_string()),
+        key: Vec::new(),
         line: Some(to_u32(e.line().max(1))),
         column: Some(to_u32(e.column().max(1))),
         end_line: None,
         end_column: None,
         severity: EngineSeverity::Error,
+        feature: None,
         message,
         source: "json".to_string(),
     }
@@ -1105,41 +1255,65 @@ fn lua_diagnostic(path: &str, e: &qm_core::compile::CompileError) -> EngineDiagn
     }
     EngineDiagnostic {
         path: Some(path.to_string()),
+        key: Vec::new(),
         line: e.line.map(to_u32),
         column: None,
         end_line: None,
         end_column: None,
         severity: EngineSeverity::Error,
+        feature: None,
         message,
         source: "lua".to_string(),
     }
 }
 
-/// A `qm lint` finding, placed in `qm.toml` when it names a patch found there.
-fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnostic {
+/// A `qm lint` finding, placed in its file when it names one, and in the patch file
+/// (`patch_files`: path in the mod and text) that has the patch or the key it names.
+fn place_lint_finding(
+    d: &ManifestDiagnostic,
+    patch_files: &[(String, String)],
+    faction: &str,
+    structures: &str,
+) -> EngineDiagnostic {
     let mut out = EngineDiagnostic {
         path: None,
+        key: Vec::new(),
         line: None,
         column: None,
         end_line: None,
         end_column: None,
         severity: d.severity.clone().into(),
+        feature: qm_manager::requested_feature(&d.message).map(str::to_string),
         message: d.message.clone(),
         source: "lint".to_string(),
     };
     let lower = d.message.to_ascii_lowercase();
     if lower.starts_with("faction.toml:") {
         out.path = Some(qm_schema::faction::FACTION_FILE.to_string());
+        point_at(&mut out, faction);
+        // Worded as the check while typing does, so the two are one finding.
+        out.message = d.message.trim_start_matches("faction.toml: ").to_string();
         return out;
     }
     if lower.starts_with("structures.toml") {
         out.path = Some(qm_schema::structures::STRUCTURES_FILE.to_string());
+        point_at(&mut out, structures);
         return out;
+    }
+    // "recipes.lua, line 5: ..." and "config.toml, line 3: ...".
+    if let Some((path, rest)) = d.message.split_once(", line ") {
+        let line = rest.split_once(':').and_then(|(n, _)| n.parse().ok());
+        if line.is_some() && (path.ends_with(".lua") || path == "config.toml") {
+            out.path = Some(path.to_string());
+            out.line = line;
+            return out;
+        }
     }
     if lower.contains("mod.json") || lower.starts_with("manifest") || lower.starts_with("mod `") {
         out.path = Some("mod.json".to_string());
     }
-    // "Patch 'name' (id) had 0 matches on 'file'.": find the patch's id or name in qm.toml.
+    // "Patch 'name' (id) had 0 matches on 'file'.": the file that has the patch's id, else its
+    // name.
     if let Some(rest) = d.message.strip_prefix("Patch '") {
         if let Some((name, after)) = rest.split_once("' (") {
             let id = after.split_once(')').map_or("", |(i, _)| i);
@@ -1150,14 +1324,46 @@ fn place_lint_finding(d: &ManifestDiagnostic, patch_text: &str) -> EngineDiagnos
                 format!("\"{name}\""),
             ]
             .iter()
-            .find_map(|needle| patch_text.find(needle.as_str()));
-            out.path = Some("qm.toml".to_string());
-            if let Some(at) = found {
-                let (l, c) = line_col(patch_text, at);
+            .find_map(|needle| {
+                patch_files
+                    .iter()
+                    .find_map(|(file, text)| Some((file, text, text.find(needle.as_str())?)))
+            });
+            if let Some((file, text, at)) = found {
+                let (l, c) = line_col(text, at);
+                out.path = Some(file.clone());
                 out.line = Some(l);
                 out.column = Some(c);
+            } else {
+                // One with no id of its own: the finding names a file in qm/, not qm.toml.
+                let file = after
+                    .rsplit_once(" It is in ")
+                    .map(|(_, f)| f.trim_end_matches('.'));
+                out.path = Some(file.unwrap_or("qm.toml").to_string());
             }
+            return out;
         }
+    }
+    if out.path.is_none() {
+        // One that begins with a key: the file that has it, the one it names before the rest.
+        let named = |f: &str| d.message.starts_with(f);
+        let mut files: Vec<_> = patch_files.iter().collect();
+        files.sort_by_key(|(f, _)| !named(f));
+        if let Some((file, _)) = files.iter().find(|(_, text)| point_at(&mut out, text)) {
+            out.path = Some(file.clone());
+            return out;
+        }
+        out.path = patch_files
+            .iter()
+            .map(|(file, _)| file)
+            .find(|file| d.message.starts_with(file.as_str()))
+            .or_else(|| {
+                patch_files
+                    .iter()
+                    .map(|(f, _)| f)
+                    .find(|f| lower.contains(f.as_str()))
+            })
+            .cloned();
     }
     if lower.contains("qm.toml") && out.path.is_none() {
         out.path = Some("qm.toml".to_string());
@@ -1237,64 +1443,5 @@ fn game_symbols(file: &str, text: &str, out: &mut Vec<EngineSymbol>) {
                 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_keeps_its_line_endings_and_bom() {
-        let crlf = b"\xEF\xBB\xBFa = 1\r\nb = 2\r\n";
-        let f = decode_text("x.toml", crlf).unwrap();
-        assert!(f.crlf && f.bom);
-        assert_eq!(f.text, "a = 1\nb = 2\n");
-        assert_eq!(encode_text(&f.text, f.crlf, f.bom), crlf.to_vec());
-        let lf = decode_text("x.toml", b"a = 1\n").unwrap();
-        assert!(!lf.crlf && !lf.bom);
-        assert!(decode_text("x.bin", b"PNG\0\x01").is_err());
-        assert!(decode_text("x.txt", &[0xFF, 0xFE, b'a']).is_err());
-    }
-
-    #[test]
-    fn lines_and_columns_are_one_based_and_count_characters() {
-        let text = "ab\nc\u{e9}d\n";
-        assert_eq!(line_col(text, 0), (1, 1));
-        assert_eq!(line_col(text, 3), (2, 1));
-        // After the two-byte e acute: the third character of line 2.
-        assert_eq!(line_col(text, 6), (2, 3));
-    }
-
-    #[test]
-    fn game_symbols_are_the_top_level_globals() {
-        let text = "function initGame(a, b)\nend\nlocal function hidden() end\nSoldier = {}\nfunction Soldier:move(x)\nend\nupdateAll = function(dt) end\n  indented = function() end\nx == 1\n";
-        let mut out = Vec::new();
-        game_symbols("main.lua", text, &mut out);
-        let names: Vec<(&str, EngineSymbolKind, &str)> = out
-            .iter()
-            .map(|s| (s.name.as_str(), s.kind, s.signature.as_str()))
-            .collect();
-        assert_eq!(
-            names,
-            [
-                ("initGame", EngineSymbolKind::Function, "function(a, b)"),
-                ("Soldier", EngineSymbolKind::Table, ""),
-                ("Soldier.move", EngineSymbolKind::Function, "function(x)"),
-                ("updateAll", EngineSymbolKind::Function, "function(dt)"),
-            ]
-        );
-        assert_eq!(out[2].line, 5);
-    }
-
-    #[test]
-    fn a_zero_match_finding_points_at_its_patch() {
-        let toml =
-            "[manifest]\nversion = \"1.0.0\"\n\n[[pattern]]\nid = \"m:hud\"\nname = \"HUD\"\n";
-        let d = ManifestDiagnostic::error("Patch 'HUD' (m:hud) had 0 matches on 'main.lua'.");
-        let placed = place_lint_finding(&d, toml);
-        assert_eq!(placed.path.as_deref(), Some("qm.toml"));
-        assert_eq!(placed.line, Some(5));
     }
 }

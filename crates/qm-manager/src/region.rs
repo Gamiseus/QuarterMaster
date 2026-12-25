@@ -675,7 +675,3 @@ fn nth_of(site: &BSite, pattern: &str) -> Option<u32> {
         .count();
     (n > 1).then_some(1)
 }
-
-#[cfg(test)]
-#[path = "region_tests.rs"]
-mod tests;

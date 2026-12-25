@@ -55,6 +55,12 @@ export function versionText(text: string | null | undefined): { text: string; co
 /** An info note (`multi_match`): shown with its patch, never counted as a conflict. */
 export const isNote = (c: DetectedConflict): boolean => c.severity === "info";
 
+/** The conflicts that wait to be settled: no notes, and none the player set aside. */
+export function openConflicts(sim: Pick<SimulationOverview, "conflicts" | "dismissed_conflicts">): DetectedConflict[] {
+  const gone = new Set(sim.dismissed_conflicts ?? []);
+  return sim.conflicts.filter((c) => !isNote(c) && !gone.has(c.id));
+}
+
 /** Kinds with no patch record in a file: a module, a `[vars]` name, an image rule or a weapon tag. */
 const RECORDLESS = new Set(["duplicate_module", "shadowed_file", "var_collision", "same_key", "replaced_module_compile_error"]);
 

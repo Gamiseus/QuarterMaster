@@ -1,6 +1,8 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
+  import { words } from "../../../lib/engine/things";
+  import MakerFoot from "./MakerFoot.svelte";
   import { call, errorText } from "../../../lib/api";
   import { commands, type DebrisInfo, type DebrisSaved } from "../../../lib/bindings";
   import { cutPieces, defaultPrefix, pieceSizes, planPieces, solidOf, vehicleOf } from "../../../lib/engine/debris";
@@ -12,9 +14,9 @@
     url: string | null;
     name: string;
     path: string | null;
-    /** The game image it replaces (`shermanBody`), to guess the vehicle. */
+    /** The game global it is shown as (`shermanBody`), to guess the vehicle. */
     global: string | null;
-    /** Where that is written: "qm" for an image under assets/ in place of the game's. */
+    /** "qm" for an image under assets/ in place of the game's own; null for a new image. */
     target: string | null;
   }
 
@@ -115,10 +117,10 @@
 <Dialog bind:open title={t("modengine.debris_maker.make_debris")} description={t("modengine.debris_maker.intro", { name })} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label={t("modengine.debris_maker.sized_like_the_debris_of")} items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
+      <Select label={t("modengine.debris_maker.sized_like_the_debris_of")} items={vehicles.map((v) => ({ value: v, label: words(v) }))} bind:value={tag} />
       <label class="field">
         <span>{t("modengine.debris_maker.pieces")}</span>
-        <input type="number" min="1" max="40" bind:value={count} aria-label={t("modengine.debris_maker.how_many_pieces")} />
+        <input type="number" class="qm-field" min="1" max="40" bind:value={count} aria-label={t("modengine.debris_maker.how_many_pieces")} />
         <span class="qm-muted small">{t("modengine.debris_maker.game_has", { count: info?.pieces.length ?? "?" })}</span>
       </label>
       <label class="field">
@@ -126,7 +128,7 @@
         <input type="range" min="0" max="100" bind:value={roughness} aria-label={t("modengine.debris_maker.how_jagged_the_edges_are")} />
       </label>
       <label class="check">
-        <input type="checkbox" bind:checked={burnt} aria-label={t("modengine.debris_maker.burnt")} />
+        <input type="checkbox" class="qm-check" bind:checked={burnt} aria-label={t("modengine.debris_maker.burnt")} />
         <span>{t("modengine.debris_maker.burnt")}</span>
         <span class="qm-muted small">{t("modengine.debris_maker.darker_scorched_toward_the_middle")}</span>
       </label>
@@ -134,9 +136,9 @@
         label={t("modengine.debris_maker.ink")}
         items={[
           { value: 0, label: t("common.none") },
-          { value: 1, label: "1 pixel" },
-          { value: 2, label: "2 pixels" },
-          { value: 3, label: "3 pixels" },
+          { value: 1, label: t("modengine.maker.pixels", { count: 1 }) },
+          { value: 2, label: t("modengine.maker.pixels", { count: 2 }) },
+          { value: 3, label: t("modengine.maker.pixels", { count: 3 }) },
         ]}
         bind:value={ink}
       />
@@ -147,7 +149,7 @@
       </div>
       <label class="field">
         <span>{t("modengine.debris_maker.save_as")}</span>
-        <input type="text" bind:value={prefix} aria-label={t("modengine.debris_maker.file_name_before_the_number")} spellcheck="false" />
+        <input type="text" class="qm-field" bind:value={prefix} aria-label={t("modengine.debris_maker.file_name_before_the_number")} spellcheck="false" />
         <span class="qm-muted small">{t("modengine.debris_maker.files", { prefix })}</span>
       </label>
     </div>
@@ -162,34 +164,32 @@
     <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
-    <Button variant="primary" disabled={pieces.length === 0 || saving || !prefix.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? t("common.saving") : t("modengine.debris_maker.save", { count: pieces.length })}
-    </Button>
+    <MakerFoot files={pieces.map((_, i) => `${prefix.trim()}${i + 1}.png`)} label={t("modengine.debris_maker.save", { count: pieces.length })} disabled={pieces.length === 0 || !prefix.trim()} {saving} saved={saved !== null} onsave={() => void save()} onclose={() => (open = false)} />
   {/snippet}
 </Dialog>
 
 <style>
   .grid {
     display: grid;
-    grid-template-columns: minmax(14rem, 18rem) 1fr;
-    gap: var(--qm-space-4, 1rem);
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 17.2), calc(var(--qm-text-13) * 22.2)) 1fr;
+    gap: var(--qm-space-4);
   }
   .fields {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-3, 0.75rem);
+    gap: var(--qm-space-3);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: calc(var(--qm-text-13) * 0.3);
+    font-size: var(--qm-text-13);
   }
   .check {
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    column-gap: 0.5rem;
+    column-gap: calc(var(--qm-text-13) * 0.6);
   }
   .check .small {
     grid-column: 2;
@@ -197,24 +197,24 @@
   .row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: calc(var(--qm-text-13) * 0.6);
   }
   .pieces {
     display: flex;
     flex-wrap: wrap;
     align-content: flex-start;
-    gap: 0.5rem;
-    padding: 0.5rem;
-    min-height: 12rem;
-    max-height: 26rem;
+    gap: calc(var(--qm-text-13) * 0.6);
+    padding: calc(var(--qm-text-13) * 0.6);
+    min-height: calc(var(--qm-text-13) * 14.8);
+    max-height: calc(var(--qm-text-13) * 32);
     overflow: auto;
     border-radius: var(--qm-radius-md, 6px);
-    background: repeating-conic-gradient(var(--qm-surface-2, #2a2a2a) 0% 25%, var(--qm-surface-1, #1e1e1e) 0% 50%) 50% / 16px 16px;
+    background: repeating-conic-gradient(var(--qm-raised) 0% 25%, var(--qm-canvas) 0% 50%) 50% / 16px 16px;
   }
   /* Each piece in a tile, small ones shown bigger (pixels kept sharp). */
   .pieces img {
-    width: 5rem;
-    height: 5rem;
+    width: calc(var(--qm-text-13) * 6.2);
+    height: calc(var(--qm-text-13) * 6.2);
     object-fit: contain;
     image-rendering: pixelated;
   }

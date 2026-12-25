@@ -100,8 +100,13 @@ pub fn about_lua(mods: &[AboutMod]) -> String {
 /// The patches that inject QM.Menu and QM.Input with the mods' options, cards, pages, keybinds
 /// and own screens, when a loaded mod has a config. QuarterMaster's page in the game's menus,
 /// which shows them, is in the code QuarterMaster adds to main.lua (`QM_RUNTIME_FOOTER_PAYLOAD`).
-pub fn build_menu_patches(configs: &[LoadedModConfig]) -> Vec<Patch> {
-    if configs.is_empty() {
+pub fn build_menu_patches(
+    configs: &[LoadedModConfig],
+    mods: &[crate::patch::plan::ModMeta],
+) -> Vec<Patch> {
+    // The keys of QM.Hud's buttons are keybinds too.
+    let hud = qm_schema::faction::vanilla::HUD_FEATURE;
+    if configs.is_empty() && !mods.iter().any(|m| m.features.contains(hud)) {
         return Vec::new();
     }
     let compiled_lua = compile_menu_configs(configs);
@@ -200,7 +205,3 @@ pub fn build_menu_patches(configs: &[LoadedModConfig]) -> Vec<Patch> {
         ),
     ]
 }
-
-#[cfg(test)]
-#[path = "menu_tests.rs"]
-mod menu_tests;

@@ -1,12 +1,16 @@
 <script lang="ts">
   import { qm, t } from "../lib/i18n.svelte";
   import { jobs } from "../lib/stores/jobs.svelte";
-  import { toasts, type Toast, type ToastAction } from "../lib/stores/toasts.svelte";
+  import { sidebar } from "../lib/stores/sidebar.svelte";
+  import { isPlain, toasts, type Toast, type ToastAction } from "../lib/stores/toasts.svelte";
   import { IconClose } from "./icons";
   import { Badge, Button, IconButton, ProgressBar } from "./ui";
 
-  const BADGE = $derived({ info: t("settings.appearance_card.sample_info"), error: t("modengine.common.error"), progress: t("toasts.working") });
-  const TONE = { info: "info", error: "danger", progress: "neutral" } as const;
+  /** Whether the window has a line of its own for plain messages. */
+  let { line = false }: { line?: boolean } = $props();
+
+  const shown = $derived(line ? toasts.items.filter((x) => !isPlain(x)) : toasts.items);
+  const KIND = $derived({ info: t("settings.appearance_card.sample_info"), error: t("modengine.common.error"), progress: t("toasts.working") });
 
   function jobOf(toast: Toast) {
     return toast.tone === "progress" ? jobs.list.find((j) => j.id === toast.jobId) : undefined;
@@ -45,17 +49,15 @@
   {/each}
 {/snippet}
 
-<div class="toasts" popover={topLayer ? "manual" : undefined} bind:this={list} aria-live="polite">
-  {#each toasts.items as toast (toast.id)}
+<div class={["toasts", { floating: sidebar.folded }]} bind:clientHeight={() => toasts.height, (h) => (toasts.height = h)} popover={topLayer ? "manual" : undefined} bind:this={list} aria-live="polite">
+  {#each shown as toast (toast.id)}
     {@const actions = [...(toast.action ? [toast.action] : []), ...(toast.actions ?? [])]}
     <div class="toast" class:error={toast.tone === "error"} role={toast.tone === "error" ? "alert" : "status"}>
       <div class="row">
-        <Badge tone={TONE[toast.tone]}>{BADGE[toast.tone]}</Badge>
-        <p class="message">{qm(toast.message)}</p>
-        {#if actions.length === 1}{@render buttons(toast, actions)}{/if}
+        <p class="message"><span class="qm-visually-hidden">{KIND[toast.tone]}: </span>{#if toast.tone === "error"}<Badge tone="danger">{""}</Badge>{/if}{qm(toast.message)}</p>
         <IconButton icon={IconClose} label={t("common.dismiss")} onclick={() => toasts.dismiss(toast.id)} />
       </div>
-      {#if actions.length > 1}
+      {#if actions.length > 0}
         <div class="choices">{@render buttons(toast, actions)}</div>
       {/if}
       {#if toast.tone === "progress"}
@@ -76,44 +78,61 @@
 </div>
 
 <style>
+  /* An open dialog keeps clear of the notices, which lie above it (Dialog). */
+  :global(:root:has(.toasts .toast)) {
+    --qm-notice-w: calc(var(--qm-sidebar-w-open) + var(--qm-space-3));
+  }
+
+  :global(:root:has(.toasts.floating .toast)) {
+    --qm-notice-w: calc(var(--qm-sidebar-w) + var(--qm-detail-w) + var(--qm-space-5));
+  }
+
   .toasts {
     position: fixed;
-    inset: auto var(--qm-space-4) var(--qm-space-4) auto;
+    inset: auto auto calc(var(--qm-row-h) + 9px + var(--qm-notice-up, 0px)) 0;
     z-index: var(--qm-z-toast);
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-2);
-    width: calc(var(--qm-detail-w) + var(--qm-space-2));
+    width: var(--qm-sidebar-w-open);
+    max-height: 50vh;
     /* Undo the browser's popover box. */
     margin: 0;
     padding: 0;
-    overflow: visible;
+    overflow: visible auto;
     border: 0;
-    background: transparent;
+    background: var(--qm-popover);
     color: inherit;
   }
 
+  /* Beside the folded pane they stand on their own, clear of the page's bottom line. */
+  .toasts.floating {
+    inset: auto auto calc(2 * var(--qm-row-h) + var(--qm-space-2)) calc(var(--qm-sidebar-w) + var(--qm-space-2));
+    width: calc(var(--qm-detail-w) + var(--qm-space-2));
+    max-height: 80vh;
+  }
+
+  .toasts.floating:has(.toast) {
+    outline: 1px solid var(--qm-menu-edge);
+  }
+
   .toast {
-    padding: var(--qm-space-3);
-    border: 1px solid var(--qm-border);
-    border-left: 3px solid var(--qm-accent);
-    border-radius: var(--qm-radius-md);
-    background: var(--qm-popover);
+    padding: 10px var(--qm-space-2) 10px var(--qm-space-4);
+    box-shadow: inset 0 1px var(--qm-border);
     color: var(--qm-text);
     font-size: var(--qm-text-13);
   }
 
-  .toast.error {
-    border-left-color: var(--qm-danger);
-  }
-
   .row {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--qm-space-2);
   }
 
-  /* A long word (a URL, a path) wraps inside the toast, so the buttons and Dismiss stay in it. */
+  .row > :global(button) {
+    margin-top: -4px;
+  }
+
+  /* A long word (a URL, a path) wraps inside the notice, so the buttons and Dismiss stay in it. */
   .message {
     flex: 1;
     min-width: 0;
@@ -121,21 +140,20 @@
     overflow-wrap: anywhere;
   }
 
-  .row > :global(:is(button, .badge)) {
-    flex: none;
+  .error .message {
+    color: var(--qm-danger);
   }
 
-  /* Several buttons get a line of their own, so the message keeps its width. */
   .choices {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: var(--qm-space-2);
+    gap: 6px;
     margin-top: var(--qm-space-2);
   }
 
   .toasts :global(.progress) {
-    margin-top: var(--qm-space-2);
+    margin: var(--qm-space-2) var(--qm-space-2) 0 0;
+    width: calc(100% - var(--qm-space-2));
   }
 
   .step {

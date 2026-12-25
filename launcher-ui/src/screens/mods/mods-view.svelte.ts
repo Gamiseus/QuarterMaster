@@ -1,70 +1,89 @@
 import type { FilterChip } from "../../lib/modlist/filter";
-import { app } from "../../lib/stores/app.svelte";
+import { app, type Page } from "../../lib/stores/app.svelte";
+import { openConflicts } from "../../lib/patches/explain";
 import { catalog } from "../../lib/stores/catalog.svelte";
+import { loadOrder } from "../../lib/stores/loadorder.svelte";
 import { patchView } from "../../lib/stores/patchview.svelte";
 import { selection } from "../../lib/stores/selection.svelte";
 
-/** Which Mods tab and detail tab are showing; other screens jump here through `openBrowse` / `openMod`. */
+/** Which tab of a mod is showing; other screens jump here through `openBrowse` / `openMod`. */
 export const modsView = $state({
-  tab: "installed" as "installed" | "browse" | "patches",
   detailTab: "overview",
-  /** Filter chips the Installed tab applies once on its next render, then clears. */
+  /** Filter chips the list of mods applies once on its next render, then clears. */
   showChips: null as FilterChip[] | null,
+  /** The Add mod dialog is open. */
+  adding: false,
 });
 
-/** The tab state is set at once; the screen changes once the Mod Engine has no unsaved edits left. */
-function showMods(): void {
-  void app.goTo("launcher", "mods");
+/** The page changes once QM Engine has no unsaved edits left. */
+function show(page: Page): void {
+  app.goTo(page);
 }
 
-/** Opens the Browse tab, optionally searching for `text`. */
+/** Opens Browse, optionally searching for `text`. */
 export function openBrowse(text?: string): void {
-  showMods();
-  modsView.tab = "browse";
+  show("browse");
   if (text !== undefined) catalog.setText(text, true);
 }
 
-/** Opens the Installed tab with `id` selected and its detail panel on `tab`. */
+/** Opens Mods with `id` selected and its detail panel on `tab`. */
 export function openMod(id: string, tab: string): void {
-  showMods();
-  modsView.tab = "installed";
+  show("mods");
   selection.selected = new Set([id]);
   selection.focused = id;
   modsView.detailTab = tab;
 }
 
-/** Opens the Installed tab showing only mods with updates. */
+/** Opens Mods showing only mods with updates. */
 export function openUpdates(): void {
-  showMods();
-  modsView.tab = "installed";
+  show("mods");
   modsView.showChips = ["updates"];
 }
 
-/** Opens the Patches tab with `patchId` and the first file it changes selected. */
+/** Opens Patches with `patchId` and the first file it changes selected. */
 export function openPatch(patchId: string): void {
-  showMods();
-  modsView.tab = "patches";
+  show("patches");
   void patchView.openPatch(patchId);
 }
 
-/** Opens the Patches tab as it was. */
-export function openPatches(): void {
-  showMods();
-  modsView.tab = "patches";
+/** The conflict `openConflict` showed last. */
+let shown: string | null = null;
+
+/** Opens Patches at a conflict: the first in the order of the files, then the next one each time. */
+export function openConflict(): void {
+  const again = app.page === "patches" && patchView.view === "changes";
+  show("patches");
+  const sim = loadOrder.simulation;
+  if (sim.status !== "ready") return;
+  const files = sim.data.file_stats.map((s) => s.target_file);
+  // One with no file to show stands in the notes over every view.
+  const list = openConflicts(sim.data)
+    .filter((c) => files.includes(c.target_file))
+    .sort((a, b) => files.indexOf(a.target_file) - files.indexOf(b.target_file));
+  patchView.view = "changes";
+  if (list.length === 0) return;
+  const c = list[again ? (list.findIndex((x) => x.id === shown) + 1) % list.length : 0];
+  shown = c.id;
+  patchView.selectFile(c.target_file);
+  if (c.patch_a_id) patchView.selectPatch(c.patch_a_id);
+  patchView.asked = true;
 }
 
-/** Opens the Patches tab on `file`'s patch order. */
+/** Opens Patches as it was. */
+export function openPatches(): void {
+  show("patches");
+}
+
+/** Opens Patches on `file`'s patch order. */
 export function openPatchOrder(file: string): void {
-  showMods();
-  modsView.tab = "patches";
+  show("patches");
   patchView.selectFile(file);
   patchView.view = "order";
   patchView.orderScope = "file";
 }
 
-/** Opens the Patches tab on the Fixes view. */
+/** Opens Patches on the Fixes view. */
 export function openFixes(): void {
-  showMods();
-  modsView.tab = "patches";
+  show("patches");
   patchView.view = "fixes";
 }

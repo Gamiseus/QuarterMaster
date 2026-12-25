@@ -3,7 +3,7 @@
   import { call } from "../../lib/api";
   import { loadOrder } from "../../lib/stores/loadorder.svelte";
   import { commands, type SwitchPreview } from "../../lib/bindings";
-  import { Button, Dialog, StencilHeading } from "../../components/ui";
+  import { Button, Dialog, Heading } from "../../components/ui";
   import { app } from "../../lib/stores/app.svelte";
   import { mods } from "../../lib/stores/mods.svelte";
   import { prelaunch } from "../../lib/stores/prelaunch.svelte";
@@ -82,7 +82,7 @@
       {/if}
       {#if preview.added_mods.length > 0}
         <section aria-label={t("profiles.switch_preview_dialog.mods_added")}>
-          <StencilHeading level={3}>{t("profiles.switch_preview_dialog.added", { count: preview.added_mods.length })}</StencilHeading>
+          <Heading level={3}>{t("profiles.switch_preview_dialog.added", { count: preview.added_mods.length })}</Heading>
           <ul>
             {#each preview.added_mods as id (id)}
               <li>{modName(id)}</li>
@@ -92,7 +92,7 @@
       {/if}
       {#if preview.removed_mods.length > 0}
         <section aria-label={t("profiles.switch_preview_dialog.mods_removed")}>
-          <StencilHeading level={3}>{t("profiles.switch_preview_dialog.removed", { count: preview.removed_mods.length })}</StencilHeading>
+          <Heading level={3}>{t("profiles.switch_preview_dialog.removed", { count: preview.removed_mods.length })}</Heading>
           <ul>
             {#each preview.removed_mods as id (id)}
               <li>{modName(id)}</li>

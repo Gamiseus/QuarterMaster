@@ -222,6 +222,6 @@
   }
 
   .preview {
-    height: 240px;
+    height: clamp(12em, 34vh, 30em);
   }
 </style>

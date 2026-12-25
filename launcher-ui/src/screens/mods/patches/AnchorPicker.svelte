@@ -145,9 +145,9 @@
     <RadioGroup label={t("mods.anchor_picker.which_place_to_move")} items={siteItems} bind:value={() => siteIndex, setSite} />
   {/if}
   {#if picked?.kind !== "edge"}
-    <div class="positions" role="group" aria-label={t("mods.anchor_picker.where_the_code_goes")}>
-      <Button size="sm" variant={position === "before" ? "secondary" : "ghost"} aria-pressed={position === "before"} onclick={() => setPosition("before")}>{t("mods.anchor_picker.before_the_line")}</Button>
-      <Button size="sm" variant={position === "after" ? "secondary" : "ghost"} aria-pressed={position === "after"} onclick={() => setPosition("after")}>{t("mods.anchor_picker.after_the_line")}</Button>
+    <div class="qm-segments" role="group" aria-label={t("mods.anchor_picker.where_the_code_goes")}>
+      <Button size="sm" variant="ghost" aria-pressed={position === "before"} onclick={() => setPosition("before")}>{t("mods.anchor_picker.before_the_line")}</Button>
+      <Button size="sm" variant="ghost" aria-pressed={position === "after"} onclick={() => setPosition("after")}>{t("mods.anchor_picker.after_the_line")}</Button>
     </div>
   {/if}
   {#if region}
@@ -231,7 +231,6 @@
     font-size: var(--qm-text-13);
   }
 
-  .positions,
   .result {
     display: flex;
     flex-wrap: wrap;
@@ -305,12 +304,12 @@
 
   .why {
     font-family: var(--qm-font-sans);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     font-style: normal;
   }
 
   .preview {
-    height: 220px;
+    height: clamp(12em, 34vh, 30em);
   }
   .replaces {
     margin: 0;

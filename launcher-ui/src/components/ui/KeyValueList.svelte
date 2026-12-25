@@ -32,7 +32,7 @@
   }
 </script>
 
-<!-- Label and value pairs: a muted label column and a value column, one hairline per row. -->
+<!-- Label and value pairs: a muted label column and a value column. -->
 <ul class={["qm-kv", className]} aria-label={label}>
   {#each items as item (item.label)}
     <li class="row">
@@ -58,6 +58,7 @@
   .qm-kv {
     display: flex;
     flex-direction: column;
+    gap: 5px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -67,18 +68,13 @@
   .row {
     display: grid;
     grid-template-columns: var(--qm-kv-key-w) minmax(0, 1fr);
-    gap: var(--qm-space-3);
+    gap: 0 var(--qm-space-4);
     align-items: baseline;
-    padding: var(--qm-space-2) 0;
-    border-bottom: 1px solid var(--qm-border);
-  }
-
-  .row:last-child {
-    border-bottom: 0;
   }
 
   .key {
     color: var(--qm-text-muted);
+    overflow-wrap: anywhere;
   }
 
   .value {
@@ -101,6 +97,6 @@
   }
 
   .copy:hover {
-    color: var(--qm-accent-text);
+    text-decoration-style: solid;
   }
 </style>

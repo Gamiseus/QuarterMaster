@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "QuarterMaster commands, the minimal window controls for the main window (destroy closes it after the unsaved-edits question).",
-  "windows": ["main"],
+  "description": "QuarterMaster commands, the minimal window controls for both windows (destroy closes it after the unsaved-edits question).",
+  "windows": ["main", "engine"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

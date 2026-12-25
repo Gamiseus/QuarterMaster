@@ -62,52 +62,61 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-4);
     min-height: 0;
+    overflow-y: auto;
+    container-type: size;
   }
 
-  /* Health and crashes sit side by side at the same height, each capped at 40% of the screen (half in a tall window). */
-  /* The cards give way before the log does: they scroll inside, and the log keeps enough
-     height to read (more than 200px of lines at 1280x800). */
+  /* The crashes, and the checks beside them. They give way before the log does: each scrolls. */
   .top {
-    flex: 0 1 auto;
-    min-height: 0;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: 0 1 auto;
     grid-template-rows: minmax(0, auto);
-    gap: var(--qm-space-4);
-    /* Both cards are as tall as the taller one: no gap under the shorter. */
-    align-items: stretch;
-  }
-
-  .top :global(:is(.health, .crashes)) {
-    display: flex;
-    flex-direction: column;
-    max-height: 40vh;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    max-height: 62%;
     min-height: 0;
   }
 
-  /* A taller window has the room: the log below still keeps more than a third of it. */
-  @media (min-height: 780px) {
-    .top :global(:is(.health, .crashes)) {
-      max-height: 50vh;
-    }
+  .top > :global(:first-child) {
+    border-right: 1px solid var(--qm-border);
   }
 
   .diag :global(.console) {
-    flex: 1 0 21rem;
+    flex: 1 0 13em;
+    min-height: 0;
+    border-top: 1px solid var(--qm-border);
   }
 
-  /* A short window (700 high): the log keeps six lines or so, so the cards above can show
-     more than their first check. */
-  @media (max-height: 779px) {
-    .diag :global(.console) {
-      flex-basis: 15rem;
+  /* No room beside each other (large text): under one another. */
+  @container (max-width: 44em) {
+    .top {
+      grid-template-rows: auto auto;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .top > :global(:first-child) {
+      border-right: 0;
     }
   }
 
-  .top :global(.card-scroll) {
-    flex: 0 1 auto;
-    min-height: 0;
+  /* Too little room for each to scroll by itself: all of it on one page that scrolls. */
+  @container (max-width: 44em) or (max-height: 28em) {
+    .top {
+      flex: none;
+      max-height: none;
+    }
+
+    .diag :global(.console) {
+      flex: 1 0 20em;
+    }
+
+    .top > :global(*) {
+      min-height: auto;
+    }
+
+    .top :global(.card-scroll) {
+      flex: none;
+      overflow: visible;
+    }
   }
 </style>

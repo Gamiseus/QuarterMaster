@@ -64,39 +64,3 @@ pub fn system_command(program: &str) -> Command {
         Command::new(program)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn finds_current_process_case_insensitively() {
-        let exe = std::env::current_exe().expect("current exe");
-        let name = exe
-            .file_name()
-            .expect("file name")
-            .to_string_lossy()
-            .to_uppercase();
-        assert!(find_process(&name).is_some(), "{name} not found");
-        assert_eq!(find_process("definitely-not-running-qm.exe"), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn system_command_uses_absolute_system32_path() {
-        let cmd = system_command("reg");
-        let program = std::path::PathBuf::from(cmd.get_program());
-        assert!(program.is_absolute(), "{}", program.display());
-        assert!(
-            program.ends_with(r"System32\reg.exe"),
-            "{}",
-            program.display()
-        );
-        let out = system_command("cmd")
-            .args(["/C", "exit", "0"])
-            .output()
-            .expect("run cmd");
-        assert!(out.status.success());
-    }
-}

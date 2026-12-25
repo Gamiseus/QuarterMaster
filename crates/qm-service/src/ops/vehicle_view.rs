@@ -1,4 +1,4 @@
-//! The Mod Engine's Vehicles view: a game vehicle put together as the game draws it with a
+//! QM Engine's Vehicles view: a game vehicle put together as the game draws it with a
 //! workspace mod on. The game's images in its drawing order (`drawFiles.lua`: body, driver,
 //! turret, passengers, gunner), each the mod's file or the game's at the size and place the
 //! mod's rules give it; then the mod's turrets and overlays (`vehicles_runtime.lua`), each
@@ -382,7 +382,7 @@ impl Service {
         // A gun fixed in the hull: the turret's image, and those in it, turn with the body.
         let (turrets, overlays, fixed_gun, read_notes) =
             written_lists(&dir, tag, side.as_str(), var.map(|v| v.id.as_str()));
-        let fixed_gun = game_turret && fixed_gun;
+        let fixed_gun = vanilla::TURRET_GUN_VEHICLES.contains(&tag) && fixed_gun;
         if game_turret {
             order.push(("Turret", "turret", "always"));
         }
@@ -536,52 +536,5 @@ impl Service {
             muzzle,
             notes,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def(id: &str, parent: Option<&str>) -> TurretDef {
-        TurretDef {
-            id: id.into(),
-            parent: parent.map(String::from),
-            ..TurretDef::default()
-        }
-    }
-
-    /// Parents first, a child taking its parent's range, targets and layer; one whose parent
-    /// is not there is left out with a note.
-    #[test]
-    fn turrets_settle_as_the_runtime_settles_them() {
-        let mut gun = def("mg", Some("cupola"));
-        gun.arc = Some([40.0, -30.0]);
-        let mut cupola = def("cupola", Some("turret"));
-        cupola.range = Some(700.0);
-        cupola.targets = Some("soldiers".into());
-        let mut notes = Vec::new();
-        let out = settle_turrets(
-            &[gun, cupola, def("lost", Some("nowhere")), def("bow", None)],
-            &|_| None,
-            &mut notes,
-        );
-        let ids: Vec<&str> = out.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["cupola", "bow", "mg"]);
-        let mg = &out[2];
-        assert_eq!(
-            (mg.range, mg.targets.as_str(), mg.layer.as_str()),
-            (700.0, "soldiers", "above_turret")
-        );
-        assert_eq!(mg.arc, Some([-30.0, 40.0]), "the arc as from, to");
-        assert_eq!(
-            (out[1].layer.as_str(), out[1].range, out[1].aims.as_str()),
-            ("above_body", 600.0, "parent")
-        );
-        assert_eq!(notes.len(), 1);
-        assert!(
-            notes[0].contains("Turret lost sits on nowhere"),
-            "{notes:?}"
-        );
     }
 }

@@ -3,28 +3,30 @@
   import type { Attachment } from "svelte/attachments";
   import type { Action } from "svelte/action";
   import { dndzone, type DndEvent, type DndZoneAttributes, type Options } from "svelte-dnd-action";
-  import { IconGrip, IconLock } from "../../../components/icons";
-  import { Badge, Button, Callout, Checkbox, Dialog, Skeleton, Tooltip } from "../../../components/ui";
+  import { IconChevronDown, IconGrip, IconLock } from "../../../components/icons";
+  import { Button, Callout, Checkbox, Dialog, IconButton, Skeleton } from "../../../components/ui";
   import { call, errorText } from "../../../lib/api";
-  import { commands, type InferredEdge, type OrderRule, type PatchDetail, type PreviewResult } from "../../../lib/bindings";
-  import { modColours } from "../../../lib/stores/modcolours.svelte";
-  import { edgeLanes, laneSegments } from "../../../lib/patches/groups";
-  import { authorEdges, crossedEdges, moveToRule, type AuthorEdge, type OrderItem } from "../../../lib/patches/order";
+  import { commands, type InferredEdge, type OrderRule, type PatchDetail, type PatchExecutionRecord, type PreviewResult } from "../../../lib/bindings";
+  import { edgeText } from "../../../lib/patches/groups";
+  import { authorEdges, crossedEdges, moved, moveToRule, type AuthorEdge, type OrderItem } from "../../../lib/patches/order";
+  import { recordState } from "../../../lib/patches/state";
   import ImpactNotes from "./ImpactNotes.svelte";
+  import OrderCompare from "./OrderCompare.svelte";
+  import PatchRow from "./PatchRow.svelte";
 
   interface Props {
     file: string;
-    /** The file's patch ids (any order; the view sorts by the engine's order). */
-    patchIds: string[];
+    /** The file's patches and what they did (any order; the view sorts by the engine's order). */
+    records: PatchExecutionRecord[];
     modNames: Record<string, string>;
     canMutate: boolean;
-    /** The file's current result, such as "3 applied, 1 broken". */
-    summary: string;
-    /** Anchors on another patch's code in this file, drawn as dashed edges (G10). */
+    /** Anchors on another patch's code in this file. */
     edges?: InferredEdge[];
+    selected?: string | null;
+    onselect: (patchId: string) => void;
   }
 
-  let { file, patchIds, modNames, canMutate, summary, edges: inferred = [] }: Props = $props();
+  let { file, records, modNames, canMutate, edges: inferred = [], selected = null, onselect }: Props = $props();
 
   type Row = { id: string; d: PatchDetail; item: OrderItem };
 
@@ -33,7 +35,7 @@
   let armed = $state(false);
   type Preview = { status: "loading" } | { status: "ready"; data: PreviewResult } | { status: "error"; message: string };
   /** A move waiting for Apply: every order change is previewed first. */
-  let pending = $state<{ rule: OrderRule; crossed: AuthorEdge[]; preview: Preview } | null>(null);
+  let pending = $state<{ rule: OrderRule; now: OrderItem[]; after: OrderItem[]; crossed: AuthorEdge[]; preview: Preview } | null>(null);
   let confirmOpen = $state(false);
   /** "I understand" for an order that runs a mod before one it depends on (D39). */
   let understood = $state(false);
@@ -45,15 +47,13 @@
   const list = $derived(rows ?? []);
   const items = $derived(list.map((r) => r.item));
   const edges = $derived(authorEdges(items));
-  const colours = $derived(modColours(list.map((r) => r.item.mod)));
   const nameOf = (id: string) => list.find((r) => r.id === id)?.item.name ?? id;
-  /** Inferred edges by row; while a row is dragged they are hidden, as the rows move. */
-  const lanes = $derived(dragItems ? [] : edgeLanes(list.map((r) => r.id), inferred, nameOf));
+  const recordOf = (id: string) => records.find((r) => r.patch_id === id);
 
   async function load() {
     const mine = ++seq;
     const ds = await Promise.all(
-      patchIds.map((id) => call(commands.patchDetail(id), { expect: ["not_found", "conflict"] }).catch(() => undefined)),
+      records.map((r) => call(commands.patchDetail(r.patch_id), { expect: ["not_found", "conflict"] }).catch(() => undefined)),
     );
     if (mine !== seq) return;
     const at = (d: PatchDetail) => d.positions.find((p) => p.target_file === file)?.index ?? Number.MAX_SAFE_INTEGER;
@@ -69,7 +69,7 @@
 
   $effect(() => {
     void file;
-    void patchIds;
+    void records;
     void load();
   });
 
@@ -87,7 +87,7 @@
   function move(from: number, to: number) {
     const rule = moveToRule(items, from, to);
     if (!rule || !canMutate) return;
-    pending = { rule, crossed: crossedEdges(items, from, to), preview: { status: "loading" } };
+    pending = { rule, now: items, after: moved(items, from, to), crossed: crossedEdges(items, from, to), preview: { status: "loading" } };
     understood = false;
     confirmOpen = true;
     void preview(rule);
@@ -151,6 +151,12 @@
     if (from !== -1 && to !== -1) move(from, to);
   }
 
+  /** The patches whose code `id` uses, or that use its code. */
+  function usesText(id: string): string[] {
+    const known = (x: string) => list.some((r) => r.id === x);
+    return [...new Set(inferred.filter((e) => e.patch_id === id && known(e.uses_patch_id)).map((e) => edgeText(nameOf(id), nameOf(e.uses_patch_id))))];
+  }
+
   function lockText(id: string): string[] {
     return edges.flatMap((e) =>
       e.then === id ? [t("mods.order_view.must_after", { name: nameOf(e.first), mod: mod(e.setBy) })] :
@@ -160,12 +166,10 @@
 </script>
 
 <div class="order-view">
-  <p class="qm-muted summary" role="status">{summary}</p>
-  <p class="qm-muted summary">{t("mods.order_view.drag_a_patch_to_change")}</p>
   {#if rows === null}
-    <div aria-busy="true" aria-label={t("mods.order_view.loading_the_order")}><Skeleton lines={4} /></div>
+    <div class="loading" aria-busy="true" aria-label={t("mods.order_view.loading_the_order")}><Skeleton lines={4} /></div>
   {:else}
-    <ul
+    <ol
       class="rows"
       aria-label={t("mods.order_view.order_in", { file })}
       use:zone={options}
@@ -173,44 +177,40 @@
       {onfinalize}
     >
       {#each dragItems ?? list as r, i (r.id)}
-        {@const locks = lockText(r.id)}
+        {@const rec = recordOf(r.id)}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-        <li class={["row", `c${colours.get(r.item.mod) ?? 0}`]} tabindex="0" onkeydown={(e) => onkeydown(e, i)}>
-          <span class="handle" aria-hidden="true" {@attach handle}><IconGrip /></span>
-          {#if lanes.length > 0}
-            <span class="lanes">
-              {#each laneSegments(lanes, i) as seg, k (k)}
-                {@const end = lanes.find((l) => l.lane === k && (l.user === i || l.source === i))}
-                <span class={["lane", seg]}>
-                  {#if end && seg !== "through"}
-                    <Tooltip text={end.text}>
-                      {#snippet children({ props })}
-                        <span {...props} class="dot" role="img" aria-label={end.text} tabindex="-1"></span>
-                      {/snippet}
-                    </Tooltip>
-                  {/if}
+        <li class="row" tabindex="0" onkeydown={(e) => onkeydown(e, i)}>
+          <PatchRow
+            n={i + 1}
+            id={r.id}
+            name={r.item.name}
+            modId={r.item.mod}
+            modName={mod(r.item.mod)}
+            state={r.d.disabled ? "disabled" : rec ? recordState(rec) : null}
+            {canMutate}
+            selected={r.id === selected}
+            onpick={() => onselect(r.id)}
+          >
+            {#snippet start()}<span class="handle" aria-hidden="true" {@attach handle}><IconGrip /></span>{/snippet}
+            {#snippet note()}
+              {#if r.d.profile_rules.some((x) => x.patch === r.id)}
+                <span class="yours">
+                  {t("mods.order_view.moved_by_you")}
+                  <button type="button" class="qm-link" disabled={!canMutate} onclick={() => call(commands.patchOrderReset(r.id)).catch(() => {})}>{t("common.reset")}</button>
                 </span>
-              {/each}
-            </span>
-          {/if}
-          <span class="n">{i + 1}</span>
-          <span class="name">{r.item.name}</span>
-          <span class="qm-muted mod">{mod(r.item.mod)}</span>
-          <span class="qm-muted prio">{t("mods.order_view.priority", { n: r.item.priority })}</span>
-          {#each locks as text (text)}
-            <Tooltip {text}>
-              {#snippet children({ props })}
-                <span {...props} class="lock" role="img" aria-label={text} tabindex="-1"><IconLock /></span>
-              {/snippet}
-            </Tooltip>
-          {/each}
-          {#if r.d.profile_rules.some((x) => x.patch === r.id)}
-            <Badge tone="info">{t("mods.order_view.moved_by_you")}</Badge>
-            <Button size="sm" variant="ghost" disabled={!canMutate} onclick={() => call(commands.patchOrderReset(r.id)).catch(() => {})}>{t("common.reset")}</Button>
-          {/if}
+              {/if}
+              {#each lockText(r.id) as text (text)}<span class="lock"><IconLock />{text}</span>{/each}
+              {#each usesText(r.id) as text (text)}<span>{text}</span>{/each}
+              <span>{t("mods.order_view.priority", { n: r.item.priority })}</span>
+            {/snippet}
+            {#snippet end()}
+              <IconButton class="up" icon={IconChevronDown} label={t("mods.order_view.move_up", { name: r.item.name })} disabled={!canMutate || i === 0} onclick={() => move(i, i - 1)} />
+              <IconButton icon={IconChevronDown} label={t("mods.order_view.move_down", { name: r.item.name })} disabled={!canMutate || i === list.length - 1} onclick={() => move(i, i + 1)} />
+            {/snippet}
+          </PatchRow>
         </li>
       {/each}
-    </ul>
+    </ol>
   {/if}
 </div>
 
@@ -231,6 +231,7 @@
     size="lg"
     dismissible={!busy}
   >
+    <OrderCompare now={p.now} after={p.after} id={p.rule.patch} modName={mod} />
     {#if p.preview.status === "loading"}
       <div aria-busy="true" aria-label={t("mods.order_view.checking_what_changes")}><Skeleton lines={3} /></div>
     {:else if p.preview.status === "error"}
@@ -264,35 +265,14 @@
 {/if}
 
 <style>
-  .order-view {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
-  }
-
-  .summary {
-    margin: 0;
-    font-size: var(--qm-text-12);
+  .loading {
+    padding: var(--qm-space-3) var(--qm-space-4);
   }
 
   .rows {
     margin: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-  }
-
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--qm-space-2);
-    min-height: var(--qm-row-h);
-    padding: 0 var(--qm-space-2);
-    border-bottom: 1px solid var(--qm-border);
-    border-left: 4px solid var(--attr, var(--qm-border-strong));
-    background: var(--qm-panel);
   }
 
   .row:focus-visible {
@@ -306,86 +286,28 @@
     cursor: grab;
   }
 
-  .n {
-    min-width: 3ch;
-    color: var(--qm-text-muted);
-    font-family: var(--qm-font-mono);
+  .row :global(.up svg) {
+    transform: rotate(180deg);
   }
 
-  .name {
-    font-weight: 600;
+  .yours {
+    color: var(--qm-text);
   }
 
-  .mod,
-  .prio {
-    font-size: var(--qm-text-12);
+  .lock {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--qm-space-1);
+  }
+
+  .lock :global(svg) {
+    flex: none;
+    width: 12px;
+    height: 12px;
   }
 
   .warnings {
     margin: 0;
     padding: 0 0 0 var(--qm-space-4);
   }
-
-  .lock {
-    display: inline-flex;
-    color: var(--qm-text-muted);
-  }
-
-  /* Inferred edges: one dashed lane per edge, from the middle of one row to the middle of the other. */
-  .lanes {
-    display: flex;
-    align-self: stretch;
-  }
-
-  .lane {
-    position: relative;
-    width: 12px;
-  }
-
-  .lane::before {
-    content: "";
-    position: absolute;
-    left: 5px;
-    width: 2px;
-    background: repeating-linear-gradient(to bottom, var(--qm-text-muted) 0 3px, transparent 3px 6px);
-  }
-
-  .lane.none::before {
-    display: none;
-  }
-
-  .lane.through::before {
-    top: 0;
-    bottom: -1px;
-  }
-
-  .lane.top::before {
-    top: 50%;
-    bottom: -1px;
-  }
-
-  .lane.bottom::before {
-    top: 0;
-    bottom: 50%;
-  }
-
-  .dot {
-    position: absolute;
-    top: calc(50% - 4px);
-    left: 2px;
-    width: 8px;
-    height: 8px;
-    border: 2px solid var(--qm-text-muted);
-    border-radius: 50%;
-    background: var(--qm-panel);
-  }
-
-  .c1 { --attr: var(--qm-attr-1); }
-  .c2 { --attr: var(--qm-attr-2); }
-  .c3 { --attr: var(--qm-attr-3); }
-  .c4 { --attr: var(--qm-attr-4); }
-  .c5 { --attr: var(--qm-attr-5); }
-  .c6 { --attr: var(--qm-attr-6); }
-  .c7 { --attr: var(--qm-attr-7); }
-  .c8 { --attr: var(--qm-attr-8); }
 </style>

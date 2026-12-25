@@ -8,7 +8,7 @@ const UNDO = 100;
 
 export type Tool = "select" | "line" | "box" | "circle" | "poly" | "test";
 
-/** The Mod Engine's Structures view: a profile of the mod's structures.toml drawn over its
+/** QM Engine's Structures view: a profile of the mod's structures.toml drawn over its
  * picture, edited zone by zone, and saved back. */
 class StructureStore {
   folder = $state<string | null>(null);

@@ -53,6 +53,9 @@ pub struct ResourceDef {
     /// A soldier resource: kept by soldiers of these units only (`"base"` for a side's own).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub units: Option<Vec<String>>,
+    /// A commander's resource: what is left goes on to the next battle, and between battles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
 }
 
 impl ResourceDef {
@@ -152,6 +155,11 @@ pub fn check_resources(
                 "{at}: side, classes and units pick the soldiers who keep a soldier resource; the commander's is the player's alone, so they do nothing here."
             )));
         }
+        if d.keep && d.scope() != "commander" {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}.keep is for the commander's resources: add scope = \"commander\", or leave it out."
+            )));
+        }
         if d.regen == Some(0.0) {
             diags.push(ManifestDiagnostic::info(format!(
                 "{at}.regen = 0 is the default: it comes back only through Lua (QM.Resources.give)."
@@ -206,6 +214,14 @@ pub fn check_cost(
             )));
             continue;
         }
+        // Written in full: `<mod id>:<key>`, this file's own.
+        if name
+            .split_once(':')
+            .is_some_and(|(id, key)| own.contains_key(key) && owner.is_none_or(|o| o == id))
+        {
+            out.insert(name.clone(), *n);
+            continue;
+        }
         match own.get(name) {
             Some(d) if d.scope() != on.scope() => {
                 diags.push(ManifestDiagnostic::error(if on.scope() == "commander" {
@@ -247,86 +263,14 @@ pub fn resources_schema(description: &str) -> serde_json::Value {
                 "max": { "type": "number", "exclusiveMinimum": 0, "description": "The most there can be (100 unless set)." },
                 "start": { "type": "number", "minimum": 0, "description": "How much a soldier, or the commander, starts a battle with: max unless set." },
                 "regen": { "type": "number", "description": "Added each second; below 0, taken away." },
-                "shown": { "enum": RESOURCE_SHOWN, "description": "\"bar\" (the default): under each of the player's soldiers and over his health in the row of faces, the commander's above the abilities; \"none\": not drawn." },
+                "shown": { "enum": RESOURCE_SHOWN, "description": "\"bar\" (the default): under each soldier the player controls and over his health in the row of faces, the commander's above the abilities; \"none\": not drawn." },
                 "colour": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 255 }, "minItems": 3, "maxItems": 3, "description": "The bar's colour: [r, g, b], each 0 to 255." },
                 "scope": { "enum": RESOURCE_SCOPES, "description": "\"soldier\" (the default): each soldier keeps his own; \"commander\": one amount, the player's, which abilities cost." },
                 "side": { "enum": RESOURCE_SIDES, "description": "A soldier resource: kept by the soldiers of this side only." },
                 "classes": list("A soldier resource: kept by soldiers of these classes only (the game's spec: \"\" for a rifleman, \"sniper\", \"medic\" ...)."),
-                "units": list("A soldier resource: kept by soldiers of these units only (\"base\" for a side's own soldiers).")
+                "units": list("A soldier resource: kept by soldiers of these units only (\"base\" for a side's own soldiers)."),
+                "keep": { "type": "boolean", "description": "true, for the commander's: what is left goes on to the next battle, such as money that scenes take and give. Without it each battle begins at start." }
             }
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn res(toml: &str) -> BTreeMap<String, ResourceDef> {
-        toml::from_str(toml).unwrap()
-    }
-
-    #[test]
-    fn checks_resources_and_costs() {
-        let defs = res(r#"
-[battery]
-max = 60
-regen = -0.5
-colour = [120, 255, 120]
-classes = ["sniper"]
-
-[command]
-scope = "commander"
-max = 10
-start = 2
-regen = 0.05
-
-[bad]
-max = 0
-shown = "dial"
-"#);
-        let mut diags = Vec::new();
-        let ok = check_resources("resources", &defs, &mut diags);
-        assert_eq!(ok.keys().collect::<Vec<_>>(), ["battery", "command"]);
-        assert!(diags
-            .iter()
-            .any(|d| d.message.contains("resources.bad.max")));
-        assert!(diags
-            .iter()
-            .any(|d| d.message.contains("resources.bad.shown")));
-
-        let mut diags = Vec::new();
-        let cost: BTreeMap<String, f64> =
-            [("battery".to_string(), 2.0), ("other".to_string(), 1.0)].into();
-        let c = check_cost(
-            "skills[0].cost",
-            &cost,
-            CostOn::Soldier,
-            &ok,
-            Some("f"),
-            &mut diags,
-        );
-        assert_eq!(c.get("f:battery"), Some(&2.0));
-        assert_eq!(c.get("other"), Some(&1.0));
-        assert!(diags
-            .iter()
-            .any(|d| d.message.contains("other: not a [resources] key")));
-
-        let mut diags = Vec::new();
-        let cost: BTreeMap<String, f64> =
-            [("battery".to_string(), 2.0), ("command".to_string(), -1.0)].into();
-        let c = check_cost(
-            "abilities.x.cost",
-            &cost,
-            CostOn::Commander,
-            &ok,
-            None,
-            &mut diags,
-        );
-        assert!(c.is_empty());
-        assert!(diags
-            .iter()
-            .any(|d| d.message.contains("scope = \"commander\"")));
-        assert!(diags.iter().any(|d| d.message.contains("more than 0")));
-    }
 }

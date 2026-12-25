@@ -298,14 +298,12 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
     touch-action: none;
     user-select: none;
   }
 
   .stage:focus-visible {
-    box-shadow: var(--qm-focus-ring);
+    box-shadow: inset var(--qm-focus-ring);
     outline: none;
   }
 
@@ -376,7 +374,7 @@
     background: #000000a0;
     color: #ffffff;
     font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .readout:empty {

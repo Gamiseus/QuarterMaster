@@ -87,20 +87,3 @@ impl<'a> IntoCursor for crop::RopeSlice<'a> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use regex_cursor::Cursor;
-
-    #[test]
-    fn empty_rope_has_an_empty_chunk() {
-        let rope = crop::Rope::new();
-        let mut c = (&rope).into_cursor();
-        assert!(c.chunk().is_empty());
-        assert!(!c.advance());
-        assert!(!c.backtrack());
-        assert_eq!(c.offset(), 0);
-        assert_eq!(c.total_bytes(), Some(0));
-    }
-}

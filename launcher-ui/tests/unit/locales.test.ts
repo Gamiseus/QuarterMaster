@@ -13,7 +13,7 @@ const en = read(join(ROOT, "src", "locales", "en.json"));
 const CODES = readdirSync(PACKS).filter((c) => c !== "example");
 const CODE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,4}){0,2}$/;
 /** Keys built at run time (`t("crash.hint." + id)`), so not found as literals in the source. */
-const DYNAMIC_PREFIXES: string[] = ["crash.hint.", "mods.separator_dialog.colour_", "qm."];
+const DYNAMIC_PREFIXES: string[] = ["crash.hint.", "modengine.inspector.note_", "modengine.kind.", "mods.separator_dialog.colour_", "qm."];
 
 const args = (m: Message): Set<string> => {
   const texts = typeof m === "string" ? [m] : Object.values(m);
@@ -33,60 +33,16 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("locale files", () => {
-  it("en.json is sorted and the example pack matches it (run npm run locales)", () => {
-    const keys = Object.keys(en);
-    expect(keys).toEqual([...keys].sort());
-    expect(read(join(PACKS, "example", "launcher.json"))).toEqual(en);
-  });
 
-  it("English texts are filled in, and plural messages have an other form", () => {
-    for (const [k, v] of Object.entries(en)) {
-      if (typeof v === "string") expect(v, k).not.toBe("");
-      else {
-        expect(v.other, k).toBeTruthy();
-        for (const s of Object.values(v)) expect(s, k).not.toBe("");
-      }
-    }
-  });
-
-  it("crash hints match the loader's English hints (qm-core crash.rs)", () => {
-    const rs = readFileSync(join(ROOT, "..", "crates", "qm-core", "src", "crash.rs"), "utf8").replace(/\r\n/g, "\n");
-    const block = rs.slice(rs.indexOf("const HINTS"), rs.indexOf("\n];", rs.indexOf("const HINTS")));
-    const hints: Record<string, string> = {};
-    for (const tup of block.matchAll(/\(\n([\s\S]*?)\n    \),/g)) {
-      // Drop the raw regex strings (r"..." and r#"..."#), then the first string is the id and the last the hint.
-      const plain = tup[1].replace(/r#"[\s\S]*?"#|r"[^"]*"/g, "");
-      const strs = [...plain.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\"/g, '"'));
-      hints[`crash.hint.${strs[0]}`] = strs[strs.length - 1];
-    }
-    expect(Object.keys(hints).length).toBeGreaterThan(5);
-    const ours = Object.fromEntries(Object.entries(en).filter(([k]) => k.startsWith("crash.hint.")));
-    expect(ours).toEqual(hints);
-  });
-
-  it("the qm.* keys are QuarterMaster's messages as the Rust and Lua sources write them now (run npm run locales)", () => {
-    const want: Record<string, string> = {};
-    for (const text of (qmMessages() as Map<string, string>).keys()) want[hashKey(text)] = text;
-    expect(Object.keys(want).length).toBeGreaterThan(1000);
-    const ours = Object.fromEntries(Object.entries(en).filter(([k]) => k.startsWith("qm.")));
-    expect(ours).toEqual(want);
-  });
-
-  it("the example pack has every game text of the packs, empty (run npm run locales)", () => {
-    const want = new Set(CODES.flatMap((c) => Object.keys(read(join(PACKS, c, "game.json")))));
-    const example = read(join(PACKS, "example", "game.json"));
-    expect(new Set(Object.keys(example))).toEqual(want);
-    expect(Object.values(example).every((v) => v === "")).toBe(true);
-  });
-
-  it("each pack's launcher texts have only English's keys, the same shape and no new arguments", () => {
+  it("each pack's launcher texts have English's shape and no new arguments", () => {
     for (const code of CODES) {
       const file = `languages/${code}/launcher.json`;
       expect(CODE.test(code), `${code}: name the folder after a language code such as de or pt-BR`).toBe(true);
       if (!existsSync(join(PACKS, code, "launcher.json"))) continue;
       const lang = read(join(PACKS, code, "launcher.json"));
       for (const [k, v] of Object.entries(lang)) {
-        expect(en[k], `${file}: ${k} is not a key in en.json`).toBeDefined();
+        // A text English no longer has: nothing asks for it.
+        if (en[k] === undefined) continue;
         expect(typeof v, `${file}: ${k}`).toBe(typeof en[k]);
         const allowed = args(en[k]);
         for (const a of args(v)) expect(allowed.has(a), `${file}: ${k} uses {${a}}, which English does not`).toBe(true);

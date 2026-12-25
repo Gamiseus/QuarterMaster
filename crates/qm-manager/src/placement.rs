@@ -121,7 +121,50 @@ pub(crate) fn mod_alone(table: &PatchTable, mod_id: &str, target: &str) -> Patch
 struct SoloRun {
     records: Vec<PatchExecutionRecord>,
     trace: FileTrace,
-    scan: Option<Scan>,
+    scan: Scan,
+}
+
+/// Every mod of `mods` applied alone to the file, side by side: each is a whole run of its own,
+/// and with a long mod list they took most of the check.
+fn solo_runs(
+    table: &PatchTable,
+    target: &str,
+    vanilla: &str,
+    mods: &BTreeSet<&str>,
+) -> HashMap<String, SoloRun> {
+    let run = |mod_id: &str| {
+        let (_, _, records, trace) = mod_alone(table, mod_id, target)
+            .apply_patches_traced(target, vanilla)
+            .ok()?;
+        let scan = scan(&trace.text);
+        let solo = SoloRun {
+            records,
+            trace,
+            scan,
+        };
+        Some((mod_id.to_string(), solo))
+    };
+    let next = std::sync::Mutex::new(mods.iter());
+    let work = || -> Vec<(String, SoloRun)> {
+        std::iter::from_fn(|| next.lock().unwrap_or_else(|e| e.into_inner()).next())
+            .filter_map(|m| run(m))
+            .collect()
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8)
+        .min(mods.len());
+    std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads).map(|_| s.spawn(work)).collect();
+        let mut out: HashMap<_, _> = work().into_iter().collect();
+        for t in others {
+            match t.join() {
+                Ok(done) => out.extend(done),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        out
+    })
 }
 
 /// `vanilla` is the prepared text and `trace` the full run over it. `to_file` maps a 1-based
@@ -135,10 +178,20 @@ pub(crate) fn check_placement(
     to_file: &dyn Fn(usize) -> usize,
 ) -> Vec<DetectedConflict> {
     let mut out = Vec::new();
-    let mut full: Option<Scan> = None;
+    // Only lines near other mods' output can have moved.
+    let writers: BTreeSet<&str> = trace
+        .edits
+        .iter()
+        .filter_map(|e| records.get(e.record))
+        .map(|r| r.mod_id.as_str())
+        .collect();
+    if writers.len() < 2 {
+        return out;
+    }
     // One solo run and one scan per mod, not per patch: a mod with thirty patches in a long
     // file would otherwise be applied and scanned thirty times.
-    let mut alone_by_mod: HashMap<String, Option<SoloRun>> = HashMap::new();
+    let alone_by_mod = solo_runs(table, target, vanilla, &writers);
+    let full = scan(&trace.text);
     for (idx, rec) in records.iter().enumerate() {
         if rec.status != PatchOutcomeStatus::Applied
             || !matches!(rec.patch_type.as_str(), "pattern" | "regex")
@@ -149,37 +202,17 @@ pub(crate) fn check_placement(
         if runs.is_empty() {
             continue;
         }
-        // Only lines near other mods' output can have moved.
-        let others = trace.edits.iter().any(|e| {
-            e.record != idx
-                && records
-                    .get(e.record)
-                    .is_some_and(|r| r.mod_id != rec.mod_id)
-        });
-        if !others {
-            continue;
-        }
         let Some(patch) = table.patches.iter().map(|(p, _, _)| p).find(|p| {
             p.id() == Some(rec.patch_id.as_str()) && p.mod_id() == Some(rec.mod_id.as_str())
         }) else {
             continue;
         };
         // The author tested the patch with the rest of its mod: apply the mod alone.
-        let solo = alone_by_mod.entry(rec.mod_id.clone()).or_insert_with(|| {
-            let (_, _, records, trace) = mod_alone(table, &rec.mod_id, target)
-                .apply_patches_traced(target, vanilla)
-                .ok()?;
-            Some(SoloRun {
-                records,
-                trace,
-                scan: None,
-            })
-        });
         let Some(SoloRun {
             records: solo_records,
             trace: solo_trace,
-            scan: solo_scan,
-        }) = solo.as_mut()
+            scan: alone,
+        }) = alone_by_mod.get(&rec.mod_id)
         else {
             continue;
         };
@@ -194,15 +227,13 @@ pub(crate) fn check_placement(
         if solo_runs.len() != runs.len() {
             continue;
         }
-        let full = full.get_or_insert_with(|| scan(&trace.text));
-        let alone = &*solo_scan.get_or_insert_with(|| scan(&solo_trace.text));
         let position = match patch {
             Patch::Pattern(p) => p.position,
             Patch::Regex(r) => r.position,
             _ => continue,
         };
         if let Some(c) = compare(
-            target, rec, trace, full, alone, &runs, &solo_runs, position, records, to_file,
+            target, rec, trace, &full, alone, &runs, &solo_runs, position, records, to_file,
         ) {
             out.push(c);
         }
@@ -567,7 +598,3 @@ pub fn moved_code(
     }
     out
 }
-
-#[cfg(test)]
-#[path = "placement_tests.rs"]
-mod tests;

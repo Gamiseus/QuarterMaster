@@ -1,56 +1,59 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import StencilHeading from "./StencilHeading.svelte";
+  import type { HTMLAttributes } from "svelte/elements";
+  import Heading from "./Heading.svelte";
 
-  interface Props {
+  interface Props extends HTMLAttributes<HTMLElement> {
     title: string;
     description?: string;
+    level?: 2 | 3;
+    /** The content reaches the box's edges: lists and tables whose rows have their own room. */
+    flush?: boolean;
+    /** False: only the band shows (a button in `actions` opens the rest). */
+    open?: boolean;
     /** Buttons on the right of the section heading. */
     actions?: Snippet;
-    class?: string;
     children?: Snippet;
   }
 
-  let { title, description, actions, class: className = "", children }: Props = $props();
+  let { title, description, level = 3, flush = false, open = true, actions, class: className = "", children, ...rest }: Props = $props();
 
   const uid = $props.id();
 </script>
 
-<!-- A titled group inside a card or screen; sections after the first get a divider above them. -->
-<section class={["qm-section", className]} aria-labelledby="{uid}-title">
-  <header class="head">
+<!-- A titled group on a page or in a dialog: a box with its name on a band. Never one in another. -->
+<section class={["qm-section", { closed: !open }, className]} aria-labelledby="{uid}-title" {...rest}>
+  <header class="qm-band">
     <div class="titles">
-      <StencilHeading level={3} id="{uid}-title">{title}</StencilHeading>
+      <Heading {level} id="{uid}-title">{title}</Heading>
       {#if description}<p class="qm-muted description">{description}</p>{/if}
     </div>
     {#if actions}<div class="actions">{@render actions()}</div>{/if}
   </header>
-  <div class="body">{@render children?.()}</div>
+  {#if open}<div class={["inside", { flush }]}>{@render children?.()}</div>{/if}
 </section>
 
 <style>
   .qm-section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-gap-group);
+    min-width: 0;
+    border: 1px solid var(--qm-border);
+    border-radius: var(--qm-radius-md);
   }
 
-  :global(.qm-section + .qm-section) {
-    padding-top: var(--qm-gap-section);
-    border-top: 1px solid var(--qm-border);
+  .closed > .qm-band {
+    border-bottom: 0;
   }
 
-  .head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--qm-space-3);
-  }
-
+  /* The name, and what it is about after it while there is room on the line. */
   .titles {
     display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-1);
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--qm-space-3);
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .description {
@@ -60,13 +63,21 @@
 
   .actions {
     display: flex;
-    flex: none;
-    gap: var(--qm-space-2);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
 
-  .body {
+  .inside {
     display: flex;
     flex-direction: column;
     gap: var(--qm-gap-item);
+    padding: var(--qm-space-3);
+    font-size: var(--qm-text-13);
+  }
+
+  .inside.flush {
+    gap: 0;
+    padding: 0;
   }
 </style>

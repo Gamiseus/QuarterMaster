@@ -7,7 +7,7 @@
 # come from the far end of any map, where nobody is looking.
 # mod.json lists "map_types" and "map_groups" for the map type, then a feature for each thing
 # on it: "zones", "spawn_zones", "objectives" and "obstacles".
-# Change first: the village's units and take. The Mod Engine's Maps view draws and moves areas.
+# Change first: the village's units and take. QM Engine's Maps view draws and moves areas.
 # Wiki: https://gamiseus.github.io/wiki/zones-and-spawns/#areas-on-a-map-type
 
 [manifest]

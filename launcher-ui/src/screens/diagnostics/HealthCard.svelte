@@ -1,6 +1,6 @@
 <script lang="ts">
   import { qm, t } from "../../lib/i18n.svelte";
-  import { Badge, Button, ConfirmDialog, Inset, Panel, ScrollRegion, Skeleton, StencilHeading } from "../../components/ui";
+  import { Badge, Button, ConfirmDialog, Inset, ScrollRegion, Skeleton, Heading } from "../../components/ui";
   import type { RunEntry } from "../../lib/bindings";
   import { canRepairDll, canRestoreClean, healthRows, type HealthTone } from "../../lib/diagnostics/health";
   import { app } from "../../lib/stores/app.svelte";
@@ -69,12 +69,31 @@
   </ul>
 {/snippet}
 
-<Panel class="health">
-  <StencilHeading level={2}>{t("diagnostics.health_card.health")}</StencilHeading>
+<section class="health" aria-label={t("diagnostics.health_card.health")}>
+  <header class="qm-band">
+    <Heading level={2}>{t("diagnostics.health_card.health")}</Heading>
+    {#if report}
+      <div class="actions">
+        {#if game.isBusy}<span class="qm-muted reason">{t("diagnostics.health_card.close_the_game_to_repair")}</span>{/if}
+        <Button
+          size="sm"
+          disabled={!canRepair}
+          title={t("diagnostics.health_card.put_the_game_hook_winmm")}
+          onclick={() => (repairOpen = true)}>{t("diagnostics.health_card.repair_hook")}</Button
+        >
+        <Button
+          size="sm"
+          disabled={!canRestore}
+          title={t("diagnostics.health_card.remove_quartermaster_s_files_from")}
+          onclick={() => (restoreOpen = true)}>{t("diagnostics.health_card.restore_clean")}</Button
+        >
+      </div>
+    {/if}
+  </header>
   {#if !report}
-    <div aria-busy="true" aria-label={t("diagnostics.health_card.checking_the_game_folder")}><Skeleton lines={5} /></div>
+    <div class="pad" aria-busy="true" aria-label={t("diagnostics.health_card.checking_the_game_folder")}><Skeleton lines={5} /></div>
   {:else}
-    <ScrollRegion class="card-scroll" label={t("diagnostics.health_card.health_details")}>
+    <ScrollRegion class="card-scroll edge" label={t("diagnostics.health_card.health_details")}>
       <ul class="rows" aria-label={t("diagnostics.health_card.health_checks")}>
         {#each rows as row (row.label)}
           <li class="row">
@@ -100,21 +119,8 @@
         {/each}
       </ul>
     </ScrollRegion>
-    <div class="actions">
-      <Button
-        disabled={!canRepair}
-        title={t("diagnostics.health_card.put_the_game_hook_winmm")}
-        onclick={() => (repairOpen = true)}>{t("diagnostics.health_card.repair_hook")}</Button
-      >
-      <Button
-        disabled={!canRestore}
-        title={t("diagnostics.health_card.remove_quartermaster_s_files_from")}
-        onclick={() => (restoreOpen = true)}>{t("diagnostics.health_card.restore_clean")}</Button
-      >
-      {#if game.isBusy}<span class="qm-muted reason">{t("diagnostics.health_card.close_the_game_to_repair")}</span>{/if}
-    </div>
   {/if}
-</Panel>
+</section>
 
 <SafeLaunchDialog bind:open={causeOpen} run={causeRun} />
 <ConfirmDialog
@@ -151,53 +157,59 @@
 </ConfirmDialog>
 
 <style>
-  .rows {
+  .health {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .health > .qm-band {
+    padding-inline: var(--qm-space-4);
+  }
+
+  .health > :global(.card-scroll) {
+    flex: 0 1 auto;
+    min-height: 0;
+    container-type: inline-size;
+  }
+
+  .pad {
+    padding: var(--qm-space-3) var(--qm-space-4);
+  }
+
+  /* The checks' names and states take the width of the longest, so the texts line up. */
+  .rows {
+    display: grid;
+    grid-template-columns: fit-content(11em) auto minmax(0, 1fr);
     margin: 0;
     padding: 0;
+    font-size: var(--qm-text-13);
     list-style: none;
-    container-type: inline-size;
   }
 
   .row {
     display: grid;
-    /* The badge column is as wide as the longest badge ("Problem"), so the texts line up. */
-    grid-template-columns: calc(var(--qm-detail-w) * 0.4) calc(var(--qm-text-11) * 7.5) 1fr;
-    gap: var(--qm-space-3);
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    gap: 0 var(--qm-space-3);
     align-items: baseline;
-    padding: var(--qm-space-2) 0;
-    border-bottom: 1px solid var(--qm-border);
-    font-size: var(--qm-text-13);
+    padding: 5px var(--qm-space-4);
   }
 
-  /* The actions' own top line closes the list, so the last row needs none. */
-  .row:last-child {
-    border-bottom: none;
+  .row + .row {
+    border-top: 1px solid var(--qm-border);
   }
 
-  /* A narrow card (a small window): the label and badge on one line, the text under them at
-     the card's full width, instead of a column a few words wide. */
-  @container (max-width: 32rem) {
-    .row {
-      grid-template-columns: auto 1fr;
-      row-gap: var(--qm-space-1);
+  /* A narrow column: the check and its state on one line, the text under them. */
+  @container (max-width: 27rem) {
+    .rows {
+      grid-template-columns: auto minmax(0, 1fr);
     }
-    .row > :global(.badge) {
-      grid-row: 1;
-      grid-column: 2;
-    }
+
     .detail {
       grid-column: 1 / -1;
     }
-  }
-
-  .row > :global(.badge) {
-    justify-self: start;
-  }
-
-  .label {
-    font-weight: 600;
   }
 
   .detail {
@@ -221,14 +233,10 @@
   }
 
   .actions {
-    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
-    margin-top: var(--qm-space-3);
-    padding-top: var(--qm-space-3);
-    border-top: 1px solid var(--qm-border);
+    gap: var(--qm-space-1);
   }
 
   .reason {

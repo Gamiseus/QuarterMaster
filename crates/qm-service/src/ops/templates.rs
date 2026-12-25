@@ -1,4 +1,4 @@
-//! Mod templates in the Mod Engine (Stage D): the catalog, a preview of a template's files, a
+//! Mod templates in QM Engine (Stage D): the catalog, a preview of a template's files, a
 //! new workspace mod made from one, and an example added to a mod being made.
 //!
 //! Adding an example never overwrites: new files are copied in, patch, option and keybind

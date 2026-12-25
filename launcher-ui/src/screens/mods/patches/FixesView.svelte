@@ -1,13 +1,14 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Badge, Button, Callout, EmptyState, Section, Skeleton, Switch } from "../../../components/ui";
-  import { call } from "../../../lib/api";
-  import { commands, type FixSuggestion, type FixView, type PreviewResult, type RunAs } from "../../../lib/bindings";
+  import { Badge, Button, Callout, EmptyState, ScrollRegion, Section, Skeleton, Switch } from "../../../components/ui";
+  import { call, errorText } from "../../../lib/api";
+  import { commands, type FileDiff, type FixSuggestion, type FixView, type PreviewResult, type RunAs } from "../../../lib/bindings";
   import { badgeOf, canReview, couldNotCheck, patchText, provenanceText, runLastText, runLikeText, sectionOf, statusNote } from "../../../lib/patches/fixlist";
   import { fixes, legacyRemoval, NOTICE_IMPORT } from "../../../lib/stores/fixes.svelte";
   import { patchView } from "../../../lib/stores/patchview.svelte";
   import { profiles } from "../../../lib/stores/profiles.svelte";
+  import DiffView from "./DiffView.svelte";
   import ExportCompatDialog from "./ExportCompatDialog.svelte";
   import FixReviewDialog from "./FixReviewDialog.svelte";
   import ImpactNotes from "./ImpactNotes.svelte";
@@ -18,9 +19,11 @@
   interface Props {
     modNames: Record<string, string>;
     canMutate: boolean;
+    /** There is room for the picked fix's code beside the list. */
+    beside?: boolean;
   }
 
-  let { modNames, canMutate }: Props = $props();
+  let { modNames, canMutate, beside = false }: Props = $props();
 
   const view = $derived(fixes.view);
   const data = $derived(view.status === "ready" ? view.data : null);
@@ -102,6 +105,41 @@
     runLikeOpen = true;
   }
 
+  /** The fix whose code shows beside the list: the picked one, or the first that has any. */
+  let pickedId = $state<string | null>(null);
+  const picked = $derived.by(() => {
+    if (!beside) return null;
+    const all = [...attention, ...working];
+    return all.find((f) => f.id === pickedId) ?? all.find((f) => f.target_file) ?? null;
+  });
+  const file = $derived(picked?.target_file ?? null);
+  let code = $state<{ status: "loading" } | { status: "ready"; data: FileDiff } | { status: "error"; message: string }>({ status: "loading" });
+  $effect(() => {
+    void data;
+    if (!file) return;
+    let stale = false;
+    if (untrack(() => code.status !== "ready" || code.data.result.target_file !== file)) code = { status: "loading" };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const target = file;
+    const load = () =>
+      call(commands.fileDiffGet(target), { expect: ["not_found"] }).then(
+        (d) => {
+          if (stale) return;
+          if (d.status === "ready") code = { status: "ready", data: d.data };
+          // The patches are still being worked out.
+          else timer = setTimeout(load, 500);
+        },
+        (e: unknown) => {
+          if (!stale) code = { status: "error", message: errorText(e) };
+        },
+      );
+    void load();
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
+
   function show(f: FixView) {
     if (!f.patch) return;
     patchView.view = "changes";
@@ -168,14 +206,18 @@
   {@const like = runLikeText(f, modNames)}
   {@const last = runLastText(f)}
   <li>
-    <article class="fix" aria-label={qm(f.label)}>
+    <article class={["fix", { picked: picked?.id === f.id }]} aria-label={qm(f.label)}>
       <div class="top">
+        {#if beside && f.target_file}
+          <button type="button" class="label pick" id={named} aria-pressed={picked?.id === f.id} onclick={() => (pickedId = f.id)}>{qm(f.label)}</button>
+        {:else}
+          <span class="label" id={named}>{qm(f.label)}</span>
+        {/if}
         <Badge tone={badge.tone}>{badge.text}</Badge>
-        <span class="label" id={named}>{qm(f.label)}</span>
       </div>
       {#if f.target_file || f.patch}
         <p class="where">
-          {#if f.target_file}<code>{f.target_file}</code>{/if}{#if f.target_file && f.patch}{" · "}{/if}{#if f.patch}{patchText(f.patch)}{/if}
+          {#if f.target_file}<code>{f.target_file}</code>{/if}{#if f.target_file && f.patch}{", "}{/if}{#if f.patch}{patchText(f.patch)}{/if}
         </p>
       {/if}
       <p class="qm-muted small">{provenanceText(f)}</p>
@@ -227,6 +269,7 @@
 {/snippet}
 
 <div class="fixes-view" aria-busy={fixes.refreshing}>
+<ScrollRegion class="list" label={t("mods.patches_tab.fixes")}>
   {#if view.status === "loading"}
     <div aria-busy="true" aria-label={t("mods.fixes_view.loading_fixes")}><Skeleton lines={5} /></div>
   {:else if view.status === "error"}
@@ -274,14 +317,14 @@
       <EmptyState title={t("mods.fixes_view.no_fixes_in_this_profile")} body={t("mods.fixes_view.empty_text")} />
     {:else}
       {#if attention.length > 0}
-        <Section title={t("mods.fixes_view.needs_your_attention")}>
+        <Section title={t("mods.fixes_view.needs_your_attention")} flush>
           <ul class="rows" aria-label={t("mods.fixes_view.fixes_that_need_your_attention")}>
             {#each attention as f (f.id)}{@render row(f)}{/each}
           </ul>
         </Section>
       {/if}
       {#if suggestions.length > 0}
-        <Section title={t("mods.fixes_view.suggested")}>
+        <Section title={t("mods.fixes_view.suggested")} flush>
           <ul class="rows" aria-label={t("mods.fixes_view.suggested_fixes")}>
             {#each suggestions as s (s.key)}
               {@const p = suggestionPreviews[s.key]}
@@ -291,7 +334,6 @@
               <li>
                 <article class="fix" aria-label={qm(s.label)}>
                   <div class="top">
-                    <Badge tone="info">{t("mods.fixes_view.suggested")}</Badge>
                     <span class="label" id={named}>{qm(s.label)}</span>
                   </div>
                   {#if p}<ImpactNotes impact={p.impact} {modNames} {name} />{/if}
@@ -321,7 +363,7 @@
         </Section>
       {/if}
       {#if working.length > 0}
-        <Section title={t("mods.fixes_view.working")}>
+        <Section title={t("mods.fixes_view.working")} flush>
           <ul class="rows" aria-label={t("mods.fixes_view.working_fixes")}>
             {#each working as f (f.id)}{@render row(f)}{/each}
           </ul>
@@ -329,7 +371,7 @@
       {/if}
     {/if}
     {#if exports.length > 0}
-      <Section title={t("mods.fixes_view.saved_as_compatibility_patches")}>
+      <Section title={t("mods.fixes_view.saved_as_compatibility_patches")} flush>
         <ul class="rows" aria-label={t("mods.fixes_view.saved_as_compatibility_patches")}>
           {#each exports as j (j.at)}
             {@const named = labelId(`step-${j.at}`)}
@@ -347,6 +389,19 @@
       </Section>
     {/if}
   {/if}
+</ScrollRegion>
+{#if file}
+  <section class="code" aria-label={t("mods.patches_tab.file_changes")}>
+    <p class="qm-band path">{file}</p>
+    {#if code.status === "loading"}
+      <div class="pad" aria-busy="true" aria-label={t("mods.patches_tab.loading_the_file")}><Skeleton lines={8} /></div>
+    {:else if code.status === "error"}
+      <p class="pad small qm-muted" role="note">{qm(code.message)}</p>
+    {:else}
+      <DiffView diff={code.data} {modNames} focusPatch={picked?.patch?.patch_id ?? null} flush />
+    {/if}
+  </section>
+{/if}
 </div>
 
 <UndoFixDialog bind:open={undoOpen} fix={undoFix} {modNames} />
@@ -358,9 +413,41 @@
 <style>
   .fixes-view {
     display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .fixes-view > :global(.list) {
+    flex: 5 1 0;
+    min-width: 0;
+    padding-bottom: var(--qm-space-4);
+  }
+
+  .fixes-view > :global(.list > :not(.empty)) {
+    margin: var(--qm-space-3) var(--qm-space-4) 0;
+  }
+
+  .code {
+    display: flex;
+    flex: 6 1 0;
     flex-direction: column;
-    gap: var(--qm-space-3);
-    padding-bottom: var(--qm-space-3);
+    min-width: 0;
+    min-height: 0;
+    border-left: 1px solid var(--qm-border);
+  }
+
+  .code > :global(.diff-view) {
+    flex: 1;
+  }
+
+  .path {
+    overflow-wrap: anywhere;
+    font-family: var(--qm-font-mono);
+    font-size: var(--qm-text-12);
+  }
+
+  .pad {
+    padding: var(--qm-space-3) var(--qm-space-4);
   }
 
   p {
@@ -372,12 +459,13 @@
   }
 
   .rows {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+
+  .rows > li + li {
+    border-top: 1px solid var(--qm-border);
   }
 
   .fix {
@@ -385,21 +473,37 @@
     flex-direction: column;
     gap: var(--qm-space-1);
     padding: var(--qm-space-2) var(--qm-space-3);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
+  }
+
+  .fix.picked {
     background: var(--qm-raised);
   }
 
   .top {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--qm-space-2);
+    align-items: baseline;
+    gap: 0 var(--qm-space-3);
   }
 
   .label {
+    font-size: var(--qm-text-13);
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .pick {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--qm-text);
+    font-family: inherit;
+    text-align: left;
+  }
+
+  .pick:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   .where {

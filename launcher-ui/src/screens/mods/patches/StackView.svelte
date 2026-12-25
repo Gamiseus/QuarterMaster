@@ -1,6 +1,6 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Button, Callout, Checkbox, Dialog, EmptyState, Skeleton } from "../../../components/ui";
+  import { Button, Callout, Checkbox, Dialog, EmptyState, Select, Skeleton } from "../../../components/ui";
   import { call, errorText } from "../../../lib/api";
   import { commands, type FixDraft, type PreviewResult, type SharedStack } from "../../../lib/bindings";
   import { blockLabel } from "../../../lib/patches/stacks";
@@ -47,9 +47,13 @@
     if (loadOrder.simulation.status === "ready") void load();
   });
 
+  let sort = $state<"file" | "mods">("file");
+  const mods = (s: SharedStack) => new Set(s.blocks.map((b) => b.mod_id)).size;
   const byFile = $derived.by(() => {
+    if (stacks.status !== "ready") return [];
+    if (sort === "mods") return [...stacks.data].sort((a, b) => mods(b) - mods(a)).map((s): [string, SharedStack[]] => [s.target_file, [s]]);
     const out = new Map<string, SharedStack[]>();
-    if (stacks.status === "ready") for (const s of stacks.data) out.set(s.target_file, [...(out.get(s.target_file) ?? []), s]);
+    for (const s of stacks.data) out.set(s.target_file, [...(out.get(s.target_file) ?? []), s]);
     return [...out];
   });
 
@@ -116,13 +120,26 @@
   {:else if byFile.length === 0}
     <EmptyState title={t("mods.stack_view.no_shared_lines")} body={t("mods.stack_view.empty_text")} />
   {:else}
-    <p class="qm-muted intro">{t("mods.stack_view.lines_where_several_patches_add")}</p>
-    {#each byFile as [file, list] (file)}
+    {#if stacks.data.length > 1}
+      <Select
+        class="sort"
+        label={t("mods.stack_view.sort")}
+        hideLabel
+        items={[
+          { value: "file", label: t("mods.stack_view.sort_file") },
+          { value: "mods", label: t("mods.stack_view.sort_mods") },
+        ]}
+        bind:value={sort}
+      />
+    {/if}
+    {#each byFile as [file, list] (list[0].stack_key)}
       <section aria-label={t("mods.stack_view.shared_in", { file })}>
-        <h4 class="file">{file}</h4>
-        {#each list as s (s.stack_key)}
-          <StackCard stack={s} {modName} {canMutate} {onmove} />
-        {/each}
+        <h4 class="qm-band file">{file}</h4>
+        <div class="stacks">
+          {#each list as s (s.stack_key)}
+            <StackCard stack={s} {modName} {canMutate} {onmove} />
+          {/each}
+        </div>
       </section>
     {/each}
   {/if}
@@ -173,31 +190,38 @@
 {/if}
 
 <style>
-  .stack-view {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-3);
+  .stack-view > :global(:not(section, .empty)) {
+    margin: var(--qm-space-3) var(--qm-space-4);
   }
 
-  p {
-    margin: 0;
+  .stack-view > :global(.sort) {
+    width: fit-content;
+    max-width: calc(100% - 2 * var(--qm-space-4));
   }
 
-  .intro {
-    font-size: var(--qm-text-12);
+  .stack-view > :global(.sort + section) {
+    border-top: 1px solid var(--qm-border);
+  }
+
+  /* As many side by side as fit. */
+  .stacks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 34em), 1fr));
+    gap: var(--qm-space-1) var(--qm-space-6);
+    padding: var(--qm-space-1) var(--qm-space-4) var(--qm-space-2);
   }
 
   section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
+    border-bottom: 1px solid var(--qm-border);
   }
 
   .file {
     margin: 0;
+    padding-inline: var(--qm-space-4);
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
 
   .warnings {

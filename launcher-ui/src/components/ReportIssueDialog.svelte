@@ -129,12 +129,16 @@
     font-size: var(--qm-text-12);
   }
 
+  textarea::placeholder {
+    color: var(--qm-text-muted);
+  }
+
   textarea {
     width: 100%;
     padding: var(--qm-space-2);
-    border: 1px solid var(--qm-border-strong);
+    border: 1px solid var(--qm-edge);
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    background: var(--qm-field);
     color: var(--qm-text);
     font: inherit;
     font-size: var(--qm-text-13);

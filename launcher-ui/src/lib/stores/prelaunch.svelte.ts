@@ -1,4 +1,4 @@
-import { call } from "../api";
+import { call, QmCommandError } from "../api";
 import { commands, type DetectedConflict, type LoadError } from "../bindings";
 import { waitingNotes } from "../diagnostics/health";
 import { attentionLines } from "../patches/fixlist";
@@ -26,6 +26,8 @@ class PreLaunchStore {
    * the profile does not load. The save may need their weapons and art; it does not block.
    */
   saveMods = $state<string[]>([]);
+  /** A launch without mods stopped because the save could not be backed up; the player is asked. */
+  backupFailed = $state<{ withoutMods: boolean; why: string | null } | null>(null);
 
   /** The built-in Vanilla profile is active: it loads no mods, so the load order gate does not apply. */
   get vanillaActive(): boolean {
@@ -142,19 +144,26 @@ class PreLaunchStore {
    * `noticeShown`: the dialog showed the stacking notice; left unanswered, it counts as seen and the
    * older order stays.
    */
-  async launch(withoutMods = false, noticeShown = false): Promise<void> {
+  async launch(withoutMods = false, noticeShown = false, withoutBackup = false): Promise<void> {
     const id = profiles.activeSummary?.id;
     if (!id || !this.canLaunch) return;
     this.launching = true;
     try {
       if (noticeShown && !withoutMods && stacking.unseen) await stacking.dismiss().catch(() => {});
-      if (withoutMods) await game.launch(id, null, true);
+      if (withoutBackup) await game.launch(id, null, withoutMods, true);
+      else if (withoutMods) await game.launch(id, null, true);
       else await game.launch(id);
-    } catch {
-      // Routed to the UI by call().
+    } catch (e) {
+      // Any other error was routed to the UI by call().
+      if (e instanceof QmCommandError && e.kind === "backup_failed") this.backupFailed = { withoutMods, why: e.details };
     } finally {
       this.launching = false;
     }
+  }
+
+  /** The player goes on although the save could not be backed up. */
+  async launchWithoutBackup(): Promise<void> {
+    await this.launch(this.backupFailed?.withoutMods, false, true);
   }
 }
 

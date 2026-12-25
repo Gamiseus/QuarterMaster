@@ -1,6 +1,8 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
+  import { words } from "../../../lib/engine/things";
+  import MakerFoot from "./MakerFoot.svelte";
   import { call, errorText } from "../../../lib/api";
   import { commands, type SpriteItem, type WreckInfo, type WreckSaved } from "../../../lib/bindings";
   import { vehicleOf } from "../../../lib/engine/debris";
@@ -13,9 +15,9 @@
     url: string | null;
     name: string;
     path: string | null;
-    /** The game image it replaces (`shermanBody`), to guess the vehicle. */
+    /** The game global it is shown as (`shermanBody`), to guess the vehicle. */
     global: string | null;
-    /** Where that is written: "qm" for an image under assets/ in place of the game's. */
+    /** "qm" for an image under assets/ in place of the game's own; null for a new image. */
     target: string | null;
   }
 
@@ -167,7 +169,7 @@
 <Dialog bind:open title={t("modengine.wreck_maker.make_wreck")} description={t("modengine.wreck_maker.intro", { name })} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label={t("modengine.wreck_maker.wreck_of")} items={vehicles.map((v) => ({ value: v, label: v }))} bind:value={tag} />
+      <Select label={t("modengine.wreck_maker.wreck_of")} items={vehicles.map((v) => ({ value: v, label: words(v) }))} bind:value={tag} />
       {#if info}
         <span class="qm-muted small" role="note">
           {info.left !== `${info.tag}_husk`
@@ -177,7 +179,7 @@
       {/if}
       <Select label={t("modengine.wreck_maker.turret")} items={turretItems} bind:value={turretFrom} />
       {#if turretFrom !== "none"}
-        <div class="seg" role="group" aria-label={t("modengine.wreck_maker.where_the_turret_lies")}>
+        <div class="qm-segments seg" role="group" aria-label={t("modengine.wreck_maker.where_the_turret_lies")}>
           <button type="button" aria-pressed={lies === "on"} onclick={() => (lies = "on")}>{t("modengine.wreck_maker.on_the_hull")}</button>
           <button type="button" aria-pressed={lies === "off"} onclick={() => (lies = "off")}>{t("modengine.wreck_maker.blown_off")}</button>
           <button type="button" aria-pressed={lies === "none"} onclick={() => (lies = "none")}>{t("modengine.wreck_maker.gone")}</button>
@@ -192,7 +194,7 @@
         <input type="range" min="0" max="100" bind:value={soot} aria-label={t("modengine.wreck_maker.how_many_scorch_marks")} />
       </label>
       <label class="check">
-        <input type="checkbox" bind:checked={burnt} aria-label={t("modengine.wreck_maker.burnt")} />
+        <input type="checkbox" class="qm-check" bind:checked={burnt} aria-label={t("modengine.wreck_maker.burnt")} />
         <span>{t("modengine.wreck_maker.burnt")}</span>
         <span class="qm-muted small">{t("modengine.wreck_maker.darker_scorched_toward_the_middle")}</span>
       </label>
@@ -200,9 +202,9 @@
         label={t("modengine.wreck_maker.ink")}
         items={[
           { value: 0, label: t("common.none") },
-          { value: 1, label: "1 pixel" },
-          { value: 2, label: "2 pixels" },
-          { value: 3, label: "3 pixels" },
+          { value: 1, label: t("modengine.maker.pixels", { count: 1 }) },
+          { value: 2, label: t("modengine.maker.pixels", { count: 2 }) },
+          { value: 3, label: t("modengine.maker.pixels", { count: 3 }) },
         ]}
         bind:value={ink}
       />
@@ -212,7 +214,7 @@
       </div>
       <label class="field">
         <span>{t("modengine.wreck_maker.save_as")}</span>
-        <input type="text" bind:value={file} aria-label={t("modengine.wreck_maker.wreck_file")} spellcheck="false" />
+        <input type="text" class="qm-field" bind:value={file} aria-label={t("modengine.wreck_maker.wreck_file")} spellcheck="false" />
         <span class="qm-muted small">{t("modengine.wreck_maker.a_file_of_that_name")}</span>
       </label>
     </div>
@@ -225,34 +227,32 @@
     <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
-    <Button variant="primary" disabled={!wreck || saving || !file.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? t("common.saving") : t("modengine.wreck_maker.save")}
-    </Button>
+    <MakerFoot files={[file]} label={t("modengine.wreck_maker.save")} disabled={!wreck || !file.trim()} {saving} saved={saved !== null} onsave={() => void save()} onclose={() => (open = false)} />
   {/snippet}
 </Dialog>
 
 <style>
   .grid {
     display: grid;
-    grid-template-columns: minmax(14rem, 18rem) 1fr;
-    gap: var(--qm-space-4, 1rem);
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 17.2), calc(var(--qm-text-13) * 22.2)) 1fr;
+    gap: var(--qm-space-4);
   }
   .fields {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-3, 0.75rem);
+    gap: var(--qm-space-3);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: calc(var(--qm-text-13) * 0.3);
+    font-size: var(--qm-text-13);
   }
   .check {
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    column-gap: 0.5rem;
+    column-gap: calc(var(--qm-text-13) * 0.6);
   }
   .check .small {
     grid-column: 2;
@@ -260,43 +260,26 @@
   .row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-  }
-  .seg {
-    display: flex;
-    border: 1px solid var(--qm-border-strong);
-    border-radius: var(--qm-radius-sm);
-    overflow: hidden;
+    gap: calc(var(--qm-text-13) * 0.6);
   }
   .seg button {
     flex: 1;
-    padding: 2px var(--qm-space-2);
-    border: 0;
-    background: none;
-    color: var(--qm-text-muted);
-    font: inherit;
-    font-size: var(--qm-text-12);
-    cursor: pointer;
-  }
-  .seg button[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--qm-accent) 18%, transparent);
-    color: var(--qm-text);
   }
   .preview {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0.5rem;
-    min-height: 16rem;
-    max-height: 28rem;
+    padding: calc(var(--qm-text-13) * 0.6);
+    min-height: calc(var(--qm-text-13) * 19.7);
+    max-height: calc(var(--qm-text-13) * 34.5);
     overflow: auto;
     border-radius: var(--qm-radius-md, 6px);
-    background: repeating-conic-gradient(var(--qm-surface-2, #2a2a2a) 0% 25%, var(--qm-surface-1, #1e1e1e) 0% 50%) 50% / 16px 16px;
+    background: repeating-conic-gradient(var(--qm-raised) 0% 25%, var(--qm-canvas) 0% 50%) 50% / 16px 16px;
   }
   /* The wreck filling the panel, pixels kept sharp. */
   .preview img {
     width: 100%;
-    height: 24rem;
+    height: calc(var(--qm-text-13) * 29.5);
     object-fit: contain;
     image-rendering: pixelated;
   }

@@ -12,7 +12,8 @@
 --     look: every soldier of that class (rifle, medic, gunner ...) on that side, ahead of his
 --     unit's look, and it follows him when his class changes; with tags, only on soldiers of
 --     those unit tags (allied, sarge, para ...). A class can have a look for some tags and
---     another for the rest: the last one set that fits him is drawn
+--     another for the rest: the last one set that fits him is drawn. own_size = true shows
+--     each image at its file's pixel size, centred where the unit's own frame is drawn
 --   Each frame of a variant or class look is shown at the size of the unit's own frame it
 --   stands in for, so art drawn at twice the size works (a frame given by name is left as is).
 --   A frame named <pose>_bazooka or <pose>_bazookaFired is a launcher's pose: drawn while the
@@ -36,7 +37,9 @@
 --   QM.Art.image(instance, suffix[, soldier]), QM.Art.name(instance, suffix[, soldier])
 --   QM.Art.pick(soldier)        his variant now (once; kept as soldier.qmArt)
 --   QM.Art.deco(deco, instance, suffix)   a deco (a corpse, a wreck) drawn with the
---     instance's image; deco.qmBase keeps the game's name for a save without the mod
+--     instance's image; deco.qmBase keeps the game's name for a save without the mod, and for
+--     the game's rules (which corpses a blast clears and fire chars)
+--   A look's deadBBQ frame is its burnt body, whether he burnt to death or his corpse did
 do
   _G.QM = _G.QM or {}
   if not _G.QM.Art then
@@ -66,12 +69,25 @@ do
         local g = rawget(_G, t .. frame) or (alt and rawget(_G, t .. alt))
         if g ~= nil then return g end
       end
-      return nil
+      -- The sergeant and First Div have no burnt body of their own: the game lays down this one.
+      return frame == "_deadBBQ" and rawget(_G, "allied_deadBBQ") or nil
+    end
+
+    -- An image at its file's pixel size, centred in the box of the unit's own frame.
+    local function at_own_size(own, img)
+      local S = _G.QM and _G.QM.Sprites
+      if not (S and S.setTransform) then return end
+      local w, h = S.rawSize(img)
+      local gw, gh = own:getWidth(), own:getHeight()
+      if w == gw and h == gh then return end
+      S.setSize(img, gw, gh)
+      S.setTransform(img, { draw_size = { w, h }, offset = { (gw - w) / 2, (gh - h) / 2 } })
     end
 
     -- Each frame is stored as <art><frame> and shown at the size of the unit's own frame it
-    -- stands in for (tags: the units, in order), so art drawn at twice the size works.
-    local function put(art, images, tags)
+    -- stands in for (tags: the units, in order), so art drawn at twice the size works; with
+    -- own_size, at its file's.
+    local function put(art, images, tags, own_size)
       local n = 0
       local inherit = rawget(_G, "__qm_sprite_inherit")
       for frame, v in pairs(images or {}) do
@@ -81,7 +97,11 @@ do
           n = n + 1
           if type(inherit) == "function" and type(v) ~= "string" then
             local own = unit_frame(tags, frame)
-            if own ~= nil then inherit(own, img, art .. frame) end
+            if own ~= nil and own_size then
+              at_own_size(own, img)
+            elseif own ~= nil then
+              inherit(own, img, art .. frame)
+            end
           end
         else
           warn(art .. ": " .. tostring(frame) .. " is not an image; the unit's own is drawn")
@@ -164,9 +184,9 @@ do
       end
       list[#list + 1] = { art = art, tags = tags }
       local like = {}
-      if type(keys.tags) == "table" then for _, t in ipairs(keys.tags) do like[#like + 1] = t end end
+      if type(keys.tags) == "table" then for _, t in ipairs(keys.tags) do like[#like + 1] = t == "tank_crew" and "grunt" or t end end
       like[#like + 1] = side == "axis" and "axis" or "allied"
-      put(art, frames(keys.images), like)
+      put(art, frames(keys.images), like, keys.own_size == true)
       if keys.hold ~= nil then A.hold(art, keys.hold, keys.owner) end
       return art
     end
@@ -225,7 +245,7 @@ do
       if not list then return nil end
       for i = #list, 1, -1 do
         local l = list[i]
-        if not l.tags or l.tags[s.tag] then return l.art end
+        if not l.tags or l.tags[s.tag] or l.tags[s.qmUnit or s.tag] then return l.art end
       end
       return nil
     end
@@ -477,6 +497,18 @@ do
       return w, h, kx, ky
     end
 
+    -- How an image is drawn inside its box (a [sprites] rule's place, own_size): its pixels' size
+    -- on the map, its centre's distance from the box's, its turn and its mirroring.
+    local function placed(img, w, h, kx, ky)
+      local S = _G.QM and _G.QM.Sprites
+      local t = S and S.transformOf and S.transformOf(img)
+      if not t then return kx, ky, 0, 0, 0, 1, 1 end
+      local bw, bh = w * kx, h * ky
+      local d, f = t.draw_size or { bw, bh }, t.flip or ""
+      return d[1] / w, d[2] / h, t.offset[1] + (d[1] - bw) / 2, t.offset[2] + (d[2] - bh) / 2,
+        math.rad(t.rotate), f:find("x", 1, true) and -1 or 1, f:find("y", 1, true) and -1 or 1
+    end
+
     -- Draws the launcher the soldier holds over his frame, where drawSoldiers drew it (x, y
     -- plus off, turned with him, at half its shown size about its centre), at the frame file's
     -- pixel density; then, off 0 (not his shadow), the frame's _over image from the same source.
@@ -505,19 +537,26 @@ do
       local limg = A.SHOT[s.state] and L.fired or L.aim
       local bw, bh, kx, ky = sizes(body)
       local r = tonumber(s.rotation) or 0
-      local hx, hy = (p.x - bw / 2) * kx * 0.5, (p.y - bh / 2) * ky * 0.5
+      local dx, dy, rot, fx, fy
+      kx, ky, dx, dy, rot, fx, fy = placed(body, bw, bh, kx, ky)
+      -- The hold point from the frame's centre, mirrored and turned as the frame is.
+      local px, py = (p.x - bw / 2) * kx * fx, (p.y - bh / 2) * ky * fy
+      local rc, rs = math.cos(rot), math.sin(rot)
+      local hx, hy = (dx + px * rc - py * rs) * 0.5, (dy + px * rs + py * rc) * 0.5
       local c, sn = math.cos(r), math.sin(r)
       local sx, sy = (tonumber(s.x) or 0) + off, (tonumber(s.y) or 0) + off
       local lw, lh, lkx, lky = sizes(limg)
       local gx, gy = lw / 2, lh / 2
       if L.grip then gx, gy = L.grip.x, L.grip.y end
-      love.graphics.draw(limg, sx + hx * c - hy * sn, sy + hx * sn + hy * c, r + p.turn,
-        0.5 * kx / lkx, 0.5 * ky / lky, gx * lkx, gy * lky)
+      love.graphics.draw(limg, sx + hx * c - hy * sn, sy + hx * sn + hy * c, r + rot + p.turn * fx * fy,
+        0.5 * fx * kx / lkx, 0.5 * fy * ky / lky, gx * lkx, gy * lky)
       if off == 0 then
         local over = rawget(_G, src .. frame .. "_over")
         if over ~= nil then
           local ow, oh, okx, oky = sizes(over)
-          love.graphics.draw(over, sx, sy, r, 0.5 * kx / okx, 0.5 * ky / oky, ow / 2 * okx, oh / 2 * oky)
+          local ox, oy = dx * 0.5, dy * 0.5
+          love.graphics.draw(over, sx + ox * c - oy * sn, sy + ox * sn + oy * c, r + rot,
+            0.5 * fx * kx / okx, 0.5 * fy * ky / oky, ow / 2 * okx, oh / 2 * oky)
         end
       end
     end
@@ -530,13 +569,25 @@ do
     end
     _G.__qm_art_deco = A.deco
 
+    -- The game's names for the corpses a blast clears.
+    _G.__qm_corpse = { allied_dead = true, axis_dead = true, sarge_dead = true, para_dead = true,
+      french_dead = true, allied_deadBBQ = true }
+    -- A corpse charred by fire: the burnt body of the look it had, where the look has one.
+    function _G.__qm_art_burnt(new, old)
+      local look = type(old.name) == "string" and old.name:match("^(.+)_dead$")
+      if look and old.qmBase and rawget(_G, look .. "_deadBBQ") ~= nil then
+        new.qmBase, new.name = new.name, look .. "_deadBBQ"
+      end
+    end
+
     -- A save from when an art's mod was loaded: its decos drawn as the game's while that mod
     -- is not (a soldier's or vehicle's art falls back to the game's as it is drawn).
     function A.tidy()
       local p = rawget(_G, "player")
       if type(p) ~= "table" then return end
       for _, d in ipairs(type(p.deco) == "table" and p.deco or {}) do
-        if type(d) == "table" and d.qmBase and rawget(_G, d.name) == nil then d.name = d.qmBase end
+        -- A vehicle's wreck is QM.Vehicles' to put right, once it has built its images.
+        if type(d) == "table" and d.qmBase and d.qmBase:sub(-5) ~= "_husk" and rawget(_G, d.name) == nil then d.name = d.qmBase end
       end
     end
 

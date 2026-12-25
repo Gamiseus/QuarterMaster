@@ -1,10 +1,10 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: drones in qm.toml, no Lua.
 # A commander ability sends a drone that circles the spot you click and dives on
-# the nearest enemy vehicle. The radio operators' fourth skill sends a drone that drops
-# three grenades on the spot and flies home. A battle condition sends the enemy's diving drones
-# over your squad all through the battle: they dive on soldiers or vehicles, and your soldiers
-# shoot at them. The images in drones/ are placeholders, drawn from above with the nose at the bottom.
+# the nearest enemy vehicle. The radio operators' fourth skill sends a drone that circles
+# the spot, drops three grenades below it on the way round and flies home. A battle condition
+# sends the enemy's diving drones over your squad all through the battle: they dive on soldiers
+# or vehicles, and your soldiers shoot at them. The images in drones/ are placeholders, drawn from above with the nose at the bottom.
 # mod.json lists "ordnance_tables" for [[ordnance]], "loiter_ordnance" for the drones,
 # "ordnance" for the ability, skill and condition that call them in, and "condition_call_ins"
 # for call-ins through the battle.
@@ -38,7 +38,7 @@ radius = 80
 drops = { id = "example_drop", count = 3, every = 4 }
 health = 2
 name = "Drone drop"
-description = "A drone drops three grenades on the spot."
+description = "A drone circles the spot and drops three grenades."
 range = 2000                            # how far from the operator the spot can be
 cooldown = 240
 skill = { class = "comms", slot = 4 }

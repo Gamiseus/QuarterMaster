@@ -80,6 +80,10 @@ sprite = "weapons/example_arrow.png"
 explosion = "round_shot"
 range = 1200
 
+# The Allied riflemen draw these too, so they turn up in every battle.
+[pools.allied]
+add = ["example_sabre", "example_bow", "example_musket"]
+
 [abilities.fire_by_rank]
 name = "Fire by rank"
 text = "Every musket fires at once."

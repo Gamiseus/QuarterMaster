@@ -884,7 +884,7 @@ impl Service {
     }
 
     /// `staged_plan` without the log line.
-    fn staged_plan_quiet(&self) -> (Option<LoadOrderPlan>, Option<String>) {
+    pub(super) fn staged_plan_quiet(&self) -> (Option<LoadOrderPlan>, Option<String>) {
         let read = LoadOrderPlan::read(&self.staged_mods_dir());
         let note = read.error.map(|e| format!("{MSG_PLAN_NOTE} {e}."));
         (read.plan, note)

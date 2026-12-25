@@ -176,7 +176,7 @@ pub(crate) fn lua_quote(s: &str) -> String {
     out
 }
 
-fn lua_path(p: &Path) -> String {
+pub(crate) fn lua_path(p: &Path) -> String {
     dunce::simplified(p).to_string_lossy().replace('\\', "/")
 }
 
@@ -456,13 +456,24 @@ pub fn build_faction_patches_with(
         })
     });
     if own_magazine {
-        patches.push(pattern_patch(
-            "qm_factions_magazines",
-            "Faction magazine sprites",
-            "includes/particlesSystem.lua",
-            "function addParticle(particle, typez, x, y, rotationz)",
-            InsertPosition::After,
-            MAGAZINE_PAYLOAD.to_string(),
+        patches.push(magazine_patch());
+    }
+
+    // Standardization turns every Springfield still in hand into an M1 after it has asked
+    // nonStandard: not one the faction's [standard_issue] calls standard.
+    if active
+        .iter()
+        .any(|lf| lf.faction.replaces == Side::Allied && lf.faction.standard_issue.is_some())
+    {
+        patches.push(with_times(
+            regex_patch(
+                "qm_factions_keeps_springfield",
+                "Faction standard issue: the Springfield",
+                "includes/bcChecks.lua",
+                r#"if\((player\.deployedTroops\[i\])\.weapon\.tag == "springfield"\) then"#,
+                r#"if(${1}.weapon.tag == "springfield" and not (__qm_keeps_springfield and __qm_keeps_springfield(${1}))) then"#,
+            ),
+            1,
         ));
     }
 
@@ -476,20 +487,52 @@ pub fn build_faction_patches_with(
         })
     });
     if tag_sound_reskin {
-        for (id, target) in [
-            ("qm_factions_tag_sound_player", "includes/urb_engine.lua"),
-            ("qm_factions_tag_sound_ai", "includes/ai.lua"),
-        ] {
-            patches.push(regex_patch(
+        patches.extend(tag_sound_patches());
+    }
+    patches
+}
+
+/// What `[[weapons]]` in a mod's `qm.toml` need besides `QM.Weapons`: a magazine of its own that
+/// drops, and a sound of its own for a gun whose sound the game picks by tag.
+pub fn build_weapon_table_patches(mods: &[crate::patch::plan::ModMeta]) -> Vec<Patch> {
+    if !mods
+        .iter()
+        .any(|m| m.features.contains(faction::vanilla::WEAPON_TABLES_FEATURE))
+    {
+        return Vec::new();
+    }
+    std::iter::once(magazine_patch())
+        .chain(tag_sound_patches())
+        .collect()
+}
+
+fn magazine_patch() -> Patch {
+    pattern_patch(
+        "qm_factions_magazines",
+        "Faction magazine sprites",
+        "includes/particlesSystem.lua",
+        "function addParticle(particle, typez, x, y, rotationz)",
+        InsertPosition::After,
+        MAGAZINE_PAYLOAD.to_string(),
+    )
+}
+
+fn tag_sound_patches() -> Vec<Patch> {
+    [
+        ("qm_factions_tag_sound_player", "includes/urb_engine.lua"),
+        ("qm_factions_tag_sound_ai", "includes/ai.lua"),
+    ]
+    .into_iter()
+    .map(|(id, target)| {
+        regex_patch(
                 id,
                 "Faction weapon sounds",
                 target,
                 r#"(?m)^(?P<indent>[ \t]*)if\(player\.deployedTroops\[idz\]\.weapon\.tag == "m1""#,
                 "${indent}if(__qm_sound_by_tag and __qm_sound_by_tag[player.deployedTroops[idz].weapon.tag]) then\n${indent}  clone_sfx = _G[player.deployedTroops[idz].weapon.sound]:clone()\n${indent}elseif(player.deployedTroops[idz].weapon.tag == \"m1\"",
-            ));
-        }
-    }
-    patches
+            )
+    })
+    .collect()
 }
 
 /// A regex patch that must match `n` times.

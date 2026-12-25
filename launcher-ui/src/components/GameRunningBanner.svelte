@@ -23,11 +23,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--qm-space-3);
-    padding: var(--qm-space-1) var(--qm-space-3) var(--qm-space-1) var(--qm-space-5);
-    background: var(--qm-raised);
-    border-bottom: 1px solid var(--qm-border);
-    box-shadow: inset 3px 0 0 var(--qm-warn);
-    color: var(--qm-text);
+    gap: var(--qm-space-2);
+    margin-bottom: var(--qm-space-2);
   }
 </style>

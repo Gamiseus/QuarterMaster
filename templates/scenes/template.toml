@@ -1,0 +1,12 @@
+name = "Scenes"
+page = "Scenes"
+order = 1
+section = "Scenes: `[scenes]`"
+summary = "A camp to walk about in between battles: a shop, a sergeant to hire, a door to the command post, a chart to zoom into, and a truck to the next Campaign battle."
+open = "qm.toml"
+aliases = ["scene", "hub", "camp", "shop", "hire", "dialogue", "talk", "cutscene", "map-screen"]
+try_next = ["Have the camp stand in for the briefing: before = \"briefing\" under [scenes.camp].", "Turn it into a fight: add [scenes.camp.fights.raid] with foes, and fight = \"raid\" on a choice.", "Put your own squad there: { squad = 1, at = [600, 480] } in people."]
+[[examples]]
+section = "From Lua: `QM.Scenes`"
+block = 1
+file = "camp.lua"

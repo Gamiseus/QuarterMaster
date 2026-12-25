@@ -32,7 +32,7 @@
 <style>
   .compare {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr));
     gap: var(--qm-space-2);
     margin: 0;
   }

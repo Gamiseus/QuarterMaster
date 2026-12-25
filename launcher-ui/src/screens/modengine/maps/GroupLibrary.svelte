@@ -119,7 +119,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: 1.8rem;
+    min-height: calc(var(--qm-text-13) * 2.2);
     padding: 0 var(--qm-space-1);
     border-bottom: 1px solid var(--qm-border);
     font-size: var(--qm-text-13);

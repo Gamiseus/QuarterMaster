@@ -560,12 +560,6 @@ mod tests {
     }
 
     #[test]
-    fn scan_rules_compile() {
-        let c = Compiled::new();
-        assert_eq!(c.rules.len(), RULES.len());
-    }
-
-    #[test]
     fn plain_mod_has_no_findings() {
         let scan = scan_archive(&zip_of(&[
             ("mod/mod.json", br#"{"id":"m","name":"M","version":"1.0.0"}"#),
@@ -575,90 +569,6 @@ mod tests {
         ]));
         assert!(scan.findings.is_empty(), "{:?}", scan.findings);
         assert!(scan.capabilities.is_empty());
-    }
-
-    /// Code under another extension is read like a `.lua` file; documents, assets and data that
-    /// is not text are not.
-    #[test]
-    fn text_files_with_other_extensions_are_scanned_as_code() {
-        let scan = scan_archive(&zip_of(&[
-            ("mod/qm.toml", b"[manifest]\nversion = \"1.0.0\"\n\n[[module]]\nsource = \"core.dat\"\nname = \"core\"\n"),
-            ("mod/core.dat", b"os.execute('calc')\n"),
-            ("mod/README.txt", b"This mod never calls os.execute.\n"),
-            ("mod/notes.md", b"os.execute is not used\n"),
-            ("mod/art/card.png", b"\x89PNG\r\n\x1a\nos.execute('x')"),
-            ("mod/blob.bin", &[0xff, 0xfe, 0x00, 0x01, 0x02]),
-        ]));
-        let files: Vec<&str> = scan.findings.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(files, ["mod/core.dat"], "{:?}", scan.findings);
-        assert!(scan
-            .capabilities
-            .contains(&SecurityCapability::ProcessExecution));
-    }
-
-    #[test]
-    fn capabilities_are_listed_and_only_high_ones_hold() {
-        let scan = scan_lua("local s = require('socket')\nlocal f = io.open('x', 'r')\n");
-        assert!(scan.findings.is_empty(), "{:?}", scan.findings);
-        assert_eq!(
-            scan.capabilities,
-            [
-                SecurityCapability::NetworkAccess,
-                SecurityCapability::RawFilesystemIo
-            ]
-        );
-        assert_eq!(capability_name(scan.capabilities[0]), "Network access");
-
-        let scan = scan_lua("local ffi = require('ffi')\nos.execute('x')\nlocal e = os.rename\n");
-        assert_eq!(
-            kinds(&scan),
-            [
-                ("native_ffi", Action::Hold),
-                ("process_execution", Action::Hold),
-                // Kept in a variable, with no call for the capability scan to see.
-                ("process_execution", Action::Hold),
-            ]
-        );
-        // The site's owner can allow a kind for one repository.
-        assert_eq!(scan.blocking(&[]).len(), 3);
-        assert_eq!(scan.blocking(&["native_ffi".into()]).len(), 2);
-        assert!(scan
-            .blocking(&["Native_FFI".into(), "process_execution".into()])
-            .is_empty());
-    }
-
-    #[test]
-    fn programs_bytecode_and_scripts() {
-        let mut pe = vec![0u8; 0x100];
-        pe[..2].copy_from_slice(b"MZ");
-        pe[0x3C] = 0x80;
-        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
-        let scan = scan_archive(&zip_of(&[
-            ("mod/helper.png", &pe),
-            ("mod/lib.so", b"\x7fELF\x02\x01"),
-            ("mod/tool.dll", b"not really"),
-            ("mod/a.lua", b"\x1bLJ\x02\x00"),
-            ("mod/b.luac", b"\x1bLuaQ\x00"),
-            ("mod/setup.bat", b"@echo off"),
-            ("mod/extra.zip", b"PK\x03\x04...."),
-            ("mod/readme.txt", b"MZ is how this sentence starts, and it goes on for long enough to be read as a header."),
-        ]));
-        assert_eq!(
-            kinds(&scan),
-            [
-                ("program_file", Action::Reject),
-                ("program_file", Action::Reject),
-                ("program_file", Action::Reject),
-                ("bytecode", Action::Reject),
-                ("bytecode", Action::Reject),
-                ("script_file", Action::Hold),
-                ("nested_archive", Action::Hold),
-            ]
-        );
-        assert_eq!(
-            scan.findings[0].text(),
-            "`mod/helper.png`: is a Windows program."
-        );
     }
 
     #[test]

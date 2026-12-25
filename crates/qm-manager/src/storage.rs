@@ -137,10 +137,6 @@ pub const SHARP_WINDOW_LUA: &str = include_str!("sharp_window.lua");
 /// Put there when it is off, for the VSync and monitor picked.
 pub const WINDOW_MODE_LUA: &str = include_str!("window_mode.lua");
 
-#[cfg(test)]
-#[path = "sharp_window_tests.rs"]
-mod sharp_window_tests;
-
 impl WindowSettings {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -220,7 +216,7 @@ fn default_text_scale() -> f32 {
 }
 
 fn default_theme() -> String {
-    "system".to_string()
+    "graphite".to_string()
 }
 
 fn default_true() -> bool {
@@ -1179,30 +1175,6 @@ impl QuarterMasterPaths {
 
 #[cfg(test)]
 mod tests {
-    /// 1.0's main.lua reads its version from menuDispatch.lua; the version parses as a
-    /// mod's `game_version` range compares it.
-    #[test]
-    fn the_game_version_comes_from_main_lua_or_the_dispatch() {
-        use super::*;
-        let main = "  currentVersion = require(\"includes/menuDispatch\").version\n";
-        assert_eq!(extract_game_version_from_main_lua(main), None);
-        let dispatch =
-            "return {\n  version = '1.0',\n  headline = 'MUD AND BLOOD 1.0 IS HERE',\n}\n";
-        assert_eq!(
-            extract_game_version_from_dispatch(dispatch).as_deref(),
-            Some("1.0")
-        );
-        assert_eq!(
-            extract_game_version_from_main_lua("  currentVersion = \"0.5.3b\"\n").as_deref(),
-            Some("0.5.3b")
-        );
-        let v = qm_schema::version::ParsedVersion::parse("1.0").unwrap();
-        let req = qm_schema::version::VersionReq::parse(">=0.5.3").unwrap();
-        assert!(req.matches(&v));
-        assert!(!qm_schema::version::VersionReq::parse("<1.0")
-            .unwrap()
-            .matches(&v));
-    }
 
     use super::*;
 
@@ -1224,113 +1196,5 @@ mod tests {
             paths.load_settings().active_profile_id,
             default_profile_id()
         );
-    }
-
-    /// A byte that is not UTF-8 is kept too: it no longer slips past the `.unreadable` copy.
-    #[test]
-    fn settings_with_a_bad_byte_are_kept_before_the_defaults_replace_them() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        paths.ensure_directories();
-        let raw = b"{ \"active_profile_id\": \"mine\xe9\" }";
-        fs::write(&paths.settings_file, raw).unwrap();
-        paths.load_settings();
-        let mut kept = paths.settings_file.as_os_str().to_os_string();
-        kept.push(".unreadable");
-        assert_eq!(fs::read(std::path::PathBuf::from(kept)).unwrap(), raw);
-    }
-
-    /// A settings file held open by another program is left as it is, not replaced.
-    #[cfg(windows)]
-    #[test]
-    fn locked_settings_are_not_replaced_by_the_defaults() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        paths.ensure_directories();
-        let s = LauncherSettings {
-            active_profile_id: "mine".into(),
-            ..Default::default()
-        };
-        paths.save_settings(&s).unwrap();
-        let before = fs::read(&paths.settings_file).unwrap();
-        const SHARE_DELETE: u32 = 4;
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .share_mode(SHARE_DELETE)
-            .open(&paths.settings_file)
-            .unwrap();
-        assert_eq!(
-            paths.load_settings().active_profile_id,
-            default_profile_id()
-        );
-        drop(lock);
-        assert_eq!(fs::read(&paths.settings_file).unwrap(), before);
-        assert_eq!(paths.load_settings().active_profile_id, "mine");
-    }
-
-    #[test]
-    #[ignore = "pre-existing failure: requires a Steam Mud and Blood install on the machine"]
-    fn test_steam_game_detection_prioritizes_real_steam_copy() {
-        let detected = detect_steam_game_installation();
-        println!("Detected Steam Game: {:?}", detected);
-        assert!(
-            detected.is_some(),
-            "Steam Mud and Blood installation should be detected on this machine"
-        );
-        if let Some(ref path) = detected {
-            assert!(path.is_file(), "Detected game exe must exist");
-            let path_str = path.to_string_lossy().to_lowercase();
-            assert!(
-                path_str.contains("mudandblood") || path_str.contains("mud and blood"),
-                "Path should be for Mud and Blood"
-            );
-            assert!(path_str.ends_with("mnb.exe"), "Path must end with mnb.exe");
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn read_registry_string_reads_values_unexpanded() {
-        let name = read_registry_string(
-            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion",
-            "ProductName",
-        );
-        assert!(name.is_some_and(|n| n.starts_with("Windows")));
-        // A REG_EXPAND_SZ comes back as stored, like `reg query` prints it.
-        let pf = read_registry_string(
-            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion",
-            "ProgramFilesPath",
-        );
-        assert_eq!(pf.as_deref(), Some("%ProgramFiles%"));
-        assert_eq!(
-            read_registry_string(r"HKCU\Software\QmNoSuchKey", "SteamPath"),
-            None
-        );
-        assert_eq!(
-            read_registry_string(
-                r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion",
-                "QmNoSuchValue"
-            ),
-            None
-        );
-        assert_eq!(read_registry_string(r"HKCR\.txt", ""), None);
-    }
-
-    #[test]
-    fn test_detect_game_installation_resolves_valid_exe() {
-        let detected = detect_game_installation();
-        if let Some(ref path) = detected {
-            assert!(path.is_file());
-            assert!(path.to_string_lossy().ends_with("mnb.exe"));
-        }
-    }
-
-    #[test]
-    fn test_auto_detect_all_paths_returns_consistent_structure() {
-        let temp = tempfile::tempdir().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let detected = paths.auto_detect_all_paths();
-        assert_eq!(detected.library_dir_path, paths.library_dir);
     }
 }

@@ -68,10 +68,10 @@
     {/each}
   </div>
   {#if diff && conflict.patch_b_id}
-    <div class="region-tabs" role="group" aria-label={t("mods.conflict_explain.shared_region")}>
-      <Button size="sm" variant={region === "a" ? "secondary" : "ghost"} aria-pressed={region === "a"} onclick={() => show("a")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_a_id) })}</Button>
-      <Button size="sm" variant={region === "b" ? "secondary" : "ghost"} aria-pressed={region === "b"} onclick={() => show("b")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_b_id) })}</Button>
-      <Button size="sm" variant={region === "both" ? "secondary" : "ghost"} aria-pressed={region === "both"} onclick={() => show("both")}>{t("mods.conflict_explain.both_current_order")}</Button>
+    <div class="qm-segments region-tabs" role="group" aria-label={t("mods.conflict_explain.shared_region")}>
+      <Button size="sm" variant="ghost" aria-pressed={region === "a"} onclick={() => show("a")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_a_id) })}</Button>
+      <Button size="sm" variant="ghost" aria-pressed={region === "b"} onclick={() => show("b")}>{t("mods.conflict_explain.only", { name: mod(conflict.mod_b_id) })}</Button>
+      <Button size="sm" variant="ghost" aria-pressed={region === "both"} onclick={() => show("both")}>{t("mods.conflict_explain.both_current_order")}</Button>
     </div>
   {/if}
   {#if shown}<div class="region"><DiffView diff={shown} {modNames} /></div>{/if}
@@ -90,7 +90,7 @@
 
   .sides {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18em), 1fr));
     gap: var(--qm-space-3);
   }
 
@@ -105,12 +105,10 @@
   }
 
   .region-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--qm-space-1);
+    align-self: flex-start;
   }
 
   .region {
-    height: 220px;
+    height: clamp(12em, 34vh, 30em);
   }
 </style>

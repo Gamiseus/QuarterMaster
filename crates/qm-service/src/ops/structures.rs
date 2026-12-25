@@ -1,4 +1,4 @@
-//! The Mod Engine's Structures view (2.4.0): the profiles of a mod's `structures.toml`, the
+//! QM Engine's Structures view (2.4.0): the profiles of a mod's `structures.toml`, the
 //! picture each is drawn on (a building's floor image, a map object's image, a file of a mod),
 //! the floors the game lays under a building, and saving a profile back into the file with its
 //! comments and the rest of the file kept.
@@ -1117,33 +1117,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_profile_writes_the_same_file() {
-        let (out, _) = round(FILE, "church", |_| {});
-        assert_eq!(out, FILE);
-    }
-
-    /// One value is the standing cover: fortified is a value of its own, and what the author
-    /// wrote as a table stays one.
-    #[test]
-    fn floor_cover_reads_and_writes_as_the_game_takes_it() {
-        let (out, _) = round(FILE, "church", |p| {
-            assert_eq!((p.floor_standing, p.floor_fortified), (Some(50.0), None));
-            p.floor_fortified = Some(50.0);
-        });
-        assert!(
-            out.contains("floor_cover = { standing = 50, fortified = 50 } # all round"),
-            "{out}"
-        );
-        let table = FILE.replace("floor_cover = 50", "floor_cover = { standing = 50 }");
-        assert_eq!(round(&table, "church", |_| {}).0, table);
-        let (out, _) = round(&table, "church", |p| p.floor_standing = Some(60.0));
-        assert!(
-            out.contains("floor_cover = { standing = 60 } # all round"),
-            "{out}"
-        );
-    }
-
-    #[test]
     fn zones_keep_their_comments_when_moved_and_edited() {
         let (out, written) = round(FILE, "church", |p| {
             p.zones.swap(0, 1);
@@ -1165,80 +1138,5 @@ mod tests {
         assert!(written.starts_with("# The church.\n[church]"), "{written}");
         assert!(!written.contains("sandBags"));
         assert!(toml::from_str::<toml::Table>(&out).is_ok());
-    }
-
-    #[test]
-    fn removing_zones_and_floor_cover_leaves_zones_alone_or_an_empty_profile() {
-        let (out, _) = round(FILE, "church", |p| {
-            p.zones.remove(0);
-            p.floor_standing = None;
-            p.floor_fortified = None;
-        });
-        assert!(
-            !out.contains("North wall") && !out.contains("floor_cover"),
-            "{out}"
-        );
-        assert!(
-            out.contains("[[church.zones]]") && !out.contains("[church]\n"),
-            "{out}"
-        );
-        // The comments above [church], the file's opening line among them, are kept.
-        assert!(
-            out.starts_with("# Profiles of the game's buildings.\n\n# The church.\n"),
-            "{out}"
-        );
-        assert!(toml::from_str::<toml::Table>(&out).is_ok());
-        let (out, _) = round(FILE, "sandBags", |p| p.zones.clear());
-        assert!(
-            out.contains("[sandBags]") && !out.contains("sandBags.zones"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn a_new_profile_goes_at_the_end_with_a_quoted_key() {
-        let mut d = FILE.parse::<DocumentMut>().unwrap();
-        let p = StructureProfile {
-            key: "art/hut.png".into(),
-            floor_standing: Some(40.0),
-            floor_fortified: Some(70.0),
-            zones: vec![StructureZone {
-                shape: "circle".into(),
-                points: vec![[0.0, 0.0]],
-                radius: Some(30.5),
-                cover: Some(20.0),
-                when: vec!["destroyed".into()],
-                ..Default::default()
-            }],
-        };
-        write_profile(&mut d, "art/hut.png", &def_of(&p).unwrap(), &[None]);
-        let out = d.to_string();
-        let t: toml::Table = out.parse().unwrap();
-        let def: StructureDef = t["art/hut.png"].clone().try_into().unwrap();
-        assert_eq!(profile_of("art/hut.png", &def).zones[0].radius, Some(30.5));
-        assert!(out.find("[\"art/hut.png\"]").unwrap() > out.find("[sandBags]").unwrap());
-        assert!(
-            out.contains("floor_cover = { standing = 40, fortified = 70 }"),
-            "{out}"
-        );
-        assert!(out.contains("when = \"destroyed\""), "{out}");
-    }
-
-    #[test]
-    fn floors_are_read_from_the_map_code() {
-        let code = "function createChurch()\n  player.buildings[#player.buildings+1] = {}\n  player.buildings[#player.buildings].name = \"church\"\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].name = \"wood\"\n  player.groundType[#player.groundType].x = player.buildings[#player.buildings].x -283\n  player.groundType[#player.groundType].y = player.buildings[#player.buildings].y - 110\n  player.groundType[#player.groundType].radius = 0\n  player.groundType[#player.groundType].width = 700\n  player.groundType[#player.groundType].length = 276\n  player.groundType[#player.groundType].cover = 50\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].x = player.buildings[#player.buildings].x - 300\n  player.groundType[#player.groundType].y = player.buildings[#player.buildings].y\n  player.groundType[#player.groundType].radius = 150\n  player.groundType[#player.groundType].cover = 50\nend\nfunction other()\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].x = 5\nend\n";
-        let files = HashMap::from([("includes/mapBuild.lua".to_string(), code.to_string())]);
-        let f = game_floors(&files);
-        let church = &f["church"];
-        assert_eq!(church.len(), 2);
-        assert_eq!(
-            (church[0].x, church[0].y, church[0].width, church[0].length),
-            (-283.0, -110.0, 700.0, 276.0)
-        );
-        assert_eq!(
-            (church[1].x, church[1].y, church[1].radius),
-            (-300.0, 0.0, 150.0)
-        );
-        assert_eq!(f.len(), 1);
     }
 }

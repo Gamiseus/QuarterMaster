@@ -85,6 +85,11 @@
           {@render level(f.key)}
         </div>
       </details>
+    {:else if f.kind === "heading"}
+      <div class="heading">
+        <h3>{f.label}</h3>
+        {#if f.description}<p class="hint qm-muted">{f.description}</p>{/if}
+      </div>
     {:else}
       <div class="field">
         {#if f.kind === "bool"}
@@ -162,8 +167,23 @@
     align-items: start;
   }
 
-  .options > :is(p, .actions, .group) {
+  .options > :is(p, .actions, .group, .heading) {
     grid-column: 1 / -1;
+  }
+
+  .heading {
+    padding-bottom: var(--qm-space-1);
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .heading:not(:first-child) {
+    margin-top: var(--qm-space-2);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: var(--qm-text-13);
+    font-weight: 600;
   }
 
   /* A submenu: a bordered block that opens to its own grid of options. */

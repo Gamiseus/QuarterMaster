@@ -1,6 +1,8 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
   import { Button, Callout, Dialog, Select } from "../../../components/ui";
+  import { words } from "../../../lib/engine/things";
+  import MakerFoot from "./MakerFoot.svelte";
   import { call, errorText } from "../../../lib/api";
   import { commands, type CraterInfo, type CraterSaved } from "../../../lib/bindings";
   import { DEFAULT_CRATER, craterPath, drawCrater, planCrater } from "../../../lib/engine/crater";
@@ -91,7 +93,7 @@
 <Dialog bind:open title={t("modengine.crater_maker.make_crater")} description={t("modengine.crater_maker.a_crater_in_the_game")} size="lg">
   <div class="grid">
     <div class="fields">
-      <Select label={t("modengine.crater_maker.crater")} items={(info?.craters ?? []).map((c) => ({ value: c.global, label: c.global }))} bind:value={global} />
+      <Select label={t("modengine.crater_maker.crater")} items={(info?.craters ?? []).map((c) => ({ value: c.global, label: words(c.global) }))} bind:value={global} />
       {#if target}
         <span class="qm-muted small" role="note">
           {t("modengine.crater_maker.size_note", { name: target.global, what: target.what, w: target.item.width, h: target.item.height })}
@@ -121,8 +123,8 @@
         label={t("modengine.crater_maker.ink")}
         items={[
           { value: 0, label: t("common.none") },
-          { value: 1, label: "1 pixel" },
-          { value: 2, label: "2 pixels" },
+          { value: 1, label: t("modengine.maker.pixels", { count: 1 }) },
+          { value: 2, label: t("modengine.maker.pixels", { count: 2 }) },
         ]}
         bind:value={ink}
       />
@@ -132,7 +134,7 @@
       </div>
       <label class="field">
         <span>{t("modengine.crater_maker.save_as")}</span>
-        <input type="text" bind:value={file} aria-label={t("modengine.crater_maker.crater_file")} spellcheck="false" />
+        <input type="text" class="qm-field" bind:value={file} aria-label={t("modengine.crater_maker.crater_file")} spellcheck="false" />
         <span class="qm-muted small">{t("modengine.crater_maker.in_assets_sprites_with_the")}</span>
       </label>
     </div>
@@ -152,37 +154,35 @@
     <p class="small" role="status">{qm(saved.message)}</p>
   {/if}
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>{saved ? t("common.done") : t("common.cancel")}</Button>
-    <Button variant="primary" disabled={!crater || saving || !file.trim()} aria-busy={saving} onclick={() => void save()}>
-      {saving ? t("common.saving") : t("modengine.crater_maker.save")}
-    </Button>
+    <MakerFoot files={[file]} label={t("modengine.crater_maker.save")} disabled={!crater || !file.trim()} {saving} saved={saved !== null} onsave={() => void save()} onclose={() => (open = false)} />
   {/snippet}
 </Dialog>
 
 <style>
   .grid {
     display: grid;
-    grid-template-columns: minmax(14rem, 18rem) 1fr;
-    gap: var(--qm-space-4, 1rem);
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 17.2), calc(var(--qm-text-13) * 22.2)) 1fr;
+    gap: var(--qm-space-4);
   }
   .fields {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-3, 0.75rem);
+    gap: var(--qm-space-3);
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
+    gap: calc(var(--qm-text-13) * 0.3);
+    font-size: var(--qm-text-13);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: calc(var(--qm-text-13) * 0.6);
   }
   .previews {
     display: grid;
-    gap: var(--qm-space-3, 0.75rem);
+    gap: var(--qm-space-3);
   }
   /* The ground of an open field, as the craters lie on it in the game. */
   .previews {
@@ -193,15 +193,15 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.25rem;
-    padding: 0.5rem;
+    gap: calc(var(--qm-text-13) * 0.3);
+    padding: calc(var(--qm-text-13) * 0.6);
     border-radius: var(--qm-radius-md, 6px);
     background: #6f6a4c;
   }
   /* Both at the same size, as the game shows them. */
   .preview img {
     width: 100%;
-    height: 15rem;
+    height: calc(var(--qm-text-13) * 18.5);
     object-fit: contain;
   }
   .preview figcaption {

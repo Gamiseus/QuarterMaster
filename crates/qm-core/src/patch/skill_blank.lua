@@ -1,6 +1,5 @@
 -- QuarterMaster: the game's blank skill button (46 by 47), for QM.Skills: a picture drawn on it
--- looks like the game's skill icons. The bytes of assets/skill_blank.png, made by a test in
--- ordnance.rs (QM_UPDATE_GOLDENS=1); not edited by hand.
+-- looks like the game's skill icons. The bytes of assets/skill_blank.png.
 _G.__qm_skill_blank_png = table.concat({
   "\137PNG\013\010\026\010\000\000\000\013IHDR\000\000\000.\000\000\000/\008\006\000\000\000\156\229\248\146\000\000\001}iCCPICC\032Pro",
   "file\000\000x\156\149\145=HBQ\024\134\159{-\1380\028r\136h\184\1315)DE\212\022\022IP\032j\160\213\208\253I\019\1887\185W",

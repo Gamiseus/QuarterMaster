@@ -68,9 +68,9 @@ pub(crate) struct Inner {
     /// and the profile write count (`testing::on_next_simulation_pass`).
     #[allow(clippy::type_complexity)]
     pub on_simulation_pass: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// The Mod Engine's session state (checks, the game's symbols).
+    /// QM Engine's session state (checks, the game's symbols).
     pub engine: Mutex<crate::ops::engine::EngineState>,
-    /// Test seam: a Mod Engine delete removes the file instead of using the Recycle Bin.
+    /// Test seam: a QM Engine delete removes the file instead of using the Recycle Bin.
     pub engine_delete_for_good: AtomicBool,
 }
 

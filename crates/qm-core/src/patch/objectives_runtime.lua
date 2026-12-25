@@ -68,6 +68,12 @@ do
       return nil
     end
 
+    -- One given up before it was met or failed: it counts for nothing (a condition that ended).
+    function O.drop(id)
+      local list = O.list()
+      for i = #list, 1, -1 do if list[i].id == id and list[i].state == "active" then table.remove(list, i) end end
+    end
+
     local function say(text, good)
       if type(text) ~= "string" or text == "" then return end
       if type(rawget(_G, "anounceStuff")) == "function" then pcall(anounceStuff, text) end
@@ -81,9 +87,23 @@ do
       if E and E.emit then E.emit(name, s.id, s.kind) end
     end
 
+    -- A finished carry's crate is off its carrier, so the next one starts without it: unless
+    -- another carry, or the game's own supply run, still needs it.
+    local function drop_crate()
+      local p = rawget(_G, "player")
+      if type(p) ~= "table" or (tonumber(p.bcModSupply) or 0) > 0 then return end
+      for _, s in ipairs(O.list()) do
+        if s.kind == "carry" and s.state == "active" then return end
+      end
+      for _, d in ipairs(type(p.deployedTroops) == "table" and p.deployedTroops or {}) do
+        if type(d) == "table" and d.faction == "allied" and (tonumber(d.supplyBox) or 0) > 0 then d.supplyBox = 0 end
+      end
+    end
+
     local function finish(s, met, quiet)
       if s.state ~= "active" then return end
       s.state = met and "met" or "failed"
+      if s.kind == "carry" then drop_crate() end
       if not quiet then
         if met then say(s.met_text or ("Objective met: " .. (s.title or s.id)), true)
         else say(s.failed_text or ("Objective failed: " .. (s.title or s.id)), false) end
@@ -327,7 +347,7 @@ do
       for _, s in ipairs(p.qmObjectives) do
         if s.state == "active" then
           if s.kind == "timer" then finish(s, w, true)
-          elseif s.kind == "carry" and s.x == nil then finish(s, w and carrier(nil) ~= nil, true)
+          elseif s.kind == "carry" and s.x == nil then finish(s, w and (O.carried or carrier(nil) ~= nil), true)
           else finish(s, false, true) end
         end
       end
@@ -397,6 +417,13 @@ do
         end
         return (table.unpack or unpack)(r)
       end
+      -- The game's supply run takes the crates before the battle's XP is asked for.
+      wrap("postMissionAdmin", function(orig) return function(...)
+        O.carried = carrier(nil) ~= nil
+        local r = { orig(...) }
+        O.carried = nil
+        return (table.unpack or unpack)(r)
+      end end)
     end
 
     local E = _G.QM.Events

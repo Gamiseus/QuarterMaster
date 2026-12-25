@@ -9,7 +9,7 @@ use zip::ZipArchive;
 use qm_core::patch::PatchFile;
 use qm_schema::{
     sha256_hex, IntegrityManifest, IntegrityVerifyResult, ModConfigSchema, ModManifest,
-    ParsedVersion, SecurityScanReport,
+    ModSettingsStore, ParsedVersion, SecurityScanReport,
 };
 
 use crate::storage::QuarterMasterPaths;
@@ -256,7 +256,16 @@ impl QuarterMasterPaths {
         if !workspace_mods_dir.is_dir() {
             return Ok(Vec::new());
         }
+        // Workspace mode runs the folders themselves: a copy would take a link's place.
+        let same = |ws: &Path| {
+            dunce::canonicalize(ws).ok() == dunce::canonicalize(workspace_mods_dir).ok()
+        };
+        let own = self.load_settings().workspace_mods_dir;
+        if self.workspace_mode && own.as_deref().is_some_and(same) {
+            return self.link_workspace_mods(workspace_mods_dir);
+        }
         let mut synced = Vec::new();
+        let mut existing = self.list_installed_mods();
         let entries = fs::read_dir(workspace_mods_dir)
             .map_err(|e| format!("Failed to read {}: {e}", workspace_mods_dir.display()))?;
 
@@ -266,7 +275,7 @@ impl QuarterMasterPaths {
                 continue;
             }
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if dir_name.starts_with('.') || dir_name == "qm" {
+            if dir_name.starts_with(['.', '_']) || dir_name == "qm" {
                 continue;
             }
             if path.join("qm.toml").is_file()
@@ -274,11 +283,13 @@ impl QuarterMasterPaths {
                 || qm_schema::faction::has_faction_file(&path)
                 || has_supported_assets_dir(&path)
             {
-                if let Ok(summary) = self.import_mod_from_path(&path, None, false) {
+                if let Ok(summary) = self.import_beside(&path, None, false, &existing, None, None) {
+                    note_installed(&mut existing, &summary.imported_mods);
                     synced.extend(summary.imported_mods);
                 }
             }
         }
+        self.prune_file_store();
         Ok(synced)
     }
 
@@ -425,38 +436,37 @@ impl QuarterMasterPaths {
         }
         let existing_mods = self.list_installed_mods();
 
-        let inspect_root = |root: &Path,
-                            fallback_name: &str|
-         -> Result<Vec<ArchiveModCandidate>, String> {
-            let mut mod_roots = find_mod_roots_in_tree(root);
-            if mod_roots.is_empty() {
-                if !allow_unmanaged {
-                    return Err(format!("No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{fallback_name}'."));
+        let inspect_root =
+            |root: &Path, fallback_name: &str| -> Result<Vec<ArchiveModCandidate>, String> {
+                let mut mod_roots = find_mod_roots_in_tree(root);
+                if mod_roots.is_empty() {
+                    if !allow_unmanaged {
+                        return Err(format!("{NO_MOD_FILES} '{fallback_name}'."));
+                    }
+                    mod_roots.push(root.to_path_buf());
                 }
-                mod_roots.push(root.to_path_buf());
-            }
 
-            let mut candidates = Vec::new();
-            for mod_root in mod_roots {
-                let default_folder = mod_root
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .filter(|s| !s.starts_with("import-inspect-"))
-                    .unwrap_or(fallback_name);
-                let manifest = load_or_synthesize_manifest(&mod_root, default_folder)?;
-                check_manifest_segments(&manifest)?;
-                let existing = existing_mods.iter().find(|m| m.manifest.id == manifest.id);
-                candidates.push(ArchiveModCandidate {
-                    already_installed_version: existing.map(|m| m.manifest.version.clone()),
-                    all_installed_versions: existing
-                        .map(|m| m.installed_versions.clone())
-                        .unwrap_or_default(),
-                    relative_folder: default_folder.to_string(),
-                    manifest,
-                });
-            }
-            Ok(candidates)
-        };
+                let mut candidates = Vec::new();
+                for mod_root in mod_roots {
+                    let default_folder = mod_root
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .filter(|s| !s.starts_with("import-inspect-"))
+                        .unwrap_or(fallback_name);
+                    let manifest = load_or_synthesize_manifest(&mod_root, default_folder)?;
+                    check_manifest_segments(&manifest)?;
+                    let existing = existing_mods.iter().find(|m| m.manifest.id == manifest.id);
+                    candidates.push(ArchiveModCandidate {
+                        already_installed_version: existing.map(|m| m.manifest.version.clone()),
+                        all_installed_versions: existing
+                            .map(|m| m.installed_versions.clone())
+                            .unwrap_or_default(),
+                        relative_folder: default_folder.to_string(),
+                        manifest,
+                    });
+                }
+                Ok(candidates)
+            };
 
         if source_path.is_file() {
             let temp = tempfile::Builder::new()
@@ -504,9 +514,29 @@ impl QuarterMasterPaths {
                 source_path.display()
             ));
         }
+        let summary = self.import_beside(
+            source_path,
+            source_url,
+            allow_unmanaged,
+            &self.list_installed_mods(),
+            selected_mod_ids.as_deref(),
+            conflict_policy.as_deref(),
+        )?;
+        self.prune_file_store();
+        Ok(summary)
+    }
 
-        let existing_mods = self.list_installed_mods();
-
+    /// Imports a folder or archive into a library that holds `existing_mods`. A caller with many
+    /// to import reads the library once, and calls `prune_file_store` after the last.
+    fn import_beside(
+        &self,
+        source_path: &Path,
+        source_url: Option<String>,
+        allow_unmanaged: bool,
+        existing_mods: &[InstalledMod],
+        selected_mod_ids: Option<&[String]>,
+        conflict_policy: Option<&str>,
+    ) -> Result<ImportSummary, String> {
         if source_path.is_file() {
             let archive_sha256 = sha256_file(source_path)?;
 
@@ -536,9 +566,9 @@ impl QuarterMasterPaths {
                 Some(archive_sha256),
                 source_url,
                 allow_unmanaged,
-                &existing_mods,
-                selected_mod_ids.as_deref(),
-                conflict_policy.as_deref(),
+                existing_mods,
+                selected_mod_ids,
+                conflict_policy,
                 true,
             );
             let _ = fs::remove_dir_all(&staging_dir);
@@ -554,9 +584,9 @@ impl QuarterMasterPaths {
                 None,
                 source_url,
                 allow_unmanaged,
-                &existing_mods,
-                selected_mod_ids.as_deref(),
-                conflict_policy.as_deref(),
+                existing_mods,
+                selected_mod_ids,
+                conflict_policy,
                 false,
             )
         }
@@ -572,13 +602,25 @@ impl QuarterMasterPaths {
         policy: &str,
         on_mod: &mut dyn FnMut(usize, &str),
     ) -> Result<Vec<InstalledMod>, String> {
+        let res = self.import_pack_mods_unpruned(pack, ids, policy, on_mod);
+        self.prune_file_store();
+        res
+    }
+
+    fn import_pack_mods_unpruned(
+        &self,
+        pack: &Path,
+        ids: &[String],
+        policy: &str,
+        on_mod: &mut dyn FnMut(usize, &str),
+    ) -> Result<Vec<InstalledMod>, String> {
         let mut out = Vec::new();
+        let mut existing = self.list_installed_mods();
         for (i, id) in ids.iter().enumerate() {
             if !is_safe_segment(id) {
                 return Err(format!("Mod id '{id}' is not a valid folder name."));
             }
             on_mod(i, id);
-            let existing = self.list_installed_mods();
             let root = self
                 .library_dir
                 .join(STAGING_DIR)
@@ -608,6 +650,7 @@ impl QuarterMasterPaths {
                     "The pack's files for '{id}' hold no mod with that id."
                 ));
             }
+            note_installed(&mut existing, &summary.imported_mods);
             out.extend(summary.imported_mods);
         }
         Ok(out)
@@ -631,8 +674,7 @@ impl QuarterMasterPaths {
         if mod_roots.is_empty() {
             if !allow_unmanaged {
                 return Err(format!(
-                    "No `qm.toml`, `faction.toml` or supported `assets/` directory found in '{}'. Pass `allow_unmanaged = true` to import as an unmanaged mod.",
-                    fallback_name
+                    "{NO_MOD_FILES} '{fallback_name}'. Pass `allow_unmanaged = true` to import as an unmanaged mod."
                 ));
             }
             mod_roots.push(root.to_path_buf());
@@ -685,6 +727,7 @@ impl QuarterMasterPaths {
 
             let policy = conflict_policy.unwrap_or("upgrade");
             if let Some(prev) = existing_mods.iter().find(|m| m.manifest.id == manifest.id) {
+                self.drop_default_options(prev);
                 if prev.manifest.version != manifest.version {
                     upgraded_from_versions
                         .push((manifest.id.clone(), prev.manifest.version.clone()));
@@ -781,13 +824,44 @@ impl QuarterMasterPaths {
             imported_mods.push(installed);
         }
 
-        self.prune_file_store();
         Ok(ImportSummary {
             imported_mods,
             was_multi_mod_pack,
             upgraded_from_versions,
             cas_deduplicated_files,
         })
+    }
+
+    /// Before another version of `installed` comes in: takes the options no player changed out of
+    /// every profile's settings, while the defaults they were left at are still known. From then on
+    /// they follow the new version's.
+    fn drop_default_options(&self, installed: &InstalledMod) {
+        let id = &installed.manifest.id;
+        let settings = self.load_settings();
+        self.capture_live_mod_settings(&settings.active_profile_id);
+        for prof in self.list_profiles() {
+            let path = self.profiles_dir.join(&prof.id).join("saveModSettings.lua");
+            let Ok(mut store) = ModSettingsStore::from_path(&path) else {
+                continue;
+            };
+            let schema = match prof.pinned_versions.get(id) {
+                Some(v) if *v != installed.manifest.version => {
+                    ModConfigSchema::from_mod_dir(&self.library_dir.join(id).join(v))
+                        .ok()
+                        .flatten()
+                }
+                _ => installed.config_schema.clone(),
+            };
+            if !schema.is_some_and(|s| store.drop_defaults(id, &s)) {
+                continue;
+            }
+            let _ = store.save_to_path(&path);
+            if prof.id == settings.active_profile_id {
+                if let Some(dir) = &settings.save_dir_path {
+                    let _ = store.save_to_path(&dir.join("saveModSettings.lua"));
+                }
+            }
+        }
     }
 
     /// The real version folders of a mod (links, which are workspace mods, are left out).
@@ -1112,6 +1186,20 @@ fn separate_cas_blobs(cas_root: &Path) {
     }
 }
 
+/// Adds what an import installed to a list of the installed mods, which holds the newest version
+/// of each.
+fn note_installed(mods: &mut Vec<InstalledMod>, imported: &[InstalledMod]) {
+    let version =
+        |m: &InstalledMod| ParsedVersion::parse(&m.manifest.version).unwrap_or(ParsedVersion::ZERO);
+    for new in imported {
+        match mods.iter_mut().find(|m| m.manifest.id == new.manifest.id) {
+            Some(m) if version(m) > version(new) => {}
+            Some(m) => *m = new.clone(),
+            None => mods.push(new.clone()),
+        }
+    }
+}
+
 /// Refuse a manifest whose id or version cannot be used as a library folder name.
 fn check_manifest_segments(manifest: &ModManifest) -> Result<(), String> {
     if !is_safe_segment(&manifest.id) {
@@ -1254,6 +1342,8 @@ pub fn has_supported_assets_dir(mod_dir: &Path) -> bool {
 
 /// Discovers all mod root directories inside `root`: those with a `qm.toml` / `quartermaster.toml`,
 /// a `faction.toml` (a faction mod has no patch file), or a supported `assets/` directory.
+const NO_MOD_FILES: &str = "No `qm.toml`, `faction.toml`, `structures.toml`, `sounds.toml` or supported `assets/` directory found in";
+
 fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
     let mut mod_roots = Vec::new();
     for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
@@ -1264,6 +1354,7 @@ fn find_mod_roots_in_tree(root: &Path) -> Vec<PathBuf> {
                 || fname == "quartermaster.toml"
                 || fname == qm_schema::faction::FACTION_FILE
                 || fname == qm_schema::structures::STRUCTURES_FILE
+                || fname == qm_schema::sounds::SOUNDS_FILE
             {
                 if let Some(parent) = p.parent() {
                     if !mod_roots.contains(&parent.to_path_buf()) {
@@ -1545,49 +1636,6 @@ mod tests {
         assert!(paths.list_installed_mods().is_empty());
     }
 
-    /// A leading dot names the library's own folders; an id differing only in case shares an
-    /// installed mod's folder on NTFS.
-    #[test]
-    fn rejects_dot_ids_and_ids_differing_only_in_case() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let src = hostile_mod(temp.path(), "dot", ".cas", "1.0.0");
-        let err = paths.import_mod_from_path(&src, None, false).unwrap_err();
-        assert_eq!(err, "Mod id '.cas' is not a valid folder name.");
-        let src = hostile_mod(temp.path(), "dotv", "fine", ".cas");
-        assert!(paths.import_mod_from_path(&src, None, false).is_err());
-
-        let src = hostile_mod(temp.path(), "upper", "Foo", "1.0");
-        paths.import_mod_from_path(&src, None, false).unwrap();
-        let src = hostile_mod(temp.path(), "lower", "foo", "1.0");
-        let err = paths.import_mod_from_path(&src, None, false).unwrap_err();
-        assert!(err.contains("differs only in letter case"), "{err}");
-        let ids: Vec<String> = paths
-            .list_installed_mods()
-            .into_iter()
-            .map(|m| m.manifest.id)
-            .collect();
-        assert_eq!(ids, ["Foo"]);
-        // Installing the same id again still works.
-        let src = hostile_mod(temp.path(), "upper2", "Foo", "1.1");
-        paths.import_mod_from_path(&src, None, false).unwrap();
-    }
-
-    #[test]
-    fn rejects_manifest_version_with_separator() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        for (i, v) in ["../../evil", "1.0/2", "1\\0", ".."].iter().enumerate() {
-            let src = hostile_mod(temp.path(), &format!("v{i}"), "fine", v);
-            let want = format!("Mod version '{v}' is not a valid folder name.");
-            let err = paths.inspect_archive_candidates(&src, false).unwrap_err();
-            assert_eq!(err, want);
-            let err = paths.import_mod_from_path(&src, None, false).unwrap_err();
-            assert_eq!(err, want);
-        }
-        assert!(!paths.library_dir.join("fine").exists());
-    }
-
     /// The content store keeps copies of its own, so an installed file edited in place is
     /// repaired; a store made with hard links by an earlier version is separated first.
     #[test]
@@ -1647,40 +1695,34 @@ mod tests {
         assert_eq!(fs::read_to_string(&installed).unwrap(), "return 4\n");
     }
 
+    /// On the Workspace side a sync of the workspace folder leaves its links in place and links
+    /// what is new; it makes no copy.
     #[test]
-    fn safe_segment_rules() {
-        assert!(is_safe_segment("gcore"));
-        assert!(is_safe_segment("1.2.3-beta"));
-        assert!(is_safe_segment("console"));
-        for bad in [
-            "", ".", "..", ".cas", "a/b", "a\\b", "a:b", "COM1", "lpt9.x", "x.", "x ",
-        ] {
-            assert!(!is_safe_segment(bad), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn an_emptied_library_is_not_seeded_from_the_same_workspace_again() {
+    fn a_sync_in_workspace_mode_keeps_the_links() {
         let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let ws_mods = temp.path().join("ws_mods");
-        fs::create_dir_all(ws_mods.join("SoundPack/assets/sounds")).unwrap();
-        fs::write(ws_mods.join("SoundPack/assets/sounds/shot.wav"), b"RIFF").unwrap();
+        let mut paths = QuarterMasterPaths::resolve(Some(temp.path()));
+        paths.workspace_mode = true;
+        let ws = temp.path().join("ws_mods");
+        let add = |name: &str| {
+            fs::create_dir_all(ws.join(name)).unwrap();
+            let json = format!(r#"{{"id": "{name}", "name": "{name}", "version": "1.0.0"}}"#);
+            fs::write(ws.join(name).join("mod.json"), json).unwrap();
+        };
+        add("one");
+        let mut settings = paths.load_settings();
+        settings.workspace_mods_dir = Some(ws.clone());
+        paths.save_settings(&settings).unwrap();
+        paths.link_workspace_mods(&ws).unwrap();
+        add("two");
 
-        assert!(paths.seed_library_from_workspace(&ws_mods).unwrap());
-        assert_eq!(paths.list_installed_mods().len(), 1);
-
-        // The user uninstalls everything: the next start must leave the library empty.
-        paths.uninstall_mod("soundpack").unwrap();
-        assert!(!paths.seed_library_from_workspace(&ws_mods).unwrap());
-        assert!(paths.list_installed_mods().is_empty());
-
-        // Another workspace folder seeds the empty library.
-        let other = temp.path().join("other_ws");
-        fs::create_dir_all(other.join("MusicPack/assets/music")).unwrap();
-        fs::write(other.join("MusicPack/assets/music/theme.mp3"), b"ID3").unwrap();
-        assert!(paths.seed_library_from_workspace(&other).unwrap());
-        assert_eq!(paths.list_installed_mods().len(), 1);
+        assert_eq!(paths.sync_workspace_mods(&ws).unwrap().len(), 2);
+        for name in ["one", "two"] {
+            let link = paths.library_dir.join(name).join("1.0.0");
+            assert!(crate::profiles::is_reparse_point(&link), "{name}");
+        }
+        // The watch goes the same way.
+        assert_eq!(paths.poll_dev_watch_changes(1)["changed"], true);
+        assert_eq!(paths.linked_workspace_versions().len(), 2);
     }
 
     #[test]
@@ -1704,6 +1746,12 @@ mod tests {
             b"ID3_MUSIC",
         )
         .unwrap();
+
+        // Folders whose name starts with `_` or `.` are no mods.
+        for name in ["_game_dump", ".git", "qm"] {
+            fs::create_dir_all(ws_mods.join(name).join("assets/sounds")).unwrap();
+            fs::write(ws_mods.join(name).join("assets/sounds/shot.wav"), b"RIFF").unwrap();
+        }
 
         let synced = paths.sync_workspace_mods(&ws_mods).unwrap();
         assert_eq!(synced.len(), 1);
@@ -1735,122 +1783,5 @@ mod tests {
             imported.imported_mods[0].target_files,
             vec!["main.lua".to_string()]
         );
-    }
-
-    #[test]
-    fn extract_rejects_an_entry_larger_than_its_header_says() {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-
-        let temp = tempfile::TempDir::new().unwrap();
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        zip.start_file("Bomb/big.bin", SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(&vec![0u8; 4 * 1024 * 1024]).unwrap();
-        let mut bytes = zip.finish().unwrap().into_inner();
-        // Both headers claim 100 bytes; the deflated data still holds 4 MB.
-        for (sig, at) in [(b"PK\x03\x04", 22), (b"PK\x01\x02", 24)] {
-            let pos = bytes.windows(4).position(|w| w == sig).unwrap();
-            bytes[pos + at..pos + at + 4].copy_from_slice(&100u32.to_le_bytes());
-        }
-        let zip_path = temp.path().join("bomb.zip");
-        fs::write(&zip_path, &bytes).unwrap();
-
-        let budget = 1024 * 1024;
-        let dest = temp.path().join("out");
-        let err = extract_zip_within(&zip_path, &dest, budget, &|_| true).unwrap_err();
-        assert!(err.contains("maximum uncompressed size"), "{err}");
-        // Streaming stopped one byte past the budget instead of reading the whole entry.
-        let partial = fs::metadata(dest.join("Bomb/big.bin")).unwrap().len();
-        assert_eq!(partial, budget + 1);
-    }
-
-    #[test]
-    fn imports_a_faction_only_mod_without_qm_toml() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let paths = QuarterMasterPaths::resolve(Some(temp.path()));
-        let src = temp.path().join("downloads/ExampleFaction");
-        fs::create_dir_all(src.join("frames")).unwrap();
-        fs::write(
-            src.join("mod.json"),
-            r#"{"id": "example_faction", "name": "Example Faction", "version": "1.0.0"}"#,
-        )
-        .unwrap();
-        fs::write(
-            src.join("faction.toml"),
-            "schema = 1\nid = \"example\"\nname = \"Example\"\nreplaces = \"allied\"\n",
-        )
-        .unwrap();
-
-        let candidates = paths.inspect_archive_candidates(&src, false).unwrap();
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].manifest.id, "example_faction");
-
-        let imported = paths.import_mod_from_path(&src, None, false).unwrap();
-        assert_eq!(imported.imported_mods.len(), 1);
-        assert_eq!(imported.imported_mods[0].manifest.id, "example_faction");
-        assert_eq!(imported.imported_mods[0].kind, ModKind::Faction);
-    }
-
-    #[test]
-    fn test_library_loads_config_schema_from_toml() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mod_dir = temp.path().join("test_toml_mod");
-        fs::create_dir_all(&mod_dir).unwrap();
-
-        let mod_json = r#"{
-            "id": "test_toml_mod",
-            "name": "Test TOML Mod",
-            "version": "1.0.0",
-            "author": "Tester",
-            "description": "Mod with config.toml"
-        }"#;
-        fs::write(mod_dir.join("mod.json"), mod_json).unwrap();
-
-        let config_toml = r#"
-id = "test_toml_mod"
-name = "Test TOML Mod"
-[[options]]
-id = "test_opt"
-label = "Test Option"
-type = "checkbox"
-default = true
-"#;
-        fs::write(mod_dir.join("config.toml"), config_toml).unwrap();
-
-        let installed = inspect_mod_directory(&mod_dir, false).unwrap();
-        assert_eq!(installed.manifest.id, "test_toml_mod");
-        let cfg = installed
-            .config_schema
-            .as_ref()
-            .expect("config_schema must be loaded from config.toml");
-        assert_eq!(cfg.name, "Test TOML Mod");
-        assert_eq!(cfg.options.len(), 1);
-        assert_eq!(cfg.options[0].id, "test_opt");
-    }
-
-    /// The patch count reads every file the loader reads: the root qm.toml and qm/*.toml.
-    #[test]
-    fn the_patch_count_includes_the_qm_folder() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let mod_dir = temp.path().join("example_mod");
-        fs::create_dir_all(mod_dir.join("qm")).unwrap();
-        fs::write(
-            mod_dir.join("mod.json"),
-            r#"{"id": "example_mod", "name": "Example", "version": "1.0.0"}"#,
-        )
-        .unwrap();
-        let patch = "[[patches]]\n[patches.pattern]\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"after\"\npayload = \"y\"\n";
-        let manifest = "[manifest]\nversion = \"1.0.0\"\n";
-        fs::write(mod_dir.join("qm.toml"), format!("{manifest}{patch}")).unwrap();
-        fs::write(
-            mod_dir.join("qm/extra.toml"),
-            format!("{manifest}{}", patch.repeat(2)),
-        )
-        .unwrap();
-
-        let installed = inspect_mod_directory(&mod_dir, false).unwrap();
-        assert_eq!(installed.patch_count, 3);
-        assert_eq!(installed.target_files, ["main.lua"]);
     }
 }

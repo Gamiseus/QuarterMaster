@@ -1,7 +1,7 @@
 // Root-cause groups and inferred edges (G10): patches that fail because code they anchor on did
-// not apply fold under that code's patch, and the Order view draws every anchor on another
-// patch's code as a dashed edge.
-import type { DetectedConflict, FailureGroup, FailureMember, InferredEdge } from "../bindings";
+// not apply fold under that code's patch, and the Order view names every anchor on another
+// patch's code.
+import type { DetectedConflict, FailureGroup, FailureMember } from "../bindings";
 import { t } from "../i18n.svelte";
 
 /** Conflicts that say a patch did not apply: these fold into a group. */
@@ -57,45 +57,4 @@ export function foldConflicts(conflicts: DetectedConflict[], groups: FailureGrou
 /** "Inferred: Compass uses Minimap's line" */
 export function edgeText(user: string, source: string): string {
   return t("groups.inferred", { user, source });
-}
-
-/** An inferred edge between two rows of the Order view: `user` anchors on `source`'s code. */
-export type EdgeLane = { user: number; source: number; lane: number; text: string };
-
-/** What one lane draws in one row. */
-export type LaneSegment = "none" | "top" | "bottom" | "through";
-
-/**
- * The file's inferred edges between the rows `ids` (top to bottom), each in a lane no other
- * edge it overlaps uses. `name` gives a row's patch name for the tooltip.
- */
-export function edgeLanes(ids: string[], edges: InferredEdge[], name: (id: string) => string): EdgeLane[] {
-  const out: EdgeLane[] = [];
-  const spans = edges
-    .map((e) => ({ e, user: ids.indexOf(e.patch_id), source: ids.indexOf(e.uses_patch_id) }))
-    .filter((s) => s.user !== -1 && s.source !== -1 && s.user !== s.source)
-    .sort((a, b) => Math.min(a.user, a.source) - Math.min(b.user, b.source) || Math.max(a.user, a.source) - Math.max(b.user, b.source));
-  for (const s of spans) {
-    if (out.some((o) => o.user === s.user && o.source === s.source)) continue;
-    const lo = Math.min(s.user, s.source);
-    const hi = Math.max(s.user, s.source);
-    let lane = 0;
-    while (out.some((o) => o.lane === lane && Math.min(o.user, o.source) <= hi && lo <= Math.max(o.user, o.source))) lane++;
-    out.push({ user: s.user, source: s.source, lane, text: edgeText(name(s.e.patch_id), name(s.e.uses_patch_id)) });
-  }
-  return out;
-}
-
-/** Per lane, what row `row` draws: an edge starts below its middle (top), ends above it (bottom) or passes. */
-export function laneSegments(lanes: EdgeLane[], row: number): LaneSegment[] {
-  const count = lanes.reduce((n, l) => Math.max(n, l.lane + 1), 0);
-  const out: LaneSegment[] = Array.from({ length: count }, () => "none");
-  for (const l of lanes) {
-    const lo = Math.min(l.user, l.source);
-    const hi = Math.max(l.user, l.source);
-    if (row === lo) out[l.lane] = "top";
-    else if (row === hi) out[l.lane] = "bottom";
-    else if (row > lo && row < hi && out[l.lane] === "none") out[l.lane] = "through";
-  }
-  return out;
 }

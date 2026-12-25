@@ -1,11 +1,13 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Button, EmptyState, ScrollRegion, Skeleton, Splitter } from "../../components/ui";
+  import { IconMore, IconPlus } from "../../components/icons";
+  import { Button, EmptyState, IconButton, Menu, Screen, ScrollRegion, Skeleton, Splitter } from "../../components/ui";
   import { cssVars } from "../../lib/actions/cssVars";
   import type { ModPatchStatus, ModSummary } from "../../lib/bindings";
-  import { clampListWidth, defaultListWidth, LIST_MIN, loadSplit, saveSplit, widthClass } from "../../lib/layout/split";
-  import { filterRows, type FilterChip } from "../../lib/modlist/filter";
+  import { clampScale } from "../../lib/settings/typescale";
+  import { clampPageWidth, defaultPageWidth, loadSplit, PAGE_MIN, saveSplit, widthClass } from "../../lib/layout/split";
+  import { filterRows, sortRows, type FilterChip, type SortColumn } from "../../lib/modlist/filter";
   import { movedBySolver, resolvedPosition, rowKey } from "../../lib/modlist/order";
   import { assembleStatus } from "../../lib/modlist/status";
   import { collapseRows } from "../../lib/modlist/view";
@@ -26,14 +28,10 @@
   import SeparatorDialogs from "./SeparatorDialogs.svelte";
   import UpdatesNote from "./UpdatesNote.svelte";
 
-  interface Props {
-    onaddmod: () => void;
-  }
-
-  let { onaddmod }: Props = $props();
-
   let text = $state("");
   let chips = $state<Set<FilterChip>>(new Set());
+  let sort = $state<{ by: SortColumn; down: boolean } | null>(null);
+  let table = $state<ReturnType<typeof ModList>>();
 
   // Another screen asked for a filter (the "updates are ready" toast's Review).
   $effect(() => {
@@ -49,10 +47,10 @@
   /** The list's keyboard cursor row. */
   let cursor = $state<string | null>(null);
 
-  // Columns: the list keeps a readable width and the detail column gets the rest (spec 3.3).
+  // The mod's page has a width of its own and the table takes the rest of the window.
   let windowWidth = $state(1280);
   let areaWidth = $state(0);
-  const cls = $derived(widthClass(windowWidth));
+  const cls = $derived(widthClass(windowWidth, clampScale(app.settings?.text_scale ?? 1)));
   const narrow = $derived(cls === "narrow");
   /** The width the user dragged to for this window class; null means the default. */
   let chosen = $state<number | null>(null);
@@ -60,8 +58,8 @@
     const c = cls;
     untrack(() => (chosen = loadSplit(c)));
   });
-  const listWidth = $derived(clampListWidth(chosen ?? defaultListWidth(areaWidth), areaWidth));
-  const listMax = $derived(clampListWidth(Number.POSITIVE_INFINITY, areaWidth));
+  const pageWidth = $derived(chosen === null ? defaultPageWidth(areaWidth) : clampPageWidth(chosen, areaWidth));
+  const pageMax = $derived(clampPageWidth(Number.POSITIVE_INFINITY, areaWidth));
 
   function setWidth(v: number) {
     chosen = v;
@@ -76,11 +74,17 @@
   // Narrow windows: details open over the list when a mod is picked.
   let overlayOpen = $state(false);
   $effect(() => {
-    if (selection.focused && narrow) untrack(() => (overlayOpen = true));
+    if (!selection.focused || !narrow) return;
+    // The menu of a row picks the row too, and would open under the page.
+    untrack(() => {
+      if (!table?.menuShows()) overlayOpen = true;
+    });
   });
 
   function openFromRow(e: MouseEvent) {
-    if (narrow && (e.target as HTMLElement).closest('[role="row"][data-key]')) overlayOpen = true;
+    const el = e.target as HTMLElement;
+    // A tick, the version or a button of the row does its own job and leaves the list in view.
+    if (narrow && el.closest('[role="row"][data-key]') && (el.closest(".state") || !el.closest("button, input"))) overlayOpen = true;
   }
 
   function closeOverlay() {
@@ -119,22 +123,42 @@
   );
   // Row status needs every enabled mod's patch states, not only the one open in the detail panel.
   $effect(() => {
-    if (loadOrder.simulation.status !== "ready") return;
+    if (loadOrder.shown.status !== "ready") return;
     const ids = modItems.filter((m) => modsById.get(m.id)?.enabled && m.patch_count > 0).map((m) => m.id);
     untrack(() => patches.loadAll(ids));
   });
   const status = $derived(
     assembleStatus(
       modItems,
-      loadOrder.simulation.status === "ready" ? loadOrder.simulation.data : null,
+      loadOrder.shown.status === "ready" ? loadOrder.shown.data : null,
       updates.report.status === "ready" ? updates.report.data : null,
       patchStates,
     ),
   );
   const filtering = $derived(text.trim() !== "" || chips.size > 0);
-  const visible = $derived(
-    filtering ? filterRows(modList.rows, modsById, status, text, chips) : collapseRows(modList.rows, selection.selected),
-  );
+  const visible = $derived.by(() => {
+    if (!filtering && !sort) return collapseRows(modList.rows, selection.selected);
+    const found = filterRows(modList.rows, modsById, status, text, chips);
+    if (sort) return sortRows(found, modsById, sort.by, sort.down);
+    // A group none of whose mods match says nothing.
+    return found.filter((r, i) => r.kind === "mod" || found[i + 1]?.kind === "mod");
+  });
+  const counts = $derived.by<Record<FilterChip, number>>(() => {
+    const all = [...modsById.values()];
+    const enabled = all.filter((m) => m.enabled).length;
+    return {
+      enabled,
+      disabled: all.length - enabled,
+      conflicts: all.filter((m) => (status.get(m.id)?.conflicts ?? 0) > 0).length,
+      updates: all.filter((m) => status.get(m.id)?.updateAvailable).length,
+    };
+  });
+  // The page always has a mod: the first one until another is picked.
+  $effect(() => {
+    if (!ready || narrow || (selection.focused && modsById.has(selection.focused))) return;
+    const first = visible.find((r) => r.kind === "mod") ?? modList.rows.find((r) => r.kind === "mod");
+    if (first?.kind === "mod") untrack(() => selection.select(first.id, "replace", []));
+  });
   const resolution = $derived(loadOrder.resolution.status === "ready" ? loadOrder.resolution.data : null);
   const positions = $derived(resolution ? resolvedPosition(resolution) : new Map());
   const moved = $derived(resolution ? movedBySolver(modList.rows, resolution) : new Set<string>());
@@ -152,22 +176,33 @@
   // Several mods picked (Ctrl or Shift click, or Select all): one bar acts on all of them.
   const selectedMods = $derived(visible.flatMap((r) => (r.kind === "mod" && selection.selected.has(r.id) ? (modsById.get(r.id) ?? []) : [])));
   const uninstallBlocked = $derived(installs.blockReason("uninstall"));
+  const uninstallHeld = $derived(uninstallBlocked ?? (selectedMods.some((m) => m.is_workspace_linked) ? t("mods.mod_list.workspace_mod") : null));
   let removeOpen = $state(false);
   /** The mods the dialog names, captured when it opened. */
   let removeTargets = $state<ModSummary[]>([]);
+
+  function showAll() {
+    text = "";
+    chips = new Set();
+  }
 
   function askUninstall(list: ModSummary[]) {
     removeTargets = list;
     removeOpen = true;
   }
 
-  function selectAll() {
-    const ids = visible.flatMap((r) => (r.kind === "mod" ? [r.id] : []));
-    selection.selected = new Set(ids);
-    if (!selection.focused || !ids.includes(selection.focused)) selection.focused = ids[0] ?? null;
-  }
+  const moreItems = $derived([
+    ...(modItems.length > 1 ? [{ label: t("mods.filter_bar.select_all"), onselect: () => table?.selectAll() }] : []),
+    {
+      label: t("mods.filter_bar.add_separator"),
+      disabled: !canMutate,
+      disabledReason: canMutate ? undefined : t("common.after_startup"),
+      onselect: () => separators?.edit(null),
+    },
+  ]);
 
   function onWindowKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
     if (e.key === "Escape" && narrow && overlayOpen && !e.defaultPrevented) {
       if (target?.closest?.('[role="menu"], [role="listbox"], .qm-dialog')) return;
@@ -190,47 +225,53 @@
 
 <svelte:window onkeydown={onWindowKey} bind:innerWidth={windowWidth} />
 
-<div
-  class={["installed", { narrow }]}
-  bind:clientWidth={areaWidth}
-  use:cssVars={{ "--qm-list-w": `${listWidth}px` }}
->
+<div class={["installed", { narrow }]} bind:clientWidth={areaWidth} use:cssVars={{ "--qm-page-w": `${pageWidth}px` }}>
+  <Screen title={t("mods.mods_screen.mods")} intro={t("mods.mods_screen.intro")} scroll={false}>
+  {#snippet actions()}
+    {@const blocked = installs.blockReason()}
+    {#if updates.available.length > 0}
+      <Button disabled={blocked !== null} title={blocked ?? undefined} onclick={() => updates.installAll()}>
+        {t("mods.filter_bar.update_all", { count: updates.available.length })}
+      </Button>
+    {/if}
+    <Menu items={moreItems} align="end">
+      {#snippet trigger({ props })}
+        <IconButton icon={IconMore} label={t("mods.filter_bar.more_actions")} {...props} />
+      {/snippet}
+    </Menu>
+    <Button disabled={!canMutate} onclick={() => (modsView.adding = true)}><IconPlus />{t("mods.filter_bar.add_mod")}</Button>
+  {/snippet}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="list-col" onclick={openFromRow}>
-    <FilterBar
-      bind:text
-      bind:chips
-      {canMutate}
-      compact={narrow}
-      onaddseparator={() => separators?.edit(null)}
-      {onaddmod}
-      updateCount={updates.available.length}
-      updateBlocked={installs.blockReason()}
-      onupdateall={() => updates.installAll()}
-      onselectall={modItems.length > 1 ? selectAll : undefined}
-    />
-    <UpdatesNote />
-    {#if ready && modItems.length > 0 && selectedMods.length <= 1}
-      <p class="qm-muted hint">
-        {t("mods.installed_tab.tick_a_mod_to_turn")}
-      </p>
-    {/if}
-    {#if selectedMods.length > 1}
-      <div class="selection-bar" role="toolbar" aria-label={t("mods.installed_tab.selected_mods")}>
-        <span class="count">{t("mods.installed_tab.selected", { count: selectedMods.length })}</span>
-        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), true)}>{t("common.enable")}</Button>
-        <Button size="sm" disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), false)}>{t("common.disable")}</Button>
-        <Button
-          size="sm"
-          variant="danger"
-          disabled={!canMutate || uninstallBlocked !== null}
-          title={uninstallBlocked ?? undefined}
-          onclick={() => askUninstall(selectedMods)}>{t("mods.common.uninstall_more")}</Button
-        >
-        <Button size="sm" variant="ghost" onclick={() => (selection.selected = new Set(selection.focused ? [selection.focused] : []))}>{t("common.clear")}</Button>
-      </div>
-    {/if}
-    <ScrollRegion class="list-scroll">
+    <div class="top">
+      {#if selectedMods.length > 1}
+        <div class="selection-bar" role="toolbar" aria-label={t("mods.installed_tab.selected_mods")}>
+          <span class="count">{t("mods.installed_tab.selected", { count: selectedMods.length })}</span>
+          <Button disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), true)}>{t("common.enable")}</Button>
+          <Button disabled={!canMutate} onclick={() => void modList.setEnabled(selectedMods.map((m) => m.id), false)}>{t("common.disable")}</Button>
+          {#if table && modList.rows.some((r) => r.kind === "separator")}
+            <Menu items={table.groupItems(selectedMods.map((m) => m.id))}>
+              {#snippet trigger({ props })}<Button {...props} disabled={!canMutate}>{t("mods.mod_list.move_to_group")}</Button>{/snippet}
+            </Menu>
+          {/if}
+          <Button
+            variant="danger"
+            disabled={!canMutate || uninstallHeld !== null}
+            title={uninstallHeld ?? undefined}
+            onclick={() => askUninstall(selectedMods)}>{t("mods.common.uninstall_more")}</Button
+          >
+          <Button class="clear" variant="ghost" onclick={() => (selection.selected = new Set(selection.focused ? [selection.focused] : []))}>{t("common.clear")}</Button>
+        </div>
+      {:else}
+        <FilterBar
+          bind:text
+          bind:chips
+          {counts}
+        />
+      {/if}
+      <UpdatesNote />
+    </div>
+    <ScrollRegion class="list-scroll edge">
       {#if !ready}
         <div class="skeleton" aria-busy="true" aria-label={t("mods.installed_tab.loading_mods")}>
           {#each [1, 2, 3, 4, 5] as n (n)}
@@ -243,11 +284,12 @@
           body={t("mods.installed_tab.empty_text")}
         >
           {#snippet action()}
-            <Button variant="primary" disabled={!canMutate} onclick={onaddmod}>{t("mods.installed_tab.add_a_mod_from_a")}</Button>
+            <Button variant="primary" disabled={!canMutate} onclick={() => (modsView.adding = true)}>{t("mods.installed_tab.add_a_mod_from_a")}</Button>
           {/snippet}
         </EmptyState>
       {:else}
         <ModList
+          bind:this={table}
           controller={modList}
           {visible}
           {modsById}
@@ -256,36 +298,54 @@
           {moved}
           {canMutate}
           bind:cursor
+          bind:sort
           oneditseparator={(sep) => separators?.edit(sep)}
           onremoveseparator={(sep) => separators?.remove(sep)}
-          onuninstall={(mod) => askUninstall([mod])}
+          onaddseparator={() => separators?.edit(null)}
+          onuninstall={askUninstall}
           {uninstallBlocked}
         />
         {#if filtering && !visible.some((r) => r.kind === "mod")}
-          <p class="qm-muted none">{t("mods.installed_tab.no_mods_match_the_filter")}</p>
+          <p class="none">
+            {t("mods.installed_tab.no_mods_match_the_filter")}
+            <button type="button" class="qm-link" onclick={showAll}>{t("mods.installed_tab.show_all", { count: modItems.length })}</button>
+          </p>
         {/if}
       {/if}
     </ScrollRegion>
+    {#if ready && modItems.length > 0}
+      <div class="foot">
+        {#if sort}
+          <span class="say">{t("mods.installed_tab.sorted_text")}</span>
+          <Button size="sm" onclick={() => (sort = null)}>{t("mods.installed_tab.back_to_order")}</Button>
+        {:else}
+          <span class="say">{t("mods.installed_tab.tick_a_mod_to_turn")}</span>
+        {/if}
+        <span class="undo">
+          {#if modList.undoName !== null}
+            <Button size="sm" variant="ghost" title="{modList.undoName} (Ctrl+Z)" onclick={() => void modList.undo()}>{t("common.undo")}</Button>
+          {/if}
+          {#if modList.redoName !== null}
+            <Button size="sm" variant="ghost" title="{modList.redoName} (Ctrl+Y)" onclick={() => void modList.redo()}>{t("common.redo")}</Button>
+          {/if}
+        </span>
+      </div>
+    {/if}
   </div>
+  </Screen>
   {#if !narrow}
-    <Splitter
-      bind:value={() => listWidth, setWidth}
-      min={LIST_MIN}
-      max={listMax}
-      label={t("mods.installed_tab.resize_the_mod_list")}
-      onreset={resetWidth}
-    />
+    <Splitter bind:value={() => pageWidth, setWidth} min={PAGE_MIN} max={pageMax} after label={t("mods.installed_tab.resize_the_mod_list")} onreset={resetWidth} />
     <aside class="detail" aria-label={t("mods.installed_tab.mod_details")}>
       <DetailPanel
         mod={focusedMod}
         {canMutate}
-        onenabledchange={(enabled) => focusedMod && void modList.setEnabled([focusedMod.id], enabled)}
       />
     </aside>
   {:else if overlayOpen && focusedMod}
     <div class="overlay" role="dialog" aria-modal="false" aria-label={t("mods.installed_tab.mod_details")}>
       <DetailPanel
         mod={focusedMod}
+        status={status.get(focusedMod.id)}
         {canMutate}
         onenabledchange={(enabled) => void modList.setEnabled([focusedMod.id], enabled)}
         onclose={closeOverlay}
@@ -302,80 +362,97 @@
     position: relative;
     display: flex;
     flex: 1;
-    min-height: 0;
-    padding-top: var(--qm-space-4);
-  }
-
-  .list-col {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: var(--qm-space-3);
-    width: var(--qm-list-w);
     min-width: 0;
     min-height: 0;
   }
 
-  /* Alone in a narrow window, the list takes the whole width. */
-  .narrow .list-col {
+  .list-col {
+    display: flex;
     flex: 1;
-    width: auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .top {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--qm-space-2);
+    padding: var(--qm-space-2) var(--qm-space-4);
+    border-bottom: 1px solid var(--qm-border);
   }
 
   .detail {
     display: flex;
-    flex: 1;
+    flex: none;
     flex-direction: column;
-    min-width: var(--qm-detail-min);
+    width: var(--qm-page-w);
     min-height: 0;
+    border-left: 1px solid var(--qm-border);
+    background: var(--qm-panel);
   }
 
   .overlay {
     position: absolute;
-    top: var(--qm-space-4);
-    right: 0;
-    bottom: 0;
+    inset: 0 0 0 auto;
     z-index: var(--qm-z-panel);
     display: flex;
     flex-direction: column;
-    width: min(var(--qm-detail-min) + var(--qm-space-6), 92%);
-    border-left: 1px solid var(--qm-border-strong);
-    background: var(--qm-canvas);
-    padding-left: var(--qm-space-3);
+    width: min(40em, 94%);
+    border-left: 1px solid var(--qm-border);
+    background: var(--qm-panel);
   }
 
+  /* In the place of the filters, so the rows stay where they are. */
   .selection-bar {
     display: flex;
-    flex: none;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
-    padding: var(--qm-space-2) var(--qm-space-3);
-    border: 1px solid var(--qm-accent);
-    border-radius: var(--qm-radius-md);
-    background: color-mix(in srgb, var(--qm-accent) 10%, var(--qm-panel));
-    font-size: var(--qm-text-13);
+    gap: 6px;
   }
 
   .selection-bar .count {
-    margin-right: auto;
+    margin-right: var(--qm-space-2);
     font-weight: 600;
+  }
+
+  .selection-bar > :global(.clear) {
+    margin-left: auto;
   }
 
   .skeleton {
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-2);
+    padding: var(--qm-space-2) var(--qm-space-4);
   }
 
-  .hint {
+  .foot {
+    display: flex;
     flex: none;
-    margin: 0;
+    align-items: center;
+    gap: var(--qm-space-2);
+    min-height: calc(var(--qm-row-h) + 2px);
+    padding: 3px var(--qm-space-2) 3px var(--qm-space-4);
+    border-top: 1px solid var(--qm-border);
+    color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
   }
 
+  .say {
+    min-width: 0;
+  }
+
+  .undo {
+    display: flex;
+    flex: none;
+    margin-left: auto;
+  }
+
   .none {
-    margin: var(--qm-space-2) 0 0;
+    margin: 0;
+    padding: var(--qm-space-4);
     font-size: var(--qm-text-13);
   }
 </style>

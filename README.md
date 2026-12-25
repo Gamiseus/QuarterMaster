@@ -14,7 +14,7 @@ The game packs its scripts and art inside `mnb.exe`, so changing them by hand me
 - **Installs and updates mods.** Browse the mod list in the launcher, or add a `.zip` or a folder. Every download is checked against the hash the site recorded.
 - **Profiles.** Each profile has its own mods, load order and save slot. The built-in Vanilla profile runs the game without mods.
 - **Load order.** Tick mods on, drag them into order and lock the ones that must keep their place. Mods can say what they need and what they must load after.
-- **Shows what your mods change.** The Patches tab shows every changed game file line by line, which mod changed it, and where two mods collide, with fixes you can apply and undo. Where two mods replace the same sound or image, you pick which one wins.
+- **Shows what your mods change.** The Patches page shows every changed game file line by line, which mod changed it, and where two mods collide, with fixes you can apply and undo. Where two mods replace the same sound or image, you pick which one wins.
 - **Looks after saves.** Save slots, automatic backups before a switch or a restore, a dossier of each save, and a warning before you load a save with mods it was not played with.
 - **Mod settings.** Mods can add options, keybinds and pages of their own to the game's menus; their options can be changed from the launcher too.
 - **Finds the cause of a crash.** Crash reports name the mod that was running, and a test launch can narrow a crash down to one mod.
@@ -72,7 +72,7 @@ Search the [open issues](https://github.com/Gamiseus/QuarterMaster/issues) first
 
 A mod is a folder with any of: `mod.json` (its name and version), `qm.toml` (changes to game code), `config.toml` (settings and keybinds), `faction.toml` (a faction) and `assets/` (replacement sounds, music, sprites and fonts). Many mods need no code. The [modding wiki](https://gamiseus.github.io/wiki/) documents all of them, and the `qm` command-line tool checks and packs a mod.
 
-The launcher's **Mod Engine** (the switch at the bottom of the sidebar) is a workshop for the mods in your workspace folder:
+The launcher's **QM Engine** (the switch at the bottom of the sidebar) is a workshop for the mods in your workspace folder:
 
 - 50 templates, each a small working mod for one area of the kit, to start a mod from or add to one;
 - an editor that knows QuarterMaster's files, with suggestions and the checks `qm lint` runs as you type, and Lua checked with the game's own Lua;
@@ -88,30 +88,13 @@ QuarterMaster shows the launcher and the game in the language you pick. Each lan
 
 ## Building from source
 
-You need [Rust](https://rustup.rs) (the pinned nightly toolchain is selected automatically), the Visual Studio C++ build tools with "Desktop development with C++", and Node.js 20 or newer for the launcher.
+With [Rust](https://rustup.rs), the Visual Studio C++ build tools and [Node.js](https://nodejs.org) installed, run this in the repository's folder:
 
 ```powershell
-# The loader library: target\release\qm_winmm.dll
-cargo build --release -p qm-win
-
-# The launcher: target\release\qm-launcher.exe
-cd launcher-ui
-npm install
-cd ..\crates\qm-launcher
-cargo tauri build
+.\build
 ```
 
-`tools\build-release.ps1` builds the installer, the portable zip and its checksum into `target\release\dist`. Official releases also carry a signature made with the project's release key; a build without it works the same, but launchers only take updates that carry that signature. [TESTING.md](TESTING.md) has the test commands.
-
-| Folder | What it is |
-|---|---|
-| `crates/qm-win` | The library loaded with the game |
-| `crates/qm-core` | The patch engine and asset loader |
-| `crates/qm-schema` | The mod file formats |
-| `crates/qm-manager`, `crates/qm-service` | The mod library, profiles, saves and the launcher's back end |
-| `crates/qm-launcher`, `launcher-ui` | The launcher |
-| `crates/qm-cli` | The `qm` command-line tool |
-| `schemas` | JSON schemas for `mod.json`, `qm.toml` and `faction.toml` |
+The installer and the portable zip are then in `dist\`. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the other commands, where things are and how to change them.
 
 ## Contributors
 

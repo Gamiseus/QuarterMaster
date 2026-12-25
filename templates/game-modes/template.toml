@@ -2,7 +2,7 @@ name = "One game mode"
 page = "Game modes"
 order = 1
 section = "Changing one mode only"
-summary = "Changes kept to one game mode: enemy waves for Classic or the Campaign, a weapon that changes in Trench mode only, and more tactical points in Special operation."
+summary = "Changes kept to one game mode: enemy waves for Classic and for the Campaign, a weapon that changes in Trench mode only, and more tactical points in Special operation."
 open = "modes.lua"
 try_next = ["Keep a change to the Campaign with a where block instead of Lua, where the table takes one.", "Answer battle_won and battle_lost: they say held or overrun in Trench mode.", "Wrap another game function the same way, calling the original outside the mode."]
 [[examples]]

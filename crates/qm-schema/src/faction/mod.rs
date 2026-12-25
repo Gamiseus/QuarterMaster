@@ -6,16 +6,24 @@
 //!
 //! Design: `docs/specs/2026-11-07-faction-framework-design.md`.
 
+pub mod bodies;
 pub mod campaign;
 pub mod civilians;
+pub mod formations;
 pub mod ground;
+pub mod hud;
+pub mod looks;
 pub mod maps;
+pub mod modes;
 pub mod resources;
+pub mod scenes;
+pub mod soldiers;
 pub mod vanilla;
 pub mod waves;
 
 pub use campaign::{CampaignDef, MapDef, ResolvedCampaign, ResolvedMap, ResolvedWhere, Where};
 pub use civilians::{CiviliansDef, ResolvedCivilians};
+pub use looks::{BeamDef, GunLook, Look, LookDef};
 pub use resources::ResourceDef;
 pub use waves::{ResolvedWave, WaveDef};
 
@@ -33,6 +41,26 @@ pub const FACTION_FILE: &str = "faction.toml";
 pub const FACTION_SCHEMA_VERSION: u32 = 1;
 /// The editor schema (`#:schema` target) for `faction.toml`.
 pub const FACTION_JSON_SCHEMA: &str = include_str!("../../../../schemas/faction.schema.json");
+
+/// [`FACTION_JSON_SCHEMA`] with the tables `qm.toml` has too as the code has them: what the build
+/// writes.
+pub fn faction_json_schema() -> String {
+    let shared = [
+        ("bodies", bodies::bodies_schema()),
+        ("soldiers", soldiers::soldiers_schema()),
+    ];
+    let mut out = String::with_capacity(FACTION_JSON_SCHEMA.len());
+    for line in FACTION_JSON_SCHEMA.split_inclusive('\n') {
+        let found = shared
+            .iter()
+            .find(|(key, _)| line.starts_with(&format!("    \"{key}\": {{")));
+        match found {
+            Some((key, schema)) => out.push_str(&format!("    \"{key}\": {schema},\n")),
+            None => out.push_str(line),
+        }
+    }
+    out
+}
 
 // ---------------------------------------------------------------------------------------------
 // File format
@@ -144,6 +172,12 @@ pub struct FactionFile {
     /// Amounts kept for each soldier or for the commander, which costs and drains take.
     #[serde(default)]
     pub resources: BTreeMap<String, ResourceDef>,
+    /// A unit's size in play, how easily it is hit and what cover does for it.
+    #[serde(default)]
+    pub bodies: BTreeMap<String, bodies::BodyDef>,
+    /// What a unit's soldiers are made with: health, skill, speed and the rest.
+    #[serde(default)]
+    pub soldiers: BTreeMap<String, soldiers::SoldierDef>,
     /// The Allied side, when the file `replaces` the Axis: that side's own keys.
     pub allied: Option<SideHalf>,
     /// The Axis side, when the file `replaces` the Allies: that side's own keys.
@@ -245,6 +279,8 @@ pub const SHARED_KEYS: &[&str] = &[
     "abilities",
     "conditions",
     "resources",
+    "bodies",
+    "soldiers",
     "pools",
     "text",
     "strings",
@@ -416,7 +452,12 @@ pub enum SkillGame {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExplosionDef {
+    /// Its name; none for one that `replaces` the game's.
+    #[serde(default)]
     pub id: String,
+    /// One of the game's explosions, by name or tag: this entry's numbers in place of its own,
+    /// wherever the game makes it.
+    pub replaces: Option<String>,
     pub based_on: Option<String>,
     pub size: Option<f64>,
     pub at_radius: Option<f64>,
@@ -493,7 +534,8 @@ pub struct OrdnanceDef {
     pub replaces_frag: bool,
     #[serde(default)]
     pub replaces_rifle_grenade: bool,
-    /// A mortar's rounds per use, or an artillery barrage's shells.
+    /// A mortar's rounds per use, an artillery barrage's shells, or the rounds a guided one
+    /// sends when it is called in.
     pub shots: Option<u32>,
     /// How far each round or shell lands from the last spot.
     pub spread: Option<f64>,
@@ -1115,6 +1157,8 @@ pub struct WeaponDef {
     pub top_sprite: Option<String>,
     pub side_sprite: Option<String>,
     pub sound: Option<String>,
+    /// How many of its shots are heard at once, the near ones first.
+    pub sound_most: Option<i64>,
     pub mag_sprite: Option<String>,
     pub stats: Option<WeaponStats>,
     pub loot_side: Option<LootSide>,
@@ -1128,9 +1172,9 @@ pub struct WeaponDef {
     // Behaviour properties, over the kind's (see `WeaponBehaviour`).
     pub ammo: Option<AmmoMode>,
     pub when_empty: Option<WhenEmpty>,
-    pub casing: Option<Casing>,
+    pub casing: Option<Look<Casing>>,
     pub pellets: Option<bool>,
-    pub tracer: Option<Tracer>,
+    pub tracer: Option<Look<Tracer>>,
     pub miss_morale: Option<bool>,
     pub breaks_trees: Option<bool>,
     pub heavy_hits: Option<bool>,
@@ -1161,6 +1205,12 @@ pub struct WeaponDef {
     /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise: Option<f64>,
+    /// A line from the muzzle to where the shot ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam: Option<BeamDef>,
+    /// Times what soldiers of his side close by take off the shooter's aim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obstruction: Option<f64>,
     /// How a soldier who holds it is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose: Option<WeaponPose>,
@@ -1176,12 +1226,14 @@ impl WeaponDef {
             muzzle_smoke: self.muzzle_smoke,
             volley_stagger: self.volley_stagger,
             noise: self.noise,
+            beam: self.beam.clone(),
+            obstruction: self.obstruction,
             pose: self.pose.clone(),
             ammo: self.ammo,
             when_empty: self.when_empty,
-            casing: self.casing,
+            casing: self.casing.clone(),
             pellets: self.pellets,
-            tracer: self.tracer,
+            tracer: self.tracer.clone(),
             miss_morale: self.miss_morale,
             breaks_trees: self.breaks_trees,
             heavy_hits: self.heavy_hits,
@@ -1215,9 +1267,9 @@ pub struct WeaponKindDef {
     pub like: Option<String>,
     pub ammo: Option<AmmoMode>,
     pub when_empty: Option<WhenEmpty>,
-    pub casing: Option<Casing>,
+    pub casing: Option<Look<Casing>>,
     pub pellets: Option<bool>,
-    pub tracer: Option<Tracer>,
+    pub tracer: Option<Look<Tracer>>,
     pub miss_morale: Option<bool>,
     pub breaks_trees: Option<bool>,
     pub heavy_hits: Option<bool>,
@@ -1248,6 +1300,12 @@ pub struct WeaponKindDef {
     /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise: Option<f64>,
+    /// A line from the muzzle to where the shot ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam: Option<BeamDef>,
+    /// Times what soldiers of his side close by take off the shooter's aim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obstruction: Option<f64>,
     /// How a soldier who holds it is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose: Option<WeaponPose>,
@@ -1263,12 +1321,14 @@ impl WeaponKindDef {
             muzzle_smoke: self.muzzle_smoke,
             volley_stagger: self.volley_stagger,
             noise: self.noise,
+            beam: self.beam.clone(),
+            obstruction: self.obstruction,
             pose: self.pose.clone(),
             ammo: self.ammo,
             when_empty: self.when_empty,
-            casing: self.casing,
+            casing: self.casing.clone(),
             pellets: self.pellets,
-            tracer: self.tracer,
+            tracer: self.tracer.clone(),
             miss_morale: self.miss_morale,
             breaks_trees: self.breaks_trees,
             heavy_hits: self.heavy_hits,
@@ -1325,6 +1385,7 @@ pub enum WhenEmpty {
 
 /// The casing a shot drops (the game: by class, a shotgun its own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Casing {
     Shell,
@@ -1336,6 +1397,7 @@ pub enum Casing {
 
 /// The tracer a missed shot leaves (rounds with special ammo keep theirs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Tracer {
     Normal,
@@ -1343,6 +1405,7 @@ pub enum Tracer {
     ArmorPiercing,
     Incendiary,
     Heavy,
+    None,
 }
 
 /// The weapon role the game's checks for SMGs and LMGs see.
@@ -1362,11 +1425,11 @@ pub struct WeaponBehaviour {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub when_empty: Option<WhenEmpty>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub casing: Option<Casing>,
+    pub casing: Option<Look<Casing>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pellets: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tracer: Option<Tracer>,
+    pub tracer: Option<Look<Tracer>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub miss_morale: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1411,7 +1474,7 @@ pub struct WeaponBehaviour {
     /// Paid for each shot. Resolved to full resource ids.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<BTreeMap<String, f64>>,
-    /// `false`: a hand-to-hand weapon. Its soldier never aims or fires it; he fights within the
+    /// `false`: a hand-to-hand weapon. Its soldier never fires it and never aims it at a soldier; he fights within the
     /// game's hand-to-hand reach (30 pixels), and still throws grenades and uses launchers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ranged: Option<bool>,
@@ -1431,6 +1494,12 @@ pub struct WeaponBehaviour {
     /// How far in pixels its shots are heard by soldiers who listen (`QM.AI`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub noise: Option<f64>,
+    /// A line from the muzzle to where the shot ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam: Option<BeamDef>,
+    /// Times what soldiers of his side close by take off the shooter's aim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obstruction: Option<f64>,
     /// How a soldier who holds it is drawn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pose: Option<WeaponPose>,
@@ -1559,7 +1628,7 @@ pub struct HeldByDef {
     /// Trees that hold it: `true` for every tree, or their types (1 to 10).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trees: Option<TreesRef>,
-    /// Every object a map type's group placed (`"<map type>:<group>"`).
+    /// Every object a map type's group placed (`"<mod id>:<map type>:<group>"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<String>>,
 }
@@ -1572,7 +1641,7 @@ pub enum TreesRef {
     Types(Vec<i64>),
 }
 
-/// A rank, 0 to 3, or `"recruit"`: no rank yet (a Recruit or a Cadet).
+/// A rank, 0 to 4 (4 in Classic, from 100 experience), or `"recruit"`: no rank yet (a Recruit or a Cadet).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum RankRef {
@@ -1583,7 +1652,7 @@ pub enum RankRef {
 /// Who an aura reaches, from its holder.
 pub const AURA_TARGETS: &[&str] = &["allies", "enemies", "squad", "all", "objects"];
 
-/// Seconds, or `"lasting"`: on until the battle ends.
+/// Seconds, or `"lasting"`: it never runs out.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum BuffTime {
@@ -1752,8 +1821,8 @@ fn check_aura(label: &str, a: &AuraDef, diags: &mut Vec<ManifestDiagnostic>) -> 
     ok
 }
 
-/// A buff's `held_by`, checked: classes, units, ranks and the side the game knows; vehicles a
-/// warning when not the game's (a mod may add them), and only with an aura.
+/// A buff's `held_by`, checked: units, ranks and the side the game knows; classes and
+/// vehicles a warning when not the game's (a mod may add them), vehicles only with an aura.
 fn check_held_by(
     label: &str,
     h: &HeldByDef,
@@ -1808,13 +1877,10 @@ fn check_held_by(
     for c in h.classes.iter().flatten() {
         if !vanilla::is_spec(c) {
             let all: Vec<&str> = vanilla::SPECS.iter().map(|(k, _)| *k).collect();
-            err(
-                diags,
-                format!(
-                    "{label}.held_by.classes: \"{c}\" is not a class ({}).",
-                    all.join(", ")
-                ),
-            );
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.held_by.classes: \"{c}\" is not one of the game's classes ({}), so only a soldier a mod gives that class holds the buff.",
+                all.join(", ")
+            )));
         }
     }
     for u in h.units.iter().flatten() {
@@ -1830,7 +1896,7 @@ fn check_held_by(
     }
     for r in h.ranks.iter().flatten() {
         let good = match r {
-            RankRef::Num(n) => (0..=3).contains(n),
+            RankRef::Num(n) => (0..=4).contains(n),
             RankRef::Word(w) => w == "recruit",
         };
         if !good {
@@ -1840,7 +1906,7 @@ fn check_held_by(
             };
             err(
                 diags,
-                format!("{label}.held_by.ranks: {shown} is not a rank; 0 to 3, or \"recruit\" for no rank yet."),
+                format!("{label}.held_by.ranks: {shown} is not a rank; 0 to 4, or \"recruit\" for no rank yet."),
             );
         }
     }
@@ -2350,7 +2416,7 @@ pub fn check_place_entry(
         }
         if p.destroyed.is_some() && g.list != "placeables" {
             err(diags, format!(
-                "{at}.destroyed: the game never destroys a {} ({}); only standing objects can be destroyed.",
+                "{at}.destroyed: only a standing object leaves an image of the mod's when it is destroyed; a {} ({}) is not one.",
                 g.name, g.list
             ));
             ok = false;
@@ -2369,6 +2435,11 @@ pub fn check_place_entry(
         if p.cover.is_some() && g.build.is_some() && !g.cover {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{at}.cover: the game's {} gives no cover to change; it is left out.",
+                g.name
+            )));
+        } else if p.cover.is_some() && vanilla::OWN_COVER.contains(&g.name) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{at}.cover: a {} keeps the cover the game gives it; cover is left out.",
                 g.name
             )));
         }
@@ -2587,7 +2658,7 @@ pub fn check_objective(label: &str, o: &ObjectiveDef, diags: &mut Vec<ManifestDi
                 if let Some(g) = g {
                     if g.list != "placeables" && g.list != "buildings" {
                         errors.push(format!(
-                            "{at}.target.object: the game never destroys a {} ({}); destroy needs a standing object or a building.",
+                            "{at}.target.object: a {} ({}) is no target to destroy; destroy needs a standing object or a building.",
                             g.name, g.list
                         ));
                     }
@@ -2895,6 +2966,11 @@ pub fn resolve_condition(
             }
         }
     }
+    if game.is_some() && def.like.is_some() {
+        diags.push(ManifestDiagnostic::warning(format!(
+            "{label}.like does nothing on one of the game's conditions: make a new condition, with a title and this like."
+        )));
+    }
     for side in def.buffs.keys() {
         if !["allied", "axis", "both"].contains(&side.as_str()) {
             diags.push(ManifestDiagnostic::error(format!(
@@ -2911,6 +2987,7 @@ pub fn resolve_condition(
             tag,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            None,
             None,
             None,
             Some(sw),
@@ -3143,9 +3220,11 @@ fn check_blocks(
 
 /// `[conditions]` in a mod's `qm.toml`, checked. Buffs written in place are checked as buffs.
 /// `qm.toml`'s `[[waves]]`, checked as a faction's.
-pub fn check_waves(list: &[WaveDef]) -> Vec<ManifestDiagnostic> {
+/// `weapons`: the tags of the mod's own.
+pub fn check_waves(list: &[WaveDef], weapons: &BTreeSet<String>) -> Vec<ManifestDiagnostic> {
     let mut diags = Vec::new();
-    waves::resolve_waves("waves", list, None, &mut diags);
+    waves::resolve_waves("waves", list, Some(weapons), &mut diags);
+    waves::check_wave_places(list, &mut diags);
     diags
 }
 
@@ -3230,7 +3309,7 @@ pub struct AbilityDef {
     pub weight: Option<f64>,
     #[serde(default)]
     pub remove: bool,
-    /// Seconds before it can be used again (the game's: 1800).
+    /// Seconds of battle between uses (1800). On a game ability: the game's own unless set.
     pub cooldown: Option<f64>,
     /// An ordnance of kind artillery, airstrike, drop or loiter (a drone), called in on a clicked
     /// spot, or a guided round fired in at it from the side's edge of the screen.
@@ -3513,6 +3592,29 @@ pub fn resolve_ability(
             ok = false;
         }
     }
+    // The game's own ability runs: what of these can reach it.
+    if game.is_some() && effects == 0 && !def.remove {
+        if vanilla::BRIEFING_ABILITIES.contains(&key) {
+            for (k, set) in [
+                ("cooldown", def.cooldown.is_some()),
+                ("sound", def.sound.is_some()),
+                ("announce", def.announce.is_some()),
+                ("per_rarity", !def.per_rarity.is_empty()),
+            ] {
+                if set {
+                    diags.push(ManifestDiagnostic::warning(format!(
+                        "{label}.{k} does nothing here: the game spends {key} before the battle, on a new draw. Take it out, or give the ability an effect of your own."
+                    )));
+                }
+            }
+        } else {
+            for k in def.per_rarity.keys().filter(|k| *k != "cooldown") {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{label}.per_rarity.{k} does nothing here: it needs an effect of your own on the ability. Without one, per_rarity takes cooldown."
+                )));
+            }
+        }
+    }
     ok &= amounts_ok(&format!("{label}.cost"), def.cost.as_ref(), diags);
     if !ok {
         return None;
@@ -3725,9 +3827,9 @@ impl WeaponBehaviour {
         WeaponBehaviour {
             ammo: over.ammo.or(self.ammo),
             when_empty: over.when_empty.or(self.when_empty),
-            casing: over.casing.or(self.casing),
+            casing: over.casing.clone().or_else(|| self.casing.clone()),
             pellets: over.pellets.or(self.pellets),
-            tracer: over.tracer.or(self.tracer),
+            tracer: over.tracer.clone().or_else(|| self.tracer.clone()),
             miss_morale: over.miss_morale.or(self.miss_morale),
             breaks_trees: over.breaks_trees.or(self.breaks_trees),
             heavy_hits: over.heavy_hits.or(self.heavy_hits),
@@ -3761,6 +3863,8 @@ impl WeaponBehaviour {
             muzzle_smoke: over.muzzle_smoke.or(self.muzzle_smoke),
             volley_stagger: over.volley_stagger.or(self.volley_stagger),
             noise: over.noise.or(self.noise),
+            beam: over.beam.clone().or_else(|| self.beam.clone()),
+            obstruction: over.obstruction.or(self.obstruction),
             pose: over.pose.clone().or_else(|| self.pose.clone()),
         }
     }
@@ -3854,6 +3958,9 @@ pub struct ClassDef {
     /// The units the class's look is drawn on (and the units that wear their art); every unit
     /// unless set.
     pub units: Option<Vec<String>>,
+    /// Each frame of the look drawn at its file's own size, as `own_size` on a unit does.
+    #[serde(default)]
+    pub own_size: bool,
     /// Frame -> where the look's launcher is held; the soldier's unit's unless set.
     #[serde(default)]
     pub hold: BTreeMap<String, HoldValue>,
@@ -3932,6 +4039,8 @@ pub struct VehicleDef {
     pub scale: BTreeMap<String, f64>,
     pub deflect: Option<f64>,
     pub deflect_behind: Option<f64>,
+    /// How much of a hit's damage it takes from each side.
+    pub damage_from: Option<DamageFrom>,
     pub swap: Option<VehicleSwap>,
     /// With variants: how often the vehicle spawns as itself among them (0 unless set).
     pub weight: Option<f64>,
@@ -3947,6 +4056,10 @@ pub struct VehicleDef {
     pub dismounts: Option<DismountsDef>,
     /// Its main gun fixed in the hull: the whole vehicle turns to its target.
     pub fixed_gun: Option<bool>,
+    /// What the shots of the game's own machine guns on it look like.
+    pub machine_gun: Option<GunLook>,
+    /// And its main gun's.
+    pub main_gun: Option<GunLook>,
 }
 
 /// `[[vehicle_variants]]`: another look and numbers for one of the side's vehicles, drawn by
@@ -3976,6 +4089,8 @@ pub struct VehicleVariantDef {
     pub scale: BTreeMap<String, f64>,
     pub deflect: Option<f64>,
     pub deflect_behind: Option<f64>,
+    /// How much of a hit's damage it takes from each side.
+    pub damage_from: Option<DamageFrom>,
     /// Images drawn on the variant over the game's own, in place of its vehicle's.
     pub overlays: Option<Vec<OverlayDef>>,
     /// The ordnance its main gun's shots leave as ("" for the game's gun).
@@ -3988,6 +4103,10 @@ pub struct VehicleVariantDef {
     pub dismounts: Option<DismountsDef>,
     /// Its main gun fixed in the hull, or (false) in the turret again.
     pub fixed_gun: Option<bool>,
+    /// What the shots of the game's own machine guns on it look like.
+    pub machine_gun: Option<GunLook>,
+    /// And its main gun's.
+    pub main_gun: Option<GunLook>,
 }
 
 /// A vehicle variant, checked: its images by the game sprite's part (`Body`, `_husk` ...).
@@ -4032,6 +4151,19 @@ pub enum VehicleSwap {
     Weights(BTreeMap<String, u32>),
 }
 
+/// `damage_from` on a vehicle: how much of a hit's damage it takes from each side, times what it
+/// is (1 unless set).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageFrom {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub front: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rear: Option<f64>,
+}
+
 /// A game vehicle's numbers and behaviour, from a mod's `qm.toml` (`[vehicles.<tag>]`, or
 /// `all`, `allied`, `axis` for every vehicle, or a side's).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -4043,8 +4175,12 @@ pub struct VehicleTweak {
     pub scale: BTreeMap<String, f64>,
     pub deflect: Option<f64>,
     pub deflect_behind: Option<f64>,
+    /// How much of a hit's damage it takes from each side.
+    pub damage_from: Option<DamageFrom>,
     pub swap: Option<VehicleSwap>,
     pub call_signs: Option<Vec<String>>,
+    /// How often it comes as itself among its variants.
+    pub weight: Option<f64>,
     /// qm.toml only: an image file in the mod, the wreck the vehicle leaves.
     pub wreck: Option<String>,
     /// Images drawn on the vehicle over the game's own.
@@ -4059,6 +4195,10 @@ pub struct VehicleTweak {
     pub dismounts: Option<DismountsDef>,
     /// Its main gun fixed in the hull: the whole vehicle turns to its target.
     pub fixed_gun: Option<bool>,
+    /// What the shots of the game's own machine guns on it look like.
+    pub machine_gun: Option<GunLook>,
+    /// And its main gun's.
+    pub main_gun: Option<GunLook>,
 }
 
 /// `overlays`: an image drawn on a vehicle over the game's own, such as a hatch, a
@@ -4358,6 +4498,15 @@ pub struct TurretGunDef {
     /// A flamethrower in place of a machine gun.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flame: Option<FlameDef>,
+    /// A machine gun's shots: a line from the muzzle to where each ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beam: Option<BeamDef>,
+    /// The tracer its misses leave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracer: Option<Look<Tracer>>,
+    /// The casing each shot drops.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub casing: Option<Look<Casing>>,
 }
 
 /// A turret gun's `flame`: what one puff reaches.
@@ -4543,6 +4692,21 @@ pub fn resolve_turrets(
                     )));
                 }
             }
+            looks::check_looks(
+                &at,
+                g.beam.as_ref(),
+                g.tracer.as_ref(),
+                g.casing.as_ref(),
+                &|_| true,
+                diags,
+            );
+            if (g.fires.is_some() || g.flame.is_some())
+                && (g.beam.is_some() || g.tracer.is_some() || g.casing.is_some())
+            {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "{at}: beam, tracer and casing are a machine gun's; an ordnance flies as its sprite. Left unused."
+                )));
+            }
             if g.fires.is_some() && g.damage.is_some() {
                 diags.push(ManifestDiagnostic::warning(format!(
                     "{at}.damage: is a machine gun's; an ordnance does its own. Left unused."
@@ -4632,22 +4796,56 @@ pub struct ResolvedVehicleTweak {
     pub deflect: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deflect_behind: Option<f64>,
+    /// How much of a hit's damage it takes from each side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage_from: Option<DamageFrom>,
     /// Tag (or "none") -> weight; empty when the vehicle is not swapped.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub swap: BTreeMap<String, u32>,
     /// Its main gun fixed in the hull.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fixed_gun: Option<bool>,
+    /// What the shots of the game's own guns on it look like.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_gun: Option<GunLook>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_gun: Option<GunLook>,
 }
 
 impl ResolvedVehicleTweak {
+    /// Takes `machine_gun` and `main_gun` in, checked.
+    pub fn guns(
+        &mut self,
+        label: &str,
+        machine_gun: Option<&GunLook>,
+        main_gun: Option<&GunLook>,
+        exists: &dyn Fn(&str) -> bool,
+        diags: &mut Vec<ManifestDiagnostic>,
+    ) {
+        for (key, look, main) in [
+            ("machine_gun", machine_gun, false),
+            ("main_gun", main_gun, true),
+        ] {
+            let Some(g) = look else { continue };
+            looks::check_gun_look(&format!("{label}.{key}"), g, main, exists, diags);
+            if main {
+                self.main_gun = Some(g.clone());
+            } else {
+                self.machine_gun = Some(g.clone());
+            }
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.stats.is_empty()
             && self.scale.is_empty()
             && self.deflect.is_none()
             && self.deflect_behind.is_none()
+            && self.damage_from.is_none()
             && self.swap.is_empty()
             && self.fixed_gun.is_none()
+            && self.machine_gun.is_none()
+            && self.main_gun.is_none()
     }
 }
 
@@ -4768,6 +4966,7 @@ pub fn resolve_vehicle_tweak(
     scale: &BTreeMap<String, f64>,
     deflect: Option<f64>,
     deflect_behind: Option<f64>,
+    damage_from: Option<&DamageFrom>,
     swap: Option<&VehicleSwap>,
     fixed_gun: Option<bool>,
     diags: &mut Vec<ManifestDiagnostic>,
@@ -4778,6 +4977,16 @@ pub fn resolve_vehicle_tweak(
             .map(|(n, _, _)| *n)
             .collect::<Vec<_>>()
             .join(", ")
+    };
+    let no_effect = |table: &str, k: &str| {
+        let help = if k == "max_passengers" {
+            " dismounts sets the riders."
+        } else {
+            ""
+        };
+        ManifestDiagnostic::warning(format!(
+            "{label}.{table}.{k}: no effect, as the game never goes by this number for a vehicle. Leave it out.{help}"
+        ))
     };
     let mut out = ResolvedVehicleTweak::default();
     for (k, d) in stats {
@@ -4813,6 +5022,12 @@ pub fn resolve_vehicle_tweak(
             )));
             continue;
         }
+        // A max_morale of 97 is the game's mark for a flamethrower bike or a grenadier truck.
+        if vanilla::VEHICLE_STATS_WITHOUT_EFFECT.contains(&k.as_str())
+            && !(k == "max_morale" && lo == 97.0 && hi == 97.0)
+        {
+            diags.push(no_effect("stats", k));
+        }
         out.stats.insert(k.clone(), *d);
     }
     for (k, f) in scale {
@@ -4829,7 +5044,9 @@ pub fn resolve_vehicle_tweak(
             )));
             continue;
         }
-        if out.stats.contains_key(k) {
+        if vanilla::VEHICLE_STATS_WITHOUT_EFFECT.contains(&k.as_str()) {
+            diags.push(no_effect("scale", k));
+        } else if out.stats.contains_key(k) {
             diags.push(ManifestDiagnostic::warning(format!(
                 "{label}: {k} is in both stats and scale; scale multiplies the stats value."
             )));
@@ -4849,6 +5066,26 @@ pub fn resolve_vehicle_tweak(
             } else {
                 out.deflect_behind = Some(p);
             }
+        }
+    }
+    if let Some(d) = damage_from {
+        let sides = [("front", d.front), ("side", d.side), ("rear", d.rear)];
+        if sides.iter().all(|(_, v)| v.is_none()) {
+            diags.push(ManifestDiagnostic::warning(format!(
+                "{label}.damage_from names no side: give front, side or rear."
+            )));
+        }
+        let mut good = true;
+        for (side, v) in sides {
+            if v.is_some_and(|v| !v.is_finite() || v < 0.0) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.damage_from.{side}: a multiplier no less than 0 (0.5 is half the damage)."
+                )));
+                good = false;
+            }
+        }
+        if good {
+            out.damage_from = Some(d.clone());
         }
     }
     if fixed_gun == Some(true)
@@ -4936,15 +5173,35 @@ pub fn check_vehicles(
             )));
             continue;
         }
-        let r = resolve_vehicle_tweak(
+        if let Some(w) = t.weight {
+            if VEHICLE_GROUPS.contains(&tag.as_str()) {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.weight: one vehicle at a time, not {tag}."
+                )));
+            } else if !w.is_finite() || w < 0.0 {
+                diags.push(ManifestDiagnostic::error(format!(
+                    "{label}.weight: no less than 0."
+                )));
+            }
+        }
+        let mut r = resolve_vehicle_tweak(
             &label,
             tag,
             &t.stats,
             &t.scale,
             t.deflect,
             t.deflect_behind,
+            t.damage_from.as_ref(),
             t.swap.as_ref(),
             t.fixed_gun,
+            &mut diags,
+        );
+        // Whether the images are there is the caller's to check, as with overlays.
+        r.guns(
+            &label,
+            t.machine_gun.as_ref(),
+            t.main_gun.as_ref(),
+            &|_| true,
             &mut diags,
         );
         if let Some(w) = &t.wreck {
@@ -4976,6 +5233,7 @@ pub fn check_vehicles(
             check_dismounts(&label, tag, d, &mut diags);
         }
         if r.is_empty()
+            && t.weight.is_none()
             && t.call_signs.as_ref().is_none_or(|c| c.is_empty())
             && t.wreck.is_none()
             && t.overlays.is_none()
@@ -5069,6 +5327,9 @@ pub struct ResolvedFaction {
     /// Class slot -> the unit tags its look is drawn on; a class not here: on every unit.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub class_look_units: BTreeMap<String, Vec<String>>,
+    /// Class slots whose look has `own_size`: its frames are drawn at their files' size.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub class_look_own_size: BTreeSet<String>,
     /// Vanilla unit tag -> frame -> where its launcher is held.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub holds: BTreeMap<String, Holds>,
@@ -5118,6 +5379,12 @@ pub struct ResolvedFaction {
     /// `[resources]`, checked; `QM.Resources` names each `<faction id>:<key>`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub resources: BTreeMap<String, ResourceDef>,
+    /// `[bodies]`, checked, by unit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bodies: BTreeMap<String, bodies::BodyDef>,
+    /// `[soldiers]`, checked, by unit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub soldiers: BTreeMap<String, soldiers::SoldierDef>,
     /// Game global -> image.
     pub sprites: BTreeMap<String, String>,
     /// Game global -> the size it is shown at, handed to the `[sprites]` size rules.
@@ -5369,6 +5636,9 @@ pub struct ResolvedSkill {
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedExplosion {
     pub id: String,
+    /// The game's tag of the one it changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
     pub based_on: String,
     pub numbers: BTreeMap<String, f64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -5527,6 +5797,9 @@ impl Scatter {
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedWeapon {
     pub tag: String,
+    /// Its title, in place of the game's for the tag.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// `"reskin"` or `"new"`.
     pub mode: String,
     pub based_on: Option<String>,
@@ -5535,6 +5808,8 @@ pub struct ResolvedWeapon {
     pub sounds: Vec<String>,
     /// A game sound global used instead of the faction's own files.
     pub sound_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound_most: Option<i64>,
     pub mag_name: Option<String>,
     pub mag_file: Option<String>,
     pub stats: WeaponStats,
@@ -5955,6 +6230,55 @@ pub struct ModOrdnance {
     pub ordnance: Vec<ResolvedOrdnance>,
 }
 
+/// A mod's own variants of the game's vehicles from `qm.toml` (`[[vehicle_variants]]`), checked
+/// and compiled as a faction's are, for both sides. `ordnance` and `explosions`: the file's own,
+/// which a variant's `fires` can name.
+pub fn check_mod_variants(
+    mod_id: &str,
+    mod_dir: &Path,
+    variants: &toml::Value,
+    ordnance: Option<&toml::Value>,
+    explosions: Option<&toml::Value>,
+) -> (Vec<ResolvedVehicleVariant>, Vec<ManifestDiagnostic>) {
+    let mut table = toml::Table::new();
+    table.insert("schema".into(), toml::Value::Integer(1));
+    table.insert("id".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("name".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("replaces".into(), toml::Value::String("allied".into()));
+    table.insert("vehicle_variants".into(), variants.clone());
+    for (key, value) in [("explosions", explosions), ("ordnance", ordnance)] {
+        if let Some(v) = value {
+            table.insert(key.into(), v.clone());
+        }
+    }
+    let file: FactionFile = match toml::Value::Table(table).try_into() {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                Vec::new(),
+                vec![ManifestDiagnostic::error(format!(
+                    "qm.toml [[vehicle_variants]]: {}",
+                    e.to_string().trim_end()
+                ))],
+            )
+        }
+    };
+    let mut cx = Checker::for_mod(mod_id, mod_dir);
+    let variants = cx.variants_of(&file, None);
+    let diags: Vec<ManifestDiagnostic> = cx
+        .diags
+        .into_iter()
+        .map(|d| ManifestDiagnostic {
+            message: match d.message.strip_prefix(&format!("{FACTION_FILE}: ")) {
+                Some(rest) => format!("qm.toml: {rest}"),
+                None => d.message.clone(),
+            },
+            ..d
+        })
+        .collect();
+    (variants, diags)
+}
+
 /// An `icon` that names a file (relative to the mod folder) rather than an image in the game:
 /// a path, or an image file's name. `qm.toml`'s perks, abilities and conditions take both.
 pub fn icon_is_file(icon: &str) -> bool {
@@ -6001,21 +6325,7 @@ pub fn check_mod_ordnance(
             )
         }
     };
-    let mut cx = Checker {
-        root: mod_dir,
-        diags: Vec::new(),
-        // Not a faction: a `replaces` with no `sides` is for both sides.
-        held: vec![Side::Allied, Side::Axis],
-        prefix: String::new(),
-        mute: false,
-        in_half: false,
-        fid: mod_id.to_string(),
-        buff_names: BTreeSet::new(),
-        inline_buffs: BTreeMap::new(),
-        variant_ids: BTreeSet::new(),
-        poses: BTreeSet::new(),
-        weapon_poses: BTreeSet::new(),
-    };
+    let mut cx = Checker::for_mod(mod_id, mod_dir);
     for (i, g) in file.ordnance.iter().enumerate() {
         if let Some(r) = &g.reskin {
             cx.error(format!(
@@ -6039,6 +6349,148 @@ pub fn check_mod_ordnance(
         }),
         diags,
     )
+}
+
+/// A mod's own weapon from `qm.toml` (`[[weapons]]`), as `QM.Weapons.load` takes it: every file
+/// by its full path.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModWeapon {
+    pub tag: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_file: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sound_files: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sound_most: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mag_file: Option<String>,
+    pub stats: WeaponStats,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pools: Vec<String>,
+    /// Its behaviour, as `QM.Weapons.set` takes it.
+    pub behaviour: serde_json::Value,
+}
+
+/// Checks a mod's `qm.toml` `[[weapons]]` with its `[weapon_kinds]`, as a faction's: `tables` are
+/// the mod's (its `[buffs]`, `[[ordnance]]` and `[[explosions]]` are what weapons may name; costs are checked with the file's others). Messages name `qm.toml`; with any error, nothing is returned.
+pub fn check_mod_weapons(
+    mod_id: &str,
+    mod_dir: &Path,
+    tables: &toml::Table,
+) -> (Option<Vec<ModWeapon>>, Vec<ManifestDiagnostic>) {
+    let mut table = toml::Table::new();
+    table.insert("schema".into(), toml::Value::Integer(1));
+    table.insert("id".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("name".into(), toml::Value::String(mod_id.to_string()));
+    table.insert("replaces".into(), toml::Value::String("allied".into()));
+    for key in ["weapons", "weapon_kinds"] {
+        if let Some(v) = tables.get(key) {
+            table.insert(key.into(), v.clone());
+        }
+    }
+    let mut file: FactionFile = match toml::Value::Table(table).try_into() {
+        Ok(f) => f,
+        Err(e) => {
+            return (
+                None,
+                vec![ManifestDiagnostic::error(format!(
+                    "qm.toml [[weapons]] / [weapon_kinds]: {}",
+                    e.to_string().trim_end()
+                ))],
+            )
+        }
+    };
+    // The tables weapons may name are checked where they are written: what can't be read there is
+    // left out here.
+    fn named<T: serde::de::DeserializeOwned>(tables: &toml::Table, key: &str) -> Option<T> {
+        tables.get(key).cloned()?.try_into().ok()
+    }
+    file.buffs = named(tables, "buffs").unwrap_or_default();
+    file.ordnance = named(tables, "ordnance").unwrap_or_default();
+    file.explosions = named(tables, "explosions").unwrap_or_default();
+    let mut cx = Checker {
+        root: mod_dir,
+        diags: Vec::new(),
+        held: vec![Side::Allied, Side::Axis],
+        prefix: String::new(),
+        mute: false,
+        in_half: false,
+        fid: mod_id.to_string(),
+        buff_names: file.buffs.keys().cloned().collect(),
+        inline_buffs: BTreeMap::new(),
+        variant_ids: BTreeSet::new(),
+        poses: BTreeSet::new(),
+        weapon_poses: BTreeSet::new(),
+    };
+    for (i, w) in file.weapons.iter().enumerate() {
+        if w.replaces_pickup.is_some() {
+            cx.error(format!(
+                "weapons[{i}]: replaces_pickup is for a faction's soldiers; in qm.toml, change the pick-up with reskin."
+            ));
+        }
+    }
+    let mut out = Vec::new();
+    for (w, text, pools) in cx.weapons(&file) {
+        let full = |rel: &String| mod_dir.join(rel).to_string_lossy().replace('\\', "/");
+        let mut behaviour = serde_json::to_value(&w.behaviour).unwrap_or_default();
+        for key in ["tracer", "casing"] {
+            if let Some(look) = behaviour.get_mut(key).and_then(|l| l.as_object_mut()) {
+                if let Some(rel) = look
+                    .remove("image")
+                    .and_then(|i| i.as_str().map(String::from))
+                {
+                    look.insert("image_file".into(), full(&rel).into());
+                }
+            }
+        }
+        // A buff written in place goes along as it is; one of the mod's by its full name.
+        if let Some(BuffRef::Name(name)) = &w.behaviour.buff {
+            if let Some(own) = cx.inline_buffs.get(name) {
+                behaviour["buff"] = serde_json::to_value(own).unwrap_or_default();
+            }
+        }
+        out.push(ModWeapon {
+            top_file: w.top.as_ref().map(full),
+            side_file: w.side.as_ref().map(full),
+            sound_files: w.sounds.iter().map(full).collect(),
+            sound: w.sound_name,
+            sound_most: w.sound_most,
+            mag: w.mag_name,
+            mag_file: w.mag_file.as_ref().map(full),
+            tag: w.tag,
+            based_on: w.based_on,
+            description: text,
+            stats: w.stats,
+            pools,
+            behaviour,
+        });
+    }
+    let diags: Vec<ManifestDiagnostic> = cx
+        .diags
+        .into_iter()
+        .map(|d| ManifestDiagnostic {
+            message: d
+                .message
+                .replace(&format!("{FACTION_FILE}: "), "qm.toml: ")
+                .replace("in this faction", "in the mod's qm.toml")
+                .replace("of this faction", "of this mod"),
+            ..d
+        })
+        .collect();
+    let bad = diags
+        .iter()
+        .any(|d| matches!(d.severity, DiagnosticSeverity::Error));
+    ((!bad).then_some(out), diags)
 }
 
 /// `[allied]` or `[axis]` keys that belong at the top level, as errors.
@@ -6112,7 +6564,30 @@ fn snake(key: &str) -> String {
     out
 }
 
-fn is_identifier(s: &str) -> bool {
+/// Whether a sound file under dir makes a sound of this name: `name.wav`, or a set's `name1.wav`.
+fn has_sound_asset(dir: &Path, name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() {
+            return has_sound_asset(&path, name);
+        }
+        let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("");
+        let stem = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+        vanilla::AUDIO_EXTS
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(ext))
+            && (stem.eq_ignore_ascii_case(name)
+                || stem
+                    .trim_end_matches(|c: char| c.is_ascii_digit())
+                    .trim_end_matches('_')
+                    .eq_ignore_ascii_case(name))
+    })
+}
+
+pub fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -6255,6 +6730,25 @@ fn stem_of(name: &str) -> &str {
 }
 
 impl<'a> Checker<'a> {
+    /// For an ordinary mod's tables, which are no faction's: a `replaces` with no `sides` is for
+    /// both sides.
+    fn for_mod(mod_id: &str, mod_dir: &'a Path) -> Self {
+        Checker {
+            root: mod_dir,
+            diags: Vec::new(),
+            held: vec![Side::Allied, Side::Axis],
+            prefix: String::new(),
+            mute: false,
+            in_half: false,
+            fid: mod_id.to_string(),
+            buff_names: BTreeSet::new(),
+            inline_buffs: BTreeMap::new(),
+            variant_ids: BTreeSet::new(),
+            poses: BTreeSet::new(),
+            weapon_poses: BTreeSet::new(),
+        }
+    }
+
     fn error(&mut self, msg: impl Into<String>) {
         if self.mute {
             return;
@@ -6630,6 +7124,11 @@ impl<'a> Checker<'a> {
         let (frames, own_size, worn_from, holds) = self.units(f, side);
         let unit_art = self.unit_art(f, side);
         let (class_looks, class_look_units, class_look_holds) = self.class_looks(f, side);
+        let class_look_own_size = class_looks
+            .keys()
+            .filter(|c| f.classes[*c].own_size)
+            .cloned()
+            .collect();
         let launchers = self.shared(|c| c.launchers(f));
         let mut spawn_swap = self.spawn_swap(f, &known);
         let standard_issue = self.standard_issue(f, side, &known);
@@ -6685,6 +7184,7 @@ impl<'a> Checker<'a> {
         let ranks = self.ranks(f.ranks.as_ref(), side);
         let intro = self.intro(f.intro.as_ref(), side);
         let sounds = self.shared(|c| c.globals_map("sounds", &f.sounds, vanilla::AUDIO_EXTS));
+        self.shared(|c| c.sound_names(f, &sounds));
         let sound_lines = self.shared(|c| {
             let mut diags = Vec::new();
             let root = c.root;
@@ -6736,6 +7236,8 @@ impl<'a> Checker<'a> {
         let waves = self.shared(|c| c.waves(f, side, &known));
         let civilians = self.shared(|c| c.civilians(f));
         let resources = self.shared(|c| c.resources(f));
+        let bodies = self.shared(|c| c.bodies(f));
+        let soldiers = self.shared(|c| c.soldiers(f));
         self.mute = was_mute;
         buffs.extend(std::mem::take(&mut self.inline_buffs));
         self.costs(
@@ -6760,6 +7262,7 @@ impl<'a> Checker<'a> {
             unit_art,
             class_looks,
             class_look_units,
+            class_look_own_size,
             holds,
             class_look_holds,
             launchers,
@@ -6779,6 +7282,8 @@ impl<'a> Checker<'a> {
             waves,
             civilians,
             resources,
+            bodies,
+            soldiers,
             buffs,
             sprites,
             sprite_sizes,
@@ -6951,14 +7456,37 @@ impl<'a> Checker<'a> {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for (i, e) in f.explosions.iter().enumerate() {
-            let label = format!("explosions[{i}] ({})", e.id);
-            if !is_local_id(&e.id) {
+            let name = e.replaces.as_ref().unwrap_or(&e.id);
+            let label = format!("explosions[{i}] ({name})");
+            let game = e.replaces.as_deref().and_then(vanilla::game_explosion);
+            if e.replaces.is_some() {
+                if game.is_none() {
+                    let mut names: Vec<&str> =
+                        vanilla::EXPLOSION_PRESETS.iter().map(|(n, _)| *n).collect();
+                    names.extend(vanilla::OTHER_EXPLOSIONS);
+                    self.error(format!(
+                        "{label}.replaces: not one of the game's explosions; use one of: {}.",
+                        names.join(", ")
+                    ));
+                    continue;
+                }
+                if !e.id.is_empty() || e.based_on.is_some() || e.impact || e.solid_shot {
+                    self.error(format!(
+                        "{label}: replaces changes the numbers of the game's explosion; id, based_on, impact and solid_shot are for a new one."
+                    ));
+                    continue;
+                }
+                if !seen.insert(game.unwrap_or_default().to_string()) {
+                    self.error(format!("{label}: another entry replaces this one too."));
+                    continue;
+                }
+            } else if !is_local_id(&e.id) {
                 self.error(format!(
                     "{label}: id must use only lowercase letters, digits and underscores."
                 ));
                 continue;
             }
-            if !seen.insert(e.id.clone()) {
+            if game.is_none() && !seen.insert(e.id.clone()) {
                 self.error(format!("{label}: another explosion has this id."));
                 continue;
             }
@@ -7023,7 +7551,12 @@ impl<'a> Checker<'a> {
                 }
             }
             out.push(ResolvedExplosion {
-                id: format!("{}:{}", f.id, e.id),
+                id: if game.is_some() {
+                    String::new()
+                } else {
+                    format!("{}:{}", f.id, e.id)
+                },
+                replaces: game.map(str::to_string),
                 based_on,
                 numbers,
                 impact: e.impact,
@@ -7162,10 +7695,13 @@ impl<'a> Checker<'a> {
                         "{label}: an aircraft comes down on the spot; spread is left out."
                     ));
                 }
-            } else if g.shots.is_some() || g.spread.is_some() {
+            } else if (g.shots.is_some() && g.guided.is_none()) || g.spread.is_some() {
                 self.warn(format!(
                     "{label}: shots and spread are for a mortar, artillery or an air strike; a {noun} is one at a time."
                 ));
+            } else if g.shots == Some(0) {
+                // A guided round called in: its shots are fired in one above the other.
+                self.error(format!("{label}: shots must be 1 or more."));
             }
             if g.spread.is_some_and(|v| !v.is_finite() || v < 0.0) {
                 self.error(format!("{label}: spread can't be negative."));
@@ -7625,7 +8161,11 @@ impl<'a> Checker<'a> {
                     None
                 },
                 replaces: targets,
-                shots: if thrown_or_rifle { None } else { g.shots },
+                shots: if thrown_or_rifle && guided.is_none() {
+                    None
+                } else {
+                    g.shots
+                },
                 spread: if thrown_or_rifle || is_drop || is_lands {
                     None
                 } else {
@@ -8518,6 +9058,11 @@ impl<'a> Checker<'a> {
                         "classes.{spec}.units: the units the class's look is drawn on; it has no folder or frames, so this does nothing."
                     ));
                 }
+                if def.own_size {
+                    self.warn(format!(
+                        "classes.{spec}.own_size: draws the frames of the class's look at their files' size; it has no folder or frames, so this does nothing."
+                    ));
+                }
                 if !def.hold.is_empty() {
                     self.warn(format!(
                         "classes.{spec}.hold: hold points of the class's look; it has no folder or frames, so its soldiers are held where their unit's frames say."
@@ -8678,6 +9223,7 @@ impl<'a> Checker<'a> {
             // a dot is the faction's own file or numbered set.
             let (sounds, sound_name) = match &w.sound {
                 Some(s) if is_identifier(s) && !self.root.join(s).is_dir() => {
+                    self.weapon_sound_name(&label, f, s);
                     (Vec::new(), Some(s.clone()))
                 }
                 Some(s) => (
@@ -8686,6 +9232,15 @@ impl<'a> Checker<'a> {
                 ),
                 None => (Vec::new(), None),
             };
+            if w.sound_most.is_some_and(|n| n < 1) {
+                self.error(format!(
+                    "{label}.sound_most: how many of its shots are heard at once, a whole number from 1."
+                ));
+            } else if w.sound_most.is_some() && w.sound.is_none() {
+                self.error(format!(
+                    "{label}.sound_most: it counts the weapon's own sound; write its sound too."
+                ));
+            }
             let (mag_name, mag_file) = match &w.mag_sprite {
                 Some(m) if m.contains('/') || m.contains('\\') || m.contains('.') => (
                     None,
@@ -8770,12 +9325,14 @@ impl<'a> Checker<'a> {
             out.push((
                 ResolvedWeapon {
                     tag,
+                    name: w.name.clone(),
                     mode: mode.to_string(),
                     based_on,
                     top,
                     side: side_img,
                     sounds,
                     sound_name,
+                    sound_most: w.sound_most,
                     mag_name,
                     mag_file,
                     stats,
@@ -9166,6 +9723,7 @@ impl<'a> Checker<'a> {
         }
         let mut diags = Vec::new();
         let r = waves::resolve_waves("waves", &f.waves, Some(known), &mut diags);
+        waves::check_wave_places(&f.waves, &mut diags);
         for d in diags {
             self.report(d);
         }
@@ -9179,6 +9737,31 @@ impl<'a> Checker<'a> {
         }
         let mut diags = Vec::new();
         let out = resources::check_resources("resources", &f.resources, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        out
+    }
+
+    /// `[bodies]`, checked.
+    fn bodies(&mut self, f: &FactionFile) -> BTreeMap<String, bodies::BodyDef> {
+        let mut diags = Vec::new();
+        let out = bodies::check_bodies("bodies", &f.bodies, &mut diags);
+        for d in diags {
+            self.report(d);
+        }
+        out
+    }
+
+    /// `[soldiers]`, checked.
+    fn soldiers(&mut self, f: &FactionFile) -> BTreeMap<String, soldiers::SoldierDef> {
+        let mut diags = Vec::new();
+        let out = soldiers::check_soldiers(
+            "soldiers",
+            &f.soldiers,
+            &|g| f.weapons.iter().any(|w| w.tag.as_deref() == Some(g)),
+            &mut diags,
+        );
         for d in diags {
             self.report(d);
         }
@@ -9584,6 +10167,24 @@ impl<'a> Checker<'a> {
                 "{label}.noise: how far its shots are heard, 0 to 20000 pixels."
             ));
         }
+        if own.obstruction.is_some_and(|v| !(0.0..=5.0).contains(&v)) {
+            self.error(format!(
+                "{label}.obstruction: times what soldiers close by take off the aim, 0 to 5."
+            ));
+        }
+        let mut diags = Vec::new();
+        let root = self.root;
+        looks::check_looks(
+            label,
+            own.beam.as_ref(),
+            own.tracer.as_ref(),
+            own.casing.as_ref(),
+            &|rel| root.join(rel).is_file(),
+            &mut diags,
+        );
+        for d in diags {
+            self.report(d);
+        }
         if own.ranged.is_none()
             && own.charge.is_none()
             && own.reload_time.is_none()
@@ -9981,13 +10582,8 @@ impl<'a> Checker<'a> {
 
     fn names(&mut self, f: &FactionFile, side: Side) -> Option<ResolvedNames> {
         let n = f.names.as_ref()?;
-        if side == Side::Axis
-            && (n.french.is_some()
-                || n.units.is_some()
-                || n.vehicles.is_some()
-                || n.vehicles_file.is_some())
-        {
-            self.warn("names: on the axis side only the soldier names are used (for the German commander); french, units and vehicles are ignored.");
+        if side == Side::Axis {
+            self.warn("names: on the Axis side the game shows none of them. German soldiers have no names, and the enemy commander in Trench mode has the game's own. Leave it out.");
         }
         let soldiers = self.name_pool(
             "names",
@@ -10173,6 +10769,71 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// A weapon's `sound` given by name: one the game loads, one of the file's `[sounds]`, or a
+    /// new one in the mod's `assets/`.
+    fn weapon_sound_name(&mut self, label: &str, f: &FactionFile, name: &str) {
+        if vanilla::is_single_sound(name)
+            || f.sounds.contains_key(name)
+            || has_sound_asset(&self.root.join("assets"), name)
+        {
+            return;
+        }
+        let hint = match vanilla::game_sound(name) {
+            Some(set) => format!(
+                "the game has {} sounds of this name, each by its number: write {name}1 to {name}{}",
+                set.files, set.files
+            ),
+            None => {
+                let near = vanilla::near_sounds(name);
+                let near = if near.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (nearest: {})", near.join(", "))
+                };
+                format!("the game has no sound {name}{near}, and the mod has none of that name in assets/")
+            }
+        };
+        self.warn(format!(
+            "{label}.sound: {hint}. Unless code of yours loads it, the weapon keeps its base weapon's sound. A file is written with its folder or ending, such as \"weapons/{name}.wav\"."
+        ));
+    }
+
+    /// `[sounds]` names: the game's, a set's by its number. A new one is only heard when
+    /// something plays it: a weapon or a turret of the faction's by its `sound`.
+    fn sound_names(&mut self, f: &FactionFile, sounds: &BTreeMap<String, String>) {
+        let turrets = f
+            .vehicles
+            .iter()
+            .filter_map(|v| v.turrets.as_ref())
+            .chain(f.vehicle_variants.iter().filter_map(|v| v.turrets.as_ref()))
+            .flatten()
+            .filter_map(|t| t.gun.as_ref()?.sound.as_deref());
+        let played: BTreeSet<&str> = f
+            .weapons
+            .iter()
+            .filter_map(|w| w.sound.as_deref())
+            .chain(turrets)
+            .collect();
+        for name in sounds.keys() {
+            if let Some(set) = vanilla::game_sound(name).filter(|s| s.pool) {
+                self.warn(format!(
+                    "sounds.{name}: the game has {} sounds of this name and plays them by number, so this changes none. Write {name}1 to {name}{}, or use [sound_lines] for all of them.",
+                    set.files, set.files
+                ));
+            } else if !vanilla::is_game_sound(name) && !played.contains(name.as_str()) {
+                let near = vanilla::near_sounds(name);
+                let hint = if near.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (nearest: {})", near.join(", "))
+                };
+                self.warn(format!(
+                    "sounds.{name}: the game has no sound {name}{hint}, so this changes nothing in the game; only code of yours can play it."
+                ));
+            }
+        }
+    }
+
     /// `[sprites]`: the image files, and the sizes and places of the entries that give one.
     fn sprites(
         &mut self,
@@ -10302,6 +10963,20 @@ impl<'a> Checker<'a> {
                     .to_string(),
             );
         }
+        if side == Side::Axis {
+            for (key, set) in [
+                ("soldier", r.soldier.is_some()),
+                ("officer", r.officer.is_some()),
+                ("recruit", r.recruit.is_some()),
+                ("cadet", r.cadet.is_some()),
+            ] {
+                if set {
+                    self.warn(format!(
+                        "ranks.{key}: the game shows the ranks of the player's soldiers only; on the Axis side it is never used."
+                    ));
+                }
+            }
+        }
         let mut bad = false;
         for (key, list) in [("soldier", &r.soldier), ("officer", &r.officer)] {
             if let Some(list) = list {
@@ -10415,12 +11090,18 @@ impl<'a> Checker<'a> {
     /// `[[vehicle_variants]]`: of a vehicle of the side, a unique id, images as files, numbers
     /// as a vehicle's.
     fn vehicle_variants(&mut self, f: &FactionFile, side: Side) -> Vec<ResolvedVehicleVariant> {
+        self.variants_of(f, Some(side))
+    }
+
+    /// `side` is none for an ordinary mod, whose variants are of either side's vehicles.
+    fn variants_of(&mut self, f: &FactionFile, side: Option<Side>) -> Vec<ResolvedVehicleVariant> {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for (i, v) in f.vehicle_variants.iter().enumerate() {
             let label = format!("vehicle_variants[{i}] ({})", v.id);
-            if !vanilla::vehicles(side).contains(&v.of.as_str()) {
-                if vanilla::vehicles(side.other()).contains(&v.of.as_str()) {
+            let whose = vanilla::vehicle_side(&v.of);
+            if whose.is_none() || side.is_some_and(|s| whose != Some(s)) {
+                if let (Some(side), Some(_)) = (side, whose) {
                     self.error(format!(
                         "{label}.of: \"{}\" belongs to the {}, so this variant goes in [[{}]] instead.",
                         v.of,
@@ -10514,15 +11195,24 @@ impl<'a> Checker<'a> {
                 &v.call_signs_file,
             );
             let mut diags = Vec::new();
-            let tweak = resolve_vehicle_tweak(
+            let mut tweak = resolve_vehicle_tweak(
                 &label,
                 &v.of,
                 &v.stats,
                 &v.scale,
                 v.deflect,
                 v.deflect_behind,
+                v.damage_from.as_ref(),
                 None,
                 v.fixed_gun,
+                &mut diags,
+            );
+            let root = self.root;
+            tweak.guns(
+                &label,
+                v.machine_gun.as_ref(),
+                v.main_gun.as_ref(),
+                &|rel| root.join(rel).is_file(),
                 &mut diags,
             );
             for d in diags {
@@ -10624,6 +11314,19 @@ impl<'a> Checker<'a> {
                 t.file = self.file(&at, &file, vanilla::IMAGE_EXTS);
             }
             if let Some(g) = t.gun.as_mut() {
+                let mut diags = Vec::new();
+                let root = self.root;
+                looks::check_looks(
+                    &format!("{label}.turrets[{i}].gun"),
+                    None,
+                    g.tracer.as_ref(),
+                    g.casing.as_ref(),
+                    &|rel| root.join(rel).is_file(),
+                    &mut diags,
+                );
+                for d in diags {
+                    self.report(d);
+                }
                 if let Some(id) = g.fires.take() {
                     let at = format!("{label}.turrets[{i}].gun");
                     g.fires = self.gun_ordnance(f, &at, id.trim().to_string());
@@ -10738,24 +11441,28 @@ impl<'a> Checker<'a> {
             let spawner = if call_signs.is_empty() {
                 None
             } else {
-                match vanilla::vehicle_spawner(tag) {
-                    Some(f) => Some(f.to_string()),
-                    None => {
-                        self.warn(format!("{label}: call signs only work for Allied vehicles that have them; \"{tag}\" has none."));
-                        None
-                    }
-                }
+                // Without one of these, QM.Vehicles names it as it spawns.
+                vanilla::vehicle_spawner(tag).map(str::to_string)
             };
             let mut diags = Vec::new();
-            let tweak = resolve_vehicle_tweak(
+            let mut tweak = resolve_vehicle_tweak(
                 &label,
                 tag,
                 &v.stats,
                 &v.scale,
                 v.deflect,
                 v.deflect_behind,
+                v.damage_from.as_ref(),
                 v.swap.as_ref(),
                 v.fixed_gun,
+                &mut diags,
+            );
+            let root = self.root;
+            tweak.guns(
+                &label,
+                v.machine_gun.as_ref(),
+                v.main_gun.as_ref(),
+                &|rel| root.join(rel).is_file(),
                 &mut diags,
             );
             for d in diags {

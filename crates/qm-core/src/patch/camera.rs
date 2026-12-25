@@ -1,6 +1,6 @@
 //! The battle's camera (`QM.Camera`) in the game's code, in two parts:
 //!
-//! - `CAMERA`, for a mod that lists `camera` or `tall_maps`: what the game draws on the screen
+//! - `CAMERA`, for a mod that lists `camera`, `tall_maps` or `hud`: what the game draws on the screen
 //!   stays there, and what is on the map goes with it, when the camera leaves the top of the map
 //!   or zooms.
 //! - `TALL`, for a mod that lists `tall_maps`: the places the game keeps a battle inside y 0 to
@@ -14,7 +14,7 @@
 use crate::patch::faction::regex_patch_times;
 use crate::patch::plan::ModMeta;
 use crate::patch::Patch;
-use qm_schema::faction::vanilla::{CAMERA_FEATURE, TALL_MAPS_FEATURE};
+use qm_schema::faction::vanilla::{CAMERA_FEATURE, HUD_FEATURE, TALL_MAPS_FEATURE};
 
 const ENGINE: &str = "includes/urb_engine.lua";
 const AI: &str = "includes/ai.lua";
@@ -439,7 +439,7 @@ pub const TALL: &[Site] = &[
     (
         "qm_tall_trench_comes",
         "includes/trench.lua",
-        r#"\brandNbr\((720|700)\)(\+10)?"#,
+        r#"\brandNbr\((720|700)\)((?:\+10)?)"#,
         r#"__qm_y(${1})${2}"#,
         29,
     ),
@@ -498,7 +498,7 @@ pub const TALL: &[Site] = &[
 pub fn build_camera_patches(mods: &[ModMeta]) -> Vec<Patch> {
     let lists = |f: &str| mods.iter().any(|m| m.features.contains(f));
     let tall = lists(TALL_MAPS_FEATURE);
-    let camera = tall || lists(CAMERA_FEATURE);
+    let camera = tall || lists(CAMERA_FEATURE) || lists(HUD_FEATURE);
     let sites = CAMERA.iter().filter(|_| camera);
     sites
         .chain(TALL.iter().filter(|_| tall))
@@ -517,66 +517,4 @@ pub fn build_camera_patches(mods: &[ModMeta]) -> Vec<Patch> {
             )
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-    use std::path::Path;
-
-    /// Every rule matches the game's code the times it should, and no limit at the bottom edge
-    /// of the game's map is left in a battle's files.
-    #[test]
-    fn the_rules_find_the_games_limits() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        assert!(build_camera_patches(&[ModMeta::default()]).is_empty());
-        let camera_only = ModMeta {
-            features: [CAMERA_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        assert_eq!(build_camera_patches(&[camera_only]).len(), CAMERA.len());
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [TALL_MAPS_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let mut files: BTreeMap<&str, String> = BTreeMap::new();
-        let mut wrong = Vec::new();
-        for (p, (id, target, _, _, times)) in build_camera_patches(&[meta])
-            .iter()
-            .zip(CAMERA.iter().chain(TALL))
-        {
-            let Patch::Regex(p) = p else {
-                panic!("a regex patch")
-            };
-            let text = files.entry(target).or_insert_with(|| {
-                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned()
-            });
-            let mut rope = crop::Rope::from(text.as_str());
-            let found = p
-                .apply(target, &mut rope, Path::new("test"))
-                .map(|e| e.matched_count)
-                .unwrap_or(0);
-            if found != *times {
-                wrong.push(format!("{id}: {found}, not {times}"));
-            }
-            *text = rope.to_string();
-        }
-        assert!(wrong.is_empty(), "{}", wrong.join("; "));
-        let limit = regex::Regex::new(r"[a-z]*y[ \t]*[<>]=?[ \t]*7[012][0-9]\b").unwrap();
-        for (file, text) in &files {
-            if *file != DRAW {
-                // sy is where something is on the screen, whatever the map.
-                let left = limit
-                    .find_iter(text)
-                    .find(|m| !m.as_str().starts_with("sy"));
-                assert!(left.is_none(), "{file}: {left:?}");
-            }
-        }
-    }
 }

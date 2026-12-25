@@ -38,7 +38,7 @@
       "type": "string"
     },
     "game_version": {
-      "description": "Supported Mud and Blood version range (e.g. '>=0.5.3').",
+      "description": "Supported Mud and Blood version range (e.g. '>=1.0').",
       "type": "string"
     },
     "homepage": {

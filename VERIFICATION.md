@@ -51,30 +51,15 @@ Here is the exact scope of what the proxy DLL (`qm-win` + `qm-core`) does at run
 
 If you don't want to run a precompiled DLL from a release zip, you can compile `winmm.dll` from source in a couple of minutes.
 
-### Prerequisites
-1. **Rust**: Install from [rustup.rs](https://rustup.rs). The workspace includes a `rust-toolchain.toml` that automatically uses `nightly` (needed by the `retour` hooking crate).
-2. **Visual Studio C++ Build Tools**: Install Visual Studio 2019/2022 or the standalone "Build Tools for Visual Studio" with the **Desktop development with C++** workload.
-
 ### Compiling from Source
-Open PowerShell in the `Quartermaster` folder and run:
+
+Install what [CONTRIBUTING.md](CONTRIBUTING.md#set-up-once) lists, then run this in the repository's folder:
 
 ```powershell
-# Run tests
-cargo test --workspace
-
-# Build the release DLL
-cargo build --release -p qm-win
+.\build programs
 ```
 
-If `cargo` complains that `link.exe` is not found (meaning the Visual Studio C++ tools aren't in your default `PATH`), run the build through a Visual Studio Developer Command Prompt, or initialize the MSVC environment in PowerShell first:
-
-```powershell
-# Locate vcvars64.bat from your Visual Studio installation and load its environment into PowerShell
-$vcvars = (Get-ChildItem "C:\Program Files*\Microsoft Visual Studio" -Recurse -Filter "vcvars64.bat" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-cmd /c "`"$vcvars`" && cargo build --release -p qm-win"
-```
-
-Once finished, grab `target\release\qm_winmm.dll`, copy it into your `MudandBlood` game folder next to `mnb.exe`, and rename it to `winmm.dll`.
+Copy `target\release\qm_winmm.dll` into your `MudandBlood` game folder next to `mnb.exe` and rename it to `winmm.dll`.
 
 ### Inspecting a Prebuilt `winmm.dll`
 > **Note on file hashes (`Get-FileHash`)**: Because the Windows MSVC linker embeds compile timestamps, machine-specific paths, and exact compiler/Windows SDK versions into PE headers, a DLL you compile locally on your PC will usually **not** have the exact same SHA-256 hash as a release DLL built on another machine—even from the exact same commit. If you want 100% certainty, simply use the `qm_winmm.dll` you just compiled above.

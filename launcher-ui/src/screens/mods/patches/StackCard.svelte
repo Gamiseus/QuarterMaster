@@ -4,6 +4,7 @@
   import type { Attachment } from "svelte/attachments";
   import { dndzone, type DndEvent, type DndZoneAttributes, type Options } from "svelte-dnd-action";
   import { IconGrip } from "../../../components/icons";
+  import ModName from "../../../components/ModName.svelte";
   import { Badge, Button, Menu } from "../../../components/ui";
   import type { FixDraft, SharedStack, StackBlock } from "../../../lib/bindings";
   import { blockLabel, canOrder, moveChoices, moveToStackRule, reasonLabel, reasonTone, stackHeading, wasText } from "../../../lib/patches/stacks";
@@ -111,7 +112,7 @@
           {/if}
           <div class="info">
             <span class="name">{qm(b.patch_name) || b.patch_id}</span>
-            <span class="qm-muted">{blockLabel(b, stack.blocks, modName)}</span>
+            <ModName id={b.mod_id} name={blockLabel(b, stack.blocks, modName)} />
             <span class="qm-muted lines">{b.first_line === b.last_line ? t("mods.anchor_picker.line", { line: b.first_line }) : t("mods.anchor_picker.lines", { from: b.first_line, to: b.last_line })}</span>
             <!-- "Older order" only for a block that kept its older place. -->
             {#if b.reason || (stack.mode !== "legacy" && stack.legacy.indexOf(b.patch_id) === j)}
@@ -139,10 +140,8 @@
 
 <style>
   .stack {
-    padding: var(--qm-space-2) var(--qm-space-3);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-panel);
+    padding: var(--qm-space-2) 0;
+    font-size: var(--qm-text-13);
   }
 
   p {
@@ -167,8 +166,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-1);
-    margin: var(--qm-space-2) 0;
-    padding-left: var(--qm-space-5);
+    margin: var(--qm-space-1) 0;
+    padding-left: 1.8em;
   }
 
   .row {

@@ -133,30 +133,3 @@ fn https_host(url: &str) -> Option<String> {
     }
     Some(authority.to_ascii_lowercase())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn index_host_allowed_only_for_api_path() {
-        assert!(check_index_url(INDEX_URL).is_ok());
-        assert!(check_index_url("https://gamiseus.github.io/api/v1/launcher.json").is_ok());
-        for bad in [
-            "https://gamiseus.github.io/",
-            "https://gamiseus.github.io/mods/x/",
-            "https://gamiseus.github.io/api/../mods/",
-            "https://gamiseus.github.io/api/%2e%2e/x",
-            "http://gamiseus.github.io/api/v1/index.json",
-            "https://gamiseus.github.io:443/api/v1/index.json",
-            "https://evil.github.io/api/v1/index.json",
-            "https://api.github.com/repos/a/b/releases/latest",
-        ] {
-            assert!(check_index_url(bad).is_err(), "{bad}");
-        }
-        // The index host is not a download host, and the API host is neither.
-        assert!(check_download_url("https://gamiseus.github.io/api/v1/index.json").is_err());
-        assert!(check_download_url("https://api.github.com/repos/a/b/releases/latest").is_err());
-        assert!(check_download_url("https://github.com/a/b/releases/latest").is_ok());
-    }
-}

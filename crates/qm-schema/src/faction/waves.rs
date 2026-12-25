@@ -40,6 +40,8 @@ pub struct WaveDef {
     pub mode: Option<String>,
     /// The chance in 100 that it comes, each wave or battle it may (100 unless set).
     pub chance: Option<f64>,
+    /// A formation its soldiers come in and keep (`QM.Formations`).
+    pub formation: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -76,6 +78,8 @@ pub struct ResolvedWave {
     pub mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chance: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub formation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -117,6 +121,22 @@ fn count(
         )));
     }
     Some([lo as u32, hi.min(i64::from(u32::MAX)) as u32])
+}
+
+/// Vehicles of `[[waves]]` the game puts at a place it is given: a wave has none for them.
+pub fn check_wave_places(waves: &[WaveDef], diags: &mut Vec<ManifestDiagnostic>) {
+    for (i, w) in waves.iter().enumerate() {
+        for (j, v) in w.vehicles.iter().enumerate() {
+            if vanilla::vehicle_side(&v.tag) == Some(Side::Axis)
+                && vanilla::vehicle_spawn(&v.tag).is_some_and(|(_, xy)| xy)
+            {
+                diags.push(ManifestDiagnostic::warning(format!(
+                    "waves[{i}].vehicles[{j}].tag: \"{}\" needs a place and a wave gives none, so it stands in the map's top left corner. Send it with QM.Waves.spawn and an x and y.",
+                    v.tag
+                )));
+            }
+        }
+    }
 }
 
 /// Checks `[[waves]]`. None when an entry has an error. `known`: the weapons the faction itself
@@ -257,6 +277,7 @@ pub fn resolve_waves(
             vehicles: vs,
             mode,
             chance: w.chance,
+            formation: w.formation.clone(),
         });
     }
     ok.then_some(out)

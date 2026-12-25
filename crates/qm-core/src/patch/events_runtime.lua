@@ -145,6 +145,9 @@ do
       return type(p) == "table" and p.gameState == 0
     end
 
+    -- Whether the battle that starts goes on from a save: the game sets a new one's clock to 0.
+    function E._resumed() return clock() > 1 end
+
     -- fn once the battle has gone on `seconds` more; dropped when the battle ends. Set outside a
     -- battle, the seconds count from the next battle's start (the clock is the last battle's
     -- until the game resets it).
@@ -176,11 +179,13 @@ do
       end
     end
 
+    -- E.only(owner), while set: whether a handler hears. A scene's map (scenes_map_runtime.lua) begins and
+    -- ends as a battle for QuarterMaster's own parts only.
     function E.emit(name, ...)
       -- A copy: a handler may add or remove handlers while it runs.
       local list = {}
       for _, h in ipairs(E.handlers) do
-        if h.name == name then list[#list + 1] = h end
+        if h.name == name and (E.only == nil or E.only(h.owner)) then list[#list + 1] = h end
       end
       for _, h in ipairs(list) do
         local ok, err = pcall(h.fn, ...)
@@ -196,6 +201,43 @@ do
           end
         end
       end
+    end
+
+    -- The battle is over: its end is told, once.
+    local function battle_over(state)
+      E.lastState, E.lastWave, E.timers = state, nil, {}
+      E.emit("battle_end")
+    end
+
+    -- Classic's end saves its profile and goes back to the Campaign's before the frame is over
+    -- (postMNB2Mission), so the battle's result and end are told just before that save: `player`
+    -- is still the battle's, and what a mod keeps in it is written. Trench mode, which goes on
+    -- with its own profile, is told as the other modes are.
+    local function wrap_classic_end()
+      if E.classicWrapped or type(rawget(_G, "postMNB2Mission")) ~= "function" then return end
+      E.classicWrapped = true
+      local make = function(orig) return function(...)
+        local p, store = rawget(_G, "player"), rawget(_G, "ProfileStore")
+        if E.lastState ~= 0 or type(p) ~= "table" or p.mnb2SubGame == 8 or type(store) ~= "table" then return orig(...) end
+        local save = store.save
+        store.save = function(...)
+          store.save = save
+          if E.result then E.result() end
+          battle_over(p.gameState)
+          local D = _G.QM.Debrief
+          if D and D.prepare then D.prepare() end
+          return save(...)
+        end
+        local r = { pcall(orig, ...) }
+        store.save = save
+        -- The Campaign's profile goes on in the menus: no battle starts with it.
+        local now = rawget(_G, "player")
+        if now ~= p and type(now) == "table" then E.lastState = now.gameState end
+        if not r[1] then error(r[2], 0) end
+        return (table.unpack or unpack)(r, 2)
+      end end
+      local w = rawget(_G, "__qm_wrap")
+      if type(w) == "function" then w("postMNB2Mission", make) else rawset(_G, "postMNB2Mission", make(postMNB2Mission)) end
     end
 
     -- Called by the save guard.
@@ -217,6 +259,7 @@ do
 
     -- Once a frame (QuarterMaster wraps love.update after love.load).
     function E.tick()
+      wrap_classic_end()
       if E.pendingLoad then
         local file = E.pendingLoad
         E.pendingLoad = nil
@@ -244,9 +287,7 @@ do
           E.lastWave = tonumber(p.currentWave)
           E.emit("battle_start")
         elseif was == 0 then
-          E.lastWave = nil
-          E.timers = {}
-          E.emit("battle_end")
+          battle_over(state)
         end
       end
       if state == 0 then

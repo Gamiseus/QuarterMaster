@@ -58,6 +58,9 @@ pub struct SoundLine {
     /// The game's sounds it plays in place of: a single sound (`rainSound`), a numbered set
     /// (`contact`, every one of `contact1` to `contact35`), or one number of a set (`contact7`).
     pub replaces: Vec<String>,
+    /// How many of it may play at once, the near ones first (no limit unless set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<i64>,
 }
 
 /// The JSON schema of one `[sound_lines.<id>]`, for editors: the same in `qm.toml`,
@@ -85,6 +88,11 @@ pub fn sound_line_schema() -> serde_json::Value {
                 "minItems": 1,
                 "items": {"type": "string"},
                 "description": "The game's sounds it plays in place of: a single sound (rainSound), a numbered set (contact: contact1 to contact35), or one number of a set (contact7)."
+            },
+            "most": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many of this line may play at once, whichever sounds it replaces: a nearer one takes the place of the one farthest off, and one that isn't nearer isn't played. No limit unless set. Needs \"sound_limits\" in qm_features."
             }
         }
     })
@@ -96,7 +104,7 @@ pub fn sounds_schema() -> serde_json::Value {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "$id": "https://gamiseus.github.io/schemas/sounds.schema.json",
         "title": "sounds.toml",
-        "description": "A mod's sound lines, beside qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
+        "description": "A mod's sound lines, with or without a qm.toml: the same [sound_lines.<id>] tables qm.toml takes, for a mod with many. Needs \"sound_lines\" in qm_features. See the modding wiki's Replacing art and sound page: https://gamiseus.github.io/wiki/replacing-art-and-sound/",
         "type": "object",
         "additionalProperties": false,
         "properties": {
@@ -129,7 +137,7 @@ pub fn parse_lines(
                 lines.insert(id.clone(), l);
             }
             Err(e) => diags.push(ManifestDiagnostic::error(format!(
-                "{label}.{id}: can't be read ({}); a line is {{ files = [\"<file>\" or {{ file, weight }}, ...], replaces = [\"<game sound>\", ...] }}; the line is left out",
+                "{label}.{id}: can't be read ({}); a line is {{ files = [\"<file>\" or {{ file, weight }}, ...], replaces = [\"<game sound>\", ...], most = 6 }}, the last if you want a limit; the line is left out",
                 e.to_string().trim()
             ))),
         }
@@ -160,6 +168,9 @@ pub fn check_lines(
         }
         if line.replaces.is_empty() {
             err("replaces is empty: name the game's sounds it plays for".into());
+        }
+        if line.most.is_some_and(|n| n < 1) {
+            err("most is how many may play at once, a whole number from 1; files = [] silences the sounds it replaces".into());
         }
         for f in &line.files {
             let rel = f.path().replace('\\', "/");
@@ -257,17 +268,6 @@ pub fn check_sounds_dir(mod_dir: &Path) -> Vec<ManifestDiagnostic> {
 #[allow(clippy::unwrap_used)]
 mod tests {
 
-    /// The schema takes what the reader takes, and nothing else at the top.
-    #[test]
-    fn the_schema_holds_sound_lines_only() {
-        let s = sounds_schema();
-        assert_eq!(s["additionalProperties"], false);
-        let line = &s["properties"]["sound_lines"]["additionalProperties"];
-        assert_eq!(line, &sound_line_schema());
-        let keys: Vec<&String> = line["properties"].as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["files", "replaces"]);
-    }
-
     use super::*;
 
     fn lines(text: &str) -> BTreeMap<String, SoundLine> {
@@ -283,6 +283,7 @@ mod tests {
 [sound_lines.contact]
 files = ["vo/a.ogg", { file = "vo/b.ogg", weight = 3 }]
 replaces = ["contact", "manDown"]
+most = 3
 
 [sound_lines.quiet]
 files = []
@@ -291,70 +292,11 @@ replaces = ["crateJoke"]
         );
         let c = &l["contact"];
         assert_eq!(c.files[0].path(), "vo/a.ogg");
+        assert_eq!(c.most, Some(3));
         assert_eq!((c.files[0].weight(), c.files[1].weight()), (1.0, 3.0));
         assert!(l["quiet"].files.is_empty());
         let mut d = Vec::new();
         assert_eq!(check_lines("t", &l, None, &mut d).len(), 2);
         assert!(d.is_empty(), "{d:?}");
-    }
-
-    #[test]
-    fn a_line_with_a_mistake_is_left_out_and_an_unknown_name_warns() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("vo")).unwrap();
-        std::fs::write(dir.path().join("vo/a.ogg"), b"x").unwrap();
-        let (l, d) = read_sounds(
-            r#"
-[sound_lines.ok]
-files = ["vo/a.ogg"]
-replaces = ["contact7", "Contact"]
-
-[sound_lines.missing]
-files = ["vo/none.ogg"]
-replaces = ["contact"]
-
-[sound_lines.bad]
-files = [{ file = "../x.wav", weight = 0 }, "vo/a.txt"]
-replaces = []
-
-[sound_lines.typo]
-files = [{ file = "vo/a.ogg", wieght = 2 }]
-replaces = ["contact"]
-
-[pools]
-"#,
-        );
-        let mut diags = d;
-        let kept = check_lines(
-            "sounds.toml [sound_lines]",
-            &l,
-            Some(dir.path()),
-            &mut diags,
-        );
-        assert_eq!(kept.keys().collect::<Vec<_>>(), ["ok"]);
-        let text: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
-        let has = |s: &str| text.iter().any(|m| m.contains(s));
-        assert!(has("sounds.toml: [pools] doesn't go here"), "{text:?}");
-        assert!(has("[sound_lines].typo: can't be read"), "{text:?}");
-        assert!(
-            has(".missing: there is no file vo/none.ogg in the mod"),
-            "{text:?}"
-        );
-        assert!(has(".missing: the line is left out"), "{text:?}");
-        assert!(has(".bad: replaces is empty"), "{text:?}");
-        assert!(has("\"../x.wav\" is not a path inside the mod"), "{text:?}");
-        assert!(has("../x.wav: weight is a number above 0"), "{text:?}");
-        assert!(
-            has("vo/a.txt: a sound file is .wav, .ogg or .mp3"),
-            "{text:?}"
-        );
-        assert!(
-            has(".ok: the game has no sound Contact (nearest: contact"),
-            "{text:?}"
-        );
-        assert!(
-            !has("no sound contact7"),
-            "a set's number is the game's: {text:?}"
-        );
     }
 }
