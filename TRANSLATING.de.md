@@ -43,7 +43,7 @@ Ein Paket, das irgendeine andere Datei enthält, wird abgelehnt.
 - Ein Eintrag hat nur eine Übersetzung, ohne Formen für verschiedene Zahlen. Manche Texte haben je einen Eintrag für Einzahl und Mehrzahl (`{1#} more kill`, `{1#} more kills`). Gibt es nur einen, formuliere so, dass der Text zu jeder Zahl passt.
 - Manche Texte zeigt das Spiel in Großbuchstaben. Dafür brauchst du keinen zweiten Eintrag.
 - Ein langer Text ohne eigenen Eintrag, etwa ein Brief nach Hause, wird aus den Einträgen für seine Zeilen oder Sätze zusammengesetzt. Hat einer seiner Sätze keinen Eintrag, bleibt der ganze Absatz auf Englisch.
-- `\n` ist ein Zeilenumbruch. Setze ihn dort, wo sich der Text gut liest: Die Textfelder des Spiels wachsen nicht mit.
+- `\n` ist ein Zeilenumbruch. Setze ihn dort, wo sich der Text gut liest: Die Textfelder des Spiels wachsen nicht.
 - Gerade Anführungszeichen in einem Text brauchen einen `\` davor: `"magnum ammo": "\"Magnum\"-Munition"`. Sonst lässt sich die ganze Datei nicht lesen. Typografische („ “) brauchen keinen.
 - Wenn ein Wort im Spiel zwei Bedeutungen hat, kannst du für eine bestimmte Stelle eine andere Übersetzung angeben. Benannt wird die Stelle nach der Spieldatei, die den Text anzeigt (hier `careerMenu`):
 

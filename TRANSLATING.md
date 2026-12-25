@@ -1,4 +1,5 @@
 # Translating QuarterMaster and the game
+This guide is also in [Deutsch](TRANSLATING.de.md), [Español](TRANSLATING.es.md), [Français](TRANSLATING.fr.md), [Italiano](TRANSLATING.it.md), [Polski](TRANSLATING.pl.md), [Português (Brasil)](TRANSLATING.pt-BR.md), [Русский](TRANSLATING.ru.md), [Українська](TRANSLATING.uk.md), [日本語](TRANSLATING.ja.md), [한국어](TRANSLATING.ko.md) and [简体中文](TRANSLATING.zh-Hans.md).
 
 A language pack puts Mud and Blood, QuarterMaster's launcher and QuarterMaster's screens in the game into one language. The packs are in [`languages/`](languages/), one folder each, named after the language's code: `zh-Hans`, `de`, `pt-BR`. Anything a pack leaves out shows in English, so you can use it and send it before it is finished.
 

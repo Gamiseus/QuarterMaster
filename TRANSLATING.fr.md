@@ -32,7 +32,7 @@ Un pack qui contient un autre fichier que ceux-là est refusé.
 ```json
 {
  "SETTINGS": "PARAMÈTRES",
- "{1#} men lost": "Hommes perdus : {1}",
+ "{1#} men lost": "{1} hommes perdus",
  "{1} picked up by {2}": "{2} ramasse {1}"
 }
 ```
