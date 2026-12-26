@@ -629,7 +629,7 @@ do
       local b = of(w)
       if b and b.vehicle_burst then
         if b.vehicle_burst == "none" then return nil end
-        return b.vehicle_burst
+        return _G.QM.Explosions and _G.QM.Explosions.tag(b.vehicle_burst) or b.vehicle_burst
       end
       if b and b.heavy_hits == true then return "flakExplosion" end
       if w.tag == "boysRifle" then return "flakExplosion" end

@@ -2022,6 +2022,15 @@ fn check_groups(
                 if od.fire.is_some_and(|f| f <= 0.0) {
                     err(diags, format!("{mat}.on_destroyed.fire: more than 0."));
                 }
+                if let Some(e) = &od.explosion {
+                    // A mod's explosion has the mod's id before it, as in Lua.
+                    if vanilla::game_explosion(e).is_none() && !e.contains(':') {
+                        diags.push(ManifestDiagnostic::warning(format!(
+                            "{mat}.on_destroyed.explosion: \"{e}\" is not one of the game's explosions ({}), so the game makes a small one. One from [[explosions]] is \"<mod id>:<id>\".",
+                            vanilla::explosion_names()
+                        )));
+                    }
+                }
                 if let Some(s) = &od.spawn {
                     if !names.contains(s) {
                         err(

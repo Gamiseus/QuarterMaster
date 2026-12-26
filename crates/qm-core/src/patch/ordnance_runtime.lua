@@ -82,8 +82,8 @@ do
       blue_smoke = "blueSmokeBlast", molotov = "molotovBlast", blendkorper = "blendkorperBlast",
     }
 
-    -- The game's own explosions (Mud and Blood 0.5.3b, createExplosion): a preset by name or
-    -- by the game's tag. A test checks these against the game's code.
+    -- The game's own explosions (Mud and Blood 1.0a, createExplosion): ten by a short name or the
+    -- game's tag, the others by the tag.
     X.presets = {
       frag = { tag = "mineExplosion", indoors = true, size = 1, atRadius = 25, atDamage = 100, blastRadius = 75, blastDamage = 50,
         demoRadius = 10, fragRadius = 100, fragDamage = 50, moraleHit = 15, stunRange = 100, stunTime = 5,
@@ -115,6 +115,93 @@ do
       strafe = { tag = "flakExplosion", size = 0.3, atRadius = 1, atDamage = 10, blastRadius = 10, blastDamage = 25,
         demoRadius = 1, fragRadius = 50, fragDamage = 25, moraleHit = 5, stunRange = 25, stunTime = 3,
         crater = 2, sound = "flak", sounds = 5 },
+      atMineExplosion = { tag = "atMineExplosion", size = 4, atRadius = 150, atDamage = 500, blastRadius = 25, blastDamage = 25,
+        demoRadius = 50, fragRadius = 50, fragDamage = 10, moraleHit = 15, stunRange = 100, stunTime = 5,
+        crater = 6, sound = "atMineExploSound" },
+      b17Explosion = { tag = "b17Explosion", size = 5, atRadius = 100, atDamage = 300, blastRadius = 100, blastDamage = 100,
+        demoRadius = 100, fragRadius = 150, fragDamage = 50, moraleHit = 25, stunRange = 100, stunTime = 5,
+        crater = 12, sound = "b17Explo", sounds = 3 },
+      bangaloreExplosion = { tag = "bangaloreExplosion", size = 4, atRadius = 10, atDamage = 10, blastRadius = 100, blastDamage = 100,
+        demoRadius = 100, fragRadius = 50, fragDamage = 50, moraleHit = 10, stunRange = 200, stunTime = 10,
+        crater = 10, sound = "tntExplosionSound" },
+      boatExplosion = { tag = "boatExplosion", size = 0.6, atRadius = 0, atDamage = 0, blastRadius = 0, blastDamage = 0,
+        demoRadius = 0, fragRadius = 5, fragDamage = 5, moraleHit = 5, stunRange = 25, stunTime = 3,
+        crater = 0, sound = "fragSound", sounds = 3 },
+      boforExplosion = { tag = "boforExplosion", size = 0.5, atRadius = 1, atDamage = 25, blastRadius = 50, blastDamage = 25,
+        demoRadius = 5, fragRadius = 40, fragDamage = 40, moraleHit = 5, stunRange = 50, stunTime = 3,
+        crater = 3, sound = "boforExplo", sounds = 8 },
+      brestExplosion = { tag = "brestExplosion", size = 5, atRadius = 50, atDamage = 100, blastRadius = 50, blastDamage = 20,
+        demoRadius = 75, fragRadius = 50, fragDamage = 15, moraleHit = 20, stunRange = 150, stunTime = 9,
+        crater = 12, sound = "brestExploSound" },
+      fakeExplosion = { tag = "fakeExplosion", size = 1, atRadius = 10, atDamage = 10, blastRadius = 2, blastDamage = 10,
+        demoRadius = 2, fragRadius = 25, fragDamage = 5, moraleHit = 0, stunRange = 75, stunTime = 8,
+        crater = 5, sound = "fragSound", sounds = 3 },
+      faustExplosion2 = { tag = "faustExplosion2", size = 1, atRadius = 50, atDamage = 450, blastRadius = 25, blastDamage = 20,
+        demoRadius = 25, fragRadius = 25, fragDamage = 25, moraleHit = 15, stunRange = 50, stunTime = 6,
+        crater = 4, sound = "contactFragSound" },
+      fleigExplosion = { tag = "fleigExplosion", size = 0.5, atRadius = 1, atDamage = 25, blastRadius = 5, blastDamage = 25,
+        demoRadius = 5, fragRadius = 40, fragDamage = 40, moraleHit = 5, stunRange = 50, stunTime = 3,
+        crater = 3, sound = "boforExplo", sounds = 8 },
+      goliathExplosion = { tag = "goliathExplosion", size = 4, atRadius = 50, atDamage = 100, blastRadius = 100, blastDamage = 100,
+        demoRadius = 100, fragRadius = 100, fragDamage = 100, moraleHit = 30, stunRange = 75, stunTime = 4,
+        crater = 15, sound = "goliathExploSound" },
+      greyExplosion = { tag = "greyExplosion", size = 0.8, atRadius = 5, atDamage = 50, blastRadius = 5, blastDamage = 5,
+        demoRadius = 5, fragRadius = 100, fragDamage = 25, moraleHit = 10, stunRange = 25, stunTime = 5,
+        crater = 3, sound = "greyExploSound" },
+      howitzerExplosion = { tag = "howitzerExplosion", size = 5, atRadius = 100, atDamage = 100, blastRadius = 100, blastDamage = 100,
+        demoRadius = 100, fragRadius = 100, fragDamage = 100, moraleHit = 15, stunRange = 100, stunTime = 10,
+        crater = 15, sound = "howitzerExplosionSound" },
+      leuchtGrenadeExplosion = { tag = "leuchtGrenadeExplosion", size = 0.4, atRadius = 10, atDamage = 100, blastRadius = 25, blastDamage = 50,
+        demoRadius = 1, fragRadius = 100, fragDamage = 35, moraleHit = 20, stunRange = 50, stunTime = 5,
+        crater = 4, sound = "contactFragSound" },
+      medAPExplosion = { tag = "medAPExplosion", size = 0.8, atRadius = 10, atDamage = 50, blastRadius = 5, blastDamage = 5,
+        demoRadius = 5, fragRadius = 15, fragDamage = 25, moraleHit = 5, stunRange = 25, stunTime = 5,
+        crater = 3, sound = "greyExploSound" },
+      pakExplosion = { tag = "pakExplosion", size = 4, atRadius = 100, atDamage = 300, blastRadius = 25, blastDamage = 25,
+        demoRadius = 50, fragRadius = 25, fragDamage = 20, moraleHit = 15, stunRange = 50, stunTime = 3,
+        crater = 6, sound = "pakExploSound" },
+      pantherExplosion = { tag = "pantherExplosion", size = 4, atRadius = 25, atDamage = 200, blastRadius = 50, blastDamage = 20,
+        demoRadius = 50, fragRadius = 75, fragDamage = 30, moraleHit = 20, stunRange = 100, stunTime = 8,
+        crater = 12, sound = "pantherHitSound" },
+      pantherWPExplosion = { tag = "pantherWPExplosion", size = 4, atRadius = 2, atDamage = 20, blastRadius = 5, blastDamage = 25,
+        demoRadius = 5, fragRadius = 25, fragDamage = 25, moraleHit = 15, stunRange = 100, stunTime = 8,
+        crater = 5, sound = "pantherWPExplosionSound" },
+      precisionExplosion = { tag = "precisionExplosion", size = 4, atRadius = 100, atDamage = 2000, blastRadius = 50, blastDamage = 100,
+        demoRadius = 50, fragRadius = 50, fragDamage = 50, moraleHit = 30, stunRange = 50, stunTime = 5,
+        crater = 12, sound = "precisionExplo" },
+      pumaExplosion = { tag = "pumaExplosion", size = 1, atRadius = 30, atDamage = 125, blastRadius = 25, blastDamage = 25,
+        demoRadius = 5, fragRadius = 50, fragDamage = 25, moraleHit = 15, stunRange = 45, stunTime = 5,
+        crater = 4, sound = "pumaExploSound" },
+      pzExplosion = { tag = "pzExplosion", size = 0.1, atRadius = 1, atDamage = 25, blastRadius = 10, blastDamage = 20,
+        demoRadius = 1, fragRadius = 25, fragDamage = 25, moraleHit = 3, stunRange = 25, stunTime = 3,
+        crater = 1, sound = "pzExplosionSound", sounds = 3 },
+      rocketExplosion = { tag = "rocketExplosion", size = 2, atRadius = 75, atDamage = 100, blastRadius = 50, blastDamage = 50,
+        demoRadius = 25, fragRadius = 50, fragDamage = 25, moraleHit = 10, stunRange = 100, stunTime = 10,
+        crater = 7, sound = "boforExplo", sounds = 8 },
+      shrekExplosion = { tag = "shrekExplosion", size = 5, atRadius = 100, atDamage = 500, blastRadius = 30, blastDamage = 30,
+        demoRadius = 50, fragRadius = 100, fragDamage = 15, moraleHit = 15, stunRange = 100, stunTime = 8,
+        crater = 6, sound = "shrekExploSound" },
+      snapExplosion = { tag = "snapExplosion", size = 0.8, atRadius = 0, atDamage = 0, blastRadius = 10, blastDamage = 10,
+        demoRadius = 25, fragRadius = 10, fragDamage = 10, moraleHit = 5, stunRange = 50, stunTime = 3,
+        crater = 3, sound = "fragSound", sounds = 3 },
+      stuartExplosion = { tag = "stuartExplosion", size = 1, atRadius = 10, atDamage = 100, blastRadius = 25, blastDamage = 50,
+        demoRadius = 5, fragRadius = 50, fragDamage = 50, moraleHit = 10, stunRange = 25, stunTime = 5,
+        crater = 3, sound = "stuartExploSound" },
+      stugExplosion = { tag = "stugExplosion", size = 5, atRadius = 75, atDamage = 100, blastRadius = 75, blastDamage = 10,
+        demoRadius = 75, fragRadius = 50, fragDamage = 20, moraleHit = 15, stunRange = 150, stunTime = 5,
+        crater = 12, sound = "stugExploSound" },
+      stukaExplosion = { tag = "stukaExplosion", size = 5, atRadius = 75, atDamage = 100, blastRadius = 75, blastDamage = 25,
+        demoRadius = 75, fragRadius = 50, fragDamage = 25, moraleHit = 10, stunRange = 150, stunTime = 10,
+        crater = 10, sound = "stukaExploSound" },
+      tigerExplosion = { tag = "tigerExplosion", size = 5, atRadius = 50, atDamage = 200, blastRadius = 50, blastDamage = 20,
+        demoRadius = 50, fragRadius = 50, fragDamage = 50, moraleHit = 20, stunRange = 100, stunTime = 8,
+        crater = 15, sound = "tigerHitSound" },
+      tntExplosion = { tag = "tntExplosion", size = 4, atRadius = 100, atDamage = 800, blastRadius = 100, blastDamage = 200,
+        demoRadius = 100, fragRadius = 100, fragDamage = 100, moraleHit = 30, stunRange = 200, stunTime = 10,
+        crater = 10, sound = "tntExplosionSound" },
+      v1Explosion = { tag = "v1Explosion", size = 5, atRadius = 100, atDamage = 500, blastRadius = 100, blastDamage = 100,
+        demoRadius = 100, fragRadius = 150, fragDamage = 50, moraleHit = 30, stunRange = 100, stunTime = 10,
+        crater = 12, sound = "v1ExplosionSound" },
     }
     local FIELDS = { "size", "atRadius", "atDamage", "blastRadius", "blastDamage", "demoRadius",
       "fragRadius", "fragDamage", "moraleHit", "stunRange", "stunTime" }
@@ -125,6 +212,12 @@ do
         if p.tag == name then return p end
       end
       return nil
+    end
+
+    -- The tag createExplosion knows an explosion by: a short name's, any other as it is.
+    function X.tag(name)
+      local p = not X.defs[name] and X.presets[name]
+      return p and p.tag or name
     end
 
     -- An explosion: a preset's numbers (based_on, frag when left out), then the ones given.
@@ -755,7 +848,7 @@ do
         id = def.id,
         kind = kind,
         sprite = def.sprite,
-        explosion = def.explosion,
+        explosion = X.tag(def.explosion),
         on_blast = base.sprite and def.on_blast or nil,
         range = tonumber(def.range) or base.range,
         cooldown = tonumber(def.cooldown) or base.cooldown,

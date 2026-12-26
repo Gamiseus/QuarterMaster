@@ -1551,6 +1551,12 @@ local c = G.compiledDef({ id = "f:atgm", kind = "rifle", sprite = "x.png", guide
 local cg = G.register(c).guided
 check(cg and cg.turn_rate == 60 and cg.targets == "both" and cg.top_attack, "a compiled entry keeps guided")
 
+-- An explosion based on any of the game's has its numbers and sound; short names mean its tags.
+local shell = QM.Explosions.register({ id = "t:shell", based_on = "pakExplosion", atDamage = 175 })
+check(shell.atDamage == 175 and shell.fragRadius == 25 and shell.sound == "pakExploSound", "the anti-tank gun's, but for what it sets")
+check(G.register({ id = "t:short", sprite = "frag", explosion = "frag" }).explosion == "mineExplosion", "a short name is the game's tag")
+check(G.register({ id = "t:own", sprite = "frag", explosion = "t:shell" }).explosion == "t:shell", "an own one stays")
+
 -- The nearest enemy near the mark, never its own side.
 check(G.seek(600, 0, 300, "vehicles", "allied") == tank, "vehicles: the Tiger")
 check(G.seek(600, 0, 300, "soldiers", "allied") == foe, "soldiers: the enemy, not the friend nearer the mark")
@@ -1787,7 +1793,7 @@ check(c.hits >= 1, "hit once in range: " .. c.hits)
 run(2)
 check(c.state == "down" or c.state == "gone", "two hits: down")
 run(1.2)
-check(#A.list() == 0 and #booms == 1 and booms[1].e == "frag", "it goes off as its explosion: " .. tostring(booms[1] and booms[1].e))
+check(#A.list() == 0 and #booms == 1 and booms[1].e == "mineExplosion", "it goes off as its explosion: " .. tostring(booms[1] and booms[1].e))
 check(#placed == 1 and placed[1].object == "decal" and placed[1].image == "wreckImg", "its wreck")
 check(#made == 0, "its soldiers lost")
 local downed = false

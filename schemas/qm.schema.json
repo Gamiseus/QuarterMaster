@@ -1333,7 +1333,7 @@
         },
         "based_on": {
           "$ref": "#/definitions/explosion_preset",
-          "description": "The explosion whose numbers it starts from (frag when left out)."
+          "description": "The game's explosion whose numbers and sound it starts from (frag when left out). One without a short name, such as tigerExplosion, needs \"game_explosions\" in qm_features."
         },
         "blast_damage": {
           "description": "The amount of smoke and fire drawn. It hurts no one.",
@@ -1379,45 +1379,8 @@
           "type": "number"
         },
         "replaces": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/explosion_preset"
-            },
-            {
-              "enum": [
-                "atMineExplosion",
-                "b17Explosion",
-                "bangaloreExplosion",
-                "boatExplosion",
-                "boforExplosion",
-                "brestExplosion",
-                "fakeExplosion",
-                "faustExplosion2",
-                "fleigExplosion",
-                "goliathExplosion",
-                "greyExplosion",
-                "howitzerExplosion",
-                "leuchtGrenadeExplosion",
-                "medAPExplosion",
-                "pakExplosion",
-                "pantherExplosion",
-                "pantherWPExplosion",
-                "precisionExplosion",
-                "pumaExplosion",
-                "pzExplosion",
-                "rocketExplosion",
-                "shrekExplosion",
-                "snapExplosion",
-                "stuartExplosion",
-                "stugExplosion",
-                "stukaExplosion",
-                "tigerExplosion",
-                "tntExplosion",
-                "v1Explosion"
-              ]
-            }
-          ],
-          "description": "One of the game's explosions, by its name in based_on or the game's tag: this entry's numbers in place of its own, wherever the game makes it. Takes the place of id. Needs \"game_explosions\" in qm_features."
+          "$ref": "#/definitions/explosion_preset",
+          "description": "One of the game's explosions, by name or by the game's tag: this entry's numbers in place of its own, wherever the game makes it. Takes the place of id. Needs \"game_explosions\" in qm_features."
         },
         "size": {
           "description": "How big it is drawn.",
@@ -1463,7 +1426,36 @@
         "artyExplosion",
         "hvyExplosion",
         "bombExplosion",
-        "flakExplosion"
+        "flakExplosion",
+        "atMineExplosion",
+        "b17Explosion",
+        "bangaloreExplosion",
+        "boatExplosion",
+        "boforExplosion",
+        "brestExplosion",
+        "fakeExplosion",
+        "faustExplosion2",
+        "fleigExplosion",
+        "goliathExplosion",
+        "greyExplosion",
+        "howitzerExplosion",
+        "leuchtGrenadeExplosion",
+        "medAPExplosion",
+        "pakExplosion",
+        "pantherExplosion",
+        "pantherWPExplosion",
+        "precisionExplosion",
+        "pumaExplosion",
+        "pzExplosion",
+        "rocketExplosion",
+        "shrekExplosion",
+        "snapExplosion",
+        "stuartExplosion",
+        "stugExplosion",
+        "stukaExplosion",
+        "tigerExplosion",
+        "tntExplosion",
+        "v1Explosion"
       ]
     },
     "faction_block": {
@@ -2693,7 +2685,7 @@
                     "type": "string"
                   },
                   "explosion": {
-                    "description": "An explosion's tag at its spot: the game's, or one in [[explosions]].",
+                    "description": "An explosion at its spot: one of the game's by name or tag, or one in [[explosions]] as <mod id>:<id>.",
                     "type": "string"
                   },
                   "fire": {
@@ -4495,7 +4487,7 @@
           "type": "object"
         },
         "explosion": {
-          "description": "An explosion of this faction by id, one of the game's (frag when left out; rifle_grenade for a rifle grenade, faust for a launcher's round), or one of the game's grenade effects (smoke, red_smoke, pink_smoke, grey_smoke, purple_smoke, yellow_smoke, blue_smoke, molotov, blendkorper; needs \"ordnance_effects\" in qm_features).",
+          "description": "An explosion of this faction by id, one of the game's by name or tag (frag when left out; rifle_grenade for a rifle grenade, faust for a launcher's round), or one of the game's grenade effects (smoke, red_smoke, pink_smoke, grey_smoke, purple_smoke, yellow_smoke, blue_smoke, molotov, blendkorper; needs \"ordnance_effects\" in qm_features).",
           "type": "string"
         },
         "guided": {
@@ -7553,7 +7545,7 @@
           "$ref": "#/definitions/tracer"
         },
         "vehicle_burst": {
-          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
+          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or by the game's tag, such as flakExplosion and tigerExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
           "type": "string"
         },
         "vehicle_damage": {
@@ -7747,7 +7739,7 @@
           "$ref": "#/definitions/tracer"
         },
         "vehicle_burst": {
-          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or their game names such as flakExplosion and pzExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
+          "description": "The explosion one miss in four sets off on the ground by the target: one of the game's (frag, contact, at_grenade, rifle_grenade, mortar, faust, artillery, heavy_mortar, bomb, strafe, or by the game's tag, such as flakExplosion and tigerExplosion), an [[explosions]] id of this faction, or \"none\". The game's: flakExplosion for the Boys rifle, pzExplosion for the PzB 39; heavy_hits = true brings flakExplosion. Needs \"weapon_kinds\" in qm_features.",
           "type": "string"
         },
         "vehicle_damage": {

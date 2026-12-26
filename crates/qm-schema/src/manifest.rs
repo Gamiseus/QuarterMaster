@@ -747,7 +747,7 @@ fn add_map_group(schema: &mut serde_json::Value) {
                             "factions": { "type": "array", "items": { "type": "string" }, "description": "Only when either side is one of these factions (a faction replacement's id)." },
                             "weight": { "type": "number", "minimum": 0, "maximum": 1000 } } } },
                     "on_destroyed": { "type": "object", "additionalProperties": false, "description": "What it sets off when destroyed in battle, after the game's own destruction; blasts setting off blasts stop five deep.", "properties": {
-                        "explosion": { "type": "string", "description": "An explosion's tag at its spot: the game's, or one in [[explosions]]." },
+                        "explosion": { "type": "string", "description": "An explosion at its spot: one of the game's by name or tag, or one in [[explosions]] as <mod id>:<id>." },
                         "fire": { "type": "number", "exclusiveMinimum": 0, "description": "A fire of the game's of this size at its spot (the game's createFire size; 4 is a small one)." },
                         "spawn": { "type": "string", "description": "A group of this map type: its members put round the spot (per_parent of them, within parent_distance)." },
                         "buff": { "type": "string", "description": "A buff held by what it left (its wreck)." } } },

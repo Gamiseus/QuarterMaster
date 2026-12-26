@@ -32,7 +32,7 @@ Un pacchetto che contiene qualsiasi altro file viene rifiutato.
 ```json
 {
  "OPTIONS": "OPZIONI",
- "{1#} men lost": "{1} uomini persi",
+ "{1#} men lost": "Uomini persi: {1}",
  "{1} picked up by {2}": "{2} raccoglie {1}"
 }
 ```

@@ -2435,7 +2435,8 @@ do
       end
       if type(od.spawn) == "string" then pcall(G.spawn_at, od.spawn, o.x, o.y) end
       if type(od.explosion) == "string" and type(rawget(_G, "createExplosion")) == "function" then
-        pcall(createExplosion, od.explosion, o.x, o.y)
+        local X = _G.QM.Explosions
+        pcall(createExplosion, X and X.tag(od.explosion) or od.explosion, o.x, o.y)
       end
     end
 

@@ -1441,6 +1441,15 @@ fn faction_value(mod_dir: &Path) -> Option<toml::Value> {
 /// `ordnance` (2.2.0), which also adds the hooks they work through. Also the 2.2.0 parts of
 /// `faction.toml` and the `qm.toml` sprite places (`sprite_transforms`).
 /// Whether a table anywhere in `v` has one of `keys`.
+/// Whether this key names one of the game's explosions that has no short name (`tigerExplosion`),
+/// which QuarterMaster takes since `game_explosions`; `pzExplosion` was always one for a burst.
+fn names_other_explosion(t: &toml::Value, key: &str) -> bool {
+    t.get(key).and_then(|v| v.as_str()).is_some_and(|n| {
+        qm_schema::faction::vanilla::OTHER_EXPLOSIONS.contains(&n)
+            && !(key == "vehicle_burst" && n == "pzExplosion")
+    })
+}
+
 fn toml_has_key(v: &toml::Value, keys: &[&str]) -> bool {
     match v {
         toml::Value::Table(t) => t
@@ -2062,13 +2071,19 @@ fn toml_feature_diagnostics(
             )));
         }
     }
-    if tables("explosions")
+    let burst = |t: &toml::Value| names_other_explosion(t, "vehicle_burst");
+    if (tables("explosions")
         .iter()
-        .any(|e| e.get("replaces").is_some())
+        .any(|e| e.get("replaces").is_some() || names_other_explosion(e, "based_on"))
+        || tables("ordnance")
+            .iter()
+            .any(|o| names_other_explosion(o, "explosion"))
+        || tables("weapons").iter().any(burst)
+        || kinds.values().any(burst))
         && !listed("game_explosions")
     {
         out.push(ManifestDiagnostic::warning(
-            "faction.toml has an [[explosions]] entry with replaces. Add \"game_explosions\" to \"qm_features\" in mod.json: a QuarterMaster older than 4.0.0 cannot read it and would leave the whole faction out.".to_string(),
+            "faction.toml has an [[explosions]] entry with replaces, or names one of the game's explosions that has no short name, such as tigerExplosion. Add \"game_explosions\" to \"qm_features\" in mod.json: a QuarterMaster older than 4.0.0 cannot read it and would leave the whole faction out.".to_string(),
         ));
     }
     // qm.toml [sprites.<name>] rules that move, turn or mirror an image.
@@ -2638,13 +2653,18 @@ fn toml_feature_diagnostics(
             qm_ordnance.as_ref(),
         );
         out.extend(diags);
-        let changes = |t: Option<&toml::Value>| {
-            t.and_then(|e| e.as_array())
-                .is_some_and(|a| a.iter().any(|e| e.get("replaces").is_some()))
+        let any = |t: &Option<toml::Value>, f: &dyn Fn(&toml::Value) -> bool| {
+            t.as_ref()
+                .and_then(|e| e.as_array())
+                .is_some_and(|a| a.iter().any(f))
         };
-        if changes(qm_explosions.as_ref()) && !listed("game_explosions") {
+        if (any(&qm_explosions, &|e| {
+            e.get("replaces").is_some() || names_other_explosion(e, "based_on")
+        }) || any(&qm_ordnance, &|o| names_other_explosion(o, "explosion")))
+            && !listed("game_explosions")
+        {
             out.push(ManifestDiagnostic::warning(
-                "qm.toml has an [[explosions]] entry with replaces. Add \"game_explosions\" to \"qm_features\" in mod.json: a QuarterMaster older than 4.0.0 cannot read it and leaves out all of the mod's [[explosions]] and [[ordnance]].".to_string(),
+                "qm.toml has an [[explosions]] entry with replaces, or names one of the game's explosions that has no short name, such as tigerExplosion. Add \"game_explosions\" to \"qm_features\" in mod.json: a QuarterMaster older than 4.0.0 cannot read it and leaves out all of the mod's [[explosions]] and [[ordnance]].".to_string(),
             ));
         }
         if !listed("ordnance_tables") {

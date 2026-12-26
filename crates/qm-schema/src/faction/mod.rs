@@ -7461,12 +7461,9 @@ impl<'a> Checker<'a> {
             let game = e.replaces.as_deref().and_then(vanilla::game_explosion);
             if e.replaces.is_some() {
                 if game.is_none() {
-                    let mut names: Vec<&str> =
-                        vanilla::EXPLOSION_PRESETS.iter().map(|(n, _)| *n).collect();
-                    names.extend(vanilla::OTHER_EXPLOSIONS);
                     self.error(format!(
                         "{label}.replaces: not one of the game's explosions; use one of: {}.",
-                        names.join(", ")
+                        vanilla::explosion_names()
                     ));
                     continue;
                 }
@@ -7491,10 +7488,10 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let based_on = e.based_on.clone().unwrap_or_else(|| "frag".to_string());
-            if vanilla::explosion_preset(&based_on).is_none() {
+            if vanilla::game_explosion(&based_on).is_none() {
                 self.error(format!(
                     "{label}: based_on \"{based_on}\" is not one of the game's explosions; use one of: {}.",
-                    vanilla::EXPLOSION_PRESETS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+                    vanilla::explosion_names()
                 ));
                 continue;
             }
@@ -7746,15 +7743,20 @@ impl<'a> Checker<'a> {
                 .find(|e| e.id == format!("{}:{wanted}", f.id))
             {
                 e.id.clone()
-            } else if let Some((_, tag)) = vanilla::explosion_preset(&wanted) {
+            } else if let Some(tag) = vanilla::game_explosion(&wanted) {
                 tag.to_string()
             } else if vanilla::GAME_EFFECTS.contains(&wanted.as_str()) {
                 // One of the game's own grenade effects (smoke, fire, ...), by name.
                 wanted.clone()
+            } else if wanted.contains(':') {
+                self.warn(format!(
+                    "{label}: explosion \"{wanted}\" is not in this file; it has to be one another mod or a mod's Lua registers, or the game makes a small one."
+                ));
+                wanted.clone()
             } else {
                 self.error(format!(
                     "{label}: explosion \"{wanted}\" is not an explosion of this faction, one of the game's ({}), or one of its grenade effects ({}).",
-                    vanilla::EXPLOSION_PRESETS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "),
+                    vanilla::explosion_names(),
                     vanilla::GAME_EFFECTS.join(", ")
                 ));
                 continue;
@@ -9464,13 +9466,18 @@ impl<'a> Checker<'a> {
         }
         if let Some(v) = b.vehicle_burst.clone() {
             // Handed on as the name createExplosion knows, or "none".
-            let known = if v == "none" || v == "pzExplosion" {
+            let known = if v == "none" {
                 Some(v.clone())
-            } else if let Some((_, game)) = vanilla::explosion_preset(&v) {
+            } else if let Some(game) = vanilla::game_explosion(&v) {
                 Some(game.to_string())
             } else if f.explosions.iter().any(|e| e.id == v) {
                 // The faction's explosions are registered under the faction's id.
                 Some(format!("{}:{v}", f.id))
+            } else if v.contains(':') {
+                self.warn(format!(
+                    "{label}.vehicle_burst: \"{v}\" is not in this file; it has to be one another mod or a mod's Lua registers, or the game makes a small explosion."
+                ));
+                Some(v.clone())
             } else {
                 None
             };
@@ -9478,12 +9485,8 @@ impl<'a> Checker<'a> {
                 Some(k) => b.vehicle_burst = Some(k),
                 None => {
                     self.error(format!(
-                        "{label}.vehicle_burst: \"{v}\" is not one of the game's explosions ({}, pzExplosion), an [[explosions]] id of this faction, or \"none\".",
-                        vanilla::EXPLOSION_PRESETS
-                            .iter()
-                            .map(|(n, _)| *n)
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                        "{label}.vehicle_burst: \"{v}\" is not one of the game's explosions ({}), an [[explosions]] id of this faction, or \"none\".",
+                        vanilla::explosion_names()
                     ));
                     b.vehicle_burst = None;
                 }

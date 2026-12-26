@@ -328,6 +328,7 @@ fn json_schema_matches_vanilla_lists() {
     assert_eq!(list("variant"), set(vanilla::ALL_VARIANTS.to_vec()));
     let mut presets: Vec<&str> = vanilla::EXPLOSION_PRESETS.iter().map(|(n, _)| *n).collect();
     presets.extend(vanilla::EXPLOSION_PRESETS.iter().map(|(_, t)| *t));
+    presets.extend(vanilla::OTHER_EXPLOSIONS);
     assert_eq!(list("explosion_preset"), set(presets));
     let mut vehicles: Vec<&str> = vanilla::vehicles(Side::Allied).to_vec();
     vehicles.extend(vanilla::vehicles(Side::Axis));
@@ -363,6 +364,10 @@ fn qm_toml_ordnance_tables() {
 id = "big_frag"
 frag_radius = 150
 
+[[explosions]]
+id = "shell"
+based_on = "pakExplosion"
+
 [[ordnance]]
 id = "m67"
 sprite = "grenades/m67.png"
@@ -373,6 +378,7 @@ skill = { class = "light", slot = 4, icon = "icons/m67.png" }
 [[ordnance]]
 id = "barrage"
 kind = "artillery"
+explosion = "tigerExplosion"
 replaces = { artillery = "axis" }
 "#,
     )
@@ -385,6 +391,8 @@ replaces = { artillery = "axis" }
     );
     let out = out.unwrap_or_else(|| panic!("{diags:?}"));
     assert_eq!(out.explosions[0].id, "example_mod:big_frag");
+    assert_eq!(out.explosions[1].based_on, "pakExplosion");
+    assert_eq!(out.ordnance[1].explosion, "tigerExplosion");
     let m67 = &out.ordnance[0];
     assert_eq!(m67.id, "example_mod:m67");
     assert_eq!(m67.explosion, "example_mod:big_frag");

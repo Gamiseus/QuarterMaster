@@ -27,6 +27,10 @@ Versions are `Major.Minor.Patch`.
 - `[bodies]` and `QM.Bodies` (feature `bodies`): how easily a soldier is hit, what cover does for him, and his size for blasts, mines, fire, clicks and his selection circle
 - `[soldiers]` and `QM.Soldiers` (feature `soldiers`): the health, skill, speed, morale, sight, hand-to-hand damage and gun a unit's soldiers are made with. Template `wounds`
 - `replaces` on `[[explosions]]` (feature `game_explosions`): changes the numbers of one of the game's own explosions
+- `based_on` on `[[explosions]]`, an ordnance's `explosion` and a weapon's `vehicle_burst` take all 39 of the game's explosions (feature `game_explosions`), the shells of its tanks and guns too: `based_on = "pakExplosion"`. They took ten
+- an ordnance's `explosion` and a weapon's `vehicle_burst` also take an explosion of another mod's or of Lua code, as `<mod id>:<id>`. The check refused it
+- Lua: `explosion` on `QM.Ordnance.register` and `vehicle_burst` on `QM.Weapons` take the short names (`"frag"`), as TOML does
+- fixed: a short name (`explosion = "frag"`) in a map piece's `on_destroyed` set off a small explosion in place of the named one. Lint warns of a name that is no explosion there
 - `[[vehicle_variants]]` and a vehicle's `weight` in `qm.toml` (feature `variant_tables`): variants of the game's vehicles for a mod that isn't a faction
 - `[[game_modes]]` and `QM.Mode` (feature `game_modes`): game modes of a mod's own, with a card on the main menu, a page, a save apart from the player's, and battles started from a table: map, conditions, enemy, squad, and what wins and loses. The mod gets each result and says what comes next, another battle at once too. Template `own-game-mode`
 - saves: the saves of mods' game modes belong to their slot, and are in its backups

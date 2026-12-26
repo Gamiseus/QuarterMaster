@@ -919,7 +919,8 @@ pub const BODIES_FEATURE: &str = "bodies";
 /// made with (4.0.0).
 pub const SOLDIERS_FEATURE: &str = "soldiers";
 
-/// The feature name a mod lists for `replaces` on an `[[explosions]]` entry (4.0.0).
+/// The feature name a mod lists for `replaces` on an `[[explosions]]` entry, and for naming one of
+/// `OTHER_EXPLOSIONS` anywhere (4.0.0).
 pub const GAME_EXPLOSIONS_FEATURE: &str = "game_explosions";
 
 /// The feature name a mod lists for `[[vehicle_variants]]` and a vehicle's `weight` in `qm.toml`
@@ -2207,8 +2208,8 @@ pub fn game_grenade(key: &str) -> Option<&'static GameGrenade> {
 
 pub const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "bmp"];
 
-/// The game's explosions a faction's `[[explosions]]` and `[[ordnance]]` can name, with the
-/// tag `createExplosion` knows them by. The same presets are in QuarterMaster's grenade runtime.
+/// The game's explosions with a short name, and the tag `createExplosion` knows them by. Their
+/// numbers, and those of the others, are in QuarterMaster's grenade runtime.
 pub const EXPLOSION_PRESETS: &[(&str, &str)] = &[
     ("frag", "mineExplosion"),
     ("contact", "contactExplosion"),
@@ -2222,8 +2223,8 @@ pub const EXPLOSION_PRESETS: &[(&str, &str)] = &[
     ("strafe", "flakExplosion"),
 ];
 
-/// The game's other explosions, by the tag alone: `replaces` on an `[[explosions]]` entry takes
-/// these too.
+/// The game's other explosions, by the tag alone. Every key that names an explosion takes both
+/// lists; one of these needs `GAME_EXPLOSIONS_FEATURE`.
 pub const OTHER_EXPLOSIONS: &[&str] = &[
     "atMineExplosion",
     "b17Explosion",
@@ -2263,8 +2264,15 @@ pub fn game_explosion(name: &str) -> Option<&'static str> {
         .or_else(|| OTHER_EXPLOSIONS.iter().copied().find(|t| *t == name))
 }
 
+/// The names of all the game's explosions, for a message.
+pub fn explosion_names() -> String {
+    let short = EXPLOSION_PRESETS.iter().map(|(n, _)| *n);
+    let all: Vec<&str> = short.chain(OTHER_EXPLOSIONS.iter().copied()).collect();
+    all.join(", ")
+}
+
 /// A preset by its name or by the game's tag: (name, tag).
-pub fn explosion_preset(name: &str) -> Option<(&'static str, &'static str)> {
+fn explosion_preset(name: &str) -> Option<(&'static str, &'static str)> {
     EXPLOSION_PRESETS
         .iter()
         .find(|(n, t)| *n == name || *t == name)
