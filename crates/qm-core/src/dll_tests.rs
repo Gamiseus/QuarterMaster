@@ -534,4 +534,32 @@ fn crash_evidence_frames_get_their_owners_and_findings() {
         .contains("Nothing ties this crash to a mod"));
 }
 
+/// Lua cuts a module's long chunk name in a traceback. An error raised again names its mod, not
+/// QuarterMaster, whose menu patch is further up the stack.
+#[test]
+fn a_module_with_a_long_name_is_found_in_a_traceback() {
+    let r = rig();
+    let modb = r.mods.join("ModB");
+    std::fs::create_dir_all(&modb).unwrap();
+    std::fs::write(modb.join("script_vehicles.lua"), "return {}\n").unwrap();
+    std::fs::write(
+        modb.join("qm.toml"),
+        "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.module]\nsource = \"script_vehicles.lua\"\nbefore = \"main.lua\"\nname = \"includes/mods/exampleMod/vehicles\"\n",
+    )
+    .unwrap();
+    r.qm.reload().unwrap();
+    let cut = &"[qm includes/mods/exampleMod/vehicles \"script_vehicles.lua\"]"[..59];
+    let trace = format!(
+        "stack traceback:\n\t[C]: in function 'error'\n\t{cut}:1: in function 'f'\n\tincludes/ai.lua:13: in function 'g'"
+    );
+    let report = r.qm.build_crash_report(
+        "lua_runtime",
+        "includes/other.lua:9: attempt to index a nil value",
+        &trace,
+        Some("E\tpartial\n"),
+    );
+    assert_eq!(report.findings[0].mod_id.as_deref(), Some("modb"));
+    assert_eq!(report.suspected_mod_id.as_deref(), Some("modb"));
+}
+
 // ---------------------------------------------------------------- a language and no mods

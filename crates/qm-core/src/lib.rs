@@ -1745,6 +1745,8 @@ impl QuarterMaster {
         let now = crate::time::LocalTime::now();
         let ts_slug = now.strftime("%Y-%m-%d_%H-%M-%S");
         let crash_id = format!("crash-{ts_slug}");
+        let error_message = &*self.whole_module_names(error_message);
+        let traceback = &*self.whole_module_names(traceback);
 
         // Where it failed: the frame whose line failed (the evidence), else the chunk and line
         // the message starts with (any chunk: a game file, a mod's module, a file path), else
@@ -2301,6 +2303,25 @@ impl QuarterMaster {
             return std::fs::read_to_string(path).ok();
         }
         None
+    }
+
+    /// `text` with the chunk names of modules whole again: Lua cuts them to 59 characters in
+    /// error messages and tracebacks, which takes the `"]` they are known by.
+    fn whole_module_names(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return text,
+        };
+        for (p, _, _) in &runtime.table.patches {
+            let Patch::Module(m) = p else { continue };
+            let name = format!("[qm {} \"{}\"]", m.name, m.display_source);
+            if let Some(cut) = name.get(..59).filter(|c| c.len() < name.len()) {
+                text = text.replace(&format!("{cut}:"), &format!("{name}:"));
+            }
+        }
+        text
     }
 
     /// The mod and patch of the module a `=[qm <name> "<source>"]` chunk runs (§6.2). None

@@ -202,6 +202,7 @@ Versions are `Major.Minor.Patch`.
 - `QM.AI.state` refuses a pose the soldier has no picture for, which stopped the game: `analyze` and `brief` for Germans. `point`, which nobody has one for, is gone
 - map types: a group with `count = 0` no longer searches the map, which took about 0.2 seconds
 - fixed: soldiers away from the screen kept falling on the slopes of a map type's `hill` and never got up them
+- fixed: crash reports name the mod again when its Lua file has a long name and it passes on an error it caught. Lua cuts such names short in a traceback, and the report suspected QuarterMaster's own menu patch instead
 
 ## 3.2.0
 
