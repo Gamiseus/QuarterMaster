@@ -225,6 +225,40 @@ pub struct TrialInfo {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub diagnostics: Option<Diagnostics>,
+    /// Set for a test of QM Engine's: the game listens to it while it runs.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub live: Option<LiveTest>,
+}
+
+/// How a test of QM Engine's begins.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveTest {
+    /// Where it begins; none for the main menu.
+    pub start: Option<LiveStart>,
+    /// It plays a career kept for tests, in a save folder of its own.
+    pub own_career: bool,
+}
+
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveStart {
+    Classic,
+    Campaign,
+    Trench,
+}
+
+impl LiveStart {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Campaign => "campaign",
+            Self::Trench => "trench",
+        }
+    }
 }
 
 impl TrialInfo {
@@ -246,6 +280,15 @@ pub struct StagedTestPlan {
     /// What the test leaves out, as the user reads it; None for a run without mods.
     pub label: Option<String>,
     pub staged_at: String,
+}
+
+/// The save slot a run used and the backup made just before it.
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunSaveBackup {
+    pub slot_id: String,
+    pub backup_id: String,
 }
 
 /// One launch of a profile.
@@ -272,6 +315,10 @@ pub struct RunEntry {
     /// The first crash's error, the load problem, or why the outcome is unknown.
     pub message: Option<String>,
     pub trial: Option<TrialInfo>,
+    /// Set for a run without mods, until the player has said whether the save goes back.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub save_backup: Option<RunSaveBackup>,
 }
 
 impl RunEntry {
@@ -723,6 +770,17 @@ impl QuarterMasterPaths {
             .as_ref()
             .and_then(|t| t.diagnostics.clone())
             .map(Into::into);
+        let live = trial.as_ref().and_then(|t| t.live.as_ref());
+        cfg.live = live.is_some();
+        cfg.live_start = live.and_then(|l| l.start).map(|s| s.name().to_string());
+        if live.is_some_and(|l| l.own_career) {
+            cfg.save_identity_override = Some(qm_core::live::TEST_IDENTITY.to_string());
+        }
+        qm_core::live::clear(&mods_dir);
+        if cfg.live {
+            qm_core::live::allow(&mods_dir)
+                .map_err(|e| format!("The test could not be prepared: {e}"))?;
+        }
         // Only a run with mods stamps the saves it loads: a run without mods leaves a save
         // as it found it.
         cfg.save_stamp = (!without_mods && !mods.is_empty()).then(|| {
@@ -860,6 +918,20 @@ impl QuarterMasterPaths {
             self.keep_crashes(&crashes, &entry.crashes);
         }
         let _ = self.save_runs(profile_id, runs);
+    }
+
+    /// Sets or clears the save backup of run `run_id` of `profile_id`.
+    pub fn set_run_save_backup(
+        &self,
+        profile_id: &str,
+        run_id: &str,
+        backup: Option<RunSaveBackup>,
+    ) -> Result<(), String> {
+        let mut runs = self.runs_to_change(profile_id)?;
+        if let Some(run) = runs.iter_mut().find(|r| r.run_id == run_id) {
+            run.save_backup = backup;
+        }
+        self.save_runs(profile_id, runs)
     }
 
     /// Marks the trial runs of search `bisect_id` of `profile_id` as from a search that

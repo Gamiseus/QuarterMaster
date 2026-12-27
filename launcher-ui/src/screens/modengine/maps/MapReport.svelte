@@ -2,7 +2,6 @@
   import { qm, t } from "../../../lib/i18n.svelte";
   import { Badge } from "../../../components/ui";
   import type { MapPreview, MapSketch } from "../../../lib/bindings";
-  import { closedAt } from "../../../lib/engine/maparea";
   import { groupColour } from "../../../lib/engine/mapedit";
   import { whyText } from "./why";
 
@@ -14,7 +13,6 @@
 
   let { preview, sketch }: Props = $props();
 
-  const closed = $derived(preview ? closedAt(preview.areas, preview.end_line, preview.height) : null);
   const facts = $derived(
     sketch
       ? [
@@ -65,10 +63,6 @@
     </section>
   {/if}
 
-  {#if closed !== null}
-    <p><Badge tone="warn">{t("modengine.maps_view.note")}</Badge> {t("modengine.maps_view.closed_off", { px: closed })}</p>
-  {/if}
-
   {#if preview && preview.warnings.length > 0}
     <section>
       <h3>{t("modengine.maps_view.notes", { count: preview.warnings.length })}</h3>
@@ -77,8 +71,6 @@
       </ul>
     </section>
   {/if}
-
-  <p class="about">{t("modengine.maps_view.built_and_drawn_by_the")}</p>
 </div>
 
 <style>
@@ -86,6 +78,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-3);
+    padding: var(--qm-space-2) var(--qm-space-3);
     font-size: var(--qm-text-13);
   }
 
@@ -99,8 +92,6 @@
     margin: 0;
     font-size: var(--qm-text-12);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 
   p {
@@ -131,14 +122,14 @@
   }
 
   tr.why td {
-    padding-left: calc(var(--qm-space-1) + 1rem);
+    padding-left: calc(var(--qm-space-1) + calc(var(--qm-text-13) * 1.2));
     color: var(--qm-text-muted);
   }
 
   .dot {
     display: inline-block;
-    width: 0.55rem;
-    height: 0.55rem;
+    width: calc(var(--qm-text-13) * 0.7);
+    height: calc(var(--qm-text-13) * 0.7);
     margin-right: var(--qm-space-1);
     border-radius: 50%;
   }
@@ -150,10 +141,5 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-
-  .about {
-    color: var(--qm-text-muted);
-    font-size: var(--qm-text-12);
   }
 </style>

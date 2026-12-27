@@ -9,4 +9,4 @@ schema = 1
 id = "example_army"          # lowercase letters, digits, underscores; stored in saves
 name = "Example Army"
 replaces = "allied"          # or "axis"
-side_name = "Example"        # optional: the word the game uses for the side
+side_name = "Example"        # optional: a short name for other mods to read; not shown in the game

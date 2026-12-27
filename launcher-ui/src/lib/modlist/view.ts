@@ -123,3 +123,33 @@ export function dropTarget(
   }
   return 0;
 }
+
+/** The separator's own row and the mods under it. */
+export function sectionKeys(rows: OrderRow[], sepId: string): string[] {
+  const at = rows.findIndex((r) => r.kind === "separator" && r.sep.id === sepId);
+  if (at < 0) return [];
+  const next = rows.findIndex((r, i) => i > at && r.kind === "separator");
+  return rows.slice(at, next < 0 ? rows.length : next).map(rowKey);
+}
+
+/** moveRows target that puts `keys` last under a separator; null: last above the first one. */
+export function groupTarget(rows: OrderRow[], keys: Iterable<string>, sepId: string | null, locked: Set<string>): number {
+  const moving = movingKeys(rows, keys, locked);
+  const first = rows.findIndex((r) => r.kind === "separator");
+  const section = sepId === null ? [] : sectionKeys(rows, sepId);
+  const end = sepId === null ? (first < 0 ? rows.length : first) : rows.findIndex((r) => rowKey(r) === section[0]) + section.length;
+  return rows.slice(0, end).filter((r) => !moving.has(rowKey(r))).length;
+}
+
+/** moveRows target for a separator with its mods, one section up or down; null when it is at the end. */
+export function sectionStep(rows: OrderRow[], sepId: string, dir: -1 | 1): number | null {
+  const own = sectionKeys(rows, sepId);
+  const at = rows.findIndex((r) => rowKey(r) === own[0]);
+  const end = at + own.length;
+  if (dir > 0) {
+    const next = rows[end];
+    return next?.kind === "separator" ? at + sectionKeys(rows, next.sep.id).length : null;
+  }
+  for (let i = at - 1; i >= 0; i--) if (rows[i].kind === "separator") return i;
+  return at > 0 ? 0 : null;
+}

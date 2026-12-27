@@ -9,7 +9,7 @@
   ],
   "description": "A wall with a window, a door and pews in the game's church, and a broken wall and rubble in its ruins: sight and cover that follow the picture.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "structures"
   ]

@@ -1,0 +1,16 @@
+name = "Drawing the game's layers"
+page = "Particles and decals"
+order = 1
+section = "Drawing the game's layers: `QM.Draw`"
+summary = "The player's soldiers drawn over the enemy's, an arrow over each selected soldier that no roof hides, and sparks of the mod's own where a soldier falls."
+open = "drawing.lua"
+aliases = ["draw", "particles"]
+try_next = ["Draw the arrow over the wounded instead: soldier.health < 50.", "Draw a soldier over the roofs: leave him out of the list, and call QM.Draw.run(\"soldiers\", { soldier }) from \"sky\".", "Give the sparks a picture of your own, or put them on the top layer with top = true."]
+[[examples]]
+section = "Drawing the game's layers: `QM.Draw`"
+block = 2
+file = "drawing.lua"
+[[examples]]
+section = "Particles: `QM.Particles`"
+block = 1
+file = "drawing.lua"

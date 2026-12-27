@@ -1,5 +1,5 @@
 //! Maintainer tool: makes the release key and signs QuarterMaster's update zips. Used by
-//! tools/build-release.ps1; never shipped with the launcher or `qm`.
+//! tools/build.ps1; never shipped with the launcher or `qm`.
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

@@ -7,9 +7,9 @@
   "authors": [
     "Your Name"
   ],
-  "description": "An Allied class renamed, with its own weapons, bonus and badge, and class skills changed, taken from another class, removed, moved and added.",
+  "description": "An Allied class renamed, with its own weapons, bonus and badge, and class skills changed, taken from another class, removed, unlocked earlier and added.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "skills",
     "buffs",

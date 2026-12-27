@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { t } from "../../lib/i18n.svelte";
   import { formatBytes } from "../../lib/saves/format";
-  import { Badge, Button, FieldRow, Panel, Select, StencilHeading, Switch } from "../../components/ui";
+  import { Badge, Button, FieldRow, Section, Select, Switch } from "../../components/ui";
   import type { ColourVision } from "../../lib/settings/cvd";
   import { normalizeTheme, THEMES, type Theme } from "../../lib/settings/form";
   import { TEXT_SCALE_MAX, TEXT_SCALE_MIN, TEXT_SCALE_STEP, clampScale, scaledSize } from "../../lib/settings/typescale";
@@ -49,7 +49,7 @@
 
   const s = $derived(app.settings);
   const disabled = $derived(!app.startupDone || !s);
-  const theme = $derived(normalizeTheme(s?.theme ?? "system"));
+  const theme = $derived(normalizeTheme(s?.theme ?? "graphite"));
   const vision = $derived((s?.color_vision ?? "standard") as ColourVision);
   const visionHelp = $derived(VISIONS.find((v) => v.value === vision)?.description ?? "");
 
@@ -82,9 +82,8 @@
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.appearance_card.title")}</StencilHeading>
-  <div class="settings-fields">
+<Section title={t("settings.appearance_card.title")} level={2} class="settings-card" data-part="appearance" tabindex={-1}>
+  <div>
     <div>
     <FieldRow label={t("settings.appearance_card.language")} help={t("settings.appearance_card.language_help")}>
       <div class="language">
@@ -118,9 +117,8 @@
         bind:checked={() => s?.high_contrast ?? false, (v) => save({ high_contrast: v })}
       />
     </FieldRow>
-    <!-- One row, like the other settings: the list of modes is in the select, and the
-         samples show the mode in use, since a pick applies at once. -->
-    <FieldRow class="vision-row" label={t("settings.appearance_card.colour_vision")} help={visionHelp}>
+    <!-- The samples show the mode in use, since a pick applies at once. -->
+    <FieldRow label={t("settings.appearance_card.colour_vision")} help={visionHelp}>
       <Select class="control-select" label={t("settings.appearance_card.colour_vision")} hideLabel items={VISIONS} {disabled} bind:value={() => vision, pickVision} />
     </FieldRow>
     <div class="samples" data-cvd-preview={vision} aria-label={t("settings.appearance_card.samples")}>
@@ -159,44 +157,45 @@
         "--sample-12": `${scaledSize(12, scale)}px`,
       }}
     >
-      <span class="qm-stencil sample-heading">{t("settings.appearance_card.sample_heading")}</span>
+      <span class="qm-heading sample-heading">{t("settings.appearance_card.sample_heading")}</span>
       <span class="sample-body">{t("settings.appearance_card.sample_body")}</span>
       <span class="qm-muted sample-small">{t("settings.appearance_card.sample_small")}</span>
     </div>
     </div>
   </div>
-</Panel>
+</Section>
 
 <style>
-  /* The samples close the Colour vision row, so the row's own line goes. */
-  :global(.qm-field-row.vision-row) {
-    padding-bottom: 0;
-    border-bottom: 0;
-  }
-
   /* The buttons go under the select, so it lines up with the ones below. */
   .language {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    align-items: flex-end;
+    align-items: flex-start;
+    gap: var(--qm-space-1);
+    min-width: 0;
+    font-size: var(--qm-text-12);
+  }
+
+  .pack {
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--qm-space-1);
   }
 
   .samples {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--qm-space-1);
-    padding: var(--qm-space-2) 0 var(--qm-space-3);
-    border-bottom: 1px solid var(--qm-border);
+    gap: var(--qm-space-1) var(--qm-space-4);
+    padding: var(--qm-space-1) 0;
   }
 
   .scale {
     display: grid;
-    grid-template-columns: 1fr 6ch;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--qm-space-2);
-    width: calc(var(--qm-detail-w) * 0.5);
-    max-width: 100%;
+    width: min(22em, 100%);
   }
 
   .scale input {
@@ -205,6 +204,7 @@
   }
 
   .value {
+    min-width: 6ch;
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
@@ -214,11 +214,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: var(--qm-space-1) var(--qm-space-3);
-    margin-top: var(--qm-space-2);
-    padding: var(--qm-space-2) var(--qm-space-3);
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    margin-top: var(--qm-space-1);
   }
 
   .sample .sample-heading {

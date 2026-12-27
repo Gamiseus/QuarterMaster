@@ -2,11 +2,25 @@ name = "AI hook"
 page = "Events, saves and the AI"
 order = 8
 section = "The AI hook: `QM.AI`"
-summary = "The Axis steered with QM.AI: snipers that pick out officers and radiomen and stay put, officers who stop to point out the enemy, a rush at the start of each wave, and tanks that hunt Allied vehicles."
+summary = "The Axis steered with QM.AI: snipers that pick out officers and radiomen, see through smoke and stay put, officers who stop to watch the enemy, a rush at the start of each wave, a section in formation that holds its fire, and tanks that hunt Allied vehicles."
 open = "ai.lua"
 aliases = ["ai", "ai-hook", "soldier-ai", "orders"]
 try_next = ["Give the snipers a rooftop: with a map type's rooftops, QM.Maps.rooftops() says where, and QM.AI.move sends them there.", "Have the Allies' medics hold by the wounded: QM.AI.hold(medic, 10) once one is within 30 px.", "Stop a hook in a battle with QM.AI.off(handle), the number QM.AI.on returned."]
 [[examples]]
 section = "The AI hook: `QM.AI`"
 block = 1
+file = "ai.lua"
+
+[[examples]]
+section = "Who sees whom: `QM.AI.on_sight`"
+block = 1
+file = "ai.lua"
+
+[[examples]]
+section = "Formations: `[formations]` and `QM.Formations`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "Formations: `[formations]` and `QM.Formations`"
+block = 2
 file = "ai.lua"

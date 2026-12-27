@@ -216,6 +216,50 @@ pub fn open_url(href: &str) -> QmResult<()> {
     )
 }
 
+/// Opens a file in the program Windows has for its kind. The caller says which kinds are safe.
+pub fn open_file(path: PathBuf) -> QmResult<()> {
+    on_sta_thread(
+        move || {
+            let file = HSTRING::from(path.as_os_str());
+            // SAFETY: the strings live through the call.
+            let code = unsafe { ShellExecuteW(None, None, &file, None, None, SW_SHOWNORMAL) };
+            // Values of 32 and below are errors.
+            match code.0 as isize {
+                33.. => Ok(()),
+                code => Err(windows::core::Error::new(
+                    E_FAIL,
+                    format!("ShellExecuteW returned {code}"),
+                )),
+            }
+        },
+        "Could not open the file.",
+    )
+}
+
+/// Opens a file in a program the user picked.
+pub fn open_file_in(program: PathBuf, path: PathBuf) -> QmResult<()> {
+    on_sta_thread(
+        move || {
+            let program = HSTRING::from(program.as_os_str());
+            let mut file = std::ffi::OsString::from("\"");
+            file.push(&path);
+            file.push("\"");
+            let file = HSTRING::from(file.as_os_str());
+            // SAFETY: the strings live through the call.
+            let code = unsafe { ShellExecuteW(None, None, &program, &file, None, SW_SHOWNORMAL) };
+            // Values of 32 and below are errors.
+            match code.0 as isize {
+                33.. => Ok(()),
+                code => Err(windows::core::Error::new(
+                    E_FAIL,
+                    format!("ShellExecuteW returned {code}"),
+                )),
+            }
+        },
+        "Could not open the file.",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,10 +283,5 @@ mod tests {
         ] {
             assert!(https_url(bad).is_none(), "{bad}");
         }
-    }
-
-    #[test]
-    fn filter_spec_joins_patterns() {
-        assert_eq!(filter_spec(&["zip".into(), "7z".into()]), "*.zip;*.7z");
     }
 }

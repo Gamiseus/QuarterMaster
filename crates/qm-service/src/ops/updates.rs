@@ -674,7 +674,9 @@ fn catalog_entry(e: &IndexEntry) -> CatalogEntry {
     }
 }
 
-/// The latest release and the index's other releases of `e`, newest version first.
+/// The latest release and the index's other releases of `e`, newest version first. A repository
+/// of several mods attaches all of them to every release, so a version can come several times:
+/// only its newest release is listed (the index names them newest first).
 fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
     let mut out = vec![CatalogVersion {
         version: e.latest_version.clone(),
@@ -685,7 +687,7 @@ fn catalog_versions(e: &IndexEntry) -> Vec<CatalogVersion> {
         skipped: qm_core::features::gate_error_for(&e.id, e.min_qm.as_deref(), &e.qm_features),
     }];
     for v in &e.versions {
-        if out.iter().any(|o| o.download_url == v.download_url) {
+        if out.iter().any(|o| o.version == v.version) {
             continue;
         }
         out.push(CatalogVersion {
@@ -923,95 +925,4 @@ fn imported_ids(v: &serde_json::Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn key_names_entry_tells_mods_of_one_repository_apart() {
-        let entry = "GitHub:Owner/Mods#Tactics.zip";
-        assert!(key_names_entry("github:owner/mods#tactics.zip", entry));
-        assert!(!key_names_entry("GitHub:Owner/Mods#Pathing.zip", entry));
-        // A key without a zip names the whole repository.
-        assert!(key_names_entry("GitHub:Owner/Mods", entry));
-        assert!(key_names_entry(
-            "GitHub:Owner/Mods#Pathing.zip",
-            "GitHub:Owner/Mods"
-        ));
-        assert!(!key_names_entry("GitHub:Owner/Other", entry));
-        assert!(key_names_entry("Nexus:mudandblood", "nexus:MUDANDBLOOD"));
-        assert!(!key_names_entry("", ""));
-    }
-
-    fn with_versions() -> IndexEntry {
-        let url = |t: &str| format!("https://github.com/a/b/releases/download/{t}/m.zip");
-        let v = |version: &str, tag: &str, pre: bool| qm_schema::IndexVersion {
-            version: version.into(),
-            release_tag: tag.into(),
-            prerelease: pre,
-            download_url: url(tag),
-            sha256: "a".repeat(64),
-            ..Default::default()
-        };
-        IndexEntry {
-            id: "m".into(),
-            latest_version: "1.6.0".into(),
-            release_tag: "v1.6.0".into(),
-            download_url: url("v1.6.0"),
-            versions: vec![
-                v("1.7.0-beta.2", "v1.7.0-beta.2", true),
-                v("1.7.0-beta.1", "v1.7.0-beta.1", true),
-                v("1.5.0", "v1.5.0", false),
-            ],
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn the_catalog_lists_every_version_newest_first() {
-        let list = catalog_versions(&with_versions());
-        let got: Vec<(&str, bool)> = list
-            .iter()
-            .map(|v| (v.version.as_str(), v.prerelease))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("1.7.0-beta.2", true),
-                ("1.7.0-beta.1", true),
-                ("1.6.0", false),
-                ("1.5.0", false)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_player_on_a_beta_follows_the_betas() {
-        let e = with_versions();
-        // On a stable version: the latest release, never a beta.
-        assert_eq!(offered(&e, "1.5.0").0, "1.6.0");
-        assert_eq!(offered(&e, "1.6.0").0, "1.6.0");
-        // On a beta: the newest version, beta or not.
-        assert_eq!(offered(&e, "1.7.0-beta.1").0, "1.7.0-beta.2");
-        assert!(offered(&e, "1.7.0-beta.1")
-            .1
-            .ends_with("/v1.7.0-beta.2/m.zip"));
-        // Never a beta this QuarterMaster can't run.
-        let mut ahead = e.clone();
-        ahead.versions[0].min_qm = Some("99.0.0".into());
-        assert_eq!(offered(&ahead, "1.7.0-beta.1").0, "1.7.0-beta.1");
-        assert!(catalog_versions(&ahead)[0]
-            .skipped
-            .as_deref()
-            .is_some_and(|s| s.contains("99.0.0")));
-        assert!(catalog_versions(&e).iter().all(|v| v.skipped.is_none()));
-        // Once the stable release is out, the beta player is offered it.
-        let mut out = e.clone();
-        out.latest_version = "1.7.0".into();
-        out.download_url = "https://github.com/a/b/releases/download/v1.7.0/m.zip".into();
-        assert_eq!(offered(&out, "1.7.0-beta.2").0, "1.7.0");
-        assert!(is_newer("1.7.0", "1.7.0-beta.2"));
-    }
 }

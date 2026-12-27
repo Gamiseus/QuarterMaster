@@ -9,5 +9,5 @@
   ],
   "description": "A faction's Lua for what the file can't express: run once, and on every soldier and weapon made.",
   "category": "Content",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0"
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { Badge, StencilHeading } from "../../../components/ui";
+  import { Badge, Section } from "../../../components/ui";
   import type { IntegrityVerifyResult, SecurityCapability, SecurityScanReport } from "../../../lib/bindings";
 
   interface Props {
@@ -33,8 +33,7 @@
 </script>
 
 <div class="security">
-  <section>
-    <StencilHeading level={3}>{t("mods.security_tab.static_scan")}</StencilHeading>
+  <Section title={t("mods.security_tab.static_scan")}>
     <p class="qm-muted">{t("mods.security_tab.quartermaster_reads_the_mod_s")}</p>
     {#if report.has_high_risk}
       <p><Badge tone="danger">{t("mods.security_tab.high_risk")}</Badge> {t("mods.security_tab.high_risk_text")}</p>
@@ -48,11 +47,10 @@
         {/each}
       </ul>
     {/if}
-  </section>
+  </Section>
 
   {#if report.findings.length > 0}
-    <section>
-      <StencilHeading level={3}>{t("mods.security_tab.findings")}</StencilHeading>
+    <Section title={t("mods.security_tab.findings")}>
       <ul class="findings">
         {#each report.findings as f, i (i)}
           <li>
@@ -64,11 +62,10 @@
           </li>
         {/each}
       </ul>
-    </section>
+    </Section>
   {/if}
 
-  <section>
-    <StencilHeading level={3}>{t("mods.security_tab.integrity")}</StencilHeading>
+  <Section title={t("mods.security_tab.integrity")}>
     <p class="qm-muted">{t("mods.security_tab.checks_that_the_mod_s")}</p>
     {#if integrity.is_pristine}
       <p class="qm-muted">{t("mods.security_tab.files_match_the_installed_version")}</p>
@@ -82,7 +79,7 @@
         </ul>
       {/each}
     {/if}
-  </section>
+  </Section>
 </div>
 
 <style>
@@ -90,18 +87,8 @@
   .security {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--qm-text-13) * 26)), 1fr));
-    gap: var(--qm-space-4) var(--qm-space-6);
+    gap: var(--qm-space-3);
     align-items: start;
-  }
-
-  .security section {
-    min-width: 0;
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
   }
 
   p {
@@ -140,7 +127,7 @@
     padding: var(--qm-space-2);
     overflow-x: auto;
     border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    background: var(--qm-code);
     white-space: pre-wrap;
   }
 </style>

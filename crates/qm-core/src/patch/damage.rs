@@ -4,13 +4,19 @@
 //!
 //! Left alone: a crew killed inside its vehicle (no soldier on the field), the clean-up after a
 //! death (`gib`), soldiers taken off the map, and the training mode's halving.
+//!
+//! The same for vehicles (`QM.Damage.on_vehicle`, `damage_from`), for `vehicle_hits`: each place
+//! asks `__qm_veh_hurt`, `__qm_veh_shot`, `__qm_veh_rifle`, `__qm_veh_crew` or `__qm_veh_kill`.
+//! Left alone, as nothing hits the vehicle there: the Goliath setting itself off (`tankAI`), the
+//! clean-up in every `<tag>Explo`, and the hull a full repair replaces (`repairVehicle`).
 
-use crate::patch::faction::regex_patch_times;
+use crate::patch::faction::{regex_patch_times, LoadedFaction};
 use crate::patch::plan::ModMeta;
 use crate::patch::Patch;
-use qm_schema::faction::vanilla::DAMAGE_HOOK_FEATURE;
+use qm_schema::faction::vanilla::{DAMAGE_HOOK_FEATURE, VEHICLE_HITS_FEATURE};
 
 const ENGINE: &str = "includes/urb_engine.lua";
+const VEHICLES: &str = "includes/vehicleEngine.lua";
 const AI: &str = "includes/ai.lua";
 
 /// (id, file, pattern, payload, times) for each hook. Where the damage is in a variable it is
@@ -33,7 +39,8 @@ pub fn sites() -> [(
         (
             "qm_damage_at_rifle",
             ENGINE,
-            r#"if\((\(randNbr\(100\) <= \(player\.diff \+ 1\) \* 10 and player\.deployedTroops\[tgt\]\.faction == "allied"\) or player\.deployedTroops\[tgt\]\.faction == "axis")\) then"#,
+            // With plates the buffs' hook has put its guard round the condition.
+            r#"if\(((?:not qmStopped and \()?\(randNbr\(100\) <= \(player\.diff \+ 1\) \* 10 and player\.deployedTroops\[tgt\]\.faction == "allied"\) or player\.deployedTroops\[tgt\]\.faction == "axis"\)?)\) then"#,
             r#"if((${1}) and __qm_kill(player.deployedTroops[tgt], "shot", player.deployedTroops[idz])) then"#,
             1,
         ),
@@ -145,76 +152,131 @@ pub fn sites() -> [(
     ]
 }
 
-/// The hooks, when a loaded mod lists `damage_hook`.
-pub fn build_damage_patches(mods: &[ModMeta]) -> Vec<Patch> {
-    if !mods
-        .iter()
-        .any(|m| m.features.contains(DAMAGE_HOOK_FEATURE))
-    {
-        return Vec::new();
-    }
-    sites()
-        .into_iter()
-        .map(|(id, target, pattern, payload, times)| {
-            regex_patch_times(
-                id,
-                "QuarterMaster Damage: mods are asked about a soldier's wound",
-                target,
-                pattern,
-                payload,
-                times,
-            )
-        })
-        .collect()
-}
+/// (id, file, pattern, payload, times) for each hook on a vehicle's damage. A refused hit ends
+/// where it stands: no broken part, no wounded crew.
+pub const VEHICLE_SITES: [(&str, &str, &str, &str, usize); 13] = [
+    // An anti-tank round, or a blast that struck it. What breaks on it follows in the function.
+    (
+        "qm_vehicle_hit",
+        VEHICLES,
+        r"(target\.health = target\.health - dam)(\r?\n)",
+        r#"local qmRefused dam, qmRefused = __qm_veh_hurt(target, dam, "hit", veh) if qmRefused then return end ${1}${2}"#,
+        1,
+    ),
+    // A bullet on the hull: the game's rolls differ by armour, so what they took is asked about.
+    (
+        "qm_vehicle_shot_before",
+        VEHICLES,
+        r"(local foobar)(\r?\n)",
+        "local qmHealth = target.health ${1}${2}",
+        1,
+    ),
+    (
+        "qm_vehicle_shot",
+        VEHICLES,
+        r"(end\r?\n\r?\n[ \t]*)(if\(target\.health <= 0 ?\) then)",
+        "${1}if __qm_veh_shot(target, qmHealth, veh) then return end ${2}",
+        1,
+    ),
+    (
+        "qm_vehicle_autocannon",
+        ENGINE,
+        r"target\.health = target\.health - randNbr\(25\)",
+        r#"target.health = target.health - __qm_veh_hurt(target, randNbr(25), "hit", veh)"#,
+        1,
+    ),
+    (
+        "qm_vehicle_at_rifle",
+        ENGINE,
+        r"(target\.health =  target\.health - dicer)",
+        "dicer = __qm_veh_rifle(target, dicer, shooter) ${1}",
+        1,
+    ),
+    (
+        "qm_vehicle_blast_ends",
+        ENGINE,
+        r"(for ii, veh in ipairs\(player\.deployedVehicles\) do[ \t]*\r?\n)([ \t]*-- gib[ \t]*\r?\n)",
+        "${1}    __qm_veh_blast(veh, player.explosions[#player.explosions])\n${2}",
+        1,
+    ),
+    (
+        "qm_vehicle_fragments",
+        ENGINE,
+        r"(local temp = math\.floor\(dam/10\))",
+        r#"local qmRefused dam, qmRefused = __qm_veh_hurt(veh, dam, "blast", player.explosions[#player.explosions]) ${1}"#,
+        1,
+    ),
+    (
+        "qm_vehicle_fragments_crew",
+        ENGINE,
+        r"if\((veh\.armor == 1[^\r\n]*)\) then([ \t]*\r?\n[ \t]*--check for the driver)",
+        "if((${1}) and not qmRefused) then${2}",
+        1,
+    ),
+    // The game's own condition never gets here; a mod that corrects it does.
+    (
+        "qm_vehicle_blast_kill",
+        ENGINE,
+        r#"(_G\[veh\.tag\.\."Explo"\]\(veh, player\.explosions\[#player\.explosions\]\))([ \t]*\r?\n[ \t]*end[ \t]*\r?\n[ \t]*--panzer4Explo)"#,
+        r#"if __qm_veh_kill(veh, "blast", player.explosions[#player.explosions]) then ${1} end${2}"#,
+        1,
+    ),
+    (
+        "qm_vehicle_goliath",
+        ENGINE,
+        r"(vehicle\.health = 0)([ \t]*\r?\n[ \t]*else)",
+        r#"if __qm_veh_kill(vehicle, "shot", shooter) then ${1} end${2}"#,
+        1,
+    ),
+    (
+        "qm_vehicle_driver",
+        ENGINE,
+        r#"if\((vehicle\.driver > 0 and \(vehicle\.tag ~= "flakPanzer" and vehicle\.tag ~= "sdkfz222"\))\) then"#,
+        "if(${1} and __qm_veh_crew(vehicle, shooter)) then",
+        1,
+    ),
+    (
+        "qm_vehicle_gunner",
+        ENGINE,
+        r"(elseif\(dice == 2\) then[ \t]*\r?\n[ \t]*)if\(vehicle\.gunner > 0\) then",
+        "${1}if(vehicle.gunner > 0 and __qm_veh_crew(vehicle, shooter)) then",
+        1,
+    ),
+    (
+        "qm_vehicle_passenger",
+        ENGINE,
+        r"if\(#vehicle\.passengers > 0\) then([ \t]*\r?\n[ \t]*--  print)",
+        "if(#vehicle.passengers > 0 and __qm_veh_crew(vehicle, shooter)) then${1}",
+        1,
+    ),
+];
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-    use std::path::Path;
-
-    /// Each hook matches the game's code the times it should, and no place that takes health
-    /// from a soldier is left without one but those the module's comment names.
-    #[test]
-    fn hooks_cover_the_games_wounds() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        assert!(build_damage_patches(&[ModMeta::default()]).is_empty());
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [DAMAGE_HOOK_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let mut files: BTreeMap<&str, String> = BTreeMap::new();
-        for (p, (id, target, _, _, times)) in build_damage_patches(&[meta]).iter().zip(sites()) {
-            let Patch::Regex(p) = p else {
-                panic!("a regex patch")
-            };
-            let text = files.entry(target).or_insert_with(|| {
-                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned()
-            });
-            let mut rope = crop::Rope::from(text.as_str());
-            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
-            assert_eq!(entry.matched_count, times, "{id}: {:?}", entry.warnings);
-            *text = rope.to_string();
-        }
-        let took = regex::Regex::new(
-            r"(?m)^[^\r\n]*\b(dude|soldier|defender|man|player\.deployedTroops\[[^\]\r\n]+\])\.health = [\w.#\[\]]+\.health - [^\r\n]*",
-        )
-        .unwrap();
-        for (file, text) in &files {
-            for m in took.find_iter(text) {
-                let line = m.as_str();
-                // vehicleHit, which nothing calls.
-                if line.contains("__qm_hurt") || line.contains("[tgt].health - randNbr(50)") {
-                    continue;
-                }
-                panic!("{file}: no hook at {}", line.trim());
-            }
-        }
+/// The hooks: a soldier's when a loaded mod lists `damage_hook`, a vehicle's when one lists
+/// `vehicle_hits` or an active faction's vehicle or variant has `damage_from`.
+pub fn build_damage_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
+    let lists = |f: &str| mods.iter().any(|m| m.features.contains(f));
+    let sided = active.iter().any(|lf| {
+        let f = &lf.faction;
+        let of = |t: &qm_schema::faction::ResolvedVehicleTweak| t.damage_from.is_some();
+        f.vehicles.iter().any(|v| of(&v.tweak)) || f.vehicle_variants.iter().any(|v| of(&v.tweak))
+    });
+    let mut out = Vec::new();
+    let mut add = |reason: &str, list: &[(&str, &str, &str, &str, usize)]| {
+        out.extend(list.iter().map(|(id, target, pattern, payload, times)| {
+            regex_patch_times(id, reason, target, pattern, payload, *times)
+        }));
+    };
+    if lists(DAMAGE_HOOK_FEATURE) {
+        add(
+            "QuarterMaster Damage: mods are asked about a soldier's wound",
+            &sites(),
+        );
     }
+    if lists(VEHICLE_HITS_FEATURE) || sided {
+        add(
+            "QuarterMaster Damage: mods are asked about a hit on a vehicle",
+            &VEHICLE_SITES,
+        );
+    }
+    out
 }

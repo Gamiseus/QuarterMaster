@@ -81,6 +81,7 @@ function opened(folder: string, key: string): StructureOpened {
   const game = (g: string) => (STRUCTURE_GLOBALS[g] && settings.game_exe_path ? gameItem(STRUCTURE_GLOBALS[g]) : null);
   const p = profilesOf(folder).get(k);
   const out: StructureOpened = {
+    hash: "",
     key: k,
     what: "game_image",
     image: null,
@@ -148,7 +149,7 @@ function save(folder: string, req: StructureSaveRequest): StructureSaved {
   if (!req.profile) {
     m.delete(key);
     writeFile(folder, m);
-    return { written: "", message: `Took [${key}] out of structures.toml.`, warnings: [], feature_added: null, profile: null };
+    return { hash: "", written: "", message: `Took [${key}] out of structures.toml.`, warnings: [], feature_added: null, profile: null };
   }
   for (const [i, z] of req.profile.zones.entries()) {
     for (const v of [z.cover, z.resist]) if (v !== null && (v < 0 || v > 100)) fail("invalid_input", `The profile was not saved: structures.toml.${key}.zones[${i}]: cover: a value from 0 to 100`);
@@ -160,7 +161,7 @@ function save(folder: string, req: StructureSaveRequest): StructureSaved {
   const added = addFeature(folder, "structures");
   let message = `Saved [${key}] to structures.toml: ${p.zones.length} zone${p.zones.length === 1 ? "" : "s"}.`;
   if (added) message += ' Added "structures" to mod.json, so a QuarterMaster too old to read the profiles skips the mod.';
-  return { written: profileText(p), message, warnings: [], feature_added: added ? "structures" : null, profile: clone(p) };
+  return { hash: "", written: profileText(p), message, warnings: [], feature_added: added ? "structures" : null, profile: clone(p) };
 }
 
 export const handlers: Handlers = {

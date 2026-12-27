@@ -13,8 +13,7 @@ import { applyAppearance } from "../settings/appearance";
 import { jobs } from "./jobs.svelte";
 import { toasts } from "./toasts.svelte";
 
-export type Page = "mods" | "saves" | "diagnostics" | "settings";
-export type Mode = "launcher" | "engine";
+export type Page = "mods" | "browse" | "patches" | "saves" | "diagnostics" | "settings";
 
 const STARTUP_POLL_MS = 250;
 
@@ -48,19 +47,12 @@ class AppStore {
   settings = $state<SettingsView | null>(null);
   page = $state<Page>("mods");
   startupDone = $state(false);
-  mode = $state<Mode>("launcher");
-  /** Asked before the screen changes; false keeps the current one (the Mod Engine's unsaved edits). */
-  leaveGuard: (() => Promise<boolean>) | null = null;
   #shownRecoveries = new Set<string>();
   #seq = 0;
 
-  /** Shows a screen, once the screen being left agrees. Returns false when it stayed. */
-  async goTo(mode: Mode, page?: Page): Promise<boolean> {
-    if (mode === this.mode && (page === undefined || page === this.page)) return true;
-    if (this.leaveGuard && !(await this.leaveGuard())) return false;
-    this.mode = mode;
-    if (page !== undefined) this.page = page;
-    return true;
+  /** Shows a page of the launcher. */
+  goTo(page: Page): void {
+    this.page = page;
   }
 
   async load(): Promise<void> {

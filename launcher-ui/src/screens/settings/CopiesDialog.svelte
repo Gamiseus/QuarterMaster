@@ -62,7 +62,7 @@
             <span class="when">{when(c)}</span>
             <span class="qm-muted meta">{t("settings.copies_dialog.size_files", { size: formatBytes(c.size_bytes), count: c.file_count })}</span>
             {#if c.contents.length > 0}
-              <span class="qm-muted meta in">{t("settings.copies_dialog.holds", { items: c.contents.join(", ") })}</span>
+              <span class="qm-muted meta in" title={t("settings.copies_dialog.holds", { items: c.contents.join(", ") })}>{t("settings.copies_dialog.holds", { items: c.contents.join(", ") })}</span>
             {/if}
           </div>
           <Button size="sm" variant="danger" aria-label={t("settings.copies_dialog.delete_copy", { when: when(c) })} onclick={() => ask(c)}>{t("common.delete")}</Button>

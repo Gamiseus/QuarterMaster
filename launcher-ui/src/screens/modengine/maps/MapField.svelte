@@ -3,6 +3,7 @@
   import { Button, IconButton } from "../../../components/ui";
   import { IconClose } from "../../../components/icons";
   import { getAt, startOf, type Field, type Json, type Obj, type Path } from "../../../lib/engine/mapedit";
+  import { editDoc } from "../../../lib/engine/editdoc";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
   import SchemaField from "./SchemaField.svelte";
 
@@ -16,8 +17,10 @@
 
   let { field, at, label, keep }: Props = $props();
 
+  const edits = editDoc(mapEdits);
+
   const table = $derived.by(() => {
-    const v = getAt(mapEdits.doc, at);
+    const v = getAt(edits.doc, at);
     return (v !== null && typeof v === "object" && !Array.isArray(v) ? v : {}) as Obj;
   });
   const names = $derived(Object.keys(table));
@@ -29,14 +32,14 @@
     const k = fresh.trim();
     if (k === "" || taken) return;
     const v = field.item ? startOf(field.item, undefined) : "";
-    mapEdits.set([...at, k], (v ?? "") as Json);
+    edits.set([...at, k], (v ?? "") as Json);
     fresh = "";
   }
   function remove(k: string) {
     const next = { ...table };
     delete next[k];
-    if (Object.keys(next).length === 0) mapEdits.unset(at, keep);
-    else mapEdits.set(at, next);
+    if (Object.keys(next).length === 0) edits.unset(at, keep);
+    else edits.set(at, next);
   }
 </script>
 

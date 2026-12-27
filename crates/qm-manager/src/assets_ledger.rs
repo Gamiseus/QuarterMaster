@@ -266,7 +266,8 @@ struct SlotAcc {
 }
 
 /// The slots a file with this folder, stem and kind fills, the way the autoloader resolves
-/// it: the same folder and name, else the same name in any folder, else a slot of its own.
+/// it: the same folder and name, else the same name in any folder (for an image not in another of
+/// `sprites`, `ui` and `cheevos`), else a slot of its own.
 fn slots_for(
     listing: Option<&VanillaAssetListing>,
     folder: &str,
@@ -292,6 +293,10 @@ fn slots_for(
         .with_stem(&stem_l)
         .filter(|a| AssetKind::of_path(&a.path) == Some(kind))
         .map(|a| a.cat_stem())
+        .filter(|c| {
+            kind != AssetKind::Image
+                || !qm_core::patch::loader::images_kept_apart(folder, folder_of(c))
+        })
         .collect();
     if by_name.is_empty() {
         (vec![own], false)

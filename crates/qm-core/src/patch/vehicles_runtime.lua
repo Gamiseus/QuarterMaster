@@ -7,7 +7,12 @@
 --                          deflect_behind = 0, swap = "kubel", call_signs = { ... } })
 --       tag: a vehicle's tag, or "all", "allied", "axis" (the tag's own setting wins)
 --   QM.Vehicles.swap(tag, "kubel" | "none" | { kubel = 2, none = 1 } | nil)
---   QM.Vehicles.spawn(tag, x, y)    a vehicle now, the game's way; returns it
+--   QM.Vehicles.spawn(tag, x, y[, { variant = id, side = "axis" }])   a vehicle now, the game's
+--       way; returns it. variant: this one of its variants, whatever its weight (false: none);
+--       side: it fights for that side
+--   QM.Vehicles.set(tag, { damage_from = { front = 0.5, side = 1, rear = 2 } })   how much of a
+--       hit's damage it takes from each side (feature vehicle_hits; damage_runtime.lua asks); a
+--       variant takes it too
 --   QM.Vehicles.get(tag), QM.Vehicles.deflect(vehicle), QM.Vehicles.STATS, QM.Vehicles.SPAWN
 --   QM.Vehicles.variant(tag, id, { weight = 1, name, images = { Body = <image>, Turret = ...,
 --     _husk = ... }, debris = { <image>, ... }, stats, scale, deflect, deflect_behind, call_signs })
@@ -57,6 +62,9 @@
 --       game's tanks) never drops them. The game's code asks __qm_dismount as one gets out.
 --       Those still in it when it is destroyed die with it: gibs = n of them in 100 are blown
 --       apart, the rest leave a body (25, as in the game's trucks).
+--   QM.Vehicles.set(tag, { machine_gun = { beam, tracer, casing, muzzle }, main_gun = { beam,
+--       muzzle } })   what the shots of its own guns look like (looks_runtime.lua; feature
+--       weapon_looks), and beam, tracer and casing on a turret's gun
 -- Each new vehicle is sent as the event vehicle_spawned(vehicle) once its numbers are set.
 do
   _G.QM = _G.QM or {}
@@ -108,6 +116,7 @@ do
       m2hb = { fn = "createMNB2Fifty", xy = true }, panzer4 = { fn = "spawnPanzer" },
       panther = { fn = "spawnPanther" }, tiger = { fn = "spawnTiger" }, stug = { fn = "spawnStug" },
       flakPanzer = { fn = "spawnFlakPanzer" }, wespe = { fn = "spawnWespe" },
+      priest = { fn = "spawnPriest" },
       puma = { fn = "spawnPuma" }, sdkfz = { fn = "spawnSdkfz" }, sdkfz2 = { fn = "spawnSDKFZ2" },
       sdkfz222 = { fn = "spawnSdkfz222" }, opel = { fn = "spawnOpel" }, kubel = { fn = "spawnKubel" },
       benz = { fn = "spawnBenz" }, bike = { fn = "spawnBike" }, horseCart = { fn = "spawnHorseCart" },
@@ -124,6 +133,11 @@ do
     V.GAME_DEFLECT = { tiger = 50, churchill = 50 }
 
     V.GROUPS = { all = true, allied = true, axis = true }
+
+    -- The vehicles with a main gun in a turret, which fixed_gun can fix in the hull. (Others have
+    -- a turret and rounds the game never fires, as the M20.)
+    V.TURRET_GUNS = { sherman = true, stuart = true, churchill = true, m10 = true, greyHound = true,
+      panzer4 = true, panther = true, tiger = true, puma = true }
 
     -- The wreck the game leaves for a vehicle whose wreck is not <tag>_husk: another
     -- vehicle's image.
@@ -250,6 +264,18 @@ do
       vr.built = true
     end
 
+    -- damage_from as a mod writes it, checked: { front, side, rear } of the ones given.
+    local function shares_of(t, who)
+      local out = {}
+      for k, v in pairs(type(t) == "table" and t or { [""] = t }) do
+        if (k == "front" or k == "side" or k == "rear") and type(v) == "number" and v >= 0 and v < math.huge then out[k] = v
+        else warn(tostring(who) .. ": damage_from is { front, side, rear }, each 0 or more; " .. tostring(k) .. " left out") end
+      end
+      local M = _G.QM.Damage
+      if M and next(out) then M.shares = true M.install() end
+      return out
+    end
+
     function V.variant(tag, id, keys)
       if type(tag) ~= "string" or type(id) ~= "string" or id == "" then warn("variant: a vehicle tag and an id") return false end
       keys = keys or {}
@@ -269,14 +295,18 @@ do
       for k, v in pairs(keys.scale or {}) do if V.STATS[k] and type(v) == "number" then vr.scale[k] = v end end
       if keys.deflect ~= nil then vr.deflect = tonumber(keys.deflect) end
       if keys.deflect_behind ~= nil then vr.deflect_behind = tonumber(keys.deflect_behind) end
+      if keys.damage_from ~= nil then vr.damage_from = shares_of(keys.damage_from, id) end
       if keys.call_signs ~= nil then vr.call_signs = keys.call_signs end
       if keys.overlays ~= nil then vr.overlays = V.overlays_of(keys.overlays, id) end
       if keys.fires ~= nil then vr.fires = V.fires_of(keys, id) end
       if keys.turrets ~= nil then vr.turrets = V.turrets_of(keys.turrets, id) end
       if keys.dismounts ~= nil then vr.dismounts = V.dismounts_of(keys.dismounts, id) end
       if keys.fixed_gun ~= nil then vr.fixed_gun = keys.fixed_gun == true end
+      V.read_guns(vr, keys, id)
       vr.built = false
       V.wrap()
+      -- One that comes while a battle is on may be what a save's wrecks and pieces are drawn as.
+      if V.begun then V.tidy() end
       return true
     end
 
@@ -392,7 +422,7 @@ do
             local d = p.deco[i]
             if type(d) == "table" and type(d.name) == "string" and d.name:sub(-5) == "_husk"
               and d.name ~= to and rawget(_G, to) ~= nil then
-              d.qmBase, d.name = d.qmBase or d.name, to
+              d.qmBase, d.name, d.qmOwn = d.qmBase or d.name, to, nil
             end
           end
         end
@@ -408,14 +438,14 @@ do
             if type(s) == "string" and s:find("_debris_?%d+$") then
               local mine = s:sub(1, #tag + 7) == tag .. "_debris"
               if art and mine and rawget(_G, art .. s:sub(#tag + 1)) then
-                q.sprite = art .. s:sub(#tag + 1)
+                q.qmBase, q.sprite = s, art .. s:sub(#tag + 1)
               elseif own and not mine then
                 n = n + 1
                 local to = own[((n - 1) % #own) + 1]
                 local img = rawget(_G, to)
                 if img ~= nil then
                   fit(img, rawget(_G, s))
-                  q.sprite = to
+                  q.qmBase, q.sprite = s, to
                 end
               end
             end
@@ -427,11 +457,14 @@ do
 
     function V.get(tag)
       local s = V.sets[tag]
-      if not s then return nil end
+      if not s then
+        if not (V.swaps[tag] or V.wrecks[tag] or V.debris[tag]) then return nil end
+        s = { stats = {}, scale = {} }
+      end
       local copy = { stats = {}, scale = {}, deflect = s.deflect, deflect_behind = s.deflect_behind,
-        call_signs = s.call_signs, swap = V.swaps[tag], wreck = V.wrecks[tag] and V.wrecks[tag].name,
+        damage_from = s.damage_from, call_signs = s.call_signs, swap = V.swaps[tag], wreck = V.wrecks[tag] and V.wrecks[tag].name,
         debris = V.debris[tag], overlays = s.overlays, fires = s.fires, turrets = s.turrets,
-        dismounts = s.dismounts, fixed_gun = s.fixed_gun }
+        dismounts = s.dismounts, fixed_gun = s.fixed_gun, machine_gun = s.machine_gun, main_gun = s.main_gun }
       for k, v in pairs(s.stats) do copy.stats[k] = v end
       for k, v in pairs(s.scale) do copy.scale[k] = v end
       return copy
@@ -450,8 +483,12 @@ do
       for k, v in pairs(t.scale or {}) do
         if V.STATS[k] and type(v) == "number" then s.scale[k] = v else warn(tag .. ": scale." .. tostring(k) .. " left out") end
       end
+      if t.weight ~= nil then
+        if V.GROUPS[tag] then warn("weight: one vehicle at a time, not " .. tag) else V.base(tag, t.weight) end
+      end
       if t.deflect ~= nil then s.deflect = tonumber(t.deflect) end
       if t.deflect_behind ~= nil then s.deflect_behind = tonumber(t.deflect_behind) end
+      if t.damage_from ~= nil then s.damage_from = shares_of(t.damage_from, tag) end
       if t.call_signs ~= nil then
         s.call_signs = (type(t.call_signs) == "table" and #t.call_signs > 0) and t.call_signs or nil
       end
@@ -472,6 +509,7 @@ do
       if t.turrets ~= nil then s.turrets = V.turrets_of(t.turrets, tag, mod_id) end
       if t.dismounts ~= nil then s.dismounts = V.dismounts_of(t.dismounts, tag) end
       if t.fixed_gun ~= nil then s.fixed_gun = t.fixed_gun == true end
+      V.read_guns(s, t, tag)
       if t.fires ~= nil then
         s.fires = V.fires_of(t, tag, mod_id)
       elseif t.muzzle ~= nil then
@@ -486,8 +524,8 @@ do
     -- is set on its own.
     function V.apply(veh)
       if type(veh) ~= "table" then return end
-      if veh.qmVariant == nil then
-        local vr = pick_variant(veh.tag)
+      if veh.qmVariant == nil and V.wanted ~= false then
+        local vr = V.wanted or pick_variant(veh.tag)
         if vr then
           if not vr.built then V.build_art(vr) end
           veh.qmVariant, veh.qmArt = vr.id, vr.art
@@ -523,7 +561,7 @@ do
       -- Its main gun fixed in the hull, as the game's StuG has it.
       local fixed
       for _, l in ipairs(ls) do if l.fixed_gun ~= nil then fixed = l.fixed_gun end end
-      if fixed and (tonumber(veh.turret) or 0) > 0 and (tonumber(veh.cannonAmmo) or 0) > 0 then
+      if fixed and V.TURRET_GUNS[veh.tag] and (tonumber(veh.turret) or 0) > 0 and (tonumber(veh.cannonAmmo) or 0) > 0 then
         veh.turret, veh.bodyGun, veh.turretSpeed, veh.qmFixedGun = 0, 1, 0, true
         if (tonumber(veh.pivotSpeed) or 0) <= 0 then veh.pivotSpeed = 0.2 end
         veh.turretCurrentAngle = veh.rotation
@@ -665,10 +703,19 @@ do
       return d, b
     end
 
+    -- How much of a hit's damage a vehicle takes from a side: the most specific layer that says.
+    function V.damage_from(veh, side)
+      local share = 1
+      for _, l in ipairs(side and layers(veh.tag, veh.faction, veh.qmVariant) or {}) do
+        share = l.damage_from and l.damage_from[side] or share
+      end
+      return share
+    end
+
     -- The game asks this where it used to check for a Tiger or Churchill: true when the hit
     -- goes in. Front or behind is the game's own shooterBehind, asked only for a vehicle that
-    -- deflects and a soldier who fired (it prints an error for an explosion with no shooter,
-    -- such as a barrage's, which counts as from the front). A top-attack round's explosion
+    -- deflects and with a shooter or the direction of the shot (it prints an error for an
+    -- explosion with neither, which counts as from the front). A top-attack round's explosion
     -- always goes in: it hits the top.
     _G.__qm_veh_struck = function(veh, shooter)
       local d, b = V.deflect(veh)
@@ -677,7 +724,7 @@ do
       if G and type(G.topAttackNow) == "function" and G.topAttackNow() then return true end
       local sb = rawget(_G, "shooterBehind")
       local behind = false
-      if type(shooter) == "table" and type(sb) == "function" then behind = sb(veh, shooter) and true or false end
+      if (type(shooter) == "table" or type(shooter) == "number") and type(sb) == "function" then behind = sb(veh, shooter) and true or false end
       local chance = behind and b or d
       if chance <= 0 then return true end
       if chance >= 100 then return false end
@@ -700,11 +747,11 @@ do
     -- Asked first when a rifle or machine-gun round hits a vehicle: a vehicle with a
     -- small_arms_kill is destroyed when it comes up (the Goliath rolls its own in the game's
     -- code, so it is left to that).
-    _G.__qm_small_arms_kill = function(veh)
+    _G.__qm_small_arms_kill = function(veh, shooter)
       if type(veh) ~= "table" or veh.tag == nil or veh.tag == "goliath" then return false end
       if (tonumber(veh.qmSmallArmsKill) or 0) <= 0 then return false end
       if _G.__qm_veh_chance(veh, "qmSmallArmsKill", 0) then
-        veh.health = 0
+        if not __qm_veh_kill or __qm_veh_kill(veh, "shot", shooter) then veh.health = 0 end
         return true
       end
       return false
@@ -741,6 +788,21 @@ do
       end end)
     end
 
+    -- One of the game's own (`only`: of this tag) that nothing comes in place of: it is there for
+    -- the game's next lines, which change the last vehicle in the list, and gone after.
+    local function gone(orig, only, ...)
+      local list = _G.player and _G.player.deployedVehicles
+      local before = type(list) == "table" and #list or 0
+      local r = orig(...)
+      local v = type(list) == "table" and #list > before and list[#list]
+      if type(v) == "table" and (not only or v.tag == only) then
+        v.qmGone = true
+        v.hidden = 1
+        V.wrap_cleanup()
+      end
+      return r
+    end
+
     function V.wrap_spawn(tag)
       local sp = V.SPAWN[tag]
       if not sp or V.wrapped[tag] then return end
@@ -750,19 +812,10 @@ do
         V.originals[tag] = orig
         return function(...)
           local w = V.swaps[tag]
-          local to = w and pick(w) or tag
+          -- V.swapping: a Tiger sent for a bike sends a bike of its own early in the Campaign.
+          local to = w and V.swapping ~= tag and pick(w) or tag
           if to == tag or to == nil then return orig(...) end
-          if to == "none" then
-            local r = orig(...)
-            local list = _G.player and _G.player.deployedVehicles
-            local v = type(list) == "table" and list[#list]
-            if type(v) == "table" and v.tag == tag then
-              v.qmGone = true
-              v.hidden = 1
-              V.wrap_cleanup()
-            end
-            return r
-          end
+          if to == "none" then return gone(orig, tag, ...) end
           local other = V.SPAWN[to]
           if not other or (other.xy or false) ~= (sp.xy or false) then
             warn_once("swap:" .. tag .. ">" .. tostring(to), tag .. " can't be swapped for " .. tostring(to))
@@ -771,7 +824,14 @@ do
           -- A swapped-to vehicle that is swapped itself spawns as it is, so swaps never loop.
           local fn = V.swaps[to] and V.originals[to] or rawget(_G, other.fn)
           if type(fn) ~= "function" then return orig(...) end
-          return fn(...)
+          local list = _G.player and _G.player.deployedVehicles
+          local before, outer = type(list) == "table" and #list, V.swapping
+          V.swapping = tag
+          local r = fn(...)
+          V.swapping = outer
+          -- The game holds some vehicles back early in the Campaign: then nothing comes.
+          if before and #list == before then return gone(orig, nil, ...) end
+          return r
         end
       end)
     end
@@ -817,8 +877,9 @@ do
         end
       end
       local W, H = V.ROOM[1], V.ROOM[2]
+      local lowest = (type(__qm_h) == "function" and __qm_h() or 720) - 60
       local function free(x, y)
-        if y < 60 or y > 660 then return false end
+        if y < 60 or y > lowest then return false end
         for _, o in ipairs(list) do
           if o ~= veh and type(o) == "table" and type(o.x) == "number" and type(o.y) == "number"
               and math.abs(o.x - x) < W and math.abs(o.y - y) < H then
@@ -872,20 +933,47 @@ do
     end
 
     -- A vehicle now, as the game spawns it (its spawn function, with every mod's settings).
-    function V.spawn(tag, x, y)
+    function V.spawn(tag, x, y, opts)
+      opts = type(opts) == "table" and opts or {}
       local sp = V.SPAWN[tag]
+      local wanted = opts.variant
+      if wanted then
+        wanted = V.byVariant[wanted]
+        if not wanted or wanted.of ~= tag then
+          local ids = {}
+          for _, vr in ipairs(V.variants[tag] or {}) do ids[#ids + 1] = vr.id end
+          warn("spawn: " .. tostring(opts.variant) .. " is not a variant of " .. tostring(tag) .. "; it has " .. (#ids > 0 and table.concat(ids, ", ") or "none"))
+          return nil
+        end
+      end
+      if opts.side ~= nil and opts.side ~= "allied" and opts.side ~= "axis" then warn("spawn: side is allied or axis, not " .. tostring(opts.side)) return nil end
       if not sp then warn("spawn: " .. tostring(tag) .. " has no spawn function") return nil end
       local fn = rawget(_G, sp.fn)
       local list = _G.player and _G.player.deployedVehicles
       if type(fn) ~= "function" or type(list) ~= "table" then return nil end
       local before = #list
-      if sp.xy then fn(x or 0, y or 0) else fn() end
+      if wanted ~= nil or opts.side then V.wrap() end
+      V.wanted, V.side = wanted, opts.side
+      local ok, err = pcall(fn, x or sp.xy and 0 or nil, y or sp.xy and 0 or nil)
+      V.wanted, V.side = nil, nil
+      if not ok then error(err, 0) end
       if #list <= before then return nil end
       local v = list[#list]
+      if v.qmGone then return nil end
       if not sp.xy and x then v.x = x end
       if not sp.xy and y then v.y = y v.targety = y end
       if (x or y) and not V.fixed(v) then pcall(V.settle, v) end
       return v
+    end
+
+    -- A new vehicle on the other side: it looks and drives that way, and is as visible as that
+    -- side's are (the player sees his own; the enemy's show once spotted).
+    function V.join(veh, side)
+      local turned = math.rad(side == "allied" and 270 or 90)
+      veh.faction, veh.rotation, veh.intendedRotation = side, turned, turned
+      veh.turretCurrentAngle, veh.turretTargetAngle = turned, turned
+      veh.flagged = side == "allied" and 100 or 0
+      if tonumber(veh.x) then veh.targetx = veh.x end
     end
 
     -- standarize ends every spawn: the vehicle's numbers are set there, once.
@@ -896,6 +984,7 @@ do
           local r = orig(veh, ...)
           if type(veh) == "table" and not veh.qmMade then
             veh.qmMade = true
+            if V.side and V.side ~= veh.faction then V.join(veh, V.side) end
             local ok, err = pcall(V.apply, veh)
             if not ok then warn("a " .. tostring(veh.tag) .. ": " .. tostring(err)) end
             if not V.fixed(veh) then
@@ -908,6 +997,7 @@ do
           return r
         end end)
       end
+      if V.looks then V.wrap_shells() end
       for tag in pairs(V.swaps) do V.wrap_spawn(tag) end
       for tag in pairs(V.variants) do V.wrap_explo(tag) end
       for tag in pairs(V.wrecks) do V.wrap_explo(tag) end
@@ -1146,11 +1236,17 @@ do
       end
     end
 
-    -- The top layer: over every vehicle, after the last is drawn.
-    _G.__qm_veh_parts_top = function()
+    -- The top layer: over every vehicle, after the last is drawn. With the vehicles' layer taken
+    -- (QM.Draw), over those it drew; QM.Draw.run gives a list of its own after that.
+    _G.__qm_veh_parts_top = function(list)
       local p = _G.player
-      if type(p) ~= "table" or type(p.deployedVehicles) ~= "table" then return end
-      for _, veh in ipairs(p.deployedVehicles) do
+      local drawn = _G.QM.Draw and _G.QM.Draw.drawn
+      if not list then
+        list = drawn and drawn.vehicles or (type(p) == "table" and p.deployedVehicles)
+        if drawn then drawn.tops = true end
+      end
+      if type(list) ~= "table" then return end
+      for _, veh in ipairs(list) do
         if (tonumber(veh.flagged) or 0) > 0 or veh.faction == "allied" then _G.__qm_veh_parts(veh, "top") end
       end
     end
@@ -1175,6 +1271,77 @@ do
         end
       end
       return nil
+    end
+
+    -- What its own guns' shots look like, as a mod writes it (machine_gun, main_gun), checked.
+    function V.read_guns(s, t, who)
+      local L = _G.QM.Looks
+      for _, k in ipairs({ "machine_gun", "main_gun" }) do
+        if t[k] ~= nil and L then
+          s[k] = L.gun(t[k], who .. ": " .. k)
+          L.use()
+          V.looks = true
+        end
+      end
+    end
+    local function gun_look(veh, k)
+      if not V.looks or type(veh) ~= "table" then return nil end
+      local ls = layers(veh.tag, veh.faction, veh.qmVariant)
+      for i = #ls, 1, -1 do if ls[i][k] then return ls[i][k] end end
+    end
+    -- The tracer of the vehicle whose round just missed: the turret's whose round lands, else its
+    -- machine gun's.
+    function V.tracer(veh)
+      local L = _G.QM.Looks
+      return L.read_tracer(V.landing_gun or gun_look(veh, "machine_gun"))
+    end
+    -- One of the game's machine guns on a vehicle fired: its casing (true: dropped here), and its
+    -- beam once the game rolled the hit. index: the target's place in the list the vehicle's
+    -- vehicleTarget says.
+    _G.__qm_veh_casing = function(veh)
+      local m = gun_look(veh, "machine_gun")
+      if not (m and m.casing) then return false end
+      _G.QM.Looks.draw_casing(m.casing, veh.x, veh.y, math.rad(random(360)))
+      return true
+    end
+    _G.__qm_veh_mg = function(veh, index, hit)
+      local m = gun_look(veh, "machine_gun")
+      if not (m and m.beam) then return end
+      local target = (veh.vehicleTarget == 0 and player.deployedTroops or player.deployedVehicles)[index]
+      if type(target) ~= "table" then return end
+      local L = _G.QM.Looks
+      local x, y = L.muzzle(veh.x, veh.y, target, 45, m.muzzle)
+      L.draw_shot(m.beam, x, y, target, hit)
+    end
+    -- The main gun's: to the spot the shell is on its way to, or to its target.
+    local function main_beam(veh, spot, hit)
+      local m = gun_look(veh, "main_gun")
+      if not (m and m.beam) or type(spot) ~= "table" or not tonumber(spot.x) then return end
+      local L = _G.QM.Looks
+      local x, y = L.muzzle(veh.x, veh.y, spot, 80, m.muzzle)
+      L.draw_shot(m.beam, x, y, spot, hit)
+    end
+    function V.wrap_shells()
+      if V.shells_wrapped or type(rawget(_G, "vehicleMainGunExplo")) ~= "function" then return end
+      V.shells_wrapped = true
+      wrap("vehicleMainGunExplo", function(orig) return function(veh, ...)
+        local list = player.delayedAction
+        local n = #list
+        local r = { orig(veh, ...) }
+        local a = list[n + 1]
+        if a and a.action ~= "crediting" and tonumber(a.arg1) and tonumber(a.arg2) then main_beam(veh, { x = a.arg1, y = a.arg2 }, true) end
+        return (table.unpack or unpack)(r)
+      end end)
+      wrap("vehicleTracer", function(orig) return function(veh, tgt, ...)
+        local n = #player.topParticles
+        local r = { orig(veh, tgt, ...) }
+        local t = player.topParticles[n + 1]
+        if t and t.typez == "tankTracer" and gun_look(veh, "main_gun") then
+          main_beam(veh, t, false)
+          t.alpha, t.lifeSpan = 0, 0
+        end
+        return (table.unpack or unpack)(r)
+      end end)
     end
 
     local atan2 = math.atan2 or math.atan
@@ -1263,7 +1430,7 @@ do
       if r == true then
         if type(veh) == "table" then quiet[veh] = nil end
         a.action = "crediting"
-      end
+      else main_beam(veh, a.arg2, a.action ~= "pak36Miss") end
     end
 
     -- Turrets: a tree on a vehicle. Each sits on the body, on the game's turret or on another
@@ -1301,7 +1468,12 @@ do
         warn(label .. ": gun.crew \"" .. tostring(crew) .. "\" is not gunner, driver, any or none; gunner")
         crew = nil
       end
-      return { fires = fires, flame = flame, crew = crew or "gunner", mod = mod_id, damage = tonumber(g.damage) or 100, burst = burst,
+      local L, look = _G.QM.Looks, nil
+      if L and (g.beam or g.tracer or g.casing) then
+        look = L.gun({ beam = g.beam, tracer = g.tracer, casing = g.casing }, label .. ".gun")
+        L.use()
+      end
+      return { look = look, fires = fires, flame = flame, crew = crew or "gunner", mod = mod_id, damage = tonumber(g.damage) or 100, burst = burst,
         interval = tonumber(g.interval) or 0.12, reload = tonumber(g.reload) or (fires and 4 or 1.5),
         ammo = ammo and ammo >= 1 and ammo or nil, muzzle = pair(g.muzzle, "muzzle", label) or { 0, 0 },
         cone = math.rad(tonumber(g.cone) or 10), sound = type(g.sound) == "string" and g.sound or nil }
@@ -1395,7 +1567,7 @@ do
 
     local function state_of(veh)
       local st = tstate[veh]
-      if not st then st = { by = {}, ordered = {} } tstate[veh] = st end
+      if not st then st = { by = {}, ordered = {}, seen = setmetatable({}, { __mode = "k" }) } tstate[veh] = st end
       return st
     end
 
@@ -1449,6 +1621,27 @@ do
       return true
     end
 
+    -- Whether the vehicle's crew can see u, by the game's own lines of sight for a vehicle: past
+    -- one building's wall, but not through a house, a rock or a wood. Asked twice a second for each.
+    local function sees(veh, st, u, t)
+      local s = st.seen[u]
+      if not s or t - s.at >= 0.5 then
+        local f = rawget(_G, is_vehicle(u) and "los3" or "los2")
+        local ok, clear = true, true
+        if type(f) == "function" then ok, clear = pcall(f, veh, u) end
+        if not ok then warn_once("sight:" .. tostring(clear), "a turret's line of sight: " .. tostring(clear)) clear = true end
+        s = { at = t, clear = clear and true or false }
+        st.seen[u] = s
+      end
+      return s.clear
+    end
+    -- A thrown ordnance goes over what stands between.
+    local function lobs(g)
+      local G = g.fires and _G.QM.Ordnance
+      local o = G and G.find and G.find(g.fires, g.mod)
+      return o ~= nil and G.flat ~= nil and not G.flat(o)
+    end
+
     -- A turret's target: one a mod's Lua gave it (QM.Vehicles.aim), its parent turret's (for
     -- one that points as its parent does), one QM.AI ordered the vehicle to fire at, the vehicle's own machine gun's, else the nearest it can take (looked
     -- for twice a second).
@@ -1458,6 +1651,8 @@ do
       -- A gun that points as its turret does fires at what that turret turned to.
       local pt = c.aims == "parent" and st.by[c.parent] and st.by[c.parent].target
       if pt and can_take(veh, c, ts, pt) then return pt end
+      local over = c.gun and lobs(c.gun)
+      local function takes(u) return can_take(veh, c, ts, u) and (over or sees(veh, st, u, t)) end
       local AI = _G.QM and _G.QM.AI
       local ai = AI and AI.orders and AI.orders[veh]
       if ai and type(ai.target) == "table" and can_take(veh, c, ts, ai.target) then return ai.target end
@@ -1466,17 +1661,17 @@ do
       if id and id > 0 then
         local list = (tonumber(veh.vehicleTarget) or 0) == 0 and p.deployedTroops or p.deployedVehicles
         local u = type(list) == "table" and list[id] or nil
-        if u and can_take(veh, c, ts, u) then return u end
+        if u and takes(u) then return u end
       end
-      if ts.target and t - (ts.scanAt or -1e9) < 0.5 and can_take(veh, c, ts, ts.target) then return ts.target end
+      if ts.target and t - (ts.scanAt or -1e9) < 0.5 and takes(ts.target) then return ts.target end
       ts.scanAt = t
       local best, bd = nil, math.huge
       for _, list in ipairs({ c.targets ~= "vehicles" and p.deployedTroops or {}, c.targets ~= "soldiers" and p.deployedVehicles or {} }) do
         for _, u in ipairs(list) do
-          if can_take(veh, c, ts, u) then
+          if type(u) == "table" and type(u.x) == "number" and type(u.y) == "number" then
             local dx, dy = u.x - ts.x, u.y - ts.y
             local d = dx * dx + dy * dy
-            if d < bd then best, bd = u, d end
+            if d < bd and takes(u) then best, bd = u, d end
           end
         end
       end
@@ -1518,7 +1713,8 @@ do
       if type(p) ~= "table" or type(add) ~= "function" then return end
       if shell and type(p.particles) == "table" then
         local s = {}
-        if pcall(add, s, "shell", x, y, math.rad(random(360))) then
+        if type(shell) == "string" or type(shell) == "table" then _G.QM.Looks.draw_casing(shell, x, y, math.rad(random(360)))
+        elseif pcall(add, s, "shell", x, y, math.rad(random(360))) then
           s.velocity = (tonumber(s.velocity) or 0) + 50
           table.insert(p.particles, s)
         end
@@ -1538,7 +1734,8 @@ do
     local function mg_round(veh, c, ts, u, x, y)
       local p = _G.player or {}
       play_sound(veh, c.gun.sound)
-      muzzle_effects(x, y, ts.a, true)
+      local look = c.gun.look
+      muzzle_effects(x, y, ts.a, look and look.casing or true)
       veh.flagged = (tonumber(p.bcModNight) == 1) and 5 or 15
       p.gunTension, p.tension = 30, 30
       if p.gameType ~= 1 then
@@ -1558,13 +1755,14 @@ do
         if dist < 400 then dice = dice - 15 elseif dist < 1200 then dice = dice - 1 end
       end
       local hit = dice < (tonumber(veh.skill) or 50)
+      if look and look.beam then _G.QM.Looks.draw_shot(look.beam, x, y, u, hit) end
       if vehicle and hit then
         local f = rawget(_G, "vehicleHitBySmallArms")
         if type(f) == "function" then pcall(f, veh, u) end
         return
       end
       V.landing[#V.landing + 1] = { veh = veh, u = u, hit = hit, vehicle = vehicle, angle = ts.a,
-        damage = c.gun.damage, at = V.ttime + dist / 1000 }
+        damage = c.gun.damage, look = look, at = V.ttime + dist / 1000 }
     end
 
     local function index_of(list, x)
@@ -1680,7 +1878,7 @@ do
         ts.a = ts.rest + (c.aims == "target" and ts.rel or 0)
         local g = c.gun
         if g and ts.target and can_fire(veh, g.crew) and t >= (ts.next or 0) and (ts.ammo == nil or ts.ammo > 0)
-          and V.bears(ts, g, ts.target) then
+          and V.bears(ts, g, ts.target) and (lobs(g) or sees(veh, st, ts.target, t)) then
           if (ts.left or 0) <= 0 then ts.left = roll(g.burst) or 1 end
           if V.turret_shot(veh, c, ts, ts.target) then
             ts.left = ts.left - 1
@@ -1719,7 +1917,11 @@ do
           if V.ttime >= r.at then due[#due + 1] = r else keep[#keep + 1] = r end
         end
         V.landing = keep
-        for _, r in ipairs(due) do land(r) end
+        for _, r in ipairs(due) do
+          V.landing_gun = r.look
+          land(r)
+          V.landing_gun = nil
+        end
       end
     end
 
@@ -1783,20 +1985,29 @@ do
       return false
     end
 
-    -- A save from when a variant's mod was loaded: its vehicles and wrecks drawn as the
-    -- game's while that mod is not.
+    -- A save names a variant's images, which this start of the game may not have built: those of
+    -- every variant are, also of one with no vehicle left but a wreck or pieces in the air. What
+    -- is of a mod not loaded is drawn as the game's, and its own again once the mod adds it.
+    local function own_or_games(list, field)
+      for _, d in ipairs(type(list) == "table" and list or {}) do
+        if type(d) == "table" and d.qmBase then
+          local own = d.qmOwn or d[field]
+          if rawget(_G, own) ~= nil then d[field], d.qmOwn = own, nil
+          else d[field], d.qmOwn = d.qmBase, own end
+        end
+      end
+    end
     function V.tidy()
       local p = _G.player
       if type(p) ~= "table" then return end
+      for _, vr in pairs(V.byVariant) do if not vr.built then V.build_art(vr) end end
       for _, v in ipairs(type(p.deployedVehicles) == "table" and p.deployedVehicles or {}) do
-        if type(v) == "table" and v.qmArt and rawget(_G, v.qmArt .. "Body") == nil then
-          local vr = v.qmVariant and V.byVariant[v.qmVariant]
-          if vr then V.build_art(vr) else v.qmArt, v.qmVariant = nil, nil end
-        end
+        local vr = type(v) == "table" and v.qmVariant and V.byVariant[v.qmVariant]
+        if vr then v.qmArt = v.qmArt or vr.art
+        elseif type(v) == "table" and v.qmArt and rawget(_G, v.qmArt .. "Body") == nil then v.qmArt = nil end
       end
-      for _, d in ipairs(type(p.deco) == "table" and p.deco or {}) do
-        if type(d) == "table" and d.qmBase and rawget(_G, d.name) == nil then d.name = d.qmBase end
-      end
+      own_or_games(p.deco, "name")
+      own_or_games(p.particles, "sprite")
     end
 
     -- The game's functions may not be loaded yet when a mod sets something: wrap them once a
@@ -1819,9 +2030,52 @@ do
           for _, vr in ipairs(list) do V.build_art(vr) end
         end
         V.landing = {}
+        V.swapping = nil
+        V.begun = true
         V.tidy()
       end, "qm:vehicles")
       E.on("game_loaded", function() V.tidy() end, "qm:vehicles")
+    end
+
+    -- A mod's [[vehicle_variants]] in qm.toml, checked by the loader: { root, list }, its files
+    -- under root.
+    function V.load_variants(mod_id, t)
+      local D = _G.QM.Data
+      local function path(rel) return t.root .. "/" .. rel end
+      local function look(g)
+        if type(g) ~= "table" then return g end
+        local out = {}
+        for k, v in pairs(g) do
+          if (k == "tracer" or k == "casing") and type(v) == "table" and v.image then v = { image_file = path(v.image), scale = v.scale, colour = v.colour } end
+          out[k] = v
+        end
+        return out
+      end
+      local function files(list)
+        if not list then return nil end
+        local out = {}
+        for i, o in ipairs(list) do
+          local c = {}
+          for k, v in pairs(o) do c[k] = v end
+          c.file, c.image_file, c.gun = nil, o.file and path(o.file), look(o.gun)
+          out[i] = c
+        end
+        return out
+      end
+      for _, vr in ipairs(t.list or {}) do
+        local keys = {}
+        for k, v in pairs(vr) do keys[k] = v end
+        keys.images, keys.debris = {}, nil
+        for part, rel in pairs(vr.parts or {}) do keys.images[part] = D.image(path(rel)) end
+        for _, rel in ipairs(vr.debris or {}) do
+          keys.debris = keys.debris or {}
+          keys.debris[#keys.debris + 1] = D.image(path(rel))
+        end
+        keys.overlays, keys.turrets, keys.machine_gun = files(vr.overlays), files(vr.turrets), look(vr.machine_gun)
+        -- As in the game's own: the vehicle still comes as itself unless [vehicles] says how often.
+        if V.bases[vr.of] == nil then V.bases[vr.of] = 1 end
+        V.variant(vr.of, vr.id, keys)
+      end
     end
 
     -- From a mod's [vehicles] in qm.toml: tag (or all, allied, axis) -> its settings.

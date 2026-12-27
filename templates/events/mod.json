@@ -9,11 +9,12 @@
   ],
   "description": "Code that answers a battle starting, a new wave, a save, a load, kills, promotions and the battle's result, without patching the game's lines.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "events",
     "vehicles",
     "conditions",
+    "condition_keys",
     "combat_events",
     "vehicle_wrecks",
     "civilians",

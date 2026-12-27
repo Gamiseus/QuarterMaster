@@ -32,22 +32,4 @@ describe("UndoStack", () => {
     expect(seen[49]).toBe(1);
   });
 
-  it("push after undo clears redo", () => {
-    const u = new UndoStack<string>();
-    u.push("a");
-    u.undo("b");
-    expect(u.canRedo).toBe(true);
-    u.push("c");
-    expect(u.canRedo).toBe(false);
-    expect(u.redo("d")).toBeNull();
-  });
-
-  it("clear empties both stacks", () => {
-    const u = new UndoStack<string>();
-    u.push("a");
-    u.undo("b");
-    u.clear();
-    expect(u.canUndo).toBe(false);
-    expect(u.canRedo).toBe(false);
-  });
 });

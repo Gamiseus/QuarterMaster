@@ -1,5 +1,6 @@
 # Rust
 /target
+/dist
 **/*.rs.bk
 
 # Windows & Native Build Artifacts
@@ -35,6 +36,5 @@ __pycache__/
 launcher-ui/node_modules/
 launcher-ui/dist/
 launcher-ui/.dist-build/
-launcher-ui/dist-e2e/
 launcher-ui/test-results/
 launcher-ui/playwright-report/

@@ -1,4 +1,4 @@
-import type { LeftoverFields, ModSaveData, SaveBackupEntry, SaveCleanup, SaveComparison, SaveSlotSummary, SaveSummary } from "../../bindings";
+import type { LeftoverFields, ModSaveData, SaveBackupEntry, SaveCleanup, SaveComparison, SavePutBackOffer, SaveSlotSummary, SaveSummary } from "../../bindings";
 import { emitMock } from "../../events";
 import { profileDocs, settings } from "../fixtures";
 import { saveSummaries, saves, saveSummary } from "../save-data";
@@ -258,7 +258,19 @@ function findBackup(id: string, backupId: string): SaveBackupEntry {
   return slot(id).profile.backups?.find((b) => b.id === backupId) ?? fail("not_found", "That backup no longer exists.");
 }
 
+/** Scenario `putBack`: the question about the last launch without mods. */
+function putBackOffer(): SavePutBackOffer | null {
+  if (!state.init.putBack) return null;
+  return { profile_id: settings.active_profile_id, run_id: "run-1", slot_id: settings.active_save_profile_id, backup_id: "mock-0" };
+}
+
 export const handlers: Handlers = {
+  save_put_back_offer: () => putBackOffer(),
+  save_put_back_answer: () => {
+    state.init.putBack = false;
+    changed("saves");
+    return null;
+  },
   saves_list: () => list(),
   save_detail: (args) => detail(String(args.id)),
   saves_compare: (args) => compare(String(args.a), String(args.b)),

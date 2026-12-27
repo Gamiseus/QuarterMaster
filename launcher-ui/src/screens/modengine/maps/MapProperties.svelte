@@ -174,13 +174,11 @@
     gap: var(--qm-space-2);
   }
 
-  /* A key keeps its case: the app's stencil headings would upper-case it. */
+  /* A key keeps its case: headings may write theirs otherwise. */
   h3 {
     margin: 0;
     font-family: var(--qm-font-sans);
     font-size: var(--qm-text-14);
-    letter-spacing: normal;
-    text-transform: none;
   }
 
   .search {
@@ -219,7 +217,7 @@
     flex: 1;
     align-items: center;
     gap: var(--qm-space-2);
-    min-width: 10rem;
+    min-width: calc(var(--qm-text-13) * 12.3);
     font-size: var(--qm-text-12);
   }
 
@@ -275,7 +273,7 @@
   }
 
   .what select {
-    flex: 1 1 8rem;
+    flex: 1 1 calc(var(--qm-text-13) * 9.8);
   }
 
   .hint {

@@ -336,8 +336,8 @@ impl PatternPatch {
             )));
         }
 
-        let rope_lines: Vec<String> = rope.raw_lines().map(|x| x.to_string()).collect();
-        let line_refs: Vec<&str> = rope_lines.iter().map(String::as_str).collect();
+        let text = text_of(rope);
+        let line_refs: Vec<&str> = text.split_inclusive('\n').collect();
         // Edits mode (D46): the hunks `prepare` made, or made here without a table. A refused
         // normalization runs literal and says why.
         let normalized: Option<Cow<Normalized>> = self.edits_mode().then(|| match ctx.hunks {
@@ -375,7 +375,7 @@ impl PatternPatch {
             }
         }
         // Long strings and comments of the text, read once for every site.
-        let long = hunks.map(|_| crate::lua_scan::scan(&rope.to_string()));
+        let long = hunks.map(|_| crate::lua_scan::scan(&text));
         // QuarterMaster's added lines never match; an `at` never matches a line it rewrote in
         // place (D42). Refused windows are reported.
         let removes = self.position == InsertPosition::At;
@@ -723,6 +723,16 @@ impl PatternPatch {
             anchoring,
         })
     }
+}
+
+/// The whole text in one piece. Its `split_inclusive('\n')` is `Rope::raw_lines` without a string
+/// for each line, which took most of the time a patch needs.
+pub(super) fn text_of(rope: &Rope) -> String {
+    let mut text = String::with_capacity(rope.byte_len());
+    for chunk in rope.chunks() {
+        text.push_str(chunk);
+    }
+    text
 }
 
 /// The index in `hunks` of edit `ordinal` (`edits::edit_hunks`).

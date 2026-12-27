@@ -111,31 +111,29 @@
   const pointNames = $derived(
     zone.shape === "line" ? [t("modengine.zone_card.point_from"), t("modengine.zone_card.point_to")] : zone.shape === "box" ? [t("modengine.zone_card.point_corner"), t("modengine.zone_card.point_corner")] : zone.shape === "circle" ? [t("modengine.zone_card.point_middle")] : zone.points.map((_, i) => `${i + 1}`),
   );
+  import PanelSection from "../PanelSection.svelte";
 </script>
 
-<section class="card" aria-label={t("modengine.zone_card.zone")}>
-  <div class="row head">
-    <h3 class="title">{t("modengine.zone_card.zone_n", { n: index + 1, count })}</h3>
-    <span class="swatch" style:background={kind.colour} aria-hidden="true"></span>
-  </div>
+<PanelSection id="structures.zone" title={t("modengine.zone_card.zone_n", { n: index + 1, count })}>
+  {#snippet actions()}<span class="swatch" style:background={kind.colour} aria-hidden="true"></span>{/snippet}
   <label class="field">
     <span>{t("common.name")}</span>
-    <input type="text" value={zone.name ?? ""} placeholder={t("modengine.zone_card.none_paren")} onchange={(e) => set({ name: e.currentTarget.value.trim() || null })} aria-label={t("modengine.zone_card.zone_name")} />
+    <input class="qm-field" type="text" value={zone.name ?? ""} placeholder={t("modengine.zone_card.none_paren")} onchange={(e) => set({ name: e.currentTarget.value.trim() || null })} aria-label={t("modengine.zone_card.zone_name")} />
   </label>
   <Select label={t("modengine.zone_card.kind")} items={kindItems} bind:value={() => zone.kind ?? "cover", (v) => v !== undefined && set({ kind: v === "cover" ? null : v })} />
-  <p class="qm-muted small">{kind.text}</p>
+  <p class="qm-muted">{kind.text}</p>
   <Select label={t("modengine.zone_card.sight")} items={sightItems} bind:value={() => triOf(zone.sight), (v) => v !== undefined && set({ sight: fromTri(v) })} disabled={isCover} />
   <Select label={t("modengine.zone_card.movement")} items={moveItems} bind:value={() => triOf(zone.move), (v) => v !== undefined && set({ move: fromTri(v) })} disabled={isCover} />
   {#if isCover}
-    <p class="qm-muted small">{t("modengine.zone_card.a_soldier_stands_here_so")}</p>
+    <p class="qm-muted">{t("modengine.zone_card.a_soldier_stands_here_so")}</p>
   {/if}
 
-  <div class="nums">
-    <label title={t("modengine.zone_card.cover_for_a_soldier_standing")}><span>{t("modengine.zone_card.cover")}</span><input type="number" min="0" max="100" step="1" value={zone.cover === null ? "" : fmt(zone.cover)} placeholder={t("modengine.zone_card.none")} disabled={!canStand} onchange={(e) => setNum("cover", e.currentTarget, 0, 100)} aria-label={t("modengine.zone_card.cover")} /></label>
-    <label title={t("modengine.zone_card.taken_off_the_shooter_s")}><span>{t("modengine.zone_card.resist")}</span><input type="number" min="0" max="100" step="1" value={zone.resist === null ? "" : fmt(zone.resist)} placeholder={t("modengine.zone_card.none")} disabled={!canStand} onchange={(e) => setNum("resist", e.currentTarget, 0, 100)} aria-label={t("modengine.zone_card.resist")} /></label>
+  <div class="qm-nums">
+    <label title={t("modengine.zone_card.cover_for_a_soldier_standing")}><span>{t("modengine.zone_card.cover")}</span><input class="qm-field" type="number" min="0" max="100" step="1" value={zone.cover === null ? "" : fmt(zone.cover)} placeholder={t("modengine.zone_card.none")} disabled={!canStand} onchange={(e) => setNum("cover", e.currentTarget, 0, 100)} aria-label={t("modengine.zone_card.cover")} /></label>
+    <label title={t("modengine.zone_card.taken_off_the_shooter_s")}><span>{t("modengine.zone_card.resist")}</span><input class="qm-field" type="number" min="0" max="100" step="1" value={zone.resist === null ? "" : fmt(zone.resist)} placeholder={t("modengine.zone_card.none")} disabled={!canStand} onchange={(e) => setNum("resist", e.currentTarget, 0, 100)} aria-label={t("modengine.zone_card.resist")} /></label>
   </div>
   {#if !canStand}
-    <p class="qm-muted small">{t("modengine.zone_card.soldiers_can_t_stand_in")}</p>
+    <p class="qm-muted">{t("modengine.zone_card.soldiers_can_t_stand_in")}</p>
   {/if}
   <Select label={t("modengine.zone_card.covers_against_shooters")} items={facingItems} bind:value={() => zone.facing ?? "all", (v) => v !== undefined && set({ facing: v === "all" ? null : v })} disabled={!((zone.cover ?? 0) > 0)} />
 
@@ -151,8 +149,8 @@
     {#each zone.points as p, i (i)}
       <div class="point">
         <span class="small pname">{pointNames[i] ?? i + 1}</span>
-        <input type="number" step="1" value={fmt(p[0])} onchange={(e) => setPoint(i, 0, e.currentTarget)} aria-label={`${pointNames[i] ?? i + 1} x`} />
-        <input type="number" step="1" value={fmt(p[1])} onchange={(e) => setPoint(i, 1, e.currentTarget)} aria-label={`${pointNames[i] ?? i + 1} y`} />
+        <input class="qm-field" type="number" step="1" value={fmt(p[0])} onchange={(e) => setPoint(i, 0, e.currentTarget)} aria-label={`${pointNames[i] ?? i + 1} x`} />
+        <input class="qm-field" type="number" step="1" value={fmt(p[1])} onchange={(e) => setPoint(i, 1, e.currentTarget)} aria-label={`${pointNames[i] ?? i + 1} y`} />
         {#if zone.shape === "poly"}
           <button type="button" class="mini" title={t("modengine.zone_card.add_a_corner_after_this")} onclick={() => onchange(withCorner(zone, i))}>+</button>
           <button type="button" class="mini" title={t("modengine.zone_card.remove_this_corner")} disabled={zone.points.length <= 3} onclick={() => onchange(withoutCorner(zone, i))}>-</button>
@@ -160,12 +158,12 @@
       </div>
     {/each}
   </div>
-  <div class="nums">
+  <div class="qm-nums">
     {#if zone.shape === "circle"}
-      <label><span>{t("modengine.zone_card.radius")}</span><input type="number" min="0.5" step="1" value={fmt(zone.radius ?? 0)} onchange={(e) => setRadius(e.currentTarget)} aria-label={t("modengine.zone_card.radius")} /></label>
+      <label><span>{t("modengine.zone_card.radius")}</span><input class="qm-field" type="number" min="0.5" step="1" value={fmt(zone.radius ?? 0)} onchange={(e) => setRadius(e.currentTarget)} aria-label={t("modengine.zone_card.radius")} /></label>
     {/if}
     {#if zone.shape === "line"}
-      <label title={t("modengine.zone_card.width_help", { n: DEFAULT_THICKNESS })}><span>{t("modengine.zone_card.width")}</span><input type="number" min="0.5" step="1" value={zone.thickness === null ? "" : fmt(zone.thickness)} placeholder={String(DEFAULT_THICKNESS)} onchange={(e) => setNum("thickness", e.currentTarget, 0.5)} aria-label={t("modengine.zone_card.line_width")} /></label>
+      <label title={t("modengine.zone_card.width_help", { n: DEFAULT_THICKNESS })}><span>{t("modengine.zone_card.width")}</span><input class="qm-field" type="number" min="0.5" step="1" value={zone.thickness === null ? "" : fmt(zone.thickness)} placeholder={String(DEFAULT_THICKNESS)} onchange={(e) => setNum("thickness", e.currentTarget, 0.5)} aria-label={t("modengine.zone_card.line_width")} /></label>
     {/if}
   </div>
 
@@ -176,47 +174,17 @@
     <Button size="sm" title={t("modengine.zone_card.lay_a_strip_of_cover")} onclick={oncoverbeside}>{t("modengine.zone_card.cover_beside")}</Button>
     <Button size="sm" variant="danger" onclick={ondelete}>{t("common.delete")}</Button>
   </div>
-</section>
+</PanelSection>
 
 <style>
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
-    padding-bottom: var(--qm-space-3);
-    border-bottom: 1px solid var(--qm-border);
-  }
-
-  .head {
-    justify-content: space-between;
-  }
-
-  .title {
-    margin: 0;
-    font-family: var(--qm-font-stencil);
-    font-size: var(--qm-text-13);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-
   .swatch {
     width: 14px;
     height: 14px;
     border-radius: 2px;
   }
 
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-2);
-  }
-
   .small {
     font-size: var(--qm-text-12);
-  }
-
-  p {
-    margin: 0;
   }
 
   .field {
@@ -227,47 +195,6 @@
   }
 
   .field span {
-    color: var(--qm-text-muted);
-  }
-
-  input {
-    width: 100%;
-    min-width: 0;
-    padding: 2px var(--qm-space-1);
-    border: 1px solid var(--qm-border-strong);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-surface);
-    color: var(--qm-text);
-    font: inherit;
-    font-variant-numeric: tabular-nums;
-  }
-
-  input:focus-visible {
-    box-shadow: var(--qm-focus-ring);
-    outline: none;
-  }
-
-  .nums {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--qm-space-1) var(--qm-space-2);
-  }
-
-  .nums:empty {
-    display: none;
-  }
-
-  .nums label {
-    display: flex;
-    align-items: center;
-    gap: var(--qm-space-1);
-    min-width: 0;
-    font-size: var(--qm-text-12);
-  }
-
-  .nums label span {
-    flex: none;
-    width: 2.8rem;
     color: var(--qm-text-muted);
   }
 
@@ -300,13 +227,13 @@
 
   .pname {
     flex: none;
-    width: 3.4rem;
+    width: calc(var(--qm-text-13) * 4.2);
     color: var(--qm-text-muted);
   }
 
   .mini {
     flex: none;
-    width: 1.6rem;
+    width: calc(var(--qm-text-13) * 2);
     padding: 1px 0;
     border: 1px solid var(--qm-border-strong);
     border-radius: var(--qm-radius-sm);

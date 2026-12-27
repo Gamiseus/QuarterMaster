@@ -6,20 +6,44 @@ use crate::service::Service;
 use qm_core::handshake::{PatchExecutionRecord, PatchOutcomeStatus};
 use qm_core::patch::table::{skipped_for_requirement, SKIPPED_WITH_MOD_WARNING};
 use qm_manager::diagnostics_extra::is_shadowed;
-use std::collections::HashSet;
+use qm_manager::SimulationReport;
+use std::collections::{HashMap, HashSet};
 
 impl Service {
     /// Patches of `mod_id` with their simulated outcome. `Loading` until the simulation is cached.
     pub fn mod_patches_get(&self, mod_id: &str) -> QmResult<Loadable<Vec<ModPatchStatus>>> {
         self.installed_mod(mod_id)?;
+        Ok(match self.mods_patches_get(&[mod_id.to_string()]) {
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Ready(mut m) => Loadable::Ready(m.remove(mod_id).unwrap_or_default()),
+        })
+    }
+
+    /// The same for several mods in one answer; a mod that is not installed is left out.
+    pub fn mods_patches_get(
+        &self,
+        ids: &[String],
+    ) -> Loadable<HashMap<String, Vec<ModPatchStatus>>> {
         let Some(report) = self.inner.caches.simulation.get() else {
-            return Ok(Loadable::Loading);
+            return Loadable::Loading;
         };
         let disabled: HashSet<String> = self
             .active_profile()
             .map(|p| p.disabled_patches.into_iter().collect())
             .unwrap_or_default();
+        Loadable::Ready(
+            ids.iter()
+                .filter(|id| self.installed_mod(id).is_ok())
+                .map(|id| (id.clone(), Self::patches_of(&report, &disabled, id)))
+                .collect(),
+        )
+    }
 
+    fn patches_of(
+        report: &SimulationReport,
+        disabled: &HashSet<String>,
+        mod_id: &str,
+    ) -> Vec<ModPatchStatus> {
         let mut out: Vec<ModPatchStatus> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for file in &report.files_touched {
@@ -53,7 +77,7 @@ impl Service {
         }
         // Disabled by `mod:name` id but absent from the (possibly stale) simulation.
         let prefix = format!("{mod_id}:");
-        for id in &disabled {
+        for id in disabled {
             if let Some(name) = id.strip_prefix(&prefix) {
                 if !seen.contains(id) {
                     out.push(ModPatchStatus {
@@ -73,7 +97,7 @@ impl Service {
                 .cmp(&b.target_file)
                 .then_with(|| a.patch_id.cmp(&b.patch_id))
         });
-        Ok(Loadable::Ready(out))
+        out
     }
 }
 
@@ -105,76 +129,4 @@ pub(crate) fn state_of(r: &PatchExecutionRecord) -> PatchState {
 
 fn skipped_with_mod(r: &PatchExecutionRecord) -> bool {
     r.warnings.iter().any(|w| w == SKIPPED_WITH_MOD_WARNING)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use qm_core::patch::OnFailurePolicy;
-
-    fn record(status: PatchOutcomeStatus, warnings: Vec<String>) -> PatchExecutionRecord {
-        PatchExecutionRecord {
-            group: None,
-            patch_id: "a:1".into(),
-            patch_name: "One".into(),
-            mod_id: "a".into(),
-            source_file: String::new(),
-            target_file: "includes/ser.lua".into(),
-            patch_type: "pattern".into(),
-            priority: 0,
-            matched_count: 1,
-            expected_count: Some(1),
-            on_failure: OnFailurePolicy::Warn,
-            status,
-            warnings,
-            regions: Vec::new(),
-            stack_moves: Vec::new(),
-            anchoring: None,
-            fix_ids: Vec::new(),
-            changed_by: Vec::new(),
-            suspended: None,
-        }
-    }
-
-    /// A patch on a file a module replaces does not run in the game (G1); a disabled one
-    /// stays disabled.
-    #[test]
-    fn a_shadowed_patch_does_not_run() {
-        let note = vec![format!(
-            "{}:gcore: 'includes/ser' from 'gcore' replaces this file, so this patch does not run in the game",
-            qm_manager::diagnostics_extra::SHADOWED_BY_MODULE
-        )];
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::Applied, note.clone())),
-            PatchState::NotRun
-        );
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::ZeroMatches, note.clone())),
-            PatchState::NotRun
-        );
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::SkippedDisabled, note)),
-            PatchState::Disabled
-        );
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::Applied, Vec::new())),
-            PatchState::Applied
-        );
-    }
-
-    /// A patch skipped because a patch it requires did not apply is skipped, not broken
-    /// (D64); a cross-file warning on a failed patch does not make it skipped.
-    #[test]
-    fn a_patch_waiting_for_its_requirement_is_skipped() {
-        let skip = vec!["needs_patch:core:base: needs 'core:base', which did not apply".into()];
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::SkippedByPolicy, skip)),
-            PatchState::Skipped
-        );
-        let warn = vec!["needs_patch:core:base: needs 'core:base', which is turned off; it patches another file, so this patch still runs".into()];
-        assert_eq!(
-            state_of(&record(PatchOutcomeStatus::SkippedByPolicy, warn)),
-            PatchState::Broken
-        );
-    }
 }

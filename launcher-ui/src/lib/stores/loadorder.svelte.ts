@@ -22,7 +22,7 @@ class LoadOrderStore {
   #simulationSeq = 0;
   /** A resolution request is in flight. */
   #resolving = $state(false);
-  /** Writes in flight that change the resolution (e.g. mod_set_enabled). */
+  /** Writes in flight that change the resolution (e.g. mods_set_enabled). */
   #changing = $state(0);
   /** The last ready simulation and the profile that was active when it landed. */
   #kept = $state<{ profile: string | null; data: SimulationOverview } | null>(null);

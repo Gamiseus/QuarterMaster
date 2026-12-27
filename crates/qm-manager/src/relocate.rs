@@ -154,7 +154,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let old = tmp.path().join("old");
         let new = tmp.path().join("new");
-        let outside = tmp.path().join("outside");
+        let outside = tmp.path().join("out side & é^");
         fs::create_dir_all(old.join("library/gcore/1.0.0")).unwrap();
         fs::write(old.join("library/gcore/1.0.0/qm.toml"), "x").unwrap();
         fs::create_dir_all(old.join("profiles/default/Mods/qm")).unwrap();
@@ -172,6 +172,10 @@ mod tests {
         assert!(
             is_reparse_point(&staged.join("gcore")),
             "the test needs real links"
+        );
+        assert_eq!(
+            fs::read_to_string(staged.join("linked/keep.txt")).unwrap(),
+            "keep"
         );
         fs::create_dir_all(&new).unwrap();
         fs::write(new.join("settings.json"), "fresh").unwrap();

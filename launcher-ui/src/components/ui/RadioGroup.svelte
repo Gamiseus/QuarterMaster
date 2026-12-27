@@ -89,20 +89,17 @@
   .qm-radio-group {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-1);
   }
 
   .qm-radio-item {
     display: flex;
     align-items: flex-start;
-    gap: var(--qm-space-2);
-    padding: var(--qm-space-2);
-    border: 1px solid transparent;
+    gap: 10px;
+    margin: 0 calc(var(--qm-space-2) * -1);
+    padding: 6px var(--qm-space-2);
     border-radius: var(--qm-radius-sm);
-    background: transparent;
     text-align: left;
     cursor: pointer;
-    transition: border-color var(--qm-dur-fast) var(--qm-ease);
   }
 
   .qm-radio-item.disabled {
@@ -110,11 +107,7 @@
   }
 
   .qm-radio-item:hover:not(.disabled) {
-    border-color: var(--qm-border);
-  }
-
-  .qm-radio-item:has(.dot:checked) {
-    border-color: var(--qm-accent);
+    background: var(--qm-hover);
   }
 
   /* The whole item shows keyboard focus, as when it was one button. */
@@ -124,13 +117,15 @@
 
   .dot {
     appearance: none;
+    display: inline-grid;
     flex: none;
-    margin: 0;
+    place-content: center;
+    margin: 1px 0 0;
     width: var(--qm-control-box);
     height: var(--qm-control-box);
-    border: 1px solid var(--qm-border-strong);
+    border: 1.5px solid var(--qm-border-strong);
     border-radius: 50%;
-    background: var(--qm-canvas);
+    background: none;
     cursor: inherit;
   }
 
@@ -139,14 +134,21 @@
   }
 
   .dot:checked {
-    border-color: var(--qm-accent);
-    background: radial-gradient(circle, var(--qm-accent) 0 40%, var(--qm-canvas) 45%);
+    border-color: var(--qm-text);
+  }
+
+  .dot:checked::before {
+    content: "";
+    width: calc(var(--qm-control-box) / 2);
+    height: calc(var(--qm-control-box) / 2);
+    border-radius: 50%;
+    background: var(--qm-text);
   }
 
   .text {
     display: flex;
     flex-direction: column;
-    gap: var(--qm-space-1);
+    gap: 2px;
   }
 
   .item-label {

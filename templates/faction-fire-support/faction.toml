@@ -131,9 +131,10 @@ loot = [{ item = "loot_panzerFaust", count = 4, at = "start" }]
 
 [conditions.mud_season]
 title = "MUD SEASON"
-text = "Rain and deep mud: everyone is slower, and no tanks come."
+text = "Rain and deep mud: everyone is slower, and no Shermans or Panzer IVs come."
 like = "rainy_day"                      # everything the game's Rainy Day does too
-buffs = { both = { move_bonus = -15 } } # every soldier of both sides holds it
+buffs = { both = { reaction_bonus = -15 } }   # every soldier of both sides holds it: slower to react
+bc_mods = { allies_speed = -10, axis_speed = -10 }   # and slower on his feet
 vehicle_swap = { sherman = "none", panzer4 = "none" }
 where = { sectors = ["hurtgen_forest", "ardenne"] }   # drawn only in those sectors
 

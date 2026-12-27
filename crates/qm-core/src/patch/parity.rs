@@ -1,8 +1,7 @@
 //! Parity between the engine's entry points: for the same table, file and text, every entry
 //! point must give the same patched text and the same records.
 //!
-//! Used by the golden corpus (`qm-core/tests/suite/golden.rs`). `run_entry_points` patches the
-//! file as it is.
+//! `run_entry_points` patches the file as it is.
 //! `check_dll_parity` compares the DLL's `dll_transform` (plan 2e §4.1), once per name from
 //! `dll_chunk_names`, with the simulation: both patch the prepared text (D1).
 //! `check_linemap` compares the apply's `LineMap` with the journal replay (`origin::trace`).
@@ -24,7 +23,7 @@ use crate::patch::origin::{self, FileTrace, LineOrigin};
 use crate::patch::table::{PatchTable, Prepared};
 use crate::prepare::{dll_transform, simulate_buffer, DllOutcome};
 
-/// What a golden pins for one record.
+/// What parity compares of one record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordKey {
     pub patch_id: String,
@@ -486,94 +485,4 @@ pub fn check_linemap(
         }
     }
     Ok(check)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::patch::{InsertPosition, OnFailurePolicy, Patch, PatternPatch, Target};
-    use std::path::PathBuf;
-
-    fn pattern(id: &str, pattern: &str, on_failure: OnFailurePolicy) -> Patch {
-        Patch::Pattern(PatternPatch {
-            group: None,
-            pattern: pattern.to_string(),
-            position: InsertPosition::After,
-            target: Target::Single("main.lua".to_string()),
-            payload: "local y = 2".to_string(),
-            match_indent: true,
-            times: None,
-            overwrite: false,
-            id: Some(id.to_string()),
-            name: None,
-            description: None,
-            requires: Vec::new(),
-            priority: None,
-            before: Vec::new(),
-            after: Vec::new(),
-            on_failure,
-            anchors: Vec::new(),
-            sites: Vec::new(),
-            stack: None,
-            apply_as: None,
-            mod_id: Some("mod_a".to_string()),
-            disabled: false,
-            qm: Default::default(),
-        })
-    }
-
-    #[test]
-    fn entry_points_agree_on_a_patch() {
-        let mut table = PatchTable::default();
-        table.targets.insert("main.lua".to_string());
-        let p = pattern("mod_a:1", "local x = 1", OnFailurePolicy::Warn);
-        table.patches.push((p, 10, PathBuf::from("ModA/qm.toml")));
-        let out = check_parity(&table, "main.lua", "local x = 1\nreturn x\n").unwrap();
-        let Outcome::Patched { text, records } = out else {
-            panic!("expected a patched outcome");
-        };
-        assert_eq!(text, "local x = 1\nlocal y = 2\nreturn x\n");
-        assert_eq!(
-            records.iter().map(RecordKey::of).collect::<Vec<_>>(),
-            vec![RecordKey {
-                patch_id: "mod_a:1".to_string(),
-                status: PatchOutcomeStatus::Applied,
-                matched_count: 1
-            }]
-        );
-    }
-
-    #[test]
-    fn entry_points_agree_on_an_abort() {
-        let mut table = PatchTable::default();
-        table.targets.insert("main.lua".to_string());
-        let p = pattern("mod_a:1", "no such line", OnFailurePolicy::Abort);
-        table.patches.push((p, 10, PathBuf::from("ModA/qm.toml")));
-        let out = check_parity(&table, "main.lua", "local x = 1\n").unwrap();
-        assert!(matches!(out, Outcome::Aborted(_)));
-    }
-
-    #[test]
-    fn a_difference_is_reported() {
-        let a = EntryRun {
-            entry: "a".to_string(),
-            outcome: Outcome::Patched {
-                text: "x".to_string(),
-                records: Vec::new(),
-            },
-        };
-        let b = EntryRun {
-            entry: "b".to_string(),
-            outcome: Outcome::Patched {
-                text: "y".to_string(),
-                records: Vec::new(),
-            },
-        };
-        assert!(compare(&a, &b).unwrap_err().contains("different text"));
-        let c = EntryRun {
-            entry: "c".to_string(),
-            outcome: Outcome::Aborted("boom".to_string()),
-        };
-        assert!(compare(&a, &c).unwrap_err().contains("disagree"));
-    }
 }

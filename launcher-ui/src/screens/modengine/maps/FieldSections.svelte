@@ -82,8 +82,6 @@
     color: var(--qm-text);
     font-size: var(--qm-text-12);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     cursor: pointer;
     user-select: none;
   }
@@ -91,8 +89,6 @@
   .count {
     color: var(--qm-accent-text);
     font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none;
   }
 
   .body {

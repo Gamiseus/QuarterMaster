@@ -7,9 +7,9 @@
   "authors": [
     "Your Name"
   ],
-  "description": "Battle conditions with objectives: destroy a workshop, bring a wounded soldier back, hold a crossing, win in time and carry a supply crate, each for double experience.",
+  "description": "Battle conditions with objectives: destroy a workshop, bring a wounded soldier back, hold a crossing, win in time and carry a supply crate, most for double experience.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "conditions",
     "objectives",

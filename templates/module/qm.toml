@@ -1,7 +1,8 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: your own Lua files.
 # example.lua is registered under a name the game can require, loaded once the game's own files
-# are loaded, and called every frame. extra_functions.lua is added to the end of a game file.
+# are loaded, and called every frame. It reads names.txt.
+# extra_functions.lua is added to the end of a game file.
 # Change first: the code in example.lua.
 # Wiki: https://gamiseus.github.io/wiki/adding-your-own-lua-files/#module-patches
 

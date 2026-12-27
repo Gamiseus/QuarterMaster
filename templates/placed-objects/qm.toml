@@ -7,7 +7,7 @@
 # commander ability builds a sandbag wall where the player clicks. The map's own cars, churches and trees get other looks
 # ([sprites] variants), one picked for each. The images in props/ are placeholders.
 # mod.json lists "placed_objects" for place and [map], "map_variants" for the variants, and
-# "conditions", "abilities" and "fire" for theirs.
+# "conditions", "abilities" and "fire" for theirs, and "ability_kinds" for the clicked spot.
 # Change first: the objects, their places and the images in props/.
 # Wiki: https://gamiseus.github.io/wiki/map-objects/#objects-on-the-map-map-and-place
 

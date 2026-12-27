@@ -9,7 +9,7 @@
   ],
   "description": "A mod with a README, a changelog, an update source and a [publish] table, ready for the Release view.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "update_keys": [
     "GitHub:your-name/your-repo#ExampleMod.zip"
   ]

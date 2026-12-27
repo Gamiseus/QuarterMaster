@@ -9,7 +9,7 @@
   ],
   "description": "A faction's soldier names from text files, vehicle call signs, a game text, the opening's words, and rank names with the skill each promotion gives.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ranks",
     "faction_intro",

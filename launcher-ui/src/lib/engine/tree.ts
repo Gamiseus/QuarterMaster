@@ -12,6 +12,8 @@ export function parentOf(path: string): string {
   return i < 0 ? "" : path.slice(0, i);
 }
 
+const byName = new Intl.Collator(undefined, { sensitivity: "accent" });
+
 /**
  * The rows of a file tree in display order: folders before files at each level, by name,
  * without the contents of a collapsed folder.
@@ -28,7 +30,7 @@ export function treeRows(entries: EngineEntry[], collapsed: Set<string>): TreeRo
   const visit = (folder: string, depth: number) => {
     const list = [...(children.get(folder) ?? [])].sort((a, b) => {
       if (a.folder !== b.folder) return a.folder ? -1 : 1;
-      return a.path.toLowerCase().localeCompare(b.path.toLowerCase());
+      return byName.compare(a.path, b.path);
     });
     for (const e of list) {
       rows.push({ entry: e, name: e.path.slice(folder ? folder.length + 1 : 0), depth });
@@ -49,3 +51,6 @@ export function cleanName(name: string): string | null {
   if (parts.length === 0 || parts.some((p) => p === "." || p === "..")) return null;
   return parts.join("/");
 }
+
+/** A file most work on a mod starts in. */
+export const isMain = (path: string): boolean => /^(mod\.json|qm\.toml|faction\.toml|main\.lua)$/i.test(path);

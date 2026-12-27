@@ -1,0 +1,21 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "A camp to walk about in between battles: a supply man who sells, a sergeant to hire, a door to the command post with a chart of the front, and a truck to the next Campaign battle.",
+  "category": "Content",
+  "min_qm": "4.0.0",
+  "qm_features": [
+    "short_patches",
+    "scenes",
+    "map_types",
+    "map_groups",
+    "resources",
+    "events"
+  ]
+}

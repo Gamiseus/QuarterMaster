@@ -1,0 +1,136 @@
+#:schema https://gamiseus.github.io/schemas/qm.schema.json
+# Example Mod: scenes. A camp to walk about in, opened by a card under Mods > Operations
+# (config.toml): click to walk, click people and things to use them. The supply man sells, the
+# sergeant can be hired, the door of the command post leads to another scene, the chart there is a
+# picture to zoom into, and the truck leaves for the next Campaign battle and comes back.
+# mod.json lists "scenes"; "map_types" and "map_groups" for the camp's map, "resources" for the
+# money, "events" for camp.lua.
+# Change first: the people and what they say, then the shop's items.
+# Wiki: https://gamiseus.github.io/wiki/scenes/#scenes-scenes
+
+[manifest]
+version = "1.0.0"
+
+[[module]]
+id = "camp"
+name = "includes/example_camp"
+source = "camp.lua"
+before = "main.lua"
+
+[[copy]]
+id = "load-camp"
+target = "main.lua"
+position = "append"
+payload = "\nrequire 'includes/example_camp'\n"
+
+# What the shop takes. keep: it is saved up from battle to battle.
+[resources.supplies]
+label = "supplies"
+scope = "commander"
+max = 500
+start = 40
+keep = true
+shown = "none"
+
+# The camp's map.
+[map_types.camp]
+length = 3000
+rocks = 4
+fixed = [
+  { object = "tent", x = 520, y = 190 },
+  { object = "tent", x = 860, y = 190 },
+  { object = "bunker", x = 1240, y = 210 },
+  { object = "sandBags", x = 1560, y = 300 },
+  { object = "sandBags", x = 1560, y = 460 },
+  { object = "civilianTruck", x = 330, y = 560 },
+]
+[map_types.camp.groups.trees]
+members = [{ tree = 2 }, { tree = 5 }]
+count = 26
+edge_distance = { max = 90 }
+keep_start_clear = 0
+
+[scenes.camp]
+title = "The camp"
+map = "camp"
+seed = 7
+you = { at = [700, 420], name = "You", armed = false }
+people = [
+  { id = "supply", name = "Cpl. Reed, supplies", at = [860, 330], face = 0, does = "work", armed = false, talk = "supply", says = ["Sign here.", "Who took my pencil?"] },
+  { id = "doyle", name = "Sgt. Doyle", at = [1050, 520], does = "talk", with = "guard", talk = "doyle", when = "!doyle_hired" },
+  { id = "guard", name = "Guard", at = [1110, 520], does = "talk", with = "doyle", says = ["Quiet night.", "Seen the new sergeant?"] },
+  { name = "Patrol", route = [[1500, 560], [1500, 150], [420, 380]], pause = 3, says = ["Evening."] },
+  { name = "Wounded", at = [600, 330], does = "lie", face = 90, armed = false, says = ["Any mail?"] },
+]
+spots = [
+  { id = "stores", name = "Supplies", at = [930, 340], object = "ammoCrate", panel = "shop" },
+  { id = "door", name = "Command post", box = [1190, 290, 1290, 330], stand = [1240, 345], open = "post" },
+  { id = "truck", name = "Truck to the front", text = "Leaves for the next battle.", box = [210, 400, 450, 700], battle = "campaign" },
+]
+
+[scenes.camp.talks.supply]
+text = ["Morning. Everything is short, as ever.", "What will it be?"]
+choices = [
+  { text = "Show me what you have", panel = "shop" },
+  { text = "Anything lying about?", set = "asked", give = { supplies = 10 }, say = "Here, before I count it.", when = "!asked" },
+  { text = "Nothing, thanks" },
+]
+
+[scenes.camp.talks.doyle]
+text = "I hear you are short of a sergeant. I go where the pay is."
+choices = [
+  { text = "You're hired", price = { supplies = 30 }, set = "doyle_hired", locked = "Not enough supplies" },
+  { text = "Another day" },
+]
+
+[scenes.camp.panels.shop]
+title = "Stores"
+text = "What is bought here goes along to the next battle."
+show = "supplies"
+items = [
+  { name = "Grenades for the squad", text = "Two more for each man.", price = { supplies = 15 }, left = 1, set = "grenades" },
+  { name = "Hot meal", text = "Everyone starts with full morale.", price = { supplies = 5 }, set = "meal", needs = "!meal", locked = "You have had one." },
+  { name = "Pass to the chart room", price = { supplies = 5 }, left = 1, set = "pass", sold = "You have it" },
+]
+
+# A picture to walk on: two rooms, and walls nobody walks through.
+[scenes.post]
+title = "Command post"
+floor = "art/post.png"
+you = { at = [215, 370], name = "You", armed = false }
+people = [{ id = "major", name = "Maj. Hale", at = [480, 435], face = 180, does = "work", talk = "major" }]
+rooms = [
+  { id = "office", box = [140, 140, 720, 580], dark = true },
+  { id = "chart_room", box = [720, 140, 1140, 580], dark = true },
+]
+walls = [
+  [140, 140, 1140, 180], [140, 540, 1140, 580], [140, 180, 180, 330], [140, 410, 180, 540],
+  [1100, 180, 1140, 540], [700, 180, 740, 330], [700, 410, 740, 540], [390, 300, 560, 410],
+]
+spots = [
+  { name = "Back to the camp", box = [140, 330, 185, 410], stand = [205, 370], back = true },
+  { name = "Chart room", box = [700, 330, 740, 410], blocks = true, needs = "pass", locked = "Passes only. Ask at the stores.", say = "After you." },
+  { name = "Chart of the front", box = [760, 470, 900, 526], stand = [830, 455], open = "chart" },
+]
+
+[scenes.post.talks.major]
+text = "The river line, that is the trouble. Look at the chart if you have a pass."
+
+# A picture to pick from: drag it, zoom with the wheel, click a town.
+[scenes.chart]
+title = "The front"
+layers = [
+  { image = "art/table.png", depth = 0.3 },
+  { image = "art/chart.png" },
+]
+size = [1600, 900]
+spots = [
+  { id = "river_town", name = "River town", text = "Held since Tuesday.", at = [560, 330], r = 80, label = true, zoom = true },
+  { id = "crossroads", name = "Crossroads", text = "Theirs, for now.", at = [1130, 300], r = 95, label = true, panel = "crossroads" },
+  { id = "wood", name = "The wood", points = [[1120, 480], [1330, 400], [1560, 500], [1540, 660], [1300, 700], [1130, 620]], zoom = true },
+]
+
+[scenes.chart.panels.crossroads]
+title = "Crossroads"
+text = "Two roads and the only bridge for miles."
+items = [{ name = "Go there now", text = "Leaves for the next battle.", battle = "campaign" }]

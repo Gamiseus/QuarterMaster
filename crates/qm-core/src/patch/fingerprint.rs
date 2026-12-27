@@ -376,7 +376,3 @@ pub(crate) fn snapshot_of(patch: &Patch, mod_dir: &Path) -> PatchSnapshot {
         taken_at: crate::time::Timestamp::now().to_string(),
     }
 }
-
-#[cfg(test)]
-#[path = "fingerprint/tests.rs"]
-mod tests;

@@ -9,7 +9,7 @@
   ],
   "description": "Buffs held by map objects: woods that slow and hide those among the trees, sandbags that hold better, an engineer who strengthens the cover round him, barbed wire that cuts, and a church that steadies.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "buffs",
     "buff_auras",

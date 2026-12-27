@@ -1,4 +1,4 @@
-/** Positions and languages for the Mod Engine's editor. Pure functions, unit-tested. */
+/** Positions and languages for QM Engine's editor. Pure functions, unit-tested. */
 
 export type EditorLanguage = "lua" | "toml" | "json" | "markdown" | "text";
 
@@ -44,6 +44,18 @@ export function rangeOf(
   const lineEnd = text.indexOf("\n", from);
   const to = d.column === null ? (lineEnd < 0 ? text.length : lineEnd) : from + 1;
   return { from, to: Math.min(Math.max(from, to), text.length) };
+}
+
+/** What a repair puts there, without the quotes and signs around it. */
+export const plainWord = (s: string): string => s.replace(/\s*=$/, "").replace(/^(["'])(.*)\1$/, "$2");
+
+/** `text` with one word of a line changed; the same text when the word is not there exactly once. */
+export function fixed(text: string, line: number | null, old: string, now: string): string {
+  const lines = text.split("\n");
+  const at = lines[(line ?? 0) - 1]?.split(old);
+  if (!old || at?.length !== 2) return text;
+  lines[(line ?? 0) - 1] = at.join(now);
+  return lines.join("\n");
 }
 
 /** The file opened first in a mod: `qm.toml`, else `mod.json`, else `faction.toml`, else the first text file. */

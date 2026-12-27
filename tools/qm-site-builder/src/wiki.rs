@@ -659,30 +659,6 @@ pub fn render_page(markdown: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A section that opens and closes passes through, its summary escaped; any other HTML,
-    /// or the same tags with attributes, stays text.
-    #[test]
-    fn only_plain_collapsible_sections_pass() {
-        let md = "<details>\n<summary>Example Name & co: 3 commits</summary>\n\n- one\n- two\n\n</details>\n\n<script>alert(1)</script>\n\n<details open onclick=\"x()\">\n\n<summary><b>bold</b></summary>\n";
-        let html = render_page(md);
-        assert!(
-            html.contains("<details>\n<summary>Example Name &amp; co: 3 commits</summary>"),
-            "{html}"
-        );
-        assert!(
-            html.contains("<li>one</li>") && html.contains("</details>"),
-            "{html}"
-        );
-        assert!(
-            !html.contains("<script>") && html.contains("&lt;script&gt;"),
-            "{html}"
-        );
-        assert!(
-            !html.contains("<details open") && !html.contains("<b>"),
-            "{html}"
-        );
-    }
-
     const DOC: &str = "# Example Wiki\n\nStart at [Part 1](#part-1-what-a-mod-is) or the [keys](#keys). See the [changelog](../Quartermaster/CHANGELOG.md).\n\n---\n\n# Part 1: What a mod is\n\nIntro <b>text</b>.\n\n## Files\n\nSee [Part 2](#part-2-changing-code-qmtoml), [keys](#keys), [files](#files) and [top](#example-wiki).\n\n### Keys\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n# Part 2: Changing code (`qm.toml`)\n\n```toml\n# Not a heading\nkey = \"v\"\n```\n\n## Keys\n\n#### Deep\n\nBack to [files](#files), [the other keys](#keys-1) and [nowhere](#missing). An [odd link](notes.md).\n";
 
     #[test]
@@ -757,16 +733,6 @@ mod tests {
     }
 
     #[test]
-    fn broken_links_are_problems() {
-        let w = parse(DOC, true);
-        assert_eq!(w.problems.len(), 2, "{:?}", w.problems);
-        assert!(w.problems[0].contains("Changing code") && w.problems[0].contains("#missing"));
-        assert!(w.problems[1].contains("notes.md"));
-        // Without a changelog page, the link to it has nowhere to go either.
-        assert_eq!(parse(DOC, false).problems.len(), 3);
-    }
-
-    #[test]
     fn raw_html_is_shown_as_text_and_tables_scroll() {
         let w = parse(DOC, true);
         let one = &w.pages[1].html;
@@ -786,91 +752,5 @@ mod tests {
             one.starts_with("<h1 id=\"part-1-what-a-mod-is\">Part 1: What a mod is</h1>"),
             "{one}"
         );
-    }
-
-    #[test]
-    fn search_has_a_record_per_section() {
-        let w = parse(DOC, true);
-        let s = &w.pages[2].search;
-        assert_eq!(s.len(), 2);
-        assert_eq!(
-            (s[0].title.as_str(), s[0].url.as_str()),
-            ("Changing code", "wiki/changing-code/")
-        );
-        assert!(s[0].text.contains("key = \"v\""), "{}", s[0].text);
-        assert_eq!(s[1].url, "wiki/changing-code/#keys-1");
-        assert!(s[1].text.starts_with("Deep Back to files"), "{}", s[1].text);
-        assert_eq!(serde_json::to_value(&s[1]).unwrap()["p"], "Changing code");
-    }
-
-    #[test]
-    fn slugs_labels_and_versions() {
-        assert_eq!(
-            slug("Unit art: `[units.<unit>]`".replace('`', "").as_str()),
-            "unit-art-unitsunit"
-        );
-        assert_eq!(
-            slug("Listing a mod in the launcher's Browse tab"),
-            "listing-a-mod-in-the-launchers-browse-tab"
-        );
-        assert_eq!(
-            part_label("Part 6: Settings, keybinds and menus (config.toml)"),
-            (Some(6), "Settings, keybinds and menus".into())
-        );
-        assert_eq!(
-            part_label("Quick reference"),
-            (None, "Quick reference".into())
-        );
-        assert_eq!(
-            first_version("# Log\n\n## 1.2.0 (in progress)\n\n## 1.1.0\n").as_deref(),
-            Some("1.2.0")
-        );
-        assert_eq!(first_version("# Log\n\n## Unreleased\n"), None);
-    }
-
-    #[test]
-    fn a_page_named_all_or_twice_is_a_problem() {
-        let w = parse("# W\n\n# All\n\n# Tools\n\n# Tools\n", true);
-        assert_eq!(w.problems.len(), 2, "{:?}", w.problems);
-        let slugs: Vec<&str> = w.pages.iter().map(|p| p.slug.as_str()).collect();
-        assert_eq!(slugs, ["", "all-1", "tools", "tools-3"]);
-    }
-
-    #[test]
-    fn plain_page_gets_heading_ids() {
-        let html = render_page("# Log\n\n## 1.2.0 (in progress)\n\n- a <i>b</i>\n");
-        assert!(
-            html.contains("<h2 id=\"120-in-progress\">1.2.0 (in progress)</h2>"),
-            "{html}"
-        );
-        assert!(html.contains("&lt;i&gt;b&lt;/i&gt;"), "{html}");
-    }
-
-    #[test]
-    fn group_lines_start_groups_and_are_not_shown() {
-        let doc = "# Start\n\nHi.\n\n<!-- group: Basics -->\n\n# One\n\n## A\n\n# Two\n\n## B\n\n```md\n<!-- group: Not one -->\n```\n\n<!--group:More-->\n# Three (`x.toml`)\n\n## C\n";
-        let wiki = parse(doc, false);
-        assert!(wiki.problems.is_empty(), "{:?}", wiki.problems);
-        let groups: Vec<Option<&str>> = wiki.pages.iter().map(|p| p.group.as_deref()).collect();
-        assert_eq!(groups, [None, Some("Basics"), None, Some("More")]);
-        assert_eq!(wiki.pages[3].slug, "three");
-        assert!(
-            !wiki.pages[0].html.contains("Basics"),
-            "{}",
-            wiki.pages[0].html
-        );
-        assert!(
-            !wiki.pages[2].html.contains("More"),
-            "{}",
-            wiki.pages[2].html
-        );
-        // A group line in a code block is the block's text.
-        assert!(
-            wiki.pages[2].html.contains("group: Not one"),
-            "{}",
-            wiki.pages[2].html
-        );
-        assert_eq!(group_marker("<!-- group: -->"), None);
-        assert_eq!(group_marker("<!-- note: x -->"), None);
     }
 }

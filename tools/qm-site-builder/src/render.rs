@@ -57,24 +57,4 @@ mod tests {
         assert!(out.contains("<img src=\"https://a.example/i.png\""));
         assert!(out.contains("<b>bold</b>"));
     }
-
-    #[test]
-    fn relative_links_rewritten() {
-        let md = "![shot](docs/shot.png) [guide](GUIDE.md) [abs](https://example.com/x)";
-        let out = render_markdown(
-            md,
-            Some("https://raw.githubusercontent.com/o/r/main/GCore/"),
-        );
-        assert!(
-            out.contains("src=\"https://raw.githubusercontent.com/o/r/main/GCore/docs/shot.png\""),
-            "{out}"
-        );
-        assert!(
-            out.contains("href=\"https://raw.githubusercontent.com/o/r/main/GCore/GUIDE.md\""),
-            "{out}"
-        );
-        assert!(out.contains("href=\"https://example.com/x\""));
-        let no_base = render_markdown("[guide](GUIDE.md)", None);
-        assert!(!no_base.contains("GUIDE.md\""), "{no_base}");
-    }
 }

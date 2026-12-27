@@ -1,9 +1,12 @@
 import { call } from "../api";
 import { commands, type ModProfile, type ProfileSummary, type QmEvent } from "../bindings";
+import { logs } from "./logs.svelte";
 
 class ProfilesStore {
   list = $state<ProfileSummary[]>([]);
   loaded = $state(false);
+  /** The profiles of the set of mods not in use (the workspace's, or the library's). */
+  other = $state<ProfileSummary[]>([]);
   /** Full active profile (separators, priorities, locks); null until loaded. */
   active = $state<ModProfile | null>(null);
   #seq = 0;
@@ -22,6 +25,10 @@ class ProfilesStore {
     await this.loadActive();
   }
 
+  async loadOther(): Promise<void> {
+    this.other = await call(commands.profilesOther());
+  }
+
   /** Reloads only the active profile document. */
   async loadActive(): Promise<void> {
     const seq = ++this.#activeSeq;
@@ -30,7 +37,10 @@ class ProfilesStore {
       this.active = null;
       return;
     }
-    if (this.active?.id !== id) this.active = null; // never show a stale profile for the new id
+    if (this.active?.id !== id) {
+      this.active = null; // never show a stale profile for the new id
+      logs.reloadGame();
+    }
     const profile = await call(commands.profileGet(id));
     if (seq === this.#activeSeq) this.active = profile;
   }

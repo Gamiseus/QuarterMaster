@@ -48,7 +48,7 @@
 <Dialog bind:open {title} dismissible={!busy} initialFocus="first">
   <p>{message}</p>
   <ul class="items">
-    {#each items as item (item)}<li>{item}</li>{/each}
+    {#each items as item, i (i)}<li>{item}</li>{/each}
   </ul>
   {#snippet footer()}
     {#if danger}

@@ -1,13 +1,13 @@
 //! Smaller launcher features: mod colours, the game window settings mod, the mods source,
 //! copies of unlinked `Mods` folders, the full game dump, file previews, dismissed conflicts
 //! and the version a profile uses.
-use crate::dto::{ModSummary, SettingsView};
+use crate::dto::{ModSummary, ProfileSummary, SettingsView};
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
 use crate::events::Scope;
 use crate::jobs::{JobId, JobKind};
 use crate::ops::mods::is_plain_id;
 use crate::service::Service;
-use qm_manager::profiles::VANILLA_ID;
+use qm_manager::profiles::{ModProfile, VANILLA_ID};
 use qm_manager::storage::{ModsSource, WindowSettings, SHARP_WINDOW_LUA, WINDOW_MODE_LUA};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
@@ -17,13 +17,20 @@ pub const WINDOW_MOD_ID: &str = "qm_game_window";
 const WINDOW_MOD_VERSION: &str = "1.0.0";
 /// The folder of the full game dump inside the workspace mods folder (never read as a mod).
 pub const GAME_DUMP_DIR: &str = "_game_dump";
-const UNLINKED_PREFIX: &str = "unlinked-mods-";
+/// The names of the copies of a real `Mods` folder, before the date: made when the game folder is
+/// cleaned, and at launch.
+const COPY_PREFIXES: [&str; 2] = ["unlinked-mods-", "pre-qm-mods-"];
 /// Largest picture a readme shows from the mod's folder.
 const MAX_README_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 /// Largest file a preview reads.
 const MAX_VIEW_BYTES: u64 = 12 * 1024 * 1024;
 const MOD_COLOURS: std::ops::RangeInclusive<u8> = 1..=8;
 const WINDOW_SIZE: std::ops::RangeInclusive<u32> = 320..=16384;
+
+/// The date in a copy's folder name, or None when it is not a copy of a `Mods` folder.
+fn copy_date(name: &str) -> Option<&str> {
+    COPY_PREFIXES.iter().find_map(|p| name.strip_prefix(p))
+}
 
 /// A copy the launcher made of a real `Mods` folder it found in the game folder before
 /// linking its own there.
@@ -86,6 +93,11 @@ pub const MAX_LISTED_FILES: usize = 2000;
 impl Service {
     /// Every file in a mod's folder as the active profile uses it (the folder
     /// [`Service::file_view`] reads). Names that start with a dot, and links, are left out.
+    /// The folder of an installed or workspace mod, for Explorer.
+    pub fn mod_folder(&self, id: &str) -> QmResult<std::path::PathBuf> {
+        self.mod_dir_of(id)
+    }
+
     pub fn mod_files(&self, id: &str) -> QmResult<ModFileList> {
         let root = self.mod_dir_of(id)?;
         let mut files = Vec::new();
@@ -249,13 +261,53 @@ impl Service {
         Ok(())
     }
 
-    /// Stores which set of mods and profiles to use. It takes effect when the launcher
-    /// starts again (the caller restarts it).
-    pub fn mods_source_set(&self, source: ModsSource) -> QmResult<()> {
+    /// The folder with the profiles of the set of mods that is not in use.
+    fn other_profiles_dir(&self) -> PathBuf {
+        let paths = self.paths();
+        if paths.workspace_mode {
+            paths.root_dir.join("profiles")
+        } else {
+            paths.root_dir.join("workspace").join("profiles")
+        }
+    }
+
+    /// The profiles of the set of mods that is not in use (the library's in workspace mode, else
+    /// the workspace's); none without a workspace mods folder. Only reads: a file that cannot be
+    /// read is reported when that set is in use.
+    pub fn profiles_other(&self) -> Vec<ProfileSummary> {
+        let s = self.paths().load_settings();
+        if s.workspace_mods_dir.is_none() {
+            return Vec::new();
+        }
+        let Ok(rd) = std::fs::read_dir(self.other_profiles_dir()) else {
+            return Vec::new();
+        };
+        let mut out: Vec<ProfileSummary> = rd
+            .filter_map(Result::ok)
+            .filter_map(|e| std::fs::read(e.path().join("profile.json")).ok())
+            .filter_map(|raw| serde_json::from_slice::<ModProfile>(&raw).ok())
+            .map(|p| ProfileSummary::new(&p, &s.other_active_profile_id))
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    /// Stores which set of mods and profiles to use, and which of its profiles (`None`: the one
+    /// last used there). It takes effect when the launcher starts again (the caller restarts it).
+    pub fn mods_source_set(&self, source: ModsSource, profile: Option<&str>) -> QmResult<()> {
         self.ensure_not_running()?;
         self.ensure_no_install()?;
         let paths = self.paths();
         let mut s = paths.load_settings();
+        if let Some(id) = profile {
+            if s.mods_source == source || !self.profiles_other().iter().any(|p| p.id == id) {
+                return Err(QmError::new(
+                    ErrorKind::NotFound,
+                    format!("No profile {id}."),
+                ));
+            }
+            s.other_active_profile_id = id.to_string();
+        }
         if source == ModsSource::Workspace && s.workspace_mods_dir.is_none() {
             return Err(QmError::new(
                 ErrorKind::NotFound,
@@ -277,9 +329,7 @@ impl Service {
             .filter(|e| e.path().is_dir())
             .filter_map(|e| {
                 let name = e.file_name().to_str()?.to_string();
-                if !name.starts_with(UNLINKED_PREFIX) {
-                    return None;
-                }
+                copy_date(&name)?;
                 let (size_bytes, file_count) = dir_size(&e.path());
                 let mut contents: Vec<String> = std::fs::read_dir(e.path())
                     .map(|rd| {
@@ -305,13 +355,13 @@ impl Service {
                 })
             })
             .collect();
-        out.sort_by(|a, b| b.name.cmp(&a.name));
+        out.sort_by(|a, b| copy_date(&b.name).cmp(&copy_date(&a.name)));
         out
     }
 
     /// Deletes one copy for good. Only a folder the list shows can be named.
     pub fn leftover_backup_delete(&self, name: &str) -> QmResult<()> {
-        if !is_plain_id(name) || !name.starts_with(UNLINKED_PREFIX) {
+        if !is_plain_id(name) || copy_date(name).is_none() {
             return Err(invalid(format!("'{name}' is not a copy of a Mods folder.")));
         }
         let dir = self.paths().backups_dir.join(name);

@@ -15,14 +15,12 @@
   .kbd {
     display: inline-block;
     min-width: var(--qm-kbd-min);
-    padding: 1px var(--qm-space-2);
-    border: 1px solid var(--qm-border);
-    border-bottom-width: 2px;
+    padding: 1px 6px;
+    border: 1px solid var(--qm-edge);
     border-radius: var(--qm-radius-sm);
     background: var(--qm-raised);
-    color: var(--qm-text-muted);
-    font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-11);
+    font-family: var(--qm-font-sans);
+    font-size: var(--qm-text-12);
     line-height: 1.4;
     text-align: center;
   }

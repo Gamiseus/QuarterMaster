@@ -9,7 +9,7 @@
   ],
   "description": "Resources: a battery for the scouts' and snipers' sniperscopes, stamina for a sprint, rounds a gunner carries, and command points for an air recon.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "resources",
     "events",

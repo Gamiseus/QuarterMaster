@@ -406,7 +406,7 @@
     try {
       if (s.kind === "fix") await fixes.setPaused(s.id, true);
       else if (s.kind === "patch") await loadOrder.whileChanging(() => call(commands.patchSetEnabled(s.id, false)));
-      else await loadOrder.whileChanging(() => call(commands.modSetEnabled(s.id, false)));
+      else await loadOrder.whileChanging(() => call(commands.modsSetEnabled([s.id], false)));
       applied = true;
       toasts.info(t("diagnostics.safe_launch_dialog.kept_off", { name: s.label, profile: profiles.active?.name ?? t("diagnostics.safe_launch_dialog.the_profile") }));
     } catch {

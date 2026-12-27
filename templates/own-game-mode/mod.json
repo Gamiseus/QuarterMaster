@@ -1,0 +1,19 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "Holdout, a game mode of its own beside the Campaign: hold a ruined town through five battles in eight days.",
+  "category": "Gameplay",
+  "game_version": ">=1.0",
+  "qm_features": [
+    "events",
+    "game_modes",
+    "mod_save",
+    "short_patches"
+  ]
+}

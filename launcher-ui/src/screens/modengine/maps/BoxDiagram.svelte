@@ -28,7 +28,7 @@
 <style>
   .diagram {
     position: relative;
-    height: 2.5rem;
+    height: calc(var(--qm-text-13) * 3.1);
     margin: 2px 0 var(--qm-space-1);
     overflow: hidden;
     border: 1px solid var(--qm-border-strong);
@@ -48,7 +48,7 @@
     position: absolute;
     bottom: 1px;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     line-height: 1;
   }
 

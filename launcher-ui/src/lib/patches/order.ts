@@ -31,7 +31,8 @@ export function authorEdges(list: OrderItem[]): AuthorEdge[] {
   return out;
 }
 
-function moved<T>(list: T[], from: number, to: number): T[] {
+/** `list` with the item at `from` where `to` is. */
+export function moved<T>(list: T[], from: number, to: number): T[] {
   const out = [...list];
   const [x] = out.splice(from, 1);
   out.splice(to, 0, x);

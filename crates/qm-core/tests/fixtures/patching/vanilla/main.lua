@@ -1,4 +1,4 @@
--- Synthetic excerpt for the QuarterMaster golden tests. Invented code, not the game's.
+-- Synthetic excerpt for the patching tests. Invented code, not the game's.
 local utf8 = require("utf8")
 require "includes/settings"
 require "includes/drawFiles"

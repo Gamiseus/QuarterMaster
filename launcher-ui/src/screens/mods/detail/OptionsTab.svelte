@@ -1,8 +1,10 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { Button, Select, Switch, TextField } from "../../../components/ui";
+  import { Button, ConfirmDialog, Select, Switch, TextField } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ConfigResetMode, type ConfigValue, type ModConfigSchema } from "../../../lib/bindings";
+  import { game } from "../../../lib/stores/game.svelte";
+  import { optionDrafts } from "../../../lib/stores/optiondrafts.svelte";
   import { buildForm, clampNumber, diffValues, fieldsUnder, isLocked, selectValue, type FieldModel } from "../../../lib/modlist/config-form";
 
   type Values = Partial<Record<string, ConfigValue>>;
@@ -12,28 +14,33 @@
     schema: ModConfigSchema;
     saved: Values;
     canMutate: boolean;
-    /** Receives the mod's saved values after a save or reset. */
-    onsaved: (values: Values) => void;
+    /** Receives a mod's saved values after a save or reset. */
+    onsaved: (id: string, values: Values) => void;
   }
 
   let { modId, schema, saved, canMutate, onsaved }: Props = $props();
 
   const initial = $derived(buildForm(schema, saved));
   const original = $derived(Object.fromEntries(initial.map((f) => [f.key, f.value])) as Values);
-  // Edits are local until Save; a new schema or saved set starts over.
-  let fields = $derived(initial);
+  // Edits wait for Save, also while another tab or mod is open.
+  const fields = $derived(buildForm(schema, { ...saved, ...optionDrafts.get(modId) }));
   /** Raw text of number inputs being edited; cleared on change (blur) and on a new form. */
   let drafts = $derived.by((): Record<string, string> => {
     void initial;
     return {};
   });
   let busy = $state(false);
+  /** The service refuses to write options while the game runs. */
+  const held = $derived(game.isBusy ? t("mods.mod_list.close_game") : null);
+  let resetMode = $state<ConfigResetMode>("defaults");
+  let resetOpen = $state(false);
 
   const changes = $derived(diffValues(fields, original));
   const dirty = $derived(Object.keys(changes).length > 0);
 
   function set(key: string, value: ConfigValue) {
-    fields = fields.map((f) => (f.key === key ? { ...f, value } : f));
+    const { [key]: _, ...rest } = optionDrafts.get(modId);
+    optionDrafts.set(modId, value === original[key] ? rest : { ...rest, [key]: value });
   }
 
   /** Keeps what was typed; the value follows any finite number, unclamped while typing. */
@@ -52,19 +59,26 @@
     drafts = next;
   }
 
-  async function run(action: () => Promise<Values>) {
+  async function store(write: Promise<Values>) {
+    const id = modId;
     busy = true;
     try {
-      onsaved(await action());
-    } catch {
-      // call() already showed the error.
+      const values = await write;
+      optionDrafts.set(id, {});
+      onsaved(id, values);
     } finally {
       busy = false;
     }
   }
 
-  const save = () => run(() => call(commands.modConfigSet(modId, changes)));
-  const reset = (mode: ConfigResetMode) => run(() => call(commands.modConfigReset(modId, mode)));
+  // call() showed what went wrong.
+  const save = () => store(call(commands.modConfigSet(modId, changes))).catch(() => {});
+  const reset = () => store(call(commands.modConfigReset(modId, resetMode)));
+
+  function askReset(mode: ConfigResetMode) {
+    resetMode = mode;
+    resetOpen = true;
+  }
 </script>
 
 <!-- One level of options; a group (submenu) opens to its own options below its heading. -->
@@ -85,6 +99,11 @@
           {@render level(f.key)}
         </div>
       </details>
+    {:else if f.kind === "heading"}
+      <div class="heading">
+        <h3>{f.label}</h3>
+        {#if f.description}<p class="hint qm-muted">{f.description}</p>{/if}
+      </div>
     {:else}
       <div class="field">
         {#if f.kind === "bool"}
@@ -146,12 +165,20 @@
   {@render level(null)}
   {#if fields.length > 0}
     <div class="actions">
-      <Button variant="primary" size="sm" disabled={!canMutate || busy || !dirty} onclick={save}>{t("common.save")}</Button>
-      <Button size="sm" disabled={!canMutate || busy} onclick={() => reset("defaults")}>{t("mods.options_tab.reset_to_defaults")}</Button>
-      <Button variant="ghost" size="sm" disabled={!canMutate || busy} onclick={() => reset("safe")}>{t("mods.options_tab.safe_reset")}</Button>
+      <Button variant="primary" size="sm" disabled={!canMutate || busy || held !== null || !dirty} title={held ?? undefined} onclick={save}>{t("common.save")}</Button>
+      <Button size="sm" disabled={!canMutate || busy || held !== null} title={held ?? undefined} onclick={() => askReset("defaults")}>{t("mods.options_tab.reset_to_defaults")}</Button>
+      <Button variant="ghost" size="sm" disabled={!canMutate || busy || held !== null} title={held ?? undefined} onclick={() => askReset("safe")}>{t("mods.options_tab.safe_reset")}</Button>
     </div>
   {/if}
 </div>
+
+<ConfirmDialog
+  bind:open={resetOpen}
+  title={resetMode === "safe" ? t("mods.options_tab.safe_reset") : t("mods.options_tab.reset_to_defaults")}
+  body={resetMode === "safe" ? t("mods.options_tab.safe_reset_body") : t("mods.options_tab.reset_body")}
+  confirmLabel={t("common.reset")}
+  onconfirm={reset}
+/>
 
 <style>
   /* As many columns of options as fit. */
@@ -162,8 +189,23 @@
     align-items: start;
   }
 
-  .options > :is(p, .actions, .group) {
+  .options > :is(p, .actions, .group, .heading) {
     grid-column: 1 / -1;
+  }
+
+  .heading {
+    padding-bottom: var(--qm-space-1);
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .heading:not(:first-child) {
+    margin-top: var(--qm-space-2);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: var(--qm-text-13);
+    font-weight: 600;
   }
 
   /* A submenu: a bordered block that opens to its own grid of options. */

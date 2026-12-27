@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
-  import { Button, Panel, StencilHeading } from "../../components/ui";
+  import { Button, Section } from "../../components/ui";
   import type { PathKey } from "../../lib/settings/form";
   import { app } from "../../lib/stores/app.svelte";
   import { installs } from "../../lib/stores/installs.svelte";
@@ -51,8 +51,7 @@
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.paths_card.paths")}</StencilHeading>
+<Section title={t("settings.paths_card.paths")} level={2} class="settings-card" data-part="paths" tabindex={-1}>
   <div class="paths">
     {#each DETECTED as f (f.key)}
       <PathField
@@ -103,12 +102,16 @@
       {t("settings.paths_card.workspace_set")}
     {/if}
   </p>
-</Panel>
+</Section>
 
 <style>
-  /* A hairline between path rows, like the other settings rows. */
-  .paths :global(.field + .field) {
-    margin-top: var(--qm-space-3);
+  .paths {
+    display: flex;
+    flex-direction: column;
+    gap: var(--qm-space-3);
+  }
+
+  .paths > :global(.field + .field) {
     padding-top: var(--qm-space-3);
     border-top: 1px solid var(--qm-border);
   }

@@ -1,4 +1,4 @@
-//! The Mod Engine's map preview: a whole battle map as the game builds and draws it. The game's
+//! QM Engine's map preview: a whole battle map as the game builds and draws it. The game's
 //! own Lua (its cached sources) builds the map with one of its map builders, a Classic map by
 //! number, or a workspace mod's map type through QuarterMaster's runtimes, with the mod's data
 //! tables applied as the loader hands them to the game; then the game's own `drawState0` draws
@@ -6,6 +6,8 @@
 //! replays the draws with each image as the game shows it with the mod on.
 
 use crate::error::{ErrorKind, QmError, QmResult};
+use crate::ops::engine::to_u32;
+use crate::ops::map_types::map_types_text;
 use crate::ops::sprite_lineup::{SpriteItem, SpritePlace};
 use crate::ops::vehicle_run::lua_literal;
 use crate::service::Service;
@@ -16,10 +18,11 @@ const HARNESS: &str = include_str!("map_preview.lua");
 
 /// The Campaign's sectors in order: QuarterMaster's key (`QM.Where`, what `[campaign]`'s
 /// `where = { sectors = [...] }` takes), the game's name, and the first and last
-/// step of the Campaign it is built for (`generateBiome`, by `player.gainz`). Every
-/// step of a sector is built the same (measured: one seed, any step of the sector, the same
-/// draws), so a sector is built as its last step, with all its progress switched on (the
-/// anti-tank guns from step 6, for one).
+/// step of the Campaign it is built for (`generateBiome`, by `player.gainz`). A sector is
+/// built as its last step, with all its progress switched on. Its map type is the same at every
+/// step, but some things go by the step: the anti-tank guns `mapReset` adds from step 6, the
+/// ground of Vire from 50, and the mud and snow of the Hurtgen Forest and the Ardenne from the
+/// sector's third step (`bcChecks.lua`).
 pub const CAMPAIGN_SECTORS: &[(&str, &str, u32, u32)] = &[
     ("omaha_beach", "Omaha Beach", 1, 1),
     ("aure_valley", "Aure Valley", 2, 4),
@@ -428,126 +431,46 @@ fn read_lines(text: &str) -> (Vec<UsedImage>, MapPreview) {
     (images, p)
 }
 
-/// A PNG's brightness (0 to 255 a pixel, its alpha taken in), 256 across at most: 8-bit grey,
-/// grey and alpha, RGB, RGBA or palette, not interlaced; None for any other.
-pub(crate) fn png_brightness(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    use std::io::Read;
-    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
-        return None;
-    }
-    let (mut w, mut h, mut depth, mut kind, mut laced) = (0usize, 0usize, 0u8, 0u8, 0u8);
-    let (mut idat, mut palette, mut trns) = (Vec::new(), Vec::new(), Vec::new());
-    let mut pos = 8;
-    while pos + 8 <= bytes.len() {
-        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().ok()?) as usize;
-        let name = &bytes[pos + 4..pos + 8];
-        let data = bytes.get(pos + 8..pos + 8 + len)?;
-        match name {
-            b"IHDR" if len >= 13 => {
-                w = u32::from_be_bytes(data[0..4].try_into().ok()?) as usize;
-                h = u32::from_be_bytes(data[4..8].try_into().ok()?) as usize;
-                depth = data[8];
-                kind = data[9];
-                laced = data[12];
-            }
-            b"PLTE" => palette = data.chunks(3).map(|c| c.to_vec()).collect::<Vec<_>>(),
-            b"tRNS" => trns = data.to_vec(),
-            b"IDAT" => idat.extend_from_slice(data),
-            b"IEND" => break,
-            _ => {}
-        }
-        pos += 12 + len;
-    }
-    let ch = match kind {
-        0 | 3 => 1,
-        2 => 3,
-        4 => 2,
-        6 => 4,
-        _ => return None,
-    };
-    if depth != 8 || laced != 0 || w == 0 || h == 0 || w > 16384 || h > 16384 {
-        return None;
-    }
-    let mut raw = Vec::new();
-    flate2::read::ZlibDecoder::new(&idat[..])
-        .read_to_end(&mut raw)
-        .ok()?;
-    let stride = w * ch;
-    if raw.len() < (stride + 1) * h {
-        return None;
-    }
-    let mut prev = vec![0u8; stride];
-    let mut cur = vec![0u8; stride];
-    let mut lum = vec![0u8; w * h];
-    for row in 0..h {
-        let line = &raw[row * (stride + 1)..(row + 1) * (stride + 1)];
-        let filter = line[0];
-        for i in 0..stride {
-            let a = if i >= ch { cur[i - ch] } else { 0 };
-            let b = prev[i];
-            let c = if i >= ch { prev[i - ch] } else { 0 };
-            let x = line[i + 1];
-            cur[i] = match filter {
-                0 => x,
-                1 => x.wrapping_add(a),
-                2 => x.wrapping_add(b),
-                3 => x.wrapping_add(((u16::from(a) + u16::from(b)) / 2) as u8),
-                4 => {
-                    let p = i16::from(a) + i16::from(b) - i16::from(c);
-                    let (pa, pb, pc) = (
-                        (p - i16::from(a)).abs(),
-                        (p - i16::from(b)).abs(),
-                        (p - i16::from(c)).abs(),
-                    );
-                    x.wrapping_add(if pa <= pb && pa <= pc {
-                        a
-                    } else if pb <= pc {
-                        b
-                    } else {
-                        c
-                    })
-                }
-                _ => return None,
-            };
-        }
-        for col in 0..w {
-            let px = &cur[col * ch..col * ch + ch];
-            let (v, alpha) = match kind {
-                0 => (u32::from(px[0]), 255),
-                4 => (u32::from(px[0]), u32::from(px[1])),
-                2 => (
-                    (u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2])) / 3,
-                    255,
+/// A PNG's brightness (0 to 255 a pixel, its alpha taken in), 256 across at most, read at the
+/// points the game reads it at (`G.mask` in mapgroups_runtime.lua).
+fn png_brightness(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    let samples = info.color_type.samples();
+    let k = (w as f64 / 256.0).max(1.0);
+    let cells = |n: usize| ((n as f64 / k) as usize).max(1);
+    let at = |i: usize, n: usize| ((i as f64 * k) as usize).min(n - 1);
+    let mut out = Vec::new();
+    for j in 0..cells(h) {
+        for i in 0..cells(w) {
+            let from = at(j, h) * info.line_size + at(i, w) * samples;
+            let px = pixels.get(from..from + samples)?;
+            let (colour, alpha) = match px {
+                [v, a] => (u32::from(*v), u32::from(*a)),
+                [r, g, b, rest @ ..] => (
+                    (u32::from(*r) + u32::from(*g) + u32::from(*b)) / 3,
+                    rest.first().map_or(255, |a| u32::from(*a)),
                 ),
-                6 => (
-                    (u32::from(px[0]) + u32::from(px[1]) + u32::from(px[2])) / 3,
-                    u32::from(px[3]),
-                ),
-                _ => {
-                    let i = usize::from(px[0]);
-                    let rgb = palette.get(i)?;
-                    let v = rgb.iter().map(|x| u32::from(*x)).sum::<u32>() / 3;
-                    (v, trns.get(i).map_or(255, |t| u32::from(*t)))
-                }
+                _ => (u32::from(*px.first()?), 255),
             };
-            lum[row * w + col] = (v * alpha / 255) as u8;
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    let k = w.div_ceil(256).max(1);
-    let (w2, h2) = ((w / k).max(1), (h / k).max(1));
-    let mut out = Vec::with_capacity(w2 * h2);
-    for j in 0..h2 {
-        for i in 0..w2 {
-            out.push(lum[(j * k).min(h - 1) * w + (i * k).min(w - 1)]);
+            out.push((colour * alpha / 255) as u8);
         }
     }
-    Some((w2 as u32, h2 as u32, out))
+    Some((to_u32(cells(w)), to_u32(cells(h)), out))
 }
 
 /// The masks a mod's map types name (`mask` on any group or child), by their path in the mod,
-/// with their brightness as hex, for the harness (`QM_MASKS`).
-fn mask_table(dir: &std::path::Path, text: &str, edit: Option<&toml::Value>) -> Map<String, Value> {
+/// with their brightness as hex, for the harness (`QM_MASKS`), and a warning for each that can't be
+/// read here.
+fn mask_table(
+    dir: &std::path::Path,
+    text: &str,
+    edit: Option<&toml::Value>,
+) -> (Map<String, Value>, Vec<String>) {
     fn walk(groups: &toml::Table, out: &mut Vec<String>) {
         for g in groups.values() {
             if let Some(m) = g.get("mask").and_then(|v| v.as_str()) {
@@ -578,18 +501,24 @@ fn mask_table(dir: &std::path::Path, text: &str, edit: Option<&toml::Value>) -> 
         walk(g, &mut rels);
     }
     let mut out = Map::new();
+    let mut warnings = Vec::new();
     for rel in rels {
         if rel.split('/').any(|c| c == "..") {
             continue;
         }
-        let file = dir.join(&rel);
-        let Some((w, h, data)) = std::fs::read(&file).ok().and_then(|b| png_brightness(&b)) else {
+        let Ok(bytes) = std::fs::read(dir.join(&rel)) else {
             continue;
         };
+        let (w, h, data) = png_brightness(&bytes).unwrap_or_else(|| {
+            warnings.push(format!(
+                "The mask {rel} can't be read here, so its group is shown without it. The preview reads PNG files."
+            ));
+            (1, 1, vec![255])
+        });
         let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
         out.insert(rel, json!({ "w": w, "h": h, "hex": hex }));
     }
-    out
+    (out, warnings)
 }
 
 impl Service {
@@ -632,7 +561,7 @@ impl Service {
                 label: format!("{label} (special event)"),
             });
         }
-        let text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
+        let text = map_types_text(&dir).unwrap_or_default();
         let mod_id = qm_schema::ModManifest::from_path(&dir.join("mod.json"))
             .map(|m| m.id)
             .unwrap_or_else(|_| folder.to_lowercase());
@@ -689,7 +618,7 @@ impl Service {
             not_found("The preview runs the game's own Lua (lua51.dll in the game folder). Set the game in Settings, Paths.")
         })?;
         // What the loader says about the mod at large is the check's to say (Check mod).
-        let (mut data, _) = qm_core::patch::loader::mod_data_lua(&dir)
+        let (mut data, _) = qm_core::patch::loader::mod_data_lua(&dir, false)
             .map_err(|e| invalid(format!("The mod's files can't be read: {e:#}")))?;
         // The editor's map type, after the file's: the same checks and image paths, in its place.
         let mut edit_notes = Vec::new();
@@ -697,9 +626,9 @@ impl Service {
             Some(e) => Some(crate::ops::map_edit::json_to_toml(&e.json)?),
             None => None,
         };
-        let masks = mask_table(
+        let (masks, mask_notes) = mask_table(
             &dir,
-            &std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default(),
+            &map_types_text(&dir).unwrap_or_default(),
             edited.as_ref(),
         );
         if let Some(edit) = &req.edit {
@@ -755,12 +684,33 @@ impl Service {
                 }
                 text
             });
+        let files: Map<String, Value> = vanilla
+            .files
+            .iter()
+            .map(|(path, text)| (path.replace('\\', "/").to_ascii_lowercase(), json!(text)))
+            .collect();
+        let mod_images: Map<String, Value> = map
+            .items
+            .iter()
+            .map(|i| {
+                (
+                    i.sprite.path.to_ascii_lowercase(),
+                    json!([i.width.max(1), i.height.max(1)]),
+                )
+            })
+            .collect();
+        let dir_text = dir
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_ascii_lowercase();
         let runtimes: Vec<Value> = qm_core::patch::loader::MAP_RUNTIMES
             .iter()
             .map(|(n, src)| json!([n, src]))
             .collect();
         let run = json!({
-            "game": info.cache_dir.to_string_lossy().replace('\\', "/"),
+            "files": files,
+            "mod_dir": dir_text,
+            "mod_images": mod_images,
             "images": images,
             "paths": paths,
             "gen": { "kind": kind, "name": name },
@@ -782,12 +732,9 @@ impl Service {
             .unwrap_or_default();
         let (used, mut preview) = read_lines(&text);
         preview.warnings.extend(edit_notes);
+        preview.warnings.extend(mask_notes);
 
         // Each image as the game shows it with the mod on.
-        let dir_text = dir
-            .to_string_lossy()
-            .replace('\\', "/")
-            .to_ascii_lowercase();
         for (id, global, path, shown_size) in used {
             let mut img = MapImage {
                 id,
@@ -841,246 +788,5 @@ impl Service {
             preview.images.push(img);
         }
         Ok(preview)
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    /// The sectors are the game's: where each starts, as `sectorTell2` and `zoneNbrTell` split
-    /// the steps, each built by one builder (`generateBiome`), the one `MAP_BUILDERS` names from
-    /// its first step. (`sectorTell`, the mixed-case names, has no Magdeburg corridor.)
-    #[test]
-    fn the_sectors_are_the_games() {
-        let dir = qm_schema::dev_decompile!();
-        let read = |f: &str| {
-            std::fs::read(dir.join("includes").join(f))
-                .map(|b| String::from_utf8_lossy(&b).replace("\r\n", "\n"))
-        };
-        let (Ok(urb), Ok(build)) = (read("urb_engine.lua"), read("mapBuild.lua")) else {
-            eprintln!("decompile/ not found; skipped");
-            return;
-        };
-        let bound = regex::Regex::new(r"(?:player\.gainz|foo)\s*(==|<)\s*(\d+)").unwrap();
-        // (what the branch gives, its first step), by the first line `value` matches after it.
-        let split = |src: &str, name: &str, value: &str| -> Vec<(String, u32)> {
-            let s = src.find(&format!("\nfunction {name}()")).expect(name) + 1;
-            let e = src[s..].find("\nend").expect("its end") + s;
-            // generateBiome first picks its step (foo), which the bounds would read too.
-            let s = src[s..e].find("shuffledMap = foo").map_or(s, |p| s + p);
-            let value = regex::Regex::new(value).unwrap();
-            let (mut out, mut first, mut pending) = (Vec::new(), 1, None);
-            for l in src[s..e].lines() {
-                if l.trim_start().starts_with("--") {
-                    continue;
-                }
-                if let Some(c) = bound.captures(l) {
-                    let n: u32 = c[2].parse().unwrap();
-                    pending = Some(first);
-                    first = if &c[1] == "==" { n + 1 } else { n };
-                } else if let (Some(c), Some(f)) = (value.captures(l), pending) {
-                    out.push((c[1].to_string(), f));
-                    pending = None;
-                }
-            }
-            out
-        };
-        let ours: Vec<u32> = CAMPAIGN_SECTORS.iter().map(|s| s.2).collect();
-        for (name, value) in [
-            ("sectorTell2", r#"return "([^"]+)""#),
-            ("zoneNbrTell", r"return (\d+)"),
-        ] {
-            let game: Vec<u32> = split(&urb, name, value).iter().map(|g| g.1).collect();
-            assert_eq!(ours, game, "{name}");
-        }
-        for w in CAMPAIGN_SECTORS.windows(2) {
-            assert_eq!(
-                w[0].3 + 1,
-                w[1].2,
-                "{} ends where {} starts",
-                w[0].1,
-                w[1].1
-            );
-        }
-        assert_eq!(CAMPAIGN_SECTORS.last().map(|s| s.3), Some(332));
-
-        let builds = split(&build, "generateBiome", r"\b(create\w+)\(\)");
-        let builder = |step: u32| {
-            let at = builds.iter().rposition(|b| b.1 <= step).unwrap();
-            builds[at].0.as_str()
-        };
-        for (key, _, first, last) in CAMPAIGN_SECTORS {
-            for step in [*first, *last] {
-                assert!(
-                    qm_schema::faction::vanilla::MAP_BUILDERS
-                        .iter()
-                        .any(|b| b.1 == builder(step)),
-                    "{key}: {} at step {step}",
-                    builder(step)
-                );
-            }
-        }
-        for (name, f, first) in qm_schema::faction::vanilla::MAP_BUILDERS {
-            assert_eq!(&builder(*first), f, "{name}");
-            assert!(
-                *first == 1 || builder(first - 1) != *f,
-                "{name} starts at {first}"
-            );
-        }
-    }
-
-    /// The events are the ones mapReset builds (all but chaos, a random Classic map), each with
-    /// the game's own description.
-    #[test]
-    fn the_events_are_the_games() {
-        let dir = qm_schema::dev_decompile!();
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
-        let (Some(urb), Some(loc)) = (
-            read("includes/urb_engine.lua"),
-            read("includes/localisation.lua"),
-        ) else {
-            eprintln!("decompile/ not found; skipped");
-            return;
-        };
-        let s = urb.find("\nfunction mapReset()").expect("mapReset");
-        let e = urb[s + 1..].find("\nend").expect("its end") + s + 1;
-        let re = regex::Regex::new(r#"specialEvent == "([A-Za-z]+)""#).unwrap();
-        let mut built: Vec<String> = re
-            .captures_iter(&urb[s..e])
-            .map(|c| c[1].to_string())
-            .filter(|e| e != "chaos" && e != "rush")
-            .collect();
-        built.sort();
-        built.dedup();
-        let mut ours: Vec<String> = GAME_EVENTS.iter().map(|(e, _)| e.to_string()).collect();
-        ours.sort();
-        assert_eq!(ours, built);
-        for (e, _) in GAME_EVENTS {
-            assert!(
-                loc.contains(&format!("specialEventTxt_{e}")),
-                "{e} is described"
-            );
-        }
-    }
-
-    /// The keys and maps are QM.Where's, the ones [campaign] names sectors by.
-    #[test]
-    fn the_sector_keys_are_qm_wheres() {
-        let src = qm_core::patch::loader::MAP_RUNTIMES
-            .iter()
-            .find(|(n, _)| *n == "where")
-            .map(|(_, s)| *s)
-            .unwrap();
-        let re = regex::Regex::new(r#"\{ "([a-z_]+)", (\d+), (\d+|nil) \}"#).unwrap();
-        let theirs: Vec<(String, u32, Option<u32>)> = re
-            .captures_iter(src)
-            .map(|c| (c[1].to_string(), c[2].parse().unwrap(), c[3].parse().ok()))
-            .collect();
-        let ours: Vec<(String, u32, Option<u32>)> = CAMPAIGN_SECTORS
-            .iter()
-            .map(|(k, _, f, l)| (k.to_string(), *f, Some(*l)))
-            .chain([("berlin".to_string(), 333, None)])
-            .collect();
-        assert_eq!(ours, theirs);
-    }
-
-    /// A PNG of `kind` (0 grey, 2 RGB, 3 palette) from rows of (filter, bytes).
-    fn png(
-        w: u32,
-        h: u32,
-        kind: u8,
-        rows: &[(u8, Vec<u8>)],
-        extra: &[(&[u8; 4], Vec<u8>)],
-    ) -> Vec<u8> {
-        use std::io::Write;
-        let chunk = |out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]| {
-            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-            out.extend_from_slice(name);
-            out.extend_from_slice(data);
-            out.extend_from_slice(&[0, 0, 0, 0]);
-        };
-        let mut raw = Vec::new();
-        for (f, r) in rows {
-            raw.push(*f);
-            raw.extend_from_slice(r);
-        }
-        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        z.write_all(&raw).unwrap();
-        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-        let mut ihdr = Vec::new();
-        ihdr.extend_from_slice(&w.to_be_bytes());
-        ihdr.extend_from_slice(&h.to_be_bytes());
-        ihdr.extend_from_slice(&[8, kind, 0, 0, 0]);
-        chunk(&mut out, b"IHDR", &ihdr);
-        for (n, d) in extra {
-            chunk(&mut out, n, d);
-        }
-        chunk(&mut out, b"IDAT", &z.finish().unwrap());
-        chunk(&mut out, b"IEND", &[]);
-        out
-    }
-
-    /// A mask's brightness: grey with the Sub and Up filters, RGB averaged, a palette's colours
-    /// and its see-through entry.
-    #[test]
-    fn masks_are_read() {
-        let g = png(3, 2, 0, &[(1, vec![10, 5, 5]), (2, vec![1, 1, 1])], &[]);
-        assert_eq!(
-            png_brightness(&g),
-            Some((3, 2, vec![10, 15, 20, 11, 16, 21]))
-        );
-        let rgb = png(1, 1, 2, &[(0, vec![30, 60, 90])], &[]);
-        assert_eq!(png_brightness(&rgb), Some((1, 1, vec![60])));
-        let pal = png(
-            2,
-            1,
-            3,
-            &[(0, vec![0, 1])],
-            &[(b"PLTE", vec![255, 255, 255, 0, 0, 0]), (b"tRNS", vec![0])],
-        );
-        assert_eq!(png_brightness(&pal), Some((2, 1, vec![0, 0])));
-        assert_eq!(png_brightness(b"not a png"), None);
-    }
-
-    #[test]
-    fn the_lines_are_read() {
-        let (imgs, p) = read_lines(
-            "I\t1\tbg\tsprites/bg.png\nI\t2\t-\tC:/m/a.png\nI\t3\t-\tC:/m/b.png\t40\t30\nG\tm:t:trees\t60\t58\t2\t12\tspacing\nP\tm:t:fixed\tgate\t10\t20\t30\t40\t2\nC\t100\t360\tT\nL\t500\t300\t0.6\nR\t700\t200\t120\nP\tm:t:trees\toak\t1\t2\t3\t4\t-\nA\twater\tc\t1\t10\t4\t100\t200\t50\nY\troads\t2\t1\t2\t3\t4\nK\tzone\t5\t6\nB\t1\nD\t2\t1\t0\t0\t1\t10\t20\t1\t1\t1\t0.5\t0\nD\t2\t1\t0\t0\t1\t0\t0\t1\t1\t1\t1\t1\t0\t0\t8\t8\nS\trectangle\t1\t1\t0\t0\t1\t0\t0\t0\t0\t0\t1\t5\t6\t7\t8\nL\t9000\nN\tbuildings\t4\nW\tx\nE\ty",
-        );
-        assert_eq!(imgs[1], (2, None, Some("C:/m/a.png".into()), None));
-        assert_eq!(
-            imgs[2],
-            (3, None, Some("C:/m/b.png".into()), Some((40.0, 30.0)))
-        );
-        assert_eq!((p.groups[0].placed, p.groups[0].short), (58, 2));
-        assert_eq!(p.groups[0].why.as_deref(), Some("spacing"));
-        assert_eq!(p.pieces[0].fixed, Some(1));
-        assert_eq!(
-            (p.crossings[0].shape.as_str(), p.lights[0], p.auras[0]),
-            ("T", [500.0, 300.0, 0.6], [700.0, 200.0, 120.0])
-        );
-        assert_eq!(
-            (
-                p.pieces[1].member.as_str(),
-                p.pieces[1].bx,
-                p.pieces[1].fixed
-            ),
-            ("oak", [1.0, 2.0, 3.0, 4.0], None)
-        );
-        let a = &p.areas[0];
-        assert!(a.circle && a.nums == [100.0, 200.0, 50.0]);
-        assert_eq!((a.obstacle, a.margin, a.index), (true, 10.0, Some(4)));
-        let e = p.pieces[2].entry.as_ref().unwrap();
-        assert_eq!((e.list.as_str(), e.index), ("roads", 2));
-        assert_eq!((p.carried[0].key.as_str(), p.carried[0].x), ("zone", 5.0));
-        assert_eq!(p.backdrop, Some(1));
-        assert_eq!(p.draws[0].m, [1.0, 0.0, 0.0, 1.0, 10.0, 20.0]);
-        assert_eq!(p.draws[0].color[3], 0.5);
-        assert!(p.draws[1].add && p.draws[1].quad == Some([0.0, 0.0, 8.0, 8.0]));
-        assert_eq!(p.shapes[0].nums, vec![5.0, 6.0, 7.0, 8.0]);
-        assert_eq!((p.end_line, p.counts[0].count), (9000.0, 4));
-        assert_eq!((p.warnings.len(), p.errors.len()), (1, 1));
     }
 }

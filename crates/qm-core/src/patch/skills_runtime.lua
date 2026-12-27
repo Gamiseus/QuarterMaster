@@ -414,10 +414,10 @@ do
       if def and def.game then return orig(def.game.class).icons[def.game.slot] end
       local g = def and def.ordnance
       if g then
-        img = imageOf(g.icon)
-        if img then return img end
         -- One of the game's three slots keeps the icon it had: the grenade is not a button.
         if n <= 3 then return slotIcon(class, n) end
+        img = imageOf(g.icon)
+        if img then return img end
         local fallback = ({ mortar = "rifle_skill_3", artillery = "comms_skill_3", airstrike = "comms_skill_2",
           drop = "comms_skill_1", loiter = "comms_skill_2", lands = "comms_skill_1", launcher = "engy_skill_1" })[g.kind]
         if fallback then return _G[fallback] end
@@ -520,13 +520,36 @@ do
       S.watching[dude] = { from = from, to = to, cooldown = cooldown, saved = saved, last = timer(dude, from), age = 0 }
     end
 
+    -- The sniper's mark starts its timer twice: as it is armed (mouse prompt 10), and at 180 as
+    -- the target is marked.
+    local MARK_PROMPT, MARK_TIMER = 10, 180
+    local function prompt_of(dude)
+      if rawget(_G, "mousePrompter") ~= dude.id then return 0 end
+      return tonumber(rawget(_G, "mousePrompt")) or 0
+    end
+
+    -- Whether a skill may still be used: its click is waited for, or the radio call is tried
+    -- again until it goes through.
+    function S.busy(dude)
+      return prompt_of(dude) ~= 0 or (tonumber(dude.callID) or 0) > 0
+    end
+
     function S.check(dude)
       local w = S.watching[dude]
       if not w then return end
       local now = timer(dude, w.from)
-      if now > w.last then
+      -- 179: a second later, when the game has counted it down once.
+      local marked = w.marking and (now == MARK_TIMER or now == MARK_TIMER - 1)
+        and now ~= w.last and now ~= w.last - 1
+      if marked or (now > w.last and not w.marking) then
         dude["skill" .. w.to .. "Timer"] = w.cooldown or now
         if w.from ~= w.to then dude["skill" .. w.from .. "Timer"] = w.saved or 0 end
+        if not marked and prompt_of(dude) == MARK_PROMPT then
+          w.marking, w.last = true, timer(dude, w.from)
+        else
+          S.watching[dude] = nil
+        end
+      elseif w.marking and prompt_of(dude) ~= MARK_PROMPT then
         S.watching[dude] = nil
       else
         w.last = now
@@ -739,7 +762,8 @@ do
       end
       for dude, w in pairs(S.watching) do
         S.check(dude)
-        w.age = w.age + 1
+        if w.from ~= w.to and S.watching[dude] == w then w.saved = timer(dude, w.from) end
+        w.age = S.busy(dude) and 0 or w.age + 1
         if S.watching[dude] == w and w.age > 60 then
           if w.from ~= w.to and w.saved ~= nil then dude["skill" .. w.from .. "Timer"] = w.saved end
           S.watching[dude] = nil
@@ -772,7 +796,11 @@ do
         return function(skill, ...)
           S.clicked = nil
           local ok, handled = pcall(S.click, skill)
-          if ok and handled then return end
+          if ok and handled then
+            -- As the game's ends: the click is the button's, no order to the spot under it.
+            justClicked, buttoned = 1, 1
+            return
+          end
           if not ok then warn("skill " .. tostring(skill) .. ": " .. tostring(handled)) end
           local r = { game(skill, ...) }
           -- A changed cooldown, when the game set its own at once.

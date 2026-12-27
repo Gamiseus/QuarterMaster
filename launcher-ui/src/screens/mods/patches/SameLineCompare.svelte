@@ -14,8 +14,8 @@
 
   const cells = $derived([
     { label: t("mods.same_line_compare.in_game"), text: detail.vanilla, code: true },
-    { label: `${modA}'s version`, ...versionText(detail.a_text) },
-    { label: `${modB}'s version`, ...versionText(detail.b_text) },
+    { label: t("mods.same_line_compare.version_of", { name: modA }), ...versionText(detail.a_text) },
+    { label: t("mods.same_line_compare.version_of", { name: modB }), ...versionText(detail.b_text) },
   ]);
 </script>
 
@@ -32,7 +32,7 @@
 <style>
   .compare {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr));
     gap: var(--qm-space-2);
     margin: 0;
   }

@@ -10,7 +10,7 @@
 use crate::github::{self, CheckError};
 use crate::service::Service;
 use qm_manager::community::{fetch_capped, fetch_conditional};
-use qm_schema::{IndexEntry, IndexFile, ParsedVersion, ReleaseIndex};
+use qm_schema::{IndexEntry, IndexFile, IndexVersion, ParsedVersion, ReleaseIndex};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -52,6 +52,22 @@ pub(crate) struct IndexSnapshot {
 struct NewerRelease {
     index_tag: String,
     entries: Vec<IndexEntry>,
+}
+
+/// An entry's own release as one of its other versions.
+fn as_version(e: &IndexEntry) -> IndexVersion {
+    IndexVersion {
+        version: e.latest_version.clone(),
+        release_tag: e.release_tag.clone(),
+        released_at: e.released_at.clone(),
+        asset_name: e.asset_name.clone(),
+        download_url: e.download_url.clone(),
+        sha256: e.sha256.clone(),
+        size_bytes: e.size_bytes,
+        min_qm: e.min_qm.clone(),
+        qm_features: e.qm_features.clone(),
+        ..Default::default()
+    }
 }
 
 impl Service {
@@ -130,6 +146,7 @@ impl Service {
             let mut entries = Vec::new();
             for &i in &ids {
                 let mut e = snap.file.mods[i].clone();
+                let listed = as_version(&e);
                 match &release {
                     Some(r) => {
                         let Some(m) = r
@@ -170,6 +187,14 @@ impl Service {
                     .as_ref()
                     .map(|r| r.generated_at.clone())
                     .unwrap_or_default();
+                // The release the index named stays one to pick.
+                if !e
+                    .versions
+                    .iter()
+                    .any(|v| v.release_tag == listed.release_tag)
+                {
+                    e.versions.insert(0, listed);
+                }
                 entries.push(e);
             }
             if entries.is_empty() {

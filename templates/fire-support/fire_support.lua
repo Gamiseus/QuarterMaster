@@ -37,7 +37,7 @@ ExampleMod.barrage = QM.Ordnance.register({
 
 QM.Explosions.register({
   id = "example_mod:big_bomb",
-  based_on = "bomb",                      -- the game's bomber's bomb, then these
+  based_on = "bomb",                      -- the game's bomb, then these
   blastRadius = 150,
 })
 

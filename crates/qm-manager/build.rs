@@ -1,5 +1,5 @@
 //! Embeds the mod templates (`Quartermaster/templates/<id>/`) into the crate, so `qm new` and
-//! the launcher's Mod Engine always carry the templates of the loader they ship with. Of the language
+//! the launcher's QM Engine always carry the templates of the loader they ship with. Of the language
 //! packs (`Quartermaster/languages/<code>/`) it embeds only the list and the checksums.
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -9,8 +9,9 @@
   ],
   "description": "Civilians, without Lua: townspeople in and around the map's buildings who run from gunfire and can be hit by stray shots and blasts, a penalty for killing one, and fighters hidden among them in the Aachen battles.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
-    "civilians"
+    "civilians",
+    "campaign_where"
   ]
 }

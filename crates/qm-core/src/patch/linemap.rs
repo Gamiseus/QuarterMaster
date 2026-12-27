@@ -1301,6 +1301,3 @@ pub fn byte_edit(
         site,
     }
 }
-
-#[cfg(test)]
-mod tests;

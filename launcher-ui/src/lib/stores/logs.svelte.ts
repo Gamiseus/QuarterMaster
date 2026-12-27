@@ -6,7 +6,7 @@ export const LOG_CAP = 1000;
 /** Lines read from the log file when a source is first shown. */
 const SEED_LINES = 500;
 const SOURCES: LogSource[] = ["runtime", "runtime_errors", "launcher"];
-/** The game logs restart with the profile that launches. */
+/** The game logs, which each profile has its own of. */
 const RUNTIME: LogSource[] = ["runtime", "runtime_errors"];
 
 export interface LogEntry {
@@ -76,9 +76,12 @@ class LogsStore {
       const buffer = this.#buffers.get(e.source);
       if (buffer) buffer.push(entry);
       else if (!this.#repeats(e.source, e.line, this.lines[e.source])) this.#set(e.source, [...this.lines[e.source], entry]);
-    } else if (e.type === "invalidated" && e.scope === "profiles") {
-      for (const s of RUNTIME) if (this.#loaded.has(s)) this.load(s).catch(() => {});
     }
+  }
+
+  /** Another profile is in use: its game logs are other files. */
+  reloadGame(): void {
+    for (const s of RUNTIME) if (this.#loaded.has(s)) this.load(s).catch(() => {});
   }
 
   /** Test-only: empty every source. */

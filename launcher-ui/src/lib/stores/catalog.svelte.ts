@@ -1,6 +1,7 @@
 import { call } from "../api";
 import { commands, type CatalogEntry, type CatalogQuery, type CatalogResult, type CatalogVersion, type Loadable, type QmEvent } from "../bindings";
 import { topicOptions } from "../catalog/format";
+import { installs } from "./installs.svelte";
 import { jobs } from "./jobs.svelte";
 import { t } from "../i18n.svelte";
 
@@ -12,6 +13,8 @@ class CatalogStore {
   query = $state<CatalogQuery>({ ...EMPTY });
   /** The search box as typed; `query.text` follows it after a short pause. */
   text = $state("");
+  /** Only mods that are installed. */
+  installedOnly = $state(false);
   result = $state<Loadable<CatalogResult>>({ status: "loading" });
   /** Every topic seen so far, so filtering by one does not hide the others. */
   topics = $state<string[]>([]);
@@ -66,11 +69,12 @@ class CatalogStore {
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
     this.text = "";
+    this.installedOnly = false;
     this.#setQuery({ ...EMPTY });
   }
 
   get filtering(): boolean {
-    return this.text.trim() !== "" || this.query.topic !== null || this.query.source !== null;
+    return this.installedOnly || this.text.trim() !== "" || this.query.topic !== null || this.query.source !== null;
   }
 
   async refresh(): Promise<void> {
@@ -96,7 +100,7 @@ class CatalogStore {
   async #installFrom(entry: CatalogEntry, url: string, picked = false): Promise<void> {
     const retry = () => this.#installFrom(entry, url, picked).catch(() => {});
     const id = await call(picked ? commands.catalogInstallVersion(url) : commands.catalogInstall(url, null), { retry });
-    await jobs.track(id, { label: t("installs.installing", { name: entry.name }), success: () => t("installs.installed", { name: entry.name }), retry });
+    await jobs.track(id, { label: t("installs.installing", { name: entry.name }), success: () => t("installs.installed", { name: entry.name }), actions: (out) => installs.onInstalled?.(out) ?? [], retry });
   }
 
   handle(e: QmEvent): void {
@@ -117,6 +121,7 @@ class CatalogStore {
     this.#started = false;
     this.#filling = false;
     this.query = { ...EMPTY };
+    this.installedOnly = false;
     this.text = "";
     this.result = { status: "loading" };
     this.topics = [];

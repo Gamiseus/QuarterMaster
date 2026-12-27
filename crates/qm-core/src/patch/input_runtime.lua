@@ -282,6 +282,10 @@ function input.saveCurrentKeybinds()
   if not ser then return end
 
   local dataToSave = {}
+  -- Keys of mods that are off stay in the file.
+  for id, saved in pairs(input.savedKeybinds) do
+    if not input.actionMap[id] then dataToSave[id] = saved end
+  end
   for _, act in ipairs(input.actions) do
     local isDifferent = false
     if act.primaryKey ~= act.defaultPrimary or act.secondaryKey ~= act.defaultSecondary then
@@ -357,6 +361,7 @@ function input.registerAction(def)
     existing.tab = canonicalTab or existing.tab
     existing.description = def.description or existing.description
     existing.onTrigger = def.onTrigger or def.on_trigger or existing.onTrigger
+    existing.when = def.when or existing.when
     existing.vanillaKey = def.vanillaKey or existing.vanillaKey
     if defaultPri and (not existing.defaultPrimary or existing.defaultPrimary == def.default) then
       existing.defaultPrimary = defaultPri
@@ -395,6 +400,7 @@ function input.registerAction(def)
     type = def.type or "trigger",
     description = def.description,
     onTrigger = pending or def.onTrigger or def.on_trigger,
+    when = def.when, -- a function: the key is the action's only while it returns true
     vanillaKey = def.vanillaKey,
     gameKeys = def.gameKeys,
     overrideConflict = false,
@@ -840,6 +846,21 @@ local function finalizeCapture()
   playClickSound()
 end
 
+-- With Ctrl held a control group's key assigns the group. The game's own key for the group this key
+-- picks, or nil.
+local function groupKey(key, isCtrl, isShift, isAlt)
+  if not isCtrl then return nil end
+  for _, act in ipairs(input.actions) do
+    if act.id:match("^group_%d$") then
+      if (act.primaryKey and input.matchesInput(act.primaryKey, key, false, isShift, isAlt))
+        or (act.secondaryKey and input.matchesInput(act.secondaryKey, key, false, isShift, isAlt)) then
+        return act.vanillaKey
+      end
+    end
+  end
+  return nil
+end
+
 function input.handleKeyPressed(key)
   local origIsDown = input.origIsDown or (love and love.keyboard and love.keyboard.isDown)
   local origKeyPressed = input.origKeyPressed
@@ -892,7 +913,7 @@ function input.handleKeyPressed(key)
       local m1 = act.primaryKey and input.matchesInput(act.primaryKey, key, isCtrl, isShift, isAlt)
       local m2 = act.secondaryKey and input.matchesInput(act.secondaryKey, key, isCtrl, isShift, isAlt)
 
-      if (m1 or m2) and act.onTrigger then
+      if (m1 or m2) and act.onTrigger and (not act.when or act.when()) then
         local fn = input.resolveTrigger(act.onTrigger)
         if fn then
           consumed = true
@@ -921,6 +942,7 @@ function input.handleKeyPressed(key)
     end
   end
 
+  translatedKey = translatedKey or groupKey(key, isCtrl, isShift, isAlt)
   if translatedKey then
     if origKeyPressed then
       origKeyPressed(translatedKey)
@@ -1021,7 +1043,9 @@ function input.handleMousePressed(x, y, button, ...)
       local m1 = act.primaryKey and input.matchesInput(act.primaryKey, btnKey, isCtrl, isShift, isAlt)
       local m2 = act.secondaryKey and input.matchesInput(act.secondaryKey, btnKey, isCtrl, isShift, isAlt)
       if m1 or m2 then
-        if act.onTrigger then
+        if act.when and not act.when() then
+          -- not now: the click is the game's
+        elseif act.onTrigger then
           local fn = input.resolveTrigger(act.onTrigger)
           if fn then
             consumed = true
@@ -1035,6 +1059,12 @@ function input.handleMousePressed(x, y, button, ...)
           input.origKeyPressed(act.vanillaKey)
         end
       end
+    end
+
+    local group = not consumed and groupKey(btnKey, isCtrl, isShift, isAlt)
+    if group and input.origKeyPressed then
+      consumed = true
+      input.origKeyPressed(group)
     end
 
     if consumed then return end

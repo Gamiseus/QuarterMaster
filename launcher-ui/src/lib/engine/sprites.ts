@@ -191,6 +191,11 @@ export function setOf(item: SpriteItem, all: SpriteItem[]): SpriteItem[] {
   return set.length > 0 ? set : [item];
 }
 
+/** A place in one box as it is in another: the same, but one as large as its box fills that one too. */
+export function placeIn(p: SpritePlace, box: Size, other: Size): SpritePlace {
+  return p.x === 0 && p.y === 0 && p.width === box.w && p.height === box.h ? { ...p, width: other.w, height: other.h } : { ...p };
+}
+
 /** A short line for a number: whole numbers bare, else up to two decimals. */
 export function fmt(v: number): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);

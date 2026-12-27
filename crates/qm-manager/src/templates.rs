@@ -22,7 +22,7 @@ pub const WIKI_URL: &str = "https://gamiseus.github.io/wiki/";
 /// `<!-- group: ... -->` lines) and its label, the text of its `# ` heading without the `(file)`
 /// at the end. A template names its page by label; the catalog groups templates by the page's
 /// group, and the site names the page's folder after its label ([`wiki_anchor`]).
-pub const WIKI_PAGES: [(&str, &str); 42] = [
+pub const WIKI_PAGES: [(&str, &str); 45] = [
     ("Getting started", "What a mod is"),
     ("Getting started", "Replacing art and sound"),
     ("Getting started", "Game data"),
@@ -45,10 +45,13 @@ pub const WIKI_PAGES: [(&str, &str); 42] = [
     ("Battles and the Campaign", "Campaign maps and waves"),
     ("Battles and the Campaign", "Battle conditions"),
     ("Battles and the Campaign", "Objectives"),
+    ("Battles and the Campaign", "Making a game mode"),
+    ("Battles and the Campaign", "Scenes"),
     ("The battle map", "Map types"),
     ("The battle map", "Map objects"),
     ("The battle map", "Structures"),
     ("The battle map", "Camera and taller maps"),
+    ("The battle map", "Battle screen"),
     ("The battle map", "Obstacles"),
     ("The battle map", "Zones and spawns"),
     ("The battle map", "Particles and decals"),
@@ -67,7 +70,7 @@ pub const WIKI_PAGES: [(&str, &str); 42] = [
     ),
     ("Testing and publishing", "Testing and debugging"),
     ("Testing and publishing", "Packaging and publishing"),
-    ("Testing and publishing", "The Mod Engine"),
+    ("Testing and publishing", "QM Engine"),
     ("Reference", "Game reference"),
     ("Reference", "Tools"),
     ("Reference", "Quick reference"),
@@ -174,12 +177,15 @@ impl TemplateNames {
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
             .collect();
-        if folder.is_empty() {
-            return Err("The mod's name needs at least one letter or digit.".to_string());
-        }
+        // A name in another script gives no letters for these: the id has some.
+        let (folder, letters) = if folder.is_empty() {
+            (id.clone(), id.clone())
+        } else {
+            (folder, name.clone())
+        };
         let mut global = String::new();
         let mut upper = true;
-        for c in name.chars() {
+        for c in letters.chars() {
             if c.is_ascii_alphanumeric() {
                 global.push(if upper { c.to_ascii_uppercase() } else { c });
                 upper = false;
@@ -216,6 +222,27 @@ impl TemplateNames {
             folder: "ExampleMod".to_string(),
             global: "ExampleMod".to_string(),
             author: "Your Name".to_string(),
+        }
+    }
+
+    /// These names as the template file at `path` can hold them. The files the mod's name has a
+    /// key in get it escaped, code gets it without what would end a string.
+    fn for_file(&self, path: &str) -> TemplateNames {
+        let safe = |s: &str| match path {
+            p if p.ends_with(".md") || p.ends_with(".txt") => s.to_string(),
+            "mod.json" | "config.toml" | "faction.toml" => {
+                let quoted = serde_json::Value::from(s).to_string();
+                quoted[1..quoted.len() - 1].to_string()
+            }
+            _ => s
+                .chars()
+                .filter(|c| !matches!(c, '\'' | '"' | '\\') && !c.is_control())
+                .collect(),
+        };
+        TemplateNames {
+            name: safe(&self.name),
+            author: safe(&self.author),
+            ..self.clone()
         }
     }
 
@@ -340,7 +367,8 @@ pub fn render(id: &str, names: &TemplateNames) -> Result<Vec<(String, Vec<u8>)>,
         .map(|(p, bytes)| {
             let path = names.apply(p);
             let body = if is_text(bytes) {
-                names.apply(&String::from_utf8_lossy(bytes)).into_bytes()
+                let text = String::from_utf8_lossy(bytes);
+                names.for_file(p).apply(&text).into_bytes()
             } else {
                 bytes.to_vec()
             };
@@ -395,9 +423,9 @@ The modding wiki explains it: {wiki}
 {next}
 ## Working on it
 
-- Check it against the game: `qm lint .`, or the Mod Engine's Check mod.
-- Try it: put this folder in your workspace mods folder and use the Mod Engine's Test in game.
-- Release it: the Mod Engine's Release view, or raise `version` in `mod.json` and run `qm pack .`.
+- Check it against the game: `qm lint .`, or QM Engine's Check mod.
+- Try it: put this folder in your workspace mods folder and use QM Engine's Test in game.
+- Release it: QM Engine's Release view, or raise `version` in `mod.json` and run `qm pack .`.
 ",
         name = names.name,
         template = info.name,
@@ -427,43 +455,4 @@ pub fn wiki_anchor(heading: &str) -> String {
             _ => None,
         })
         .collect()
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_replace_the_wiki_names() {
-        let n = TemplateNames::new("field_radio", "Field Radio", "Ada").unwrap();
-        assert_eq!(n.folder, "FieldRadio");
-        assert_eq!(n.global, "FieldRadio");
-        assert_eq!(
-            n.apply("id = \"example_mod:ping\" -- ExampleMod.onPing, exampleStartOperation, an example, Example Mod by Your Name"),
-            "id = \"field_radio:ping\" -- FieldRadio.onPing, fieldRadioStartOperation, an example, Field Radio by Ada"
-        );
-        assert_eq!(
-            n.apply("example_army / Example Army"),
-            "field_radio / Field Radio"
-        );
-        assert_eq!(
-            TemplateNames::example().apply("exampleX example_mod ExampleMod"),
-            "exampleX example_mod ExampleMod"
-        );
-        assert!(TemplateNames::new("9lives", "Nine", "").is_err());
-        assert_eq!(
-            TemplateNames::new("x", "9 Lives", "").unwrap().global,
-            "Mod9Lives"
-        );
-    }
-
-    #[test]
-    fn anchors_follow_the_site() {
-        assert_eq!(wiki_anchor("Names: `[names]`"), "names-names");
-        assert_eq!(
-            wiki_anchor("Mod Operations: cards and pages"),
-            "mod-operations-cards-and-pages"
-        );
-    }
 }

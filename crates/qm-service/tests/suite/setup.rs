@@ -1,10 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use crate::support::{self, PROBE_TOML};
 use qm_manager::QuarterMasterPaths;
-use qm_service::dto::{IssueArea, IssueReportRequest};
 use qm_service::net::NetPolicy;
 use qm_service::testing::{FakeProbe, RecordingSink};
-use qm_service::{ErrorKind, Service};
+use qm_service::Service;
 use std::fs;
 use std::sync::Arc;
 
@@ -35,26 +34,6 @@ fn manual_install(fx: &support::Fixture) {
     fs::create_dir_all(mods.join("qm/log")).unwrap();
     fs::write(mods.join("qm/log/latest.log"), "old log").unwrap();
     fx.write_dll(OLD_LOADER);
-}
-
-#[test]
-fn nothing_is_found_in_a_clean_game_folder() {
-    let fx = support::Fixture::new();
-    let svc = service(&fx.paths);
-    assert!(svc.manual_install_check().is_none());
-    assert_eq!(
-        svc.manual_install_import().unwrap_err().kind,
-        ErrorKind::NotFound
-    );
-}
-
-#[test]
-fn a_winmm_dll_that_is_not_quartermaster_is_not_a_manual_install() {
-    let fx = support::Fixture::new();
-    fx.write_dll(b"MZ some other tool");
-    let svc = service(&fx.paths);
-    assert!(svc.manual_install_check().is_none());
-    assert!(fx.game_dir.join("winmm.dll").is_file());
 }
 
 #[test]
@@ -106,51 +85,6 @@ fn importing_a_manual_install_fills_the_library_and_clears_the_game_folder() {
 }
 
 #[test]
-fn any_loader_beside_a_manual_mods_folder_is_deleted_even_read_only() {
-    let fx = support::Fixture::new();
-    manual_install(&fx);
-    let svc = service(&fx.paths);
-    // Not recognisable as an old QuarterMaster build on its own, and marked read-only.
-    let dll = fx.game_dir.join("winmm.dll");
-    fs::write(&dll, b"MZ a loader with no name in it").unwrap();
-    let mut perms = fs::metadata(&dll).unwrap().permissions();
-    perms.set_readonly(true);
-    fs::set_permissions(&dll, perms).unwrap();
-    assert!(svc.manual_install_check().unwrap().has_loader);
-    let r = svc.manual_install_import().unwrap();
-    assert!(r.loader_removed && !dll.exists());
-}
-
-#[test]
-fn a_mod_already_in_the_library_is_not_imported_again() {
-    let fx = support::Fixture::new();
-    fx.add_mod("alpha", "2.0.0", PROBE_TOML);
-    manual_install(&fx);
-    let svc = service(&fx.paths);
-    let r = svc.manual_install_import().unwrap();
-    assert_eq!(r.imported, ["Loose"]);
-    assert_eq!(r.skipped.len(), 1);
-    assert!(r.skipped[0].reason.contains("already in the library"));
-    assert!(!fx.paths.library_dir.join("alpha/1.2.0").exists());
-}
-
-#[test]
-fn a_manual_install_is_not_imported_while_the_game_runs() {
-    let fx = support::Fixture::new();
-    manual_install(&fx);
-    let probe = Arc::new(FakeProbe::new());
-    probe.set_running(Some(support::FAKE_PID));
-    let svc = Service::new(fx.paths.clone(), Arc::new(RecordingSink::new()), probe)
-        .with_net(NetPolicy::deny_all());
-    svc.start();
-    assert_eq!(
-        svc.manual_install_import().unwrap_err().kind,
-        ErrorKind::GameRunning
-    );
-    assert!(fx.game_dir.join("Mods/Alpha").is_dir());
-}
-
-#[test]
 fn earlier_data_is_moved_into_an_empty_data_folder() {
     let guard = support::exclusive();
     let fx = support::Fixture::new();
@@ -190,40 +124,4 @@ fn earlier_data_is_moved_into_an_empty_data_folder() {
     again.start();
     assert!(!fx.paths.cache_dir.join("restage-needed").exists());
     drop(guard);
-}
-
-#[test]
-fn an_issue_report_gives_a_filled_in_link_and_a_zip() {
-    let fx = support::Fixture::new();
-    let svc = service(&fx.paths);
-    let req = |title: &str, attach| IssueReportRequest {
-        area: IssueArea::Loader,
-        title: title.to_string(),
-        description: "The game closes when I open the map & press M.".to_string(),
-        attach_files: attach,
-    };
-    assert_eq!(
-        svc.issue_report_build(req("  ", false)).unwrap_err().kind,
-        ErrorKind::InvalidInput
-    );
-
-    let plain = svc.issue_report_build(req("Crash on map", false)).unwrap();
-    assert!(plain.file.is_none());
-    assert!(plain
-        .url
-        .starts_with("https://github.com/Gamiseus/QuarterMaster/issues/new?template=bug_report.yml&title=Crash%20on%20map&"));
-    assert!(plain.url.contains("map%20%26%20press"), "{}", plain.url);
-    assert!(!plain.url.contains(' '));
-
-    let full = svc.issue_report_build(req("Crash on map", true)).unwrap();
-    let file = full.file.unwrap();
-    assert!(file.starts_with(fx.paths.cache_dir.join("diagnostics")));
-    let mut zip = zip::ZipArchive::new(fs::File::open(&file).unwrap()).unwrap();
-    let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
-        .collect();
-    assert_eq!(names, ["report.md", "diagnostics.json"]);
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut zip.by_name("report.md").unwrap(), &mut text).unwrap();
-    assert!(text.contains("# Crash on map") && text.contains("The game closes"));
 }

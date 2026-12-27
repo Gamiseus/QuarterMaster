@@ -73,7 +73,7 @@ fn takes_vanilla_return(
         || env_disables_mods
         || args
             .iter()
-            .any(|a| matches!(a.as_str(), "--vanilla" | "-v" | "--disable-mods" | "-d"))
+            .any(|a| qm_core::handshake::NO_MODS_ARGS.contains(&a.as_str()))
 }
 
 unsafe extern "C" fn lua_loadbufferx_detour(

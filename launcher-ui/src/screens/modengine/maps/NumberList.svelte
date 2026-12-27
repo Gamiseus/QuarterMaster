@@ -75,7 +75,7 @@
   .fixed input {
     flex: 1;
     min-width: 0;
-    max-width: 6rem;
+    max-width: calc(var(--qm-text-13) * 7.4);
   }
 
   .items {
@@ -97,11 +97,11 @@
   .item input {
     flex: 1;
     min-width: 0;
-    max-width: 6rem;
+    max-width: calc(var(--qm-text-13) * 7.4);
   }
 
   .n {
-    min-width: 1.2rem;
+    min-width: calc(var(--qm-text-13) * 1.5);
     color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
     font-variant-numeric: tabular-nums;

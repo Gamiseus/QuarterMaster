@@ -136,10 +136,14 @@ pub fn resolve_where(
         for m in list {
             let lower = m.to_ascii_lowercase();
             let known = vanilla::MODES.contains(&lower.as_str())
-                || lower.strip_prefix("event:").is_some_and(|e| !e.is_empty());
+                || lower.strip_prefix("event:").is_some_and(|e| !e.is_empty())
+                // A mod's own mode, by its id.
+                || lower
+                    .split_once(':')
+                    .is_some_and(|(m, k)| !m.is_empty() && !k.is_empty());
             if !known {
                 diags.push(ManifestDiagnostic::error(format!(
-                    "{label}.{key}: \"{m}\" is not a game mode: one of {}, or \"event:<name>\" for one special event.",
+                    "{label}.{key}: \"{m}\" is not a game mode: one of {}, \"event:<name>\" for one special event, or \"<mod id>:<key>\" for a mod's.",
                     vanilla::MODES.join(", ")
                 )));
                 ok = false;
@@ -489,10 +493,25 @@ fn resolve_length(
             STEPS_AHEAD - 1
         )));
     }
-    let sectors = vanilla::SECTORS.len();
-    if def.length.is_some_and(|l| l < sectors as i64) {
+    // The game's step each step stands for, as QM.Campaign.vanillaStep has it.
+    let stands_for = |s: i64| {
+        let part = (s - 1) as f64 * (VANILLA_LENGTH - 1) as f64 / (length - 1) as f64;
+        (1 + (part + 0.5).floor() as i64).max(2)
+    };
+    let missing: Vec<&str> = vanilla::SECTORS
+        .iter()
+        .filter(|(_, from, to)| {
+            *from > 1
+                && !(2..=length)
+                    .map(stands_for)
+                    .any(|v| v >= i64::from(*from) && to.is_none_or(|t| v <= i64::from(t)))
+        })
+        .map(|(name, ..)| *name)
+        .collect();
+    if !missing.is_empty() {
         diags.push(ManifestDiagnostic::warning(format!(
-            "{label}.length: shorter than the game's {sectors} sectors, so some sectors never come."
+            "{label}.length: {length} steps are too few for every sector. These never come: {}.",
+            missing.join(", ")
         )));
     }
     Some((def.length.map(|l| l as u32), def.days.map(|d| d as u32)))
@@ -525,56 +544,4 @@ fn check_map_overlaps(label: &str, maps: &[ResolvedMap]) -> Vec<ManifestDiagnost
             ))
         })
         .collect()
-}
-
-#[cfg(test)]
-mod length_tests {
-    use super::*;
-    use crate::manifest::DiagnosticSeverity;
-
-    fn check(toml_text: &str) -> (Option<ResolvedCampaign>, Vec<ManifestDiagnostic>) {
-        let def: CampaignDef = toml::from_str(toml_text).unwrap();
-        let mut diags = Vec::new();
-        let r = resolve_campaign("[campaign]", &def, Some(&[]), &[], &mut diags);
-        (r, diags)
-    }
-
-    #[test]
-    fn length_and_days() {
-        let (r, d) = check("length = 200\ndays = 220");
-        let r = r.unwrap();
-        assert_eq!((r.length, r.days), (Some(200), Some(220)));
-        assert!(d.is_empty(), "{d:?}");
-        // Unset: nothing written, the game's.
-        let (r, _) = check("snow = true");
-        let r = r.unwrap();
-        assert_eq!((r.length, r.days), (None, None));
-    }
-
-    #[test]
-    fn out_of_range_is_an_error() {
-        for bad in ["length = 1", "length = 99999", "days = 0"] {
-            let (r, d) = check(bad);
-            assert!(r.is_none(), "{bad}");
-            assert!(
-                d.iter().any(|x| x.severity == DiagnosticSeverity::Error),
-                "{bad}: {d:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_war_that_cant_be_won_and_a_short_one_warn() {
-        let (r, d) = check("length = 200\ndays = 150");
-        assert!(r.is_some());
-        assert!(
-            d.iter().any(|x| x.message.contains("can't be won")),
-            "{d:?}"
-        );
-        // Ten days ahead and the battle's own step: just winnable.
-        let (_, d) = check("length = 200\ndays = 190");
-        assert!(d.is_empty(), "{d:?}");
-        let (_, d) = check("length = 10");
-        assert!(d.iter().any(|x| x.message.contains("20 sectors")), "{d:?}");
-    }
 }

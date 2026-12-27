@@ -6,7 +6,7 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 export type Obj = { [k: string]: Json };
 export type Path = (string | number)[];
 
-const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: Json | undefined): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** What sits at `path` in `root`. */
 export function getAt(root: Json | undefined, path: Path): Json | undefined {
@@ -84,11 +84,11 @@ export class History {
     this.past.push(JSON.stringify(now));
     return JSON.parse(next) as Obj;
   }
-  get canUndo() {
-    return this.past.length > 0;
+  get undoSize() {
+    return this.past.length;
   }
-  get canRedo() {
-    return this.future.length > 0;
+  get redoSize() {
+    return this.future.length;
   }
   clear() {
     this.past = [];
@@ -228,7 +228,7 @@ export function shownFields(f: Field, v: Json | undefined): Field[] {
 
 /** A key's name as the panel shows it: `edge_weight` as "Edge weight". */
 export function labelOf(key: string): string {
-  const s = key.replace(/_/g, " ");
+  const s = key.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, (_, a: string, b: string) => `${a} ${b.toLowerCase()}`);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -261,7 +261,7 @@ export const AXES: Record<string, "length" | "height" | "half_length" | "half_he
 /** The slider's range of a key measured on the map, or null. */
 export function axisRange(parent: string, key: string, length: number, height = 720): [number, number] | null {
   const a = AXES[parent ? `${parent}.${key}` : key];
-  if (!a) return null;
+  if (!a || length === 0) return null;
   const top = a === "length" ? length : a === "height" ? height : a === "half_length" ? length / 2 : height / 2;
   return [0, Math.round(top)];
 }
@@ -306,13 +306,17 @@ export function sharesOf(members: Json | undefined): number[] {
 }
 
 /** Keys a card's title shows by value alone: "cobble", not "kind cobble". */
-const SUMMARY_PLAIN = new Set(["object", "kind", "image", "group", "id", "name", "tree", "rock"]);
+const SUMMARY_PLAIN = new Set(["object", "kind", "image", "group", "id", "name", "title", "label", "text", "tree", "rock"]);
+
+const CALLED = ["name", "title", "id", "label", "text"];
 
 /** A table in a few words, for a card's title: its first plain values ("cobble, count 2, from 5000"). */
 export function summaryOf(v: Json | undefined): string {
   if (!isObj(v)) return v === undefined || v === null ? "" : JSON.stringify(v);
   const parts: string[] = [];
-  for (const [k, x] of Object.entries(v)) {
+  // What it is called says most.
+  const at = (k: string) => (CALLED.includes(k) ? CALLED.indexOf(k) : CALLED.length);
+  for (const [k, x] of Object.entries(v).sort((a, b) => at(a[0]) - at(b[0]))) {
     if (parts.length >= 4) break;
     if (typeof x === "string") parts.push(SUMMARY_PLAIN.has(k) ? x : `${k} ${x}`);
     else if (typeof x === "number") parts.push(SUMMARY_PLAIN.has(k) ? `${k} ${x}` : `${k} ${x}`);
@@ -327,10 +331,14 @@ export const GROUP_REFS = new Set(["group", "face", "around", "near.group", "alo
 
 type Schema = { [k: string]: unknown };
 
+/** Where a schema's own keys stand among its definitions, for the references to them. */
+export const ROOT = "#/properties";
+
 function resolve(s: Schema | undefined, defs: Schema): Schema | undefined {
   if (!s) return s;
   const ref = s.$ref;
   if (typeof ref === "string" && ref.startsWith("#/definitions/")) return defs[ref.slice("#/definitions/".length)] as Schema | undefined;
+  if (typeof ref === "string" && ref.startsWith("#/properties/")) return (defs[ROOT] as Schema | undefined)?.[ref.slice("#/properties/".length)] as Schema | undefined;
   return s;
 }
 
@@ -528,8 +536,9 @@ export function startOf(f: Field, from: Json | undefined): Json {
       const base = n ?? 1;
       if (keys.includes("average")) return { average: base, min: round2(base * 0.8), max: round2(base * 1.4) };
       if (keys.includes("min") && keys.includes("max")) return { min: base, max: base };
-      const need = (f.fields ?? []).find((x) => x.required) ?? f.fields?.[0];
-      return need ? { [need.key]: need.kind === "number" || need.kind === "integer" ? base : "" } : {};
+      // One that needs nothing starts empty: a value made up for a key may be a mistake there.
+      const need = (f.fields ?? []).find((x) => x.required);
+      return need ? { [need.key]: need.kind === "number" || need.kind === "integer" ? base : (need.options?.[0] ?? "") } : {};
     }
     case "strings":
     case "kinds":
@@ -540,6 +549,12 @@ export function startOf(f: Field, from: Json | undefined): Json {
       return f.size ? Array.from({ length: f.size }, () => n ?? 1) : [];
     case "map":
       return {};
+    case "variants":
+      return f.variants?.[0] ? startOf(f.variants[0], from) : (f.choices?.[0] ?? null);
+    case "enum":
+      return f.options?.[0] ?? "";
+    case "bool":
+      return true;
     default:
       return f.example ? (JSON.parse(f.example) as Json) : null;
   }
@@ -638,11 +653,6 @@ export function freeName(base: string, taken: Iterable<string>): string {
   for (let i = 2; ; i++) if (!set.has(`${base}_${i}`)) return `${base}_${i}`;
 }
 
-/** The drag type a piece of the picker carries: "kind:name". */
-export const PIECE_DRAG = "text/x-qm-piece";
-/** A group dragged from the outline onto the map: a slot it fills, placed by hand there. */
-export const GROUP_DRAG = "text/x-qm-group";
-
 /** A group's or a library entry's name: letters, digits and _. */
 export const NAME_RE = /^[A-Za-z0-9_]+$/;
 
@@ -651,6 +661,19 @@ export function renameKey(obj: Obj, from: string, to: string): Obj {
   const out: Obj = {};
   for (const [k, v] of Object.entries(obj)) out[k === from ? to : k] = v;
   return out;
+}
+
+/** Keys whose text, or list of texts, is the name of another group of the map type. */
+const NAMES_GROUP = new Set(["group", "face", "around", "joins", "span_start", "span_end", "spawn"]);
+
+/** `v` with group `from` called `to` wherever a rule or a placement in it names it. */
+export function renameRefs<T extends Json>(v: T, from: string, to: string): T {
+  const walk = (x: Json, names: boolean): Json => {
+    if (typeof x === "string") return names && x === from ? to : x;
+    if (Array.isArray(x)) return x.map((y) => walk(y, names));
+    return isObj(x) ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y, NAMES_GROUP.has(k))])) : x;
+  };
+  return walk(v, false) as T;
 }
 
 /** What the outline calls a member: its id, else the piece it puts down. */

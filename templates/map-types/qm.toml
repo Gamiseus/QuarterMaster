@@ -7,7 +7,7 @@
 # map: a high street on the way in, then houses on a grid of streets both ways, with empty lots.
 # mod.json lists "map_types" for [map_types] and [map] types, and "campaign_maps" and
 # "campaign_where" for [campaign].
-# Change first: the buildings and their layout, then the length. The Mod Engine's Maps view
+# Change first: the buildings and their layout, then the length. QM Engine's Maps view
 # draws where a seed puts the roads, buildings and rooftops.
 # Wiki: https://gamiseus.github.io/wiki/map-types/#map-types-map_types
 

@@ -1,8 +1,7 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: one faction for both sides.
 # Each side is a [[faction]] block with its own id and name: the Allied side first, then the
-# German side, with its own side name, soldier names, Panzer IV name, and a rifle swapped in for
-# its G43s. The Allied M20 leaves a wreck of its own. Weapons and ordnance are shared, at the top,
+# German side, with its own side name, Panzer IV name, and a rifle swapped in for its G43s. The Allied M20 leaves a wreck of its own. Weapons and ordnance are shared, at the top,
 # so both sides throw the Example Grenade for the game's contact grenade. The images are
 # placeholders.
 # Change first: the ids and names, then what the German side swaps in.
@@ -41,9 +40,6 @@ name = "Example War Axis"
 replaces = "axis"
 side_name = "Axis"
 spawn_swap = { g43 = "example_axis_rifle" }
-
-[faction.names]
-last = ["Brandt", "Vogel", "Keller"]
 
 [[faction.vehicles]]
 reskin = "panzer4"

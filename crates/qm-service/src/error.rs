@@ -11,6 +11,8 @@ pub enum ErrorKind {
     Network,
     Integrity,
     Cancelled,
+    /// The save could not be backed up before a launch without mods; the player is asked.
+    BackupFailed,
     Internal,
 }
 

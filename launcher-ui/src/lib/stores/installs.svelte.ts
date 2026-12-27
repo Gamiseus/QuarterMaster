@@ -3,6 +3,7 @@ import { commands, type ImportRequest, type JobKind } from "../bindings";
 import { app } from "./app.svelte";
 import { game } from "./game.svelte";
 import { jobs } from "./jobs.svelte";
+import type { ToastAction } from "./toasts.svelte";
 import { updates } from "./updates.svelte";
 import { t } from "../i18n.svelte";
 
@@ -12,6 +13,8 @@ const INSTALL_KINDS: ReadonlySet<JobKind> = new Set<JobKind>(["mod_import", "cat
 /** Runs mod installs one request after another; only one install runs at a time. */
 class InstallsStore {
   #active = $state(false);
+  /** Shows what an install job put in the library (its output: the mod ids) and gives its notice's buttons; set by the app shell. */
+  onInstalled: ((output: string | null) => ToastAction[]) | null = null;
 
   /** An install started here is still running, or any install job is (also one started elsewhere). */
   get running(): boolean {
@@ -42,7 +45,7 @@ class InstallsStore {
           onstarted();
         }
         const label = names(req.selected_mod_ids ?? []);
-        await jobs.track(id, { label: t("installs.installing", { name: label }), success: () => t("installs.installed", { name: label }) });
+        await jobs.track(id, { label: t("installs.installing", { name: label }), success: () => t("installs.installed", { name: label }), actions: (out) => this.onInstalled?.(out) ?? [] });
       }
     } catch (e) {
       // track() already showed the failure; only a refusal of the first request reaches the caller.

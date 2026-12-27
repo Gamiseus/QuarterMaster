@@ -30,6 +30,7 @@
 <style>
   .icon-btn {
     display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
     width: var(--qm-row-h);
@@ -39,15 +40,12 @@
     border-radius: var(--qm-radius-sm);
     background: transparent;
     color: var(--qm-text-muted);
-    transition:
-      background var(--qm-dur-fast) var(--qm-ease),
-      color var(--qm-dur-fast) var(--qm-ease),
-      border-color var(--qm-dur-fast) var(--qm-ease);
+    transition: background var(--qm-dur-fast) var(--qm-ease);
   }
 
-  .icon-btn:hover:not(:disabled) {
+  .icon-btn:hover:not(:disabled),
+  .icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) {
     background: var(--qm-raised);
-    border-color: var(--qm-border);
     color: var(--qm-text);
   }
 

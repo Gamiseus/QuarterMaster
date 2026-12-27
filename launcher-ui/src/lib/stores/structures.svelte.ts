@@ -2,14 +2,18 @@ import { call, errorText } from "../api";
 import { commands, type QmEvent, type SpriteRef, type StructureOpened, type StructureProfile, type StructureSaved, type StructuresList } from "../bindings";
 import { clone, emptyProfile, sameProfile, type Pt, type State } from "../engine/structures";
 import { sprites, type Ground } from "./sprites.svelte";
+import { engine } from "./engine.svelte";
 
 /** How many undo steps are kept. */
 const UNDO = 100;
 
 export type Tool = "select" | "line" | "box" | "circle" | "poly" | "test";
 
-/** The Mod Engine's Structures view: a profile of the mod's structures.toml drawn over its
+/** QM Engine's Structures view: a profile of the mod's structures.toml drawn over its
  * picture, edited zone by zone, and saved back. */
+/** The file as it is typed, while that is not saved. */
+const typedText = () => engine.unsaved.find((f) => f.path === "structures.toml")?.text ?? null;
+
 class StructureStore {
   folder = $state<string | null>(null);
   list = $state<StructuresList | null>(null);
@@ -42,6 +46,8 @@ class StructureStore {
   /** A key to open next; the view picks it up. */
   request = $state<string | null>(null);
   error = $state<string | null>(null);
+  /** The profile changed in the file while edits here were not saved. */
+  changedOnDisk = $state(false);
   undoSize = $state(0);
   redoSize = $state(0);
   #undo: StructureProfile[] = [];
@@ -88,6 +94,7 @@ class StructureStore {
     this.soldier = null;
     this.lastSaved = null;
     this.error = null;
+    this.changedOnDisk = false;
     this.tool = "select";
     this.#undo = [];
     this.#redo = [];
@@ -120,7 +127,7 @@ class StructureStore {
     const seq = ++this.#seq;
     this.loading = true;
     try {
-      const o = await call(commands.engineStructureOpen(folder, key), { expect: ["not_found", "invalid_input"] });
+      const o = await call(commands.engineStructureOpen(folder, key, typedText()), { expect: ["not_found", "invalid_input"] });
       if (seq !== this.#seq) return;
       this.#close();
       this.opened = o;
@@ -196,18 +203,43 @@ class StructureStore {
     if (this.saved) this.set(clone(this.saved));
   }
 
-  /** Writes the profile into the mod. False when it could not be saved. */
-  async save(): Promise<boolean> {
+  /** The file's hash while it still has the profile as it was read, whatever else changed in it;
+   * null when it has another. */
+  async #asRead(folder: string, key: string): Promise<string | null> {
+    const o = await call(commands.engineStructureOpen(folder, key, typedText()), { expect: ["not_found", "invalid_input"] });
+    return sameProfile(o.profile.key ? o.profile : emptyProfile(key), this.saved) ? o.hash : null;
+  }
+
+  /** Drops the edits for what the file has now. */
+  async reload(): Promise<void> {
+    const key = this.opened?.key;
+    if (key) await this.open(key);
+  }
+
+  /** Writes the profile into the mod; one changed in the file since it was read only with
+   * `overwrite`. False when it could not be saved. */
+  async save(overwrite = false): Promise<boolean> {
     const folder = this.folder;
     const p = this.profile;
-    if (!folder || !p) return false;
+    if (!folder || !p || this.saving) return false;
     this.saving = true;
     try {
-      const saved = await call(commands.engineStructureSave(folder, { key: p.key, profile: p }));
+      // A file with a mistake is read by the save, which says what is wrong.
+      const hash = overwrite ? undefined : await this.#asRead(folder, p.key).catch(() => undefined);
+      if (hash === null) {
+        this.changedOnDisk = true;
+        return false;
+      }
+      const saved = await call(commands.engineStructureSave(folder, { key: p.key, profile: p }, hash ?? null));
       const back = saved.profile ?? p;
       // The zones carry their new places in the file; the edit stays as it was otherwise.
       if (this.profile === p) this.profile = clone(back);
       this.saved = clone(back);
+      this.changedOnDisk = false;
+      // The steps before hold the zones' old places in the file.
+      this.#undo = [];
+      this.#redo = [];
+      this.#counts();
       if (this.opened) this.opened = { ...this.opened, saved: true, problem: null };
       this.lastSaved = saved;
       await this.refreshList().catch(() => {});
@@ -226,7 +258,7 @@ class StructureStore {
     if (!folder || !key) return false;
     this.saving = true;
     try {
-      const saved = await call(commands.engineStructureSave(folder, { key, profile: null }));
+      const saved = await call(commands.engineStructureSave(folder, { key, profile: null }, null));
       const empty = emptyProfile(key);
       this.profile = clone(empty);
       this.saved = clone(empty);
@@ -257,7 +289,7 @@ class StructureStore {
     const folder = this.folder;
     if (!folder) return;
     try {
-      const o = await call(commands.engineStructureOpen(folder, key), { expect: ["not_found", "invalid_input"] });
+      const o = await call(commands.engineStructureOpen(folder, key, typedText()), { expect: ["not_found", "invalid_input"] });
       if (this.folder !== folder || this.opened?.key !== key || this.dirty) return;
       this.opened = { ...o };
       const p = o.profile.key ? o.profile : emptyProfile(key);

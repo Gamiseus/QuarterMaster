@@ -14,69 +14,94 @@
   const uid = $props.id();
 </script>
 
-<!-- One setting per row: label and help on the left, the control on the right; stacks when narrow. -->
+<!-- One setting: its name on the left, the control and its help on the right; stacked when narrow. -->
 <div
   class={["qm-field-row", className]}
   role="group"
+  data-setting={label}
   aria-labelledby="{uid}-label"
   aria-describedby={help ? `${uid}-help` : undefined}
 >
   <div class="inner">
-    <div class="text">
-      <span class="label" id="{uid}-label">{label}</span>
-      {#if help}<span class="qm-muted help" id="{uid}-help">{help}</span>{/if}
-    </div>
+    <span class="label" id="{uid}-label">{label}</span>
     <div class="control">{@render children?.()}</div>
+    {#if help}<span class="qm-muted help" id="{uid}-help">{help}</span>{/if}
   </div>
 </div>
 
 <style>
   .qm-field-row {
     container-type: inline-size;
-    padding: var(--qm-space-3) 0;
-    border-bottom: 1px solid var(--qm-border);
+    padding: 7px 0;
   }
 
-  .qm-field-row:last-child {
-    border-bottom: 0;
+  /* A line between one setting and the next. */
+  :global(.qm-field-row + .qm-field-row) {
+    border-top: 1px solid var(--qm-border);
+  }
+
+  /* The box around them has its own room at the top and the bottom. */
+  :global(.qm-section > .inside > .qm-field-row:first-child) {
+    padding-top: 0;
+  }
+
+  :global(.qm-section > .inside > .qm-field-row:last-child) {
+    padding-bottom: 0;
   }
 
   .inner {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
-  }
-
-  .text {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-1);
-    min-width: 0;
+    display: grid;
+    gap: 3px var(--qm-space-4);
   }
 
   .label {
-    font-size: var(--qm-text-14);
+    font-size: var(--qm-text-13);
   }
 
   .help {
+    max-width: 60ch;
     font-size: var(--qm-text-12);
   }
 
   .control {
     display: flex;
+    align-items: center;
     min-width: 0;
   }
 
-  @container (min-width: 420px) {
+  @container (min-width: 28em) {
     .inner {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-      align-items: center;
-      gap: var(--qm-space-4);
+      grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr);
+    }
+
+    /* A long name runs down beside the help, so the help stays right under the control. */
+    .label {
+      grid-row: span 2;
+      padding-top: calc((var(--qm-row-h) - 1.5em) / 2);
     }
 
     .control {
-      justify-content: flex-end;
+      min-height: var(--qm-row-h);
+    }
+
+    .help {
+      grid-column: 2;
+    }
+
+    /* A tick with nothing else has its help beside it, not under it. */
+    .inner:has(> .control > :global(.field:only-child > .qm-check:first-child)):has(> .help) {
+      grid-template-columns: minmax(0, 11.5em) auto minmax(0, 1fr);
+
+      > * {
+        grid-row: 1;
+        align-self: start;
+      }
+
+      .help {
+        grid-column: 3;
+        margin-left: calc(var(--qm-space-2) * -1);
+        padding-block: calc((var(--qm-row-h) - 1.5em) / 2);
+      }
     }
   }
 </style>

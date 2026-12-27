@@ -26,12 +26,3 @@ fn events_runtime_in_a_lua_interpreter() {
         "events harness failed:\n{text}"
     );
 }
-
-#[test]
-fn events_runtime_runs_before_the_save_guard_in_main_lua() {
-    let payload = crate::patch::loader::STEAM_SAFETY_PAYLOAD;
-    let events = payload.find("QuarterMaster: game events").unwrap();
-    let guard = payload.find("QuarterMaster: damaged saves").unwrap();
-    assert!(events < guard);
-    assert!(crate::QM_RUNTIME_FOOTER_PAYLOAD.contains("qm_events.tick"));
-}

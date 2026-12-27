@@ -1,6 +1,6 @@
 [toolchain]
 # Nightly: the loader DLL's hook library (retour, static-detour) uses unstable features.
 # Pinned to one dated build: every new toolchain rebuilds everything and leaves the old
-# builds in target\ (tools\prune-target.ps1 clears them). Move the date on purpose.
+# builds in target\ (build.bat clears them). Move the date on purpose.
 channel = "nightly-2026-10-21"
 components = ["clippy", "rustfmt"]

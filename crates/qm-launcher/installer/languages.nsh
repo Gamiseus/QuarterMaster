@@ -1,5 +1,4 @@
-﻿; The language packs, for the box at the start of setup. Made from languages/ by
-; tests/suite/installer.rs; do not edit.
+﻿; The language packs, for the box at the start of setup. Every build makes this from languages/.
 !define QM_LANGUAGE_WORDS "语言"
 
 !macro QmLanguageEntries

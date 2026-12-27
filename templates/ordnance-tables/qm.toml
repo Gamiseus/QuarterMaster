@@ -1,8 +1,8 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: ordnance in qm.toml, no Lua.
 # Soldiers of both sides throw a heavier grenade for their frags, and the light infantry
-# throw it as their second skill; soldiers fire the mod's rifle grenade for the game's. The
-# riflemen's mortar fires heavy mortar rounds, barrages land as heavier shells, the radio
+# throw it as their second skill; soldiers fire the mod's rifle grenade for the game's. Both
+# sides' mortars fire heavy mortar rounds, barrages land as heavier shells, the radio
 # operators call in a bomber run as their fourth skill, strafing hits are lighter, and supply
 # crates hold med packs, rations and ammunition. Six commander abilities join the offer (a
 # heavy barrage, a Sherman, a squad buff, an aid station twice a battle, a recon flight, a
@@ -14,13 +14,18 @@
 # mod.json lists "ordnance_tables" for [[ordnance]] and [[explosions]], "ordnance" for the
 # ability and condition that call it in, "icon_files" for icons from files,
 # "condition_sprites" for images while a condition holds, "campaign_where" for where
-# blocks, "condition_call_ins" for call-ins through the battle, and "ability_kinds" for heal,
-# reveal, reinforce and uses.
+# blocks, "condition_call_ins" for call-ins through the battle, "condition_keys" for bc_mods,
+# and "ability_kinds" for heal, reveal, reinforce and uses.
 # Change first: the explosions' numbers, then who throws and fires what.
 # Wiki: https://gamiseus.github.io/wiki/ordnance/#ordnance-ordnance-and-explosions
 
 [manifest]
 version = "1.0.0"
+
+# One of the game's own explosions with another number.
+[[explosions]]
+replaces = "tigerExplosion"             # the Tiger's own shell
+frag_radius = 60                        # its fragments reach less far; every other number stays the game's
 
 # Grenades.
 [[explosions]]
@@ -60,7 +65,7 @@ frag_damage = 35
 id = "heavy_mortar"
 kind = "mortar"                         # mortar rounds, as the game's
 explosion = "heavy_mortar"              # the game's heavy mortar
-replaces = "mortar"                     # the riflemen's mortar fires it
+replaces = "mortar"                     # both sides' mortars fire it, the riflemen's too
 
 [[ordnance]]
 id = "heavy_barrage"
@@ -159,9 +164,10 @@ loot = [{ item = "loot_panzerFaust", count = 4, at = "start" }]
 
 [conditions.mud_season]
 title = "MUD SEASON"
-text = "Rain and deep mud: everyone is slower, and no tanks come."
+text = "Rain and deep mud: everyone is slower, and no Shermans or Panzer IVs come."
 like = "rainy_day"                      # everything the game's Rainy Day does too
-buffs = { both = { move_bonus = -15 } } # every soldier of both sides holds it
+buffs = { both = { reaction_bonus = -15 } }   # every soldier of both sides holds it: slower to react
+bc_mods = { allies_speed = -10, axis_speed = -10 }   # and slower on his feet
 vehicle_swap = { sherman = "none", panzer4 = "none" }
 where = { sectors = ["hurtgen_forest", "ardenne"] }   # drawn only in those sectors
 
@@ -185,10 +191,10 @@ sprites = { nightSky = { file = "art/moonlight.png", offset = [0, -4] } }   # ..
 [conditions.sniper_alley]
 title = "SNIPER ALLEY"
 text = "Every street is a firing lane for their snipers."
-where = { sectors = { operation_luttich = "always", brest_fortress = 3 } }   # every battle of sector 6, often in 8
+where = { sectors = { operation_luttich = "always", brest_fortress = 3 } }   # every battle of sector 6, weight 3 in sector 8
 
 [conditions.night_assault]
 title = "NIGHT ASSAULT"
 text = "The assault goes in after dark."
 like = "night_op"
-where = { steps = [5, 120], not_in = ["vire"] }   # from the hedgerows to Aachen, but not at Vire
+where = { steps = [5, 120], not_in = ["vire"] }   # from the Hedgerows to Aachen, but not at Vire

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { tick, untrack } from "svelte";
-  import { Button, Panel, StencilHeading, Tabs, TextField } from "../../components/ui";
+  import { Button, Heading, TextField } from "../../components/ui";
   import type { LogSource } from "../../lib/bindings";
   import { isAtBottom } from "../../lib/diagnostics/autoscroll";
   import { lineMatches, splitMatches } from "../../lib/diagnostics/logfilter";
@@ -67,8 +67,8 @@
     if (following) seenSeq = lines.at(-1)?.seq ?? -1;
   }
 
-  function pick(v: string) {
-    source = (TABS.find((x) => x.value === v)?.value ?? "runtime") as LogSource;
+  function pick(v: LogSource) {
+    source = v;
     resume();
   }
 
@@ -82,78 +82,70 @@
   }
 </script>
 
-<Panel class="console">
-  <div class="head">
-    <StencilHeading level={2}>{t("diagnostics.log_console.live_log")}</StencilHeading>
+<section class="console" aria-label={t("diagnostics.log_console.live_log")}>
+  <div class="qm-band head">
+    <Heading level={2}>{t("diagnostics.log_console.live_log")}</Heading>
+    <div class="qm-segments" role="group" aria-label={t("diagnostics.log_console.live_log")}>
+      {#each TABS as tab (tab.value)}
+        <Button size="sm" variant="ghost" aria-pressed={source === tab.value} onclick={() => pick(tab.value)}>{tab.label}</Button>
+      {/each}
+    </div>
     <div class="tools">
       <TextField class="filter" label={t("diagnostics.log_console.filter_label")} hideLabel placeholder={t("diagnostics.log_console.filter")} bind:value={query} />
-      <Button size="sm" class="pause" aria-pressed={paused} onclick={togglePause}>{t("diagnostics.log_console.pause")}</Button>
-      <Button size="sm" disabled={visible.length === 0} onclick={copy}>{t("common.copy")}</Button>
+      <Button size="sm" variant={paused ? "secondary" : "ghost"} aria-pressed={paused} onclick={togglePause}>{t("diagnostics.log_console.pause")}</Button>
+      <Button size="sm" variant="ghost" disabled={visible.length === 0} onclick={copy}>{t("common.copy")}</Button>
       <Button size="sm" variant="ghost" disabled={lines.length === 0} onclick={() => logs.clear(source)}>{t("common.clear")}</Button>
     </div>
   </div>
-  <Tabs fill bind:value={() => source, pick} tabs={TABS}>
-    {#snippet content()}
-      <div class="frame">
-        <!-- Lines are plain text, never HTML; matches are marked with elements built from text. -->
-        <!-- The view takes focus so keyboard users can scroll it. -->
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="view" role="log" aria-label={t("diagnostics.log_console.lines")} tabindex="0" bind:this={view} {onscroll}>
-          {#if lines.length === 0}
-            <p class="qm-muted none">{t("diagnostics.log_console.no_lines")}</p>
-          {:else if visible.length === 0}
-            <p class="qm-muted none">{t("diagnostics.log_console.no_match")}</p>
-          {:else}
-            {#each visible as entry (entry.seq)}
-              <div class="line">
-                {#each splitMatches(entry.line, query) as part, i (i)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
-              </div>
-            {/each}
-          {/if}
-        </div>
-        {#if newCount > 0}
-          <Button size="sm" variant="primary" class="new-lines" onclick={resume}>
-            {t("diagnostics.log_console.new_lines", { count: newCount })}
-          </Button>
-        {/if}
-      </div>
-    {/snippet}
-  </Tabs>
-</Panel>
+  <div class="frame">
+    <!-- Lines are plain text, never HTML; matches are marked with elements built from text. -->
+    <!-- The view takes focus so keyboard users can scroll it. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="view" role="log" aria-label={t("diagnostics.log_console.lines")} tabindex="0" bind:this={view} {onscroll}>
+      {#if lines.length === 0}
+        <p class="qm-muted none">{t("diagnostics.log_console.no_lines")}</p>
+      {:else if visible.length === 0}
+        <p class="qm-muted none">{t("diagnostics.log_console.no_match")}</p>
+      {:else}
+        {#each visible as entry (entry.seq)}
+          <div class="line">
+            {#each splitMatches(entry.line, query) as part, i (i)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+          </div>
+        {/each}
+      {/if}
+    </div>
+    {#if newCount > 0}
+      <Button size="sm" variant="primary" class="new-lines" onclick={resume}>
+        {t("diagnostics.log_console.new_lines", { count: newCount })}
+      </Button>
+    {/if}
+  </div>
+</section>
 
 <style>
-  /* The log takes whatever height the cards above leave. */
-  :global(.console) {
+  /* The log takes whatever height the parts above leave. */
+  .console {
     display: flex;
-    flex: 1;
     flex-direction: column;
-    gap: var(--qm-space-2);
-    min-height: 240px;
   }
 
   .head {
-    flex: none;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--qm-space-2);
+    gap: var(--qm-space-1) var(--qm-space-4);
+    padding-inline: var(--qm-space-4);
   }
 
   .tools {
     display: flex;
+    flex: 1 1 22em;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-2);
+    justify-content: flex-end;
+    gap: var(--qm-space-1);
   }
 
   .tools :global(.filter) {
-    width: calc(var(--qm-detail-w) * 0.6);
-  }
-
-  .tools :global(.pause[aria-pressed="true"]) {
-    border-color: var(--qm-accent);
-    color: var(--qm-accent-text);
+    flex: 1 1 9em;
+    max-width: 26em;
   }
 
   .frame {
@@ -166,12 +158,9 @@
   .view {
     flex: 1;
     min-height: 0;
-    padding: var(--qm-space-2);
+    padding: var(--qm-space-2) var(--qm-space-4);
     overflow: auto;
-    scrollbar-gutter: stable;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
-    background: var(--qm-canvas);
+    background: var(--qm-code);
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);
   }

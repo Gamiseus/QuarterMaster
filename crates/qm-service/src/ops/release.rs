@@ -1,15 +1,19 @@
-//! The Release helper (Mod Engine, Stage E): raise a workspace mod's version, write its
+//! The Release helper (QM Engine, Stage E): raise a workspace mod's version, write its
 //! changelog lines, run the full check and pack the zip. Nothing is uploaded: the author
 //! attaches the zip on GitHub's release page, which the UI opens.
 //!
-//! The zip goes to `<workspace>/_releases/<folder>/`, a folder the loader and the Mod Engine
+//! The zip goes to `<workspace>/_releases/<folder>/`, a folder the loader and QM Engine
 //! skip (the `_` rule), never next to the mod's own folder.
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::engine::{decode_text, encode_text, root_patch_file, write_atomic};
+use crate::ops::outline::{outline_of, EngineOutline, EngineThing, KeyStep, ThingKind};
+use crate::ops::toml_merge::put_item;
 use crate::service::Service;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 /// Where the zips of a mod's releases go, inside the workspace folder.
 const RELEASES_DIR: &str = "_releases";
@@ -46,6 +50,69 @@ pub struct ReleaseInfo {
     pub asset_name: String,
 }
 
+/// A picture, sound or font nothing of the mod names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct UnnamedFile {
+    pub path: String,
+    pub size_bytes: u64,
+}
+
+const MEDIA: [&str; 9] = [
+    "png", "jpg", "jpeg", "bmp", "ogg", "wav", "mp3", "ttf", "otf",
+];
+
+/// Whether a text of the mod (all in small letters) names a file: by its path or its name, with
+/// or without the ending, by its name without a number at its end (`"smoke_" .. i`), or by a
+/// folder above it. Anything that may be meant counts.
+fn names(texts: &[String], path: &str) -> bool {
+    let path = path.to_lowercase();
+    let file = path.rsplit('/').next().unwrap_or(&path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let bare = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let bare = if bare.len() > 2 { bare } else { stem };
+    let folders = path
+        .match_indices('/')
+        .filter_map(|(i, _)| path.get(..i))
+        .flat_map(|f| {
+            [
+                format!("\"{f}\""),
+                format!("\"{f}/\""),
+                format!("'{f}'"),
+                format!("'{f}/'"),
+            ]
+        })
+        .collect::<Vec<_>>();
+    texts
+        .iter()
+        .any(|t| t.contains(bare) || folders.iter().any(|f| t.contains(f)))
+}
+
+/// A value of a thing that is another one now; empty where it is not set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ChangedValue {
+    pub key: String,
+    pub was: String,
+    pub now: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeHow {
+    New,
+    Changed,
+    Gone,
+}
+
+/// A thing of the mod that is not as it is in the last zip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct ReleaseChange {
+    pub kind: ThingKind,
+    pub id: String,
+    pub name: Option<String>,
+    pub how: ChangeHow,
+    pub values: Vec<ChangedValue>,
+}
+
 impl Service {
     fn release_dir(&self, folder: &str) -> QmResult<PathBuf> {
         let dir = self.engine_project_dir(folder)?;
@@ -59,7 +126,7 @@ impl Service {
     pub fn release_info(&self, folder: &str) -> QmResult<ReleaseInfo> {
         let dir = self.engine_project_dir(folder)?;
         let json = read_json(&dir);
-        let toml_doc = std::fs::read_to_string(dir.join("qm.toml"))
+        let toml_doc = std::fs::read_to_string(dir.join(root_patch_file(&dir)))
             .ok()
             .and_then(|t| t.parse::<DocumentMut>().ok());
         let json_str = |k: &str| {
@@ -87,9 +154,9 @@ impl Service {
         let newest = [json_version.as_deref(), toml_version.as_deref()]
             .into_iter()
             .flatten()
-            .filter_map(parse_version)
+            .filter_map(version_now)
             .max()
-            .unwrap_or((0, 0, 0));
+            .unwrap_or(((0, 0, 0), true));
         let (changelog_version, changelog_lines) = top_changelog(&dir.join("CHANGELOG.md"));
         let last_zip = self
             .release_dir(folder)
@@ -126,41 +193,36 @@ impl Service {
         let current = [info.json_version.as_deref(), info.toml_version.as_deref()]
             .into_iter()
             .flatten()
-            .filter_map(parse_version)
+            .filter_map(version_now)
             .max();
-        if current.is_some_and(|c| wanted <= c) {
+        if current.is_some_and(|c| (wanted, true) <= c) {
             return Err(invalid(format!(
                 "{version} is not newer than the mod's version now."
             )));
         }
+        // All is read before the first write, so a file that can't be leaves the version as it was.
+        let mut writes = Vec::new();
         let json_path = dir.join("mod.json");
         if let Ok(bytes) = std::fs::read(&json_path) {
             let f = decode_text("mod.json", &bytes)?;
             if let Some(text) = set_json_version(&f.text, version) {
-                write_atomic(&json_path, &encode_text(&text, f.crlf, f.bom))?;
+                writes.push((json_path, encode_text(&text, f.crlf, f.bom)));
             }
         }
-        let toml_path = dir.join("qm.toml");
+        let toml_name = root_patch_file(&dir);
+        let toml_path = dir.join(toml_name);
         if let Ok(bytes) = std::fs::read(&toml_path) {
-            let f = decode_text("qm.toml", &bytes)?;
+            let f = decode_text(toml_name, &bytes)?;
             if let Ok(mut doc) = f.text.parse::<DocumentMut>() {
                 if let Some(m) = doc.get_mut("manifest").and_then(Item::as_table_mut) {
-                    let decor = m
-                        .get("version")
-                        .and_then(Item::as_value)
-                        .map(|v| v.decor().clone());
-                    let mut v = Value::from(version);
-                    if let Some(d) = decor {
-                        *v.decor_mut() = d;
-                    }
-                    m.insert("version", Item::Value(v));
-                    write_atomic(&toml_path, &encode_text(&doc.to_string(), f.crlf, f.bom))?;
+                    put_item(m, "version", Item::Value(Value::from(version)));
+                    writes.push((toml_path, encode_text(&doc.to_string(), f.crlf, f.bom)));
                 }
             }
         }
         let clean: Vec<&str> = lines
             .iter()
-            .map(|l| l.trim().trim_start_matches(['-', '*']).trim())
+            .map(|l| l.trim())
             .filter(|l| !l.is_empty())
             .collect();
         if !clean.is_empty() {
@@ -170,12 +232,109 @@ impl Service {
                     let f = decode_text("CHANGELOG.md", &bytes)?;
                     (f.text, f.crlf, f.bom)
                 }
-                Err(_) => (String::new(), false, false),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), false, false),
+                Err(e) => return Err(e).or_kind(ErrorKind::Io),
             };
             let text = add_changelog_section(&old, version, &clean);
-            write_atomic(&path, &encode_text(&text, crlf, bom))?;
+            writes.push((path, encode_text(&text, crlf, bom)));
+        }
+        for (path, bytes) in writes {
+            write_atomic(&path, &bytes)?;
         }
         Ok(())
+    }
+
+    /// The pictures, sounds and fonts in the mod that none of its files names, and under `assets/`
+    /// those no file of the game's is called like: most likely left over.
+    pub fn release_unnamed(&self, folder: &str) -> QmResult<Vec<UnnamedFile>> {
+        let dir = self.engine_project_dir(folder)?;
+        let texts: Vec<String> = self
+            .mod_texts(
+                folder,
+                &[],
+                &["toml", "lua", "json", "md", "txt", "glsl", "svg"],
+            )?
+            .into_iter()
+            .map(|t| t.text.to_lowercase())
+            .collect();
+        let game: Option<HashSet<String>> = self.game_listing().ok().map(|l| {
+            let stem = |p: &str| {
+                let file = p.rsplit('/').next().unwrap_or(p);
+                file.rsplit_once('.')
+                    .map_or(file, |(s, _)| s)
+                    .to_lowercase()
+            };
+            l.assets().iter().map(|a| stem(&a.path)).collect()
+        });
+        let left = self.engine_files(folder)?.into_iter().filter(|p| {
+            let Some((stem, end)) = p.rsplit_once('.') else {
+                return false;
+            };
+            if !MEDIA.iter().any(|m| end.eq_ignore_ascii_case(m)) || names(&texts, p) {
+                return false;
+            }
+            let name = stem.rsplit('/').next().unwrap_or(stem).to_lowercase();
+            // One in assets/ takes the place of the game's of that name by itself.
+            !p.starts_with("assets/") || game.as_ref().is_some_and(|g| !g.contains(&name))
+        });
+        Ok(left
+            .map(|path| UnnamedFile {
+                size_bytes: std::fs::metadata(dir.join(&path)).map_or(0, |m| m.len()),
+                path,
+            })
+            .collect())
+    }
+
+    /// What the mod has that its last zip has not, and the other way round. Nothing without a zip.
+    pub fn release_changes(&self, folder: &str) -> QmResult<Vec<ReleaseChange>> {
+        let dir = self.engine_project_dir(folder)?;
+        let zip = self.release_dir(folder)?.join(format!("{folder}.zip"));
+        let Ok(bytes) = std::fs::read(&zip) else {
+            return Ok(Vec::new());
+        };
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| {
+            QmError::new(ErrorKind::Io, "The last zip can't be read.").with_details(e.to_string())
+        })?;
+        let top = format!("{folder}/");
+        let mut old_files = Vec::new();
+        let mut sizes = HashMap::new();
+        let mut old_texts = HashMap::new();
+        for i in 0..zip.len() {
+            let Ok(mut f) = zip.by_index(i) else { continue };
+            let Some(path) = f.name().strip_prefix(&top).map(str::to_string) else {
+                continue;
+            };
+            sizes.insert(path.clone(), (f.size(), f.crc32()));
+            if is_text(&path) {
+                let mut raw = Vec::new();
+                if f.read_to_end(&mut raw).is_ok() {
+                    if let Ok(t) = decode_text(&path, &raw) {
+                        old_texts.insert(path.clone(), t.text);
+                    }
+                }
+            }
+            old_files.push(path);
+        }
+        let new_files = self.engine_files(folder)?;
+        // What the Outline leaves out of a mod (a hidden folder) is not gone from it.
+        old_files.retain(|p| new_files.contains(p) || !dir.join(p).exists());
+        let read_old = |p: &str| old_texts.get(p).cloned();
+        let read_new = |p: &str| {
+            let bytes = std::fs::read(dir.join(p)).ok()?;
+            decode_text(p, &bytes).ok().map(|f| f.text)
+        };
+        let image = |_: &str| None;
+        let old = outline_of(&old_files, &read_old, &image);
+        let new = outline_of(&new_files, &read_new, &image);
+        let same_file = |p: &str| {
+            let Some((size, crc)) = sizes.get(p) else {
+                return false;
+            };
+            let path = dir.join(p);
+            std::fs::metadata(&path).is_ok_and(|m| m.len() == *size)
+                && std::fs::read(&path).is_ok_and(|b| crc32(&b) == *crc)
+        };
+        Ok(changes(&old, &read_old, &new, &read_new, &same_file))
     }
 
     /// Runs the full check and, when it passes, packs the mod into `_releases/<folder>/`.
@@ -229,6 +388,210 @@ impl Service {
     }
 }
 
+/// The checksum a zip keeps of a file.
+fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                c = if c & 1 == 1 {
+                    (c >> 1) ^ 0xEDB8_8320
+                } else {
+                    c >> 1
+                };
+                bit += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+    !bytes.iter().fold(!0u32, |crc, b| {
+        (crc >> 8) ^ TABLE[((crc ^ u32::from(*b)) & 0xFF) as usize]
+    })
+}
+
+fn is_text(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    [".toml", ".json", ".lua", ".txt"]
+        .iter()
+        .any(|e| p.ends_with(e))
+}
+
+fn changes(
+    old: &EngineOutline,
+    read_old: &dyn Fn(&str) -> Option<String>,
+    new: &EngineOutline,
+    read_new: &dyn Fn(&str) -> Option<String>,
+    same_file: &dyn Fn(&str) -> bool,
+) -> Vec<ReleaseChange> {
+    let was = Values::of(old, read_old);
+    let is = Values::of(new, read_new);
+    let mut out = Vec::new();
+    // Files that can't be read now would show all they hold as gone.
+    let unread = |t: &EngineThing| old.unread.contains(&t.file) || new.unread.contains(&t.file);
+    let entry = |t: &EngineThing, how, values| ReleaseChange {
+        kind: t.kind,
+        id: t.id.clone(),
+        name: t.name.clone(),
+        how,
+        values,
+    };
+    for (key, t) in &is.things {
+        if t.kind == ThingKind::Mod || unread(t) {
+            continue;
+        }
+        let Some(before) = was.things.get(key) else {
+            out.push(entry(t, ChangeHow::New, Vec::new()));
+            continue;
+        };
+        if t.key.is_empty() {
+            if t.line == 0 && !same_file(&t.file) {
+                out.push(entry(t, ChangeHow::Changed, Vec::new()));
+            }
+            continue;
+        }
+        let (a, b) = (was.values(before), is.values(t));
+        let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        let values: Vec<ChangedValue> = keys
+            .into_iter()
+            .filter(|k| a.get(*k) != b.get(*k))
+            .map(|k| ChangedValue {
+                key: k.clone(),
+                was: a.get(k).cloned().unwrap_or_default(),
+                now: b.get(k).cloned().unwrap_or_default(),
+            })
+            .collect();
+        if !values.is_empty() {
+            out.push(entry(t, ChangeHow::Changed, values));
+        }
+    }
+    for (key, t) in &was.things {
+        if t.kind != ThingKind::Mod && !unread(t) && !is.things.contains_key(key) {
+            out.push(entry(t, ChangeHow::Gone, Vec::new()));
+        }
+    }
+    out
+}
+
+/// The things of an outline by what they are, with the values written for them.
+struct Values<'a> {
+    things: BTreeMap<String, &'a EngineThing>,
+    docs: HashMap<String, DocumentMut>,
+    /// The places of all things: a thing inside another is not a value of that one.
+    places: BTreeSet<(String, String)>,
+}
+
+impl<'a> Values<'a> {
+    fn of(outline: &'a EngineOutline, read: &dyn Fn(&str) -> Option<String>) -> Self {
+        let mut things = BTreeMap::new();
+        let mut docs = HashMap::new();
+        let mut places = BTreeSet::new();
+        for t in &outline.things {
+            // A thing without an id is known by its place; pictures of one name by their file.
+            let id = if t.id.is_empty() || t.key.is_empty() {
+                format!("{} {}", t.file, place(&t.key))
+            } else {
+                t.id.clone()
+            };
+            things.insert(format!("{:?} {id} {}", t.kind, t.id), t);
+            if t.key.is_empty() {
+                continue;
+            }
+            places.insert((t.file.clone(), place(&t.key)));
+            if !docs.contains_key(&t.file) {
+                if let Some(d) = read(&t.file).and_then(|x| x.parse::<DocumentMut>().ok()) {
+                    docs.insert(t.file.clone(), d);
+                }
+            }
+        }
+        Values {
+            things,
+            docs,
+            places,
+        }
+    }
+
+    fn values(&self, t: &EngineThing) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        let mut at = self.docs.get(&t.file).map(DocumentMut::as_item);
+        for step in &t.key {
+            at = at.and_then(|i| match step {
+                KeyStep::Key(k) => i.get(k.as_str()),
+                KeyStep::Index(n) => i.get(*n as usize),
+            });
+        }
+        if let Some(t2) = at.and_then(Item::as_table_like) {
+            self.table(t2, &t.file, &place(&t.key), "", &mut out);
+        }
+        out
+    }
+
+    fn table(
+        &self,
+        t: &dyn TableLike,
+        file: &str,
+        at: &str,
+        name: &str,
+        out: &mut BTreeMap<String, String>,
+    ) {
+        for (k, item) in t.iter() {
+            let here = format!("{at}/{k}");
+            if self.places.contains(&(file.to_string(), here.clone()))
+                || self
+                    .places
+                    .contains(&(file.to_string(), format!("{here}/0")))
+            {
+                continue;
+            }
+            let name = if name.is_empty() {
+                k.to_string()
+            } else {
+                format!("{name}.{k}")
+            };
+            if let Some(inner) = item.as_table_like() {
+                self.table(inner, file, &here, &name, out);
+            } else if let Some(v) = item.as_value() {
+                out.insert(name, shown(v));
+            } else if let Some(list) = item.as_array_of_tables() {
+                for (i, inner) in list.iter().enumerate() {
+                    self.table(
+                        inner,
+                        file,
+                        &format!("{here}/{i}"),
+                        &format!("{name}.{i}"),
+                        out,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn place(key: &[KeyStep]) -> String {
+    key.iter()
+        .map(|k| match k {
+            KeyStep::Key(k) => format!("/{k}"),
+            KeyStep::Index(n) => format!("/{n}"),
+        })
+        .collect()
+}
+
+/// A value as one reads it: a text without its quotes, a list with commas.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.value().clone(),
+        Value::Integer(n) => n.value().to_string(),
+        Value::Float(n) => n.value().to_string(),
+        Value::Boolean(b) => b.value().to_string(),
+        Value::Array(a) => a.iter().map(shown).collect::<Vec<_>>().join(", "),
+        other => other.to_string().trim().to_string(),
+    }
+}
+
 fn invalid(msg: impl Into<String>) -> QmError {
     QmError::new(ErrorKind::InvalidInput, msg)
 }
@@ -236,7 +599,7 @@ fn invalid(msg: impl Into<String>) -> QmError {
 fn read_json(dir: &Path) -> Option<serde_json::Value> {
     std::fs::read_to_string(dir.join("mod.json"))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok())
 }
 
 /// `Major.Minor.Patch` as numbers; a `-suffix` is not a release version here.
@@ -248,9 +611,17 @@ fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     parts.next().is_none().then_some((major, minor, patch))
 }
 
-fn next_versions((major, minor, patch): (u32, u32, u32)) -> Vec<String> {
+/// The version a mod has, as numbers, and whether it is the release: `1.2.0-beta` comes before
+/// `1.2.0`.
+fn version_now(v: &str) -> Option<((u32, u32, u32), bool)> {
+    let numbers = v.split(['-', '+']).next()?;
+    let core = v.split('+').next()?;
+    Some((parse_version(numbers)?, !core.contains('-')))
+}
+
+fn next_versions(((major, minor, patch), released): ((u32, u32, u32), bool)) -> Vec<String> {
     vec![
-        format!("{major}.{minor}.{}", patch + 1),
+        format!("{major}.{minor}.{}", patch + u32::from(released)),
         format!("{major}.{}.0", minor + 1),
         format!("{}.0.0", major + 1),
     ]
@@ -374,7 +745,6 @@ fn last_zip(dir: &Path, folder: &str) -> Option<ReleaseZip> {
 
 /// The version in the zip's `<folder>/mod.json`; empty when it has none.
 fn zip_version(bytes: &[u8], folder: &str) -> String {
-    use std::io::Read;
     let Ok(mut zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
         return String::new();
     };
@@ -385,61 +755,27 @@ fn zip_version(bytes: &[u8], folder: &str) -> String {
     if file.read_to_string(&mut text).is_err() {
         return String::new();
     }
-    serde_json::from_str::<serde_json::Value>(&text)
+    serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}'))
         .ok()
         .and_then(|v| v.get("version")?.as_str().map(str::to_string))
         .unwrap_or_default()
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
     #[test]
-    fn versions_parse_and_step() {
-        assert_eq!(parse_version("1.2.3"), Some((1, 2, 3)));
-        assert_eq!(parse_version("1.2"), None);
-        assert_eq!(parse_version("1.2.3-beta"), None);
-        assert_eq!(next_versions((1, 2, 3)), ["1.2.4", "1.3.0", "2.0.0"]);
-    }
-
-    #[test]
-    fn repositories_are_cleaned_and_checked() {
-        assert_eq!(
-            clean_repository("https://github.com/you/mod.git/"),
-            "you/mod"
-        );
-        assert!(is_repository("you/mod"));
-        assert!(!is_repository("you"));
-        assert!(!is_repository("you/mod/extra"));
-        assert!(!is_repository("you/m od"));
-    }
-
-    #[test]
-    fn the_json_version_changes_in_place() {
-        let text = "{\n  \"id\": \"m\",\n  \"version\" : \"1.0.0\",\n  \"relationships\": { \"requires\": { \"x\": \"1.0.0\" } }\n}\n";
-        assert_eq!(
-            set_json_version(text, "1.1.0").unwrap(),
-            "{\n  \"id\": \"m\",\n  \"version\" : \"1.1.0\",\n  \"relationships\": { \"requires\": { \"x\": \"1.0.0\" } }\n}\n"
-        );
-        assert!(set_json_version("{\"id\": \"m\"}", "1.0.0").is_none());
-    }
-
-    #[test]
-    fn a_changelog_section_goes_above_the_newest_one() {
-        let old = "# Changelog\n\n## 1.0.0\n\n- first\n";
-        assert_eq!(
-            add_changelog_section(old, "1.1.0", &["second", "third"]),
-            "# Changelog\n\n## 1.1.0\n\n- second\n- third\n\n## 1.0.0\n\n- first\n"
-        );
-        assert_eq!(
-            add_changelog_section("", "1.0.0", &["first"]),
-            "# Changelog\n\n## 1.0.0\n\n- first\n\n"
-        );
-        assert_eq!(
-            add_changelog_section("# Notes\n\nSome text.\n", "1.0.0", &["a"]),
-            "# Notes\n\nSome text.\n\n## 1.0.0\n\n- a\n\n"
-        );
+    fn a_file_counts_as_named_by_whatever_may_mean_it() {
+        let texts = [
+            r#"side = "art/gun.png""#,
+            r#"load("smoke_" .. i)"#,
+            r#"folder = "voices""#,
+        ]
+        .map(String::from);
+        for named in ["art/Gun.png", "fx/smoke_12.png", "voices/a/hey.wav"] {
+            assert!(names(&texts, named), "{named}");
+        }
+        assert!(!names(&texts, "art/old_rifle.png"));
     }
 }

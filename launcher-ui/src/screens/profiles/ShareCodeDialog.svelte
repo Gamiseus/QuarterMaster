@@ -47,7 +47,7 @@
 
   // Read the code once typing stops; shown in the dialog, not as a toast.
   $effect(() => {
-    if (mode !== "import") return;
+    if (mode !== "import" || !open) return;
     const text = input.trim();
     const mine = ++seq;
     preview = null;

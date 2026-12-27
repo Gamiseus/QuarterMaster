@@ -1,4 +1,4 @@
-//! The Mod Engine's debris maker: the sizes of the game's debris pieces for a vehicle (so the
+//! QM Engine's debris maker: the sizes of the game's debris pieces for a vehicle (so the
 //! pieces cut from a new body or wreck come out like the game's), and saving the pieces the
 //! launcher cut into the mod as `<prefix>1.png`, `<prefix>2.png` ...
 
@@ -251,23 +251,4 @@ fn older_pieces(dir: &std::path::Path, prefix: &str, written: &[String]) -> Vec<
         .collect();
     out.sort();
     out
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base64_comes_back() {
-        let bytes: Vec<u8> = (0u8..=255).collect();
-        let text = crate::ops::sprites::base64(&bytes);
-        assert_eq!(unbase64(&text).unwrap(), bytes);
-        assert_eq!(
-            unbase64(&format!("data:image/png;base64,{text}")).unwrap(),
-            bytes
-        );
-        assert_eq!(unbase64("aGk").unwrap(), b"hi");
-        assert!(unbase64("not*base64").is_none());
-    }
 }

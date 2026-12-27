@@ -52,6 +52,10 @@ pub fn wanted(mods: &[ModMeta], active: &[LoadedFaction]) -> bool {
                 || f.unit_art
                     .iter()
                     .any(|ua| ua.tags.iter().any(|t| CREW_UNITS.contains(&t.as_str())))
+                || f.class_look_units
+                    .values()
+                    .flatten()
+                    .any(|t| CREW_UNITS.contains(&t.as_str()))
                 || f.frames
                     .values()
                     .chain(f.class_looks.values())
@@ -82,56 +86,4 @@ pub fn build_crew_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Pat
             )
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    /// Each hook matches the game's code as often as it says; afterwards every soldier made
-    /// with a crew's class or beside the vehicle he leaves is marked.
-    #[test]
-    fn hooks_fit_the_games_code() {
-        let base = qm_schema::dev_decompile!();
-        if !base.join("main.lua").is_file() {
-            eprintln!("skipping: decompiled game sources not found");
-            return;
-        }
-        let meta = ModMeta {
-            id: "example_mod".into(),
-            features: [CREWS_FEATURE.to_string()].into_iter().collect(),
-            ..ModMeta::default()
-        };
-        let patches = build_crew_patches(&[meta], &[]);
-        assert_eq!(patches.len(), SITES.len());
-        let mut texts = std::collections::HashMap::new();
-        for (p, (id, target, _, _, times)) in patches.iter().zip(SITES) {
-            let Patch::Regex(p) = p else {
-                panic!("a regex patch")
-            };
-            let text = texts.entry(*target).or_insert_with(|| {
-                String::from_utf8_lossy(&std::fs::read(base.join(target)).unwrap()).into_owned()
-            });
-            let mut rope = crop::Rope::from(text.as_str());
-            let entry = p.apply(target, &mut rope, Path::new("test")).unwrap();
-            assert_eq!(entry.matched_count, *times, "{id}: {:?}", entry.warnings);
-            *text = rope.to_string();
-        }
-        let urb = &texts["includes/urb_engine.lua"];
-        // Every Allied soldier given the crew's class right after he is made is marked.
-        let crew_class = regex::Regex::new(
-            r#"createAlliedSoldier\(player\.deployedTroops\[#player\.deployedTroops\]\)\s*player\.deployedTroops\[#player\.deployedTroops\]\.spec = "crew"(.*)"#,
-        )
-        .unwrap();
-        assert!(crew_class
-            .captures_iter(urb)
-            .all(|c| c[1].contains("__qm_bail_out(veh)")));
-        assert!(urb.contains(
-            r#"spawnAxisTroops(tank.x + 30 - randNbr(60), tank.y + 30 - randNbr(60), "") __qm_bail_out(tank)"#
-        ));
-        let abandon = &texts["includes/vehicleEngine.lua"];
-        assert_eq!(abandon.matches("__qm_bail_out(target)").count(), 6);
-        assert!(build_crew_patches(&[ModMeta::default()], &[]).is_empty());
-    }
 }

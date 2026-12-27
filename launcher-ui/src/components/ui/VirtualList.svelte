@@ -153,6 +153,7 @@
 
   .vl-row {
     height: calc(var(--vl-row-h, var(--qm-row-h)) * var(--vl-span, 1));
-    overflow: hidden;
+    /* Not "hidden": that would hold what sticks to the view's edge (the diff's mod names). */
+    overflow: clip;
   }
 </style>

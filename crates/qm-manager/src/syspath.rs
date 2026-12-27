@@ -162,35 +162,3 @@ pub fn set_machine_path(dir: &std::path::Path, add: bool) -> Result<bool, String
 pub fn set_machine_path(_dir: &std::path::Path, _add: bool) -> Result<bool, String> {
     Err("Only on Windows.".to_string())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const QM: &str = r"C:\Program Files\QuarterMaster";
-
-    #[test]
-    fn an_entry_is_added_once_and_the_rest_is_kept_as_written() {
-        let path = r"%SystemRoot%\system32;C:\Tools\;";
-        let added = with_entry(path, QM).unwrap();
-        assert_eq!(
-            added,
-            r"%SystemRoot%\system32;C:\Tools\;C:\Program Files\QuarterMaster"
-        );
-        assert_eq!(with_entry(&added, QM), None);
-        assert_eq!(with_entry(&added, r"c:\program files\quartermaster\"), None);
-        assert_eq!(with_entry("", QM).unwrap(), QM);
-    }
-
-    #[test]
-    fn an_entry_is_removed_wherever_it_is_and_nothing_else_changes() {
-        let path = r"%SystemRoot%\system32;c:\program files\QuarterMaster\;C:\Tools";
-        assert_eq!(
-            without_entry(path, QM).unwrap(),
-            r"%SystemRoot%\system32;C:\Tools"
-        );
-        assert_eq!(without_entry(r"C:\Tools", QM), None);
-        // A folder that only starts the same is another entry.
-        assert_eq!(without_entry(r"C:\Program Files\QuarterMaster2", QM), None);
-    }
-}

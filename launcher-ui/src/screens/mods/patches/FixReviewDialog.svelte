@@ -92,7 +92,7 @@
               {#each part.rows as row, i (i)}
                 <li class={row.kind}>
                   <span class="sign" aria-hidden="true">{row.kind === "added" ? "+" : row.kind === "removed" ? "-" : ""}</span>
-                  <span class="qm-visually-hidden">{row.kind === "added" ? "Now: " : row.kind === "removed" ? "Was: " : ""}</span>
+                  <span class="qm-visually-hidden">{row.kind === "added" ? `${t("mods.fix_option.now")}: ` : row.kind === "removed" ? `${t("mods.fix_option.was")}: ` : ""}</span>
                   <code>{row.text}</code>
                 </li>
               {/each}

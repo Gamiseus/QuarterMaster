@@ -1,6 +1,6 @@
 <script lang="ts">
   import { qm, t } from "../../../lib/i18n.svelte";
-  import { Badge, Skeleton, StencilHeading } from "../../../components/ui";
+  import { Badge, Section, Skeleton } from "../../../components/ui";
   import type { DiagnosticSeverity, ModManifest } from "../../../lib/bindings";
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
   import { mods } from "../../../lib/stores/mods.svelte";
@@ -59,8 +59,7 @@
 </script>
 
 <div class="load-order">
-  <section>
-    <StencilHeading level={3}>{t("mods.load_order_tab.position")}</StencilHeading>
+  <Section title={t("mods.load_order_tab.position")}>
     {#if !resolution}
       <Skeleton lines={2} />
     {:else if entry}
@@ -77,10 +76,9 @@
     {:else}
       <p class="qm-muted">{enabled ? t("mods.load_order_tab.not_resolved") : t("mods.load_order_tab.disabled")}</p>
     {/if}
-  </section>
+  </Section>
 
-  <section>
-    <StencilHeading level={3}>{t("mods.load_order_tab.relationships")}</StencilHeading>
+  <Section title={t("mods.load_order_tab.relationships")}>
     <p class="qm-muted">{t("mods.load_order_tab.what_the_mod_s_author")}</p>
     {#if relationships.length === 0}
       <p class="qm-muted">{t("mods.load_order_tab.no_relationships_declared")}</p>
@@ -92,23 +90,21 @@
         {/each}
       </dl>
     {/if}
-  </section>
+  </Section>
 
   {#if touched.length > 0}
-    <section>
-      <StencilHeading level={3}>{t("mods.load_order_tab.patch_order")}</StencilHeading>
+    <Section title={t("mods.load_order_tab.patch_order")}>
       <p class="qm-muted">{t("mods.load_order_tab.where_this_mod_s_patches")}</p>
       <ul class="list">
         {#each touched as f (f)}
           <li><button type="button" class="file-link" onclick={() => openPatchOrder(f)}>{f}</button></li>
         {/each}
       </ul>
-    </section>
+    </Section>
   {/if}
 
   {#if diagnostics.length > 0}
-    <section>
-      <StencilHeading level={3}>{t("mods.load_order_tab.diagnostics")}</StencilHeading>
+    <Section title={t("mods.load_order_tab.diagnostics")}>
       <ul class="list diagnostics">
         {#each diagnostics as d, i (i)}
           <li>
@@ -117,7 +113,7 @@
           </li>
         {/each}
       </ul>
-    </section>
+    </Section>
   {/if}
 </div>
 
@@ -129,7 +125,9 @@
     color: var(--qm-accent-text);
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);
+    text-align: left;
     text-decoration: underline;
+    overflow-wrap: anywhere;
     cursor: pointer;
   }
 
@@ -142,14 +140,8 @@
   .load-order {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--qm-text-13) * 26)), 1fr));
-    gap: var(--qm-space-4) var(--qm-space-6);
+    gap: var(--qm-space-3);
     align-items: start;
-  }
-
-  section {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-2);
   }
 
   p {
@@ -177,7 +169,7 @@
 
   .relations {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
     gap: var(--qm-space-1) var(--qm-space-3);
     margin: 0;
   }

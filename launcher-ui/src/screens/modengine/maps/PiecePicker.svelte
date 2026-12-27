@@ -2,8 +2,9 @@
   import { t } from "../../../lib/i18n.svelte";
   import { call } from "../../../lib/api";
   import { commands, type MapPieceChoice, type SpriteItem } from "../../../lib/bindings";
-  import { PIECE_DRAG, setsOf } from "../../../lib/engine/mapedit";
+  import { setsOf } from "../../../lib/engine/mapedit";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
+  import { pullable } from "./pull.svelte";
 
   interface Props {
     folder: string;
@@ -81,13 +82,12 @@
         <button
           type="button"
           class="tile"
-          draggable="true"
+          use:pullable={() => ({ what: { piece: `${c.kind}:${c.name}` }, label: nameOf(c), picture: url })}
           title={`${nameOf(c)} - ${t("modengine.maps_editor.add_to_group")}`}
           aria-disabled={!target}
-          ondragstart={(e) => e.dataTransfer?.setData(PIECE_DRAG, `${c.kind}:${c.name}`)}
           onclick={() => target && mapEdits.addMember(c.kind, c.name)}
         >
-          {#if url}<img src={url} alt="" />{:else}<span class="blank" aria-hidden="true">{c.kind}</span>{/if}
+          {#if url}<img src={url} alt="" draggable="false" />{:else}<span class="blank" aria-hidden="true">{c.kind}</span>{/if}
           <span class="name">{nameOf(c)}</span>
         </button>
       </li>
@@ -150,7 +150,7 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--qm-text-13) * 6.8), 1fr));
     gap: var(--qm-space-1);
     margin: 0;
     padding: 0;
@@ -184,8 +184,8 @@
 
   .tile img,
   .blank {
-    width: 3rem;
-    height: 3rem;
+    width: calc(var(--qm-text-13) * 3.7);
+    height: calc(var(--qm-text-13) * 3.7);
     object-fit: contain;
   }
 
@@ -193,13 +193,13 @@
     display: grid;
     place-items: center;
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .name {
     width: 100%;
     overflow: hidden;
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;

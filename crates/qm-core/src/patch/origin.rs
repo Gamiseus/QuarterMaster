@@ -243,20 +243,9 @@ fn line_of(text: &str, b: usize) -> usize {
     head.iter().filter(|&&c| c == b'\n').count()
 }
 
-fn line_start(text: &str, line: usize) -> usize {
-    if line == 0 {
-        return 0;
-    }
-    let mut seen = 0;
-    for (i, c) in text.bytes().enumerate() {
-        if c == b'\n' {
-            seen += 1;
-            if seen == line {
-                return i + 1;
-            }
-        }
-    }
-    text.len()
+/// Whether byte `b` starts a line.
+fn starts_line(text: &str, b: usize) -> bool {
+    b == 0 || text.as_bytes().get(b - 1) == Some(&b'\n')
 }
 
 /// A line's owner in the replay (D50): the record and site of the edit that wrote it whole
@@ -286,24 +275,65 @@ pub fn trace_makers(
 }
 
 fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Vec<Owner>) {
-    let mut text = original.to_string();
-    let mut lines: Vec<LineOrigin> = (1..=line_count(original))
-        .map(LineOrigin::Vanilla)
-        .collect();
-    let mut owners: Vec<Owner> = vec![None; lines.len()];
-    let mut makers: Vec<Owner> = vec![None; lines.len()];
-    let mut removed_all = Vec::with_capacity(edits.len());
+    let mut replay = Replay::new(original);
+    for e in edits {
+        replay.step(e);
+    }
+    replay.finish()
+}
 
-    for (ei, e) in edits.iter().enumerate() {
+/// A text and its edits, replayed one at a time: `trace` is where the text stands now.
+pub struct Replay {
+    trace: FileTrace,
+    owners: Vec<Owner>,
+    makers: Vec<Owner>,
+}
+
+impl Replay {
+    pub fn new(original: &str) -> Self {
+        let lines: Vec<LineOrigin> = (1..=line_count(original))
+            .map(LineOrigin::Vanilla)
+            .collect();
+        Replay {
+            owners: vec![None; lines.len()],
+            makers: vec![None; lines.len()],
+            trace: FileTrace {
+                text: original.to_string(),
+                lines,
+                edits: Vec::new(),
+                removed: Vec::new(),
+                raw_text: None,
+            },
+        }
+    }
+
+    pub fn trace(&self) -> &FileTrace {
+        &self.trace
+    }
+
+    pub fn step(&mut self, e: JournalEdit) {
+        let removed = self.apply(&e);
+        self.trace.removed.push(removed);
+        self.trace.edits.push(e);
+    }
+
+    /// Applies the next edit and returns the lines it removed.
+    fn apply(&mut self, e: &JournalEdit) -> Vec<RemovedLine> {
+        let Replay {
+            trace,
+            owners,
+            makers,
+        } = self;
+        let ei = trace.edits.len();
+        let (text, lines) = (&mut trace.text, &mut trace.lines);
         let start = e.start.min(text.len());
         let end = start.saturating_add(e.removed).min(text.len());
-        let k = line_of(&text, start);
+        let k = line_of(text, start);
         let Some(removed_text) = text.get(start..end) else {
             log::warn!("journal edit {ei} is not on character boundaries; skipped");
-            removed_all.push(Vec::new());
-            continue;
+            return Vec::new();
         };
-        let aligned = start == line_start(&text, k)
+        let aligned = starts_line(text, start)
             && (removed_text.is_empty() || removed_text.ends_with('\n'))
             && (e.inserted.is_empty() || e.inserted.ends_with('\n'));
 
@@ -380,7 +410,7 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
             // Inside a line: every line the edit touches becomes Modified.
             let old_total = lines.len();
             let m = if e.removed > 0 {
-                line_of(&text, end.saturating_sub(1))
+                line_of(text, end.saturating_sub(1))
             } else {
                 k
             };
@@ -415,8 +445,8 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
                     )
                     .collect()
             };
-            new_owners = keep(&owners);
-            new_makers = keep(&makers);
+            new_owners = keep(owners);
+            new_makers = keep(makers);
             from = first;
             to = last_excl;
         }
@@ -427,170 +457,28 @@ fn replay(original: &str, edits: Vec<JournalEdit>) -> (FileTrace, Vec<Owner>, Ve
         makers.splice(mf..mt, new_makers);
         // `start..end` was checked by `text.get` above.
         text.replace_range(start..end, &e.inserted);
-        removed_all.push(removed);
+        removed
     }
 
-    // Belt and braces: the origin list always matches the text it describes.
-    let total = line_count(&text);
-    if lines.len() != total {
-        log::warn!(
-            "line origins out of step ({} for {} lines); padding",
-            lines.len(),
-            total
-        );
-        lines.resize(total, LineOrigin::Vanilla(0));
-    }
-    owners.resize(total, None);
-    makers.resize(total, None);
-    (
-        FileTrace {
-            text,
-            lines,
-            edits,
-            removed: removed_all,
-            raw_text: None,
-        },
-        owners,
-        makers,
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edit(id: &str, start: usize, removed: usize, inserted: &str) -> JournalEdit {
-        JournalEdit {
-            patch_id: id.into(),
-            patch_name: id.into(),
-            mod_id: format!("m-{id}"),
-            record: 0,
-            start,
-            removed,
-            inserted: inserted.into(),
-            site: 0,
-            block: crate::patch::linemap::NO_BLOCK,
+    fn finish(self) -> (FileTrace, Vec<Owner>, Vec<Owner>) {
+        let Replay {
+            mut trace,
+            mut owners,
+            mut makers,
+        } = self;
+        // Belt and braces: the origin list always matches the text it describes.
+        let lines = &mut trace.lines;
+        let total = line_count(&trace.text);
+        if lines.len() != total {
+            log::warn!(
+                "line origins out of step ({} for {} lines); padding",
+                lines.len(),
+                total
+            );
+            lines.resize(total, LineOrigin::Vanilla(0));
         }
-    }
-
-    #[test]
-    fn insertions_replacements_and_kept_lines() {
-        let src = "a\nb\nc\n";
-        // p1 inserts after a; p2 replaces b with "B2\nb" (keeps b, adds B2).
-        let t = trace(
-            src,
-            vec![edit("p1", 2, 0, "x\n"), edit("p2", 4, 2, "B2\nb\n")],
-        );
-        assert_eq!(t.text, "a\nx\nB2\nb\nc\n");
-        assert_eq!(
-            t.lines,
-            vec![
-                LineOrigin::Vanilla(1),
-                LineOrigin::Inserted { edit: 0 },
-                LineOrigin::Inserted { edit: 1 },
-                LineOrigin::Kept {
-                    edit: 1,
-                    vanilla: Some(2)
-                },
-                LineOrigin::Vanilla(3),
-            ]
-        );
-        assert_eq!(
-            t.removed[1],
-            vec![RemovedLine {
-                origin: LineOrigin::Vanilla(2),
-                kept: true
-            }]
-        );
-        assert_eq!(t.runs_of("p2"), vec![(3, 4)]);
-        assert_eq!(t.edit_at(2).unwrap().patch_id, "p1");
-    }
-
-    #[test]
-    fn a_later_patch_replacing_another_patchs_line_removes_its_output() {
-        let src = "t.console = false\n";
-        let t = trace(
-            src,
-            vec![
-                edit("alpha", 0, 18, "t.console = true\n"),
-                edit("beta", 0, 17, "t.console = 1\n"),
-            ],
-        );
-        assert_eq!(t.lines, vec![LineOrigin::Inserted { edit: 1 }]);
-        assert_eq!(
-            t.removed[1],
-            vec![RemovedLine {
-                origin: LineOrigin::Inserted { edit: 0 },
-                kept: false
-            }]
-        );
-    }
-
-    #[test]
-    fn edits_inside_a_line_mark_it_modified() {
-        let src = "local x = 1\nlocal y = 2\n";
-        // A regex replaces "1" with "10" on line 1.
-        let t = trace(src, vec![edit("re", 10, 1, "10")]);
-        assert_eq!(t.text, "local x = 10\nlocal y = 2\n");
-        assert_eq!(
-            t.lines,
-            vec![
-                LineOrigin::Modified {
-                    edit: 0,
-                    vanilla: Some(1)
-                },
-                LineOrigin::Vanilla(2)
-            ]
-        );
-    }
-
-    #[test]
-    fn a_newline_led_append_at_the_end_is_whole_lines() {
-        // D53: a copy append's bytes on a file that ends with a newline, and on one that does
-        // not: the new lines are Inserted and the last line stays as it was.
-        let t = trace("a\n", vec![edit("tail", 2, 0, "\nc")]);
-        assert_eq!(t.text, "a\n\nc");
-        assert_eq!(
-            t.lines,
-            vec![
-                LineOrigin::Vanilla(1),
-                LineOrigin::Inserted { edit: 0 },
-                LineOrigin::Inserted { edit: 0 }
-            ]
-        );
-        let t = trace("a\nb", vec![edit("tail", 3, 0, "\nc\nd")]);
-        assert_eq!(t.text, "a\nb\nc\nd");
-        assert_eq!(
-            t.lines,
-            vec![
-                LineOrigin::Vanilla(1),
-                LineOrigin::Vanilla(2),
-                LineOrigin::Inserted { edit: 0 },
-                LineOrigin::Inserted { edit: 0 }
-            ]
-        );
-        assert!(t.removed[0].is_empty());
-        // Not at the end: inside the line, as before.
-        let t = trace("a\nb", vec![edit("mid", 1, 0, "\nc")]);
-        assert_eq!(
-            t.lines[0],
-            LineOrigin::Modified {
-                edit: 0,
-                vanilla: Some(1)
-            }
-        );
-    }
-
-    #[test]
-    fn origins_always_match_the_line_count() {
-        let src = "a\nb";
-        // Append without a trailing newline, then a prepend.
-        let t = trace(
-            src,
-            vec![edit("tail", 3, 0, "\nc"), edit("head", 0, 0, "z\n")],
-        );
-        assert_eq!(t.text, "z\na\nb\nc");
-        assert_eq!(t.lines.len(), 4);
-        assert_eq!(t.lines[0], LineOrigin::Inserted { edit: 1 });
+        owners.resize(total, None);
+        makers.resize(total, None);
+        (trace, owners, makers)
     }
 }

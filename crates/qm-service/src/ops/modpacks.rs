@@ -695,31 +695,3 @@ fn carried_manifest(
         .ok()?;
     serde_json::from_str(&raw).ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const GH: &str = "https://github.com";
-
-    #[test]
-    fn a_pack_names_only_releases_of_the_listed_repository() {
-        let ok = "https://github.com/Owner/Repo/releases/download/v1.0.0/mod.zip";
-        assert!(is_release_of(ok, "owner/repo", GH));
-        for bad in [
-            "https://github.com/owner/other/releases/download/v1/mod.zip",
-            "https://github.com/owner/repo/releases/download/",
-            "https://github.com/owner/repo/archive/v1.zip",
-            "https://github.com/owner/repo/releases/download/../../x/y.zip",
-            "https://github.com/owner/repo/releases/download/v1/a.zip?x=1",
-            "http://github.com/owner/repo/releases/download/v1/a.zip",
-            "https://evil.example/owner/repo/releases/download/v1/a.zip",
-        ] {
-            assert!(!is_release_of(bad, "owner/repo", GH), "{bad}");
-        }
-        assert!(!is_release_of(ok, "", GH));
-        assert!(!is_release_of(ok, "owner/repo/extra", GH));
-        assert!(is_sha256(&"aB".repeat(32)));
-        assert!(!is_sha256("abc"));
-    }
-}

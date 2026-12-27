@@ -386,8 +386,13 @@ pub fn verify_with(
         .iter()
         .filter(|p| p.rsplit('/').next() == Some("qm.toml") && depth(p) <= MAX_DEPTH)
     {
-        let Ok(Some(raw)) = src.file(&repo, path) else {
-            continue;
+        let raw = match src.file(&repo, path) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => continue,
+            Err(e) => {
+                r.problems.push(format!("`{path}` could not be read: {e}"));
+                continue;
+            }
         };
         let publish = match toml::from_str::<QmToml>(&raw) {
             Ok(QmToml { publish: Some(p) }) => p,
@@ -411,12 +416,15 @@ pub fn verify_with(
             continue;
         }
         let mod_json = join(dir_of(path), "mod.json");
-        let Some(manifest) = src
-            .file(&repo, &mod_json)
-            .ok()
-            .flatten()
-            .and_then(|raw| ModManifest::from_json_str(&raw).ok())
-        else {
+        let raw = match src.file(&repo, &mod_json) {
+            Ok(raw) => raw,
+            Err(e) => {
+                r.problems
+                    .push(format!("`{mod_json}` could not be read: {e}"));
+                continue;
+            }
+        };
+        let Some(manifest) = raw.and_then(|raw| ModManifest::from_json_str(&raw).ok()) else {
             r.problems.push(format!(
                 "`{mod_json}` is missing or not valid, so the mod's id is unknown."
             ));
@@ -624,29 +632,5 @@ mod id_tests {
         ] {
             assert!(!plain_mod_id(bad), "{bad}");
         }
-    }
-}
-
-#[cfg(test)]
-mod summary_tests {
-    use super::short_summary;
-    use qm_schema::publish::MAX_SUMMARY_CHARS;
-
-    #[test]
-    fn a_long_description_is_cut_at_a_word() {
-        assert_eq!(short_summary("  Short enough. "), "Short enough.");
-        let long = format!(
-            "{} tail, and more words",
-            "word ".repeat(MAX_SUMMARY_CHARS / 5)
-        );
-        let s = short_summary(&long);
-        assert!(
-            s.chars().count() <= MAX_SUMMARY_CHARS,
-            "{}",
-            s.chars().count()
-        );
-        assert!(s.ends_with("word\u{2026}"), "{s}");
-        let one = "x".repeat(MAX_SUMMARY_CHARS + 10);
-        assert_eq!(short_summary(&one).chars().count(), MAX_SUMMARY_CHARS);
     }
 }

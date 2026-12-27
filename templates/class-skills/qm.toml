@@ -1,7 +1,7 @@
 #:schema https://gamiseus.github.io/schemas/qm.schema.json
 # Example Mod: class skills.
-# skills.lua adds, changes, removes and moves class skills with QM.Skills. mod.json lists
-# "skills", which also makes QuarterMaster add the hooks skills need.
+# skills.lua adds, changes and removes class skills with QM.Skills, and unlocks one earlier.
+# mod.json lists "skills", which also makes QuarterMaster add the hooks skills need.
 # Change first: which class and slot each line is for.
 # Wiki: https://gamiseus.github.io/wiki/classes-and-skills/#class-skills-qmskills
 

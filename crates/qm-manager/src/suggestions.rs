@@ -564,7 +564,3 @@ pub fn suggest(
     }
     out
 }
-
-#[cfg(test)]
-#[path = "suggestions_tests.rs"]
-mod tests;

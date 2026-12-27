@@ -9,7 +9,7 @@
   ],
   "description": "Prefabs and lines in a map type, without Lua: farmyards of a barn, bales and a cart put down together, fenced round with gates where the farm lanes cross; a bending farm track; walled compounds with towers.",
   "category": "Content",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "map_types",
     "map_groups"

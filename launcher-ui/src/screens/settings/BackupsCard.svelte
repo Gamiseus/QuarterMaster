@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Button, FieldRow, Panel, StencilHeading, Switch, TextField } from "../../components/ui";
+  import { Button, FieldRow, Section, Switch, TextField } from "../../components/ui";
   import { call } from "../../lib/api";
   import { commands, type LeftoverBackup } from "../../lib/bindings";
   import { formatBytes } from "../../lib/saves/format";
@@ -40,14 +40,18 @@
 
   function commit() {
     if (!s) return;
+    // Emptied is not a number: a 1 here would delete every backup but one.
+    if (!keep.trim()) {
+      keep = String(s.max_save_backups);
+      return;
+    }
     const n = clampBackups(Number(keep));
     keep = String(n);
     if (n !== s.max_save_backups) app.updateSettings({ max_save_backups: n }).catch(() => {});
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.backups_card.backups")}</StencilHeading>
+<Section title={t("settings.backups_card.backups")} level={2} class="settings-card" data-part="backups" tabindex={-1}>
   <div>
     <FieldRow label={t("settings.backups_card.back_up_saves_automatically")} help={t("settings.backups_card.auto_help")}>
       <Switch
@@ -87,11 +91,5 @@
       </div>
     {/if}
   </div>
-</Panel>
+</Section>
 <CopiesDialog bind:open={copiesOpen} {copies} onchanged={loadCopies} />
-
-<style>
-  :global(.settings-card .number) {
-    width: 10ch;
-  }
-</style>

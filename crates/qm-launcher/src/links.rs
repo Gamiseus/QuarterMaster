@@ -22,6 +22,10 @@ pub enum OpenRequest {
     /// `--launch <profile id>` (a desktop shortcut): the game with that profile's mods. The
     /// launcher starts it itself; the window is only brought to the front.
     Launch { profile: String },
+    /// `--engine` (its Start menu entry): QM Engine's window.
+    Engine,
+    /// A page of the launcher's, asked for by QM Engine.
+    Page { page: String },
 }
 
 /// Requests not yet taken by the window.
@@ -36,7 +40,7 @@ pub const OPEN_EVENT: &str = "qm://open";
 pub static CLOSING: AtomicBool = AtomicBool::new(false);
 
 /// What the command line asks to open; flags and anything else are ignored, but for
-/// `--launch <profile id>`. Older registrations pass `--url <link>` or `--import-pack <file>`,
+/// `--launch <profile id>` and `--engine`. Older registrations pass `--url <link>` or `--import-pack <file>`,
 /// which reads the same.
 pub fn requests<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
     let mut out = Vec::new();
@@ -49,6 +53,8 @@ pub fn requests<I: IntoIterator<Item = String>>(args: I) -> Vec<OpenRequest> {
             {
                 out.push(OpenRequest::Launch { profile });
             }
+        } else if a == "--engine" {
+            out.push(OpenRequest::Engine);
         } else if let Some(r) = parse(&a) {
             out.push(r);
         }
@@ -237,12 +243,14 @@ mod pipe {
     }
 }
 
-/// Adds requests and tells the window; used for a launcher started again and at startup. A
-/// launch is started here, not by the window.
+/// Adds requests and tells the window; used for a launcher started again. A launch is started
+/// here, not by the window.
 pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
     use tauri::{Emitter, Manager};
+    let engine = requests.contains(&OpenRequest::Engine);
     let (launches, requests): (Vec<_>, Vec<_>) = requests
         .into_iter()
+        .filter(|r| *r != OpenRequest::Engine)
         .partition(|r| matches!(r, OpenRequest::Launch { .. }));
     if let Some(profile) = launch_profile(&launches) {
         if let Some(svc) = app.try_state::<qm_service::Service>() {
@@ -254,6 +262,7 @@ pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
                         profile_id: profile.clone(),
                         method: None,
                         without_mods: false,
+                        without_backup: false,
                     };
                     if let Err(e) = svc.game_launch(req) {
                         log::warn!("--launch {profile}: {}", e.message);
@@ -264,7 +273,8 @@ pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
             }
         }
     }
-    if !requests.is_empty() {
+    let requests_empty = requests.is_empty();
+    if !requests_empty {
         if let Some(pending) = app.try_state::<Pending>() {
             pending
                 .0
@@ -276,14 +286,18 @@ pub fn queue(app: &tauri::AppHandle, requests: Vec<OpenRequest>) {
             log::warn!("failed to emit {OPEN_EVENT}: {e}");
         }
     }
-    if let Some(window) = app.get_webview_window("main") {
-        let shown = window
-            .unminimize()
-            .and_then(|()| window.show())
-            .and_then(|()| window.set_focus());
-        if let Err(e) = shown {
-            log::warn!("links: could not bring the window to the front: {e}");
-        }
+    let shown = if engine {
+        crate::windows::open_engine(app, None)
+    } else {
+        Ok(())
+    };
+    let shown = if engine && requests_empty {
+        shown
+    } else {
+        shown.and(crate::windows::show(app, crate::windows::MAIN))
+    };
+    if let Err(e) = shown {
+        log::warn!("links: could not bring the window to the front: {e}");
     }
 }
 
@@ -340,17 +354,6 @@ mod tests {
         assert_eq!(launch_profile(&got).as_deref(), Some("p2"));
         let long = format!("qm://{}", "x".repeat(500));
         assert!(matches!(&requests([long])[0], OpenRequest::Unknown { link } if link.len() == 200));
-    }
-
-    #[test]
-    fn each_data_folder_has_its_own_pipe() {
-        let a = pipe_name(Path::new(r"C:\Program Files\QuarterMaster\qm-data"));
-        assert_eq!(
-            a,
-            pipe_name(Path::new(r"c:\program files\quartermaster\QM-DATA"))
-        );
-        assert_ne!(a, pipe_name(Path::new(r"C:\Temp\qm-test")));
-        assert!(a.starts_with(r"\\.\pipe\quartermaster-"));
     }
 
     /// A second launcher's requests reach the first, and a closing launcher turns them away.

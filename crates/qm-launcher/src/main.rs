@@ -5,13 +5,12 @@
     clippy::let_underscore_must_use
 )]
 
-// `cargo tauri build` enables `tauri/custom-protocol`, which makes tauri-build drop the `dev`
-// cfg; a plain release `cargo build` keeps it and would load the dev server URL.
+// Without the `custom-protocol` feature the launcher loads its pages from the dev server.
 #[cfg(all(not(debug_assertions), dev))]
-compile_error!("Build release with `cargo tauri build` (custom-protocol), not plain cargo build.");
+compile_error!("Build with build.bat, or add --features qm-launcher/custom-protocol.");
 
 use qm_launcher_lib::commands::{run_startup, Startup};
-use qm_launcher_lib::{bindings, links, logging, navigation, sink::TauriSink, window_state};
+use qm_launcher_lib::{bindings, links, logging, navigation, sink::TauriSink, windows};
 use qm_manager::QuarterMasterPaths;
 use qm_service::{EventSink, GameStage, LaunchRequest, ProcessProbe, QmEvent, Service, Win32Probe};
 use std::sync::Arc;
@@ -68,6 +67,7 @@ fn launch_windowless(paths: QuarterMasterPaths, profile: &str) -> i32 {
         profile_id: profile.to_string(),
         method: None,
         without_mods: false,
+        without_backup: false,
     };
     if let Err(e) = svc.game_launch(req) {
         log::warn!("--launch {profile}: {}", e.message);
@@ -140,6 +140,16 @@ fn machine_path(add: bool) -> i32 {
 }
 
 fn main() {
+    // The build: writes the pages' types for the launcher's commands (src/lib/bindings.ts).
+    if let Some(file) = std::env::args()
+        .skip_while(|a| a != "--write-bindings")
+        .nth(1)
+    {
+        std::process::exit(match bindings::write(std::path::Path::new(&file)) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        });
+    }
     // Switches for the installer and the uninstaller; none of them opens a window.
     let has = |flag: &str| std::env::args().skip(1).any(|a| a == flag);
     if has("--path-add") || has("--path-remove") {
@@ -192,9 +202,8 @@ fn main() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
-            // The window is made here, not from the config, so its browser data and its place
-            // on screen can live in QuarterMaster's own data folder.
-            let data_root = paths.root_dir.clone();
+            // The windows are made here, not from the config, so their browser data and their
+            // places on screen can live in QuarterMaster's own data folder.
             let config = app
                 .config()
                 .app
@@ -202,35 +211,30 @@ fn main() {
                 .first()
                 .cloned()
                 .ok_or("tauri.conf.json has no window")?;
-            let mut window =
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.visible(false);
-            if paths.is_portable {
-                window = window.data_directory(data_root.join("webview"));
-            }
-            // Test builds only (`--features webview-debug`): the webview listens for a
-            // debugger on QM_WEBVIEW_DEBUG_PORT, so a UI test can drive the real launcher.
-            #[cfg(feature = "webview-debug")]
-            if let Ok(port) = std::env::var("QM_WEBVIEW_DEBUG_PORT") {
-                if port.parse::<u16>().is_ok() {
-                    window = window.additional_browser_args(&format!(
-                        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
-                    ));
-                }
-            }
-            let window = window.build()?;
-            window_state::restore(&window, &data_root);
-            window.show()?;
-            let closing = window.clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
-                    window_state::capture(&closing, &data_root);
-                }
-            });
+            app.manage(windows::Setup::new(
+                config,
+                paths.root_dir.clone(),
+                paths.is_portable,
+            ));
+            app.manage(windows::EnginePending::default());
+            app.manage(qm_launcher_lib::plugins::Plugins::default());
             let sink = Arc::new(TauriSink(app.handle().clone()));
             let svc = Service::new(paths, sink, Arc::new(Win32Probe));
             app.manage(svc.clone());
             app.manage(Startup::default());
+            // Started for QM Engine alone, the launcher's own window stays away.
+            let engine = asked.contains(&links::OpenRequest::Engine);
+            let asked: Vec<_> = asked
+                .into_iter()
+                .filter(|r| *r != links::OpenRequest::Engine)
+                .collect();
+            let first = if engine && asked.is_empty() {
+                windows::ENGINE
+            } else {
+                windows::MAIN
+            };
             app.manage(links::Pending(std::sync::Mutex::new(asked)));
+            windows::show(app.handle(), first)?;
             if let Some(listener) = listener {
                 let handle = app.handle().clone();
                 links::serve(listener, move |requests| links::queue(&handle, requests))?;
@@ -257,8 +261,11 @@ fn main() {
             return;
         }
     };
-    app.run(move |_handle, event| {
+    app.run(move |handle, event| {
         if let RunEvent::Exit = event {
+            handle
+                .state::<qm_launcher_lib::plugins::Plugins>()
+                .stop_all();
             links::closing();
             log::info!("QuarterMaster exiting");
         }

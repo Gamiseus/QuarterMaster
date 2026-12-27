@@ -20,24 +20,16 @@
 >
 
 <style>
+  /* A state is words in its colour, without a box. */
   .badge {
     --tone: var(--qm-text-muted);
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    padding: 1px var(--qm-space-2);
-    border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
-    border-radius: var(--qm-radius-sm);
-    background: color-mix(in srgb, var(--tone) 14%, transparent);
+    gap: 4px;
     color: var(--tone);
-    font-size: var(--qm-text-11);
-    font-weight: 600;
+    font-size: var(--qm-text-12);
     line-height: 1.5;
     white-space: nowrap;
-  }
-
-  .tone-ok {
-    --tone: var(--qm-ok);
   }
 
   .tone-warn {
@@ -48,12 +40,8 @@
     --tone: var(--qm-danger);
   }
 
-  .tone-info {
-    --tone: var(--qm-info);
-  }
-
   .tone-accent {
-    --tone: var(--qm-accent-text);
+    --tone: var(--qm-text);
   }
 
   .badge :global(.badge-icon) {
@@ -61,5 +49,10 @@
     width: 1.05em;
     height: 1.05em;
     stroke-width: 2;
+  }
+
+  /* The shapes are for when colour cannot be told apart, or is not enough. */
+  :global(:root:not([data-cvd]):not([data-contrast])) .badge :global(.badge-icon) {
+    display: none;
   }
 </style>

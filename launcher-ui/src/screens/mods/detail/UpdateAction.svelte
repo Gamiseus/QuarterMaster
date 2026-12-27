@@ -18,7 +18,7 @@
 
 {#if update}
   <div class="update">
-    <Button size="sm" variant="primary" disabled={reason !== null} onclick={() => updates.install(mod.id).catch(() => {})}>
+    <Button variant="primary" disabled={reason !== null} onclick={() => updates.install(mod.id).catch(() => {})}>
       {t("mods.update_action.update_to", { version: update.latest_version })}
     </Button>
     {#if reason}

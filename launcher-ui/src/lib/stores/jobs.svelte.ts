@@ -1,7 +1,7 @@
 import { call, QmCommandError } from "../api";
 import { commands, type JobId, type JobInfo, type JobKind, type QmError, type QmEvent } from "../bindings";
 import { game } from "./game.svelte";
-import { toasts } from "./toasts.svelte";
+import { toasts, type ToastAction } from "./toasts.svelte";
 import { t } from "../i18n.svelte";
 
 /** Kinds the UI always tracks with `track`, so `handle` never toasts their errors. */
@@ -17,6 +17,9 @@ const TRACKED_KINDS: ReadonlySet<JobKind> = new Set<JobKind>([
   "modpack_export",
   "modpack_import",
 ]);
+
+/** How long a finished job's toast with buttons stays. */
+const ACTIONS_TOAST_MS = 15_000;
 
 /** How many finished jobs are remembered for late `whenFinished` callers. */
 const REMEMBERED = 50;
@@ -35,6 +38,8 @@ export interface TrackOptions {
   label: string;
   /** Message for the info toast shown when the job succeeds. */
   success: (output: string | null) => string;
+  /** Buttons on that toast; with some it stays longer. */
+  actions?: (output: string | null) => ToastAction[];
   /** Offered as Retry when the job fails with a network error. */
   retry?: () => unknown;
 }
@@ -87,7 +92,8 @@ class JobsStore {
     const toast = toasts.progress(id, opts.label);
     try {
       const output = await this.whenFinished(id);
-      toasts.replace(toast, { tone: "info", message: opts.success(output), details: null });
+      const actions = opts.actions?.(output) ?? [];
+      toasts.replace(toast, { tone: "info", message: opts.success(output), details: null, ...(actions.length > 0 ? { actions, closeAfterMs: ACTIONS_TOAST_MS } : {}) });
       return output;
     } catch (e) {
       const err = e as QmCommandError;

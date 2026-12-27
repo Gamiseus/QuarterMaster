@@ -14,11 +14,15 @@ do
   if fs and fs.load and fs.write and not _G.QM.saveGuard then
     local guard = { used = {} }
     _G.QM.saveGuard = guard
-    local origLoad, origWrite, origInfo, origRemove = fs.load, fs.write, fs.getInfo, fs.remove
+    local origLoad, origWrite, origInfo, origRemove, origRead = fs.load, fs.write, fs.getInfo, fs.remove, fs.read
 
     -- The files that hold a save, and so get a ".prev" copy.
     local ROTATED = { ["saveMNB3.lua"] = true, ["saveMNB2.lua"] = true, ["saveMNBclassic.lua"] = true,
       ["saveMazocore.lua"] = true }
+    -- And the saves of mods' game modes (modes_runtime.lua).
+    setmetatable(ROTATED, { __index = function(_, name)
+      return type(name) == "string" and name:match("^saveMode_.+%.lua$") ~= nil or nil
+    end })
     local function guarded(name)
       return type(name) == "string"
         and (name:match("^saveMNB") or name:match("^backUp") or name:match("save.*%.lua$")) ~= nil
@@ -74,9 +78,10 @@ do
       return ROTATED[name] == true and origInfo ~= nil and not exists(name) and exists(name .. ".prev")
     end
 
-    -- QM.Events: a save file read into the game, or written by it.
+    -- QM.Events: a save file read into the game, or written by it. A mod's shared store
+    -- (QM.Save.shared) is none of the game's saves.
     local function tellEvents(what, name)
-      local events = ROTATED[name] and _G.QM and _G.QM.Events
+      local events = ROTATED[name] and not name:find(".qm.shared.", 1, true) and _G.QM and _G.QM.Events
       if events and type(events[what]) == "function" then pcall(events[what], name) end
     end
 
@@ -85,6 +90,14 @@ do
         local info = origInfo(name, ...)
         if info == nil and onlyPrev(name) then return origInfo(name .. ".prev", ...) end
         return info
+      end
+    end
+
+    -- The game's profileStore reads its saves with this: the text of the copy getInfo told of.
+    if origRead then
+      fs.read = function(name, ...)
+        if onlyPrev(name) then return origRead(name .. ".prev", ...) end
+        return origRead(name, ...)
       end
     end
 
@@ -127,15 +140,15 @@ do
 
     -- Whether the file on disk starts like a save (and not with zero bytes or nothing).
     local function looksLikeSave(name)
-      if not exists(name) or not fs.read then return false end
-      local ok, head = pcall(fs.read, name, 32)
+      if not exists(name) or not origRead then return false end
+      local ok, head = pcall(origRead, name, 32)
       return ok and type(head) == "string" and head:find("^%s*[%a_]") ~= nil
     end
 
     fs.write = function(name, ...)
       if ROTATED[name] and looksLikeSave(name) then
         if not move(name, name .. ".prev") then
-          local ok, all = pcall(fs.read, name)
+          local ok, all = pcall(origRead, name)
           if ok and type(all) == "string" then pcall(origWrite, name .. ".prev", all) end
         end
       end

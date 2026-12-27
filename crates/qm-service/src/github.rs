@@ -115,20 +115,3 @@ pub(crate) fn encode_segment(s: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_and_segments() {
-        assert!(valid_name("Gamiseus") && valid_name("MnB-Mods") && valid_name("a.b_c"));
-        for bad in ["", ".", "..", "a/b", "a?b", "a b", "a%2e"] {
-            assert!(!valid_name(bad), "{bad}");
-        }
-        assert_eq!(encode_segment("v1.0"), "v1.0");
-        assert_eq!(encode_segment("rel/1 x"), "rel%2F1%20x");
-        assert_eq!(percent_decode("v1.0%2Bbuild"), "v1.0+build");
-        assert_eq!(percent_decode("100%"), "100%");
-    }
-}

@@ -9,7 +9,7 @@
   ],
   "description": "A heavy mortar for the riflemen and the Axis, and a barrage, a bomber run and a supply drop called in as fourth skills.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "ordnance",
     "ordnance_replaces",

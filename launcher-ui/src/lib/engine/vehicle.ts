@@ -5,7 +5,7 @@
 // `facing`; one that aims turns from there within its arc (vehicles_runtime.lua,
 // V.pose_turrets). Angles are radians, clockwise, 0 facing down the screen (+Y), as the game's.
 
-import type { VehicleOverlay, VehiclePart, VehicleTurret } from "../bindings";
+import type { OverlayDef, VehicleOverlay, VehiclePart, VehicleTurret } from "../bindings";
 
 export interface Pose {
   x: number;
@@ -72,6 +72,21 @@ export function poseOverlay(o: VehicleOverlay, pose: VehiclePose, aim = 0): Pose
   const at = turn(0, 0, mount, o.offset[0], o.offset[1]);
   const a = o.follows === "target" ? pose.body + aim : mount;
   return { ...at, a, rest: mount };
+}
+
+/** What is shown of each overlay of the list as written: those with a mistake are left out of
+ * `shown`, the others are in it in the same order. */
+export function shownOverlays(defs: OverlayDef[], shown: VehicleOverlay[]): (VehicleOverlay | undefined)[] {
+  if (defs.length === shown.length) return shown;
+  const same = (a: [number, number] | null | undefined, b: [number, number] | null, unset: [number, number] | null) => String(a ?? unset) === String(b);
+  let next = 0;
+  return defs.map((d) => {
+    const o = shown[next];
+    const its = o && d.file === o.file && (d.follows ?? "body") === o.follows && (d.layer ?? "above_body") === o.layer && (d.when ?? "always") === o.when && same(d.size, o.size, null) && same(d.offset, o.offset, [0, 0]) && same(d.pivot, o.pivot, [0, 0]);
+    if (!its) return undefined;
+    next++;
+    return o;
+  });
 }
 
 /** The angle a game image turns by. */

@@ -1,3 +1,4 @@
+import type { EngineImport } from "./bindings";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isMock } from "./events";
 
@@ -46,4 +47,21 @@ export function onFileDrop(handler: (e: FileDropEvent) => void): () => void {
     disposed = true;
     unlisten?.();
   };
+}
+
+/** What was picked in a file input, read whole; the input is empty again afterwards. */
+export async function readPicked(input: HTMLInputElement | null): Promise<EngineImport[]> {
+  const files = await Promise.all(
+    [...(input?.files ?? [])].map(async (file) => {
+      const data = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(r.error ?? new Error(file.name));
+        r.readAsDataURL(file);
+      });
+      return { name: file.name, path: null, data };
+    }),
+  );
+  if (input) input.value = "";
+  return files;
 }

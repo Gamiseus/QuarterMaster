@@ -10,8 +10,12 @@
   } catch (e) {
     return;
   }
-  if (!a || typeof a !== "object") return;
   var root = document.documentElement;
+  // Nothing saved yet: the theme a new settings file starts with.
+  if (!a || typeof a !== "object") {
+    root.setAttribute("data-theme", "graphite");
+    return;
+  }
   var THEMES = { dark: 1, light: 1, graphite: 1, black: 1, midnight: 1, paper: 1, desert: 1 };
   var CVD = { deutan: 1, protan: 1, tritan: 1, mono: 1 };
   if (THEMES[a.theme] === 1) root.setAttribute("data-theme", a.theme);

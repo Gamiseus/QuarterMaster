@@ -21,6 +21,10 @@
 --   only there; a sector's weight replaces its own, and "always" draws it ahead of the rest.
 --   QM.Conditions.change("rainy_day" | 4, { title, text, icon, weight, remove = true, ... })
 --   QM.Conditions.get("rainy_day" | 4 | id) -> a copy of its keys as they stand, or nil
+--   QM.Conditions.set({ "night_op", "<mod id>:<key>", ... }) -> true: a battle that runs in the
+--   Campaign or a mod's mode has these from now on, any number. Numbers, night and weather follow
+--   (C.MIDWAY); what a game condition lays out at the start of a battle neither comes nor goes. A
+--   mod's new one begins as at the start of a battle; one that goes sends condition_end(id, number).
 --   QM.Conditions.drawn() -> the ids now drawn, QM.Conditions.holds(id), QM.Conditions.GAME
 --   Three more keys while it holds: bc_mods = { allies_speed = 10, night = 1, ... } adds to the
 --   game's battle-condition numbers (player.bcMod*, C.BC_MODS); darkness = 0..1 draws the
@@ -59,6 +63,7 @@ do
     C.GAME_NUMBER = {}
     for i, name in ipairs(C.GAME) do C.GAME_NUMBER[name] = i end
     C.FIRST = 100000
+    C.NONE = C.FIRST - 1   -- an empty card, for a draw with fewer than three to draw from
     C.PLACES = { start = true, front = true, enemy = true, anywhere = true }
 
     local function number_for(id)
@@ -318,9 +323,17 @@ do
       return nil
     end
 
+    local function empty_card()
+      if rawget(_G, "cond" .. C.NONE) then return end
+      _G["conditionTitle_" .. C.NONE], _G["conditionText_" .. C.NONE] = "", ""
+      local ok, img = pcall(function() return love.graphics.newImage(love.image.newImageData(100, 100)) end)
+      _G["cond" .. C.NONE] = ok and img or rawget(_G, "cond1")
+    end
+
     -- Puts every condition where the game looks. The game loads its images in love.load,
     -- after mods' code first runs, so this runs again later.
     function C.apply()
+      empty_card()
       keep_game_icons("cond", #C.GAME)
       for n, g in pairs(C.game) do
         if g.title then _G["conditionTitle_" .. n] = g.title end
@@ -347,11 +360,14 @@ do
     function C.drawn()
       local out = {}
       local bc = _G.player and player.bc
-      for i = 1, 3 do
-        local n = type(bc) == "table" and type(bc[i]) == "table" and tonumber(bc[i].id) or nil
-        if n then
+      -- Three, or more in a mode's battle or after set. The game's code asks about the first three;
+      -- its own conditions past them act through likes (refresh).
+      for i = 1, type(bc) == "table" and #bc or 0 do
+        local n = type(bc[i]) == "table" and tonumber(bc[i].id) or nil
+        -- 0: a battle of a mod's mode with fewer than three.
+        if n and n > 0 and n ~= C.NONE then
           local d = C.byNumber[n]
-          out[#out + 1] = { id = d and d.id or C.GAME[n] or n, number = n, def = d or C.game[n] }
+          out[#out + 1] = { id = d and d.id or C.GAME[n] or n, number = n, def = d or C.game[n], at = i }
         end
       end
       return out
@@ -371,6 +387,7 @@ do
       for _, e in ipairs(C.drawn()) do
         local d = C.byNumber[e.number]
         for _, n in ipairs(d and d.like or {}) do C.likes[n] = true end
+        if e.at > 3 and e.number <= #C.GAME then C.likes[e.number] = true end
       end
     end
 
@@ -399,9 +416,21 @@ do
       -- Always drawn here, ahead of the rest: game conditions a mod changed, then new ones, in
       -- the order they were made.
       local always = {}
+      -- What a condition weighs here: 0 where it is not to be drawn ("always" ones were before).
+      local function weighs(d)
+        if d and d.remove then return 0 end
+        local h = here(d)
+        if h == nil then return 0 elseif type(h) == "number" then return h end
+        return (d and d.weight) or 1
+      end
+      -- One the game's rules turn into another is out where that other is.
+      local function turns_into_none(n)
+        local m = rule(n)
+        return m ~= n and here(C.game[m]) ~= "always" and weighs(C.game[m]) <= 0
+      end
       for n = 1, #C.GAME do
         local d = C.game[n]
-        if d and not d.remove and here(d) == "always" then always[#always + 1] = n end
+        if d and not d.remove and here(d) == "always" and not turns_into_none(n) then always[#always + 1] = n end
       end
       for _, id in ipairs(C.order) do
         local d = C.defs[id]
@@ -442,10 +471,8 @@ do
         for _ = 1, 80 do
           local pool, total = {}, 0
           local function add(n, d)
-            local w = (d and d.weight) or 1
-            if d and d.remove then w = 0 end
-            local h = here(d)
-            if h == nil or h == "always" then w = 0 elseif type(h) == "number" then w = h end
+            local w = here(d) == "always" and 0 or weighs(d)
+            if turns_into_none(n) then w = 0 end
             if w > 0 and not used[n] and not blocked[n] and not clashes(n) then pool[#pool + 1] = { n, w } total = total + w end
           end
           for n = 1, #C.GAME do add(n, C.game[n]) end
@@ -488,9 +515,7 @@ do
     -- save (player.qmBcAdded), so a battle started again or a save loaded adds nothing more,
     -- and bcReset clears it with the game's numbers. A flag is set, not added. A number the game
     -- uses up as the battle starts (a morale gift, guns on the map) is not given back.
-    function C.hold_numbers()
-      local p = _G.player
-      if type(p) ~= "table" then return end
+    local function wanted()
       local want, flags = {}, {}
       for _, e in ipairs(held()) do
         for name, v in pairs(e.def and e.def.bc_mods or {}) do
@@ -500,6 +525,12 @@ do
           end
         end
       end
+      return want, flags
+    end
+    function C.hold_numbers()
+      local p = _G.player
+      if type(p) ~= "table" then return end
+      local want, flags = wanted()
       local added = type(p.qmBcAdded) == "table" and p.qmBcAdded or {}
       for field, v in pairs(want) do
         local d = v - (tonumber(added[field]) or 0)
@@ -623,7 +654,7 @@ do
       local I = _G.QM and _G.QM.Images
       if not I then return end
       I.release("conditions")
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         I.hold_all("conditions", I.LAYERS.conditions, e.def and e.def.sprites)
       end
     end
@@ -631,7 +662,7 @@ do
     local function hold_swaps()
       local V = _G.QM and _G.QM.Vehicles
       if not V or not V.swap then return end
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         local d = e.def
         for tag, to in pairs(d and d.vehicle_swap or {}) do
           if C.swapped[tag] == nil then C.swapped[tag] = V.swaps[tag] or false end
@@ -651,7 +682,7 @@ do
 
     -- Held buffs: a drawn condition's buffs for each side.
     local function holder(dude, out)
-      for _, e in ipairs(C.drawn()) do
+      for _, e in ipairs(held()) do
         local d = C.byNumber[e.number] or C.game[e.number]
         if d and d.buffs then
           local b = d.buffs[dude.faction] or d.buffs.both
@@ -668,8 +699,9 @@ do
         local r = orig(...)
         C.apply()
         local picks = C.draw()
-        if type(_G.player) == "table" and type(player.bc) == "table" and #picks == 3 then
-          for i = 1, 3 do player.bc[i] = { id = picks[i] } end
+        if type(_G.player) == "table" and type(player.bc) == "table" then
+          for i = #player.bc, 4, -1 do player.bc[i] = nil end
+          for i = 1, 3 do player.bc[i] = { id = picks[i] or C.NONE } end
         end
         C.refresh()
         return r
@@ -677,7 +709,7 @@ do
       if type(rawget(_G, "checkBc")) == "function" then
         wrap("checkBc", function(orig) return function(nbr, ...)
           if orig(nbr, ...) then return true end
-          return C.likes[nbr] == true
+          return C.likes[nbr] == true and in_campaign(_G.player)
         end end)
       end
       if type(rawget(_G, "checkViolence")) == "function" then
@@ -687,10 +719,25 @@ do
         end end)
       end
       if type(rawget(_G, "affectBc")) == "function" then
-        wrap("affectBc", function(orig) return function(...)
+        wrap("affectBc", function(orig)
+          C.game_affect = orig
+          return function(...)
           C.refresh()
           local r = orig(...)
           C.hold()
+          return r
+        end end)
+      end
+      -- The game marks a German it gave axis_max_health with the Allies' number, so without one
+      -- he got it again at every retry.
+      if type(rawget(_G, "menu_goButton")) == "function" then
+        wrap("menu_goButton", function(orig) return function(...)
+          local r = orig(...)
+          local p = _G.player
+          local n = type(p) == "table" and tonumber(p.bcModAxisMaxHealth) or 0
+          for _, d in ipairs(n ~= 0 and p.deployedTroops or {}) do
+            if d.faction == "axis" and d.bcHealthMaxAffected == 0 then d.bcHealthMaxAffected = n end
+          end
           return r
         end end)
       end
@@ -718,15 +765,23 @@ do
       end
     end
 
+    -- Conditions are used without one being defined: what else puts the wrappers in.
+    function C.use()
+      C.active = true
+      C.apply()
+      C.wrap()
+    end
+
     -- Where a condition's loot lies and its ordnance lands. by: whose it is ("allied", the
     -- default, or "axis"); squad is around a soldier of the other side, the one fired on.
     -- On the game's map y stays 50..700, the band it scatters its own props in; on a taller
-    -- one it is near the squad.
+    -- one it is near the squad, or anywhere down to 20 from the edge for squad.
     function C.place(at, by)
       local p = _G.player or {}
       local finish = tonumber(p.endLine) or 3000
       local y = 50 + random(650)
-      if type(__qm_h) == "function" and __qm_h() > 720 then y = __qm_y(720) end
+      local height = type(__qm_h) == "function" and __qm_h() or 720
+      if height > 720 then y = __qm_y(720) end
       if at == "squad" then
         local side = (by == "axis") and "allied" or "axis"
         local list = {}
@@ -736,7 +791,7 @@ do
         if #list > 0 then
           local d = list[random(#list)]
           local sy = (tonumber(d.y) or 0) + random(160) - 80
-          return (tonumber(d.x) or 0) + random(160) - 80, math.max(50, math.min(700, sy))
+          return (tonumber(d.x) or 0) + random(160) - 80, math.max(50, math.min(height - 20, sy))
         end
         at = "front"
       end
@@ -744,6 +799,7 @@ do
         local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or 600
         return front + random(100) - 50, y
       end
+      if at == "middle" then return math.floor(finish * 0.5) + random(400) - 200, y end
       if at == "front" then
         local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or 600
         return front + random(400) - 200, y
@@ -788,6 +844,57 @@ do
       G.after(o.first ~= nil and (tonumber(o.first) or 0) or wait(o.every), fire)
     end
 
+    -- What one condition does as it begins. lay: its loot too. again: it has begun before in this
+    -- battle, so only the call-ins that come round again are started anew.
+    local function begin(e, lay, again)
+      local G = _G.QM and _G.QM.Ordnance
+      local E = _G.QM and _G.QM.Events
+      local d = e.def
+      if d then
+        for _, l in ipairs(lay and d.loot or {}) do
+          for _ = 1, math.max(1, tonumber(l.count) or 1) do
+            local x, y = C.place(l.at)
+            if type(rawget(_G, "createLootByName")) == "function" then
+              createLootByName(l.item, x, y)
+              local list = _G.player.lootables
+              if type(list) == "table" and list[#list] then list[#list].life = 999 end
+            end
+          end
+        end
+        for _, o in ipairs(d.ordnance or {}) do
+          local g = G and G.find and G.find(o.id, d.mod_id)
+          if g and o.every ~= nil then
+            C.repeating(g, o)
+          elseif g and not again then
+            for _ = 1, math.max(1, tonumber(o.count) or 1) do
+              local x, y = C.place(o.at or "enemy", o.by)
+              G.callIn(g, x, y, nil, o.by)
+            end
+          elseif not g then
+            warn(tostring(d.id) .. ": there is no ordnance " .. tostring(o.id))
+          end
+        end
+        if again then return end
+        local M = _G.QM and _G.QM.Map
+        if type(d.place) == "table" and M and M.place_list then
+          local id = "condition:" .. tostring(e.id)
+          if #M.objects({ placed = id }) == 0 then M.place_list(d.place, { id = id, by = "allied", side = "allied" }) end
+        end
+        local O = _G.QM and _G.QM.Objectives
+        if type(d.objective) == "table" and O and O.begin then
+          local def = {}
+          for k, v in pairs(d.objective) do def[k] = v end
+          def.title = def.title or d.title
+          O.begin(def, tostring(e.id))
+        end
+        if type(d.on_start) == "function" then
+          local ok, err = pcall(d.on_start)
+          if not ok then warn(tostring(d.id) .. ": on_start failed: " .. tostring(err)) end
+        end
+      end
+      if not again and E and E.emit then E.emit("condition_start", e.id, e.number) end
+    end
+
     -- The battle has started: each drawn condition's loot and call-ins, and condition_start.
     -- Loot is laid once for a draw, as the game's start gun crate is: a mission retried after a
     -- retreat keeps its conditions and the loot still on the map. The mark is in the save, and
@@ -796,73 +903,141 @@ do
       local p = _G.player
       if not in_campaign(p) or type(p.bc) ~= "table" then return end
       C.refresh()
-      local G = _G.QM and _G.QM.Ordnance
-      local E = _G.QM and _G.QM.Events
       local lay = not p.qmLootLaid
       p.qmLootLaid = true
-      for _, e in ipairs(C.drawn()) do
-        local d = e.def
-        if d then
-          for _, l in ipairs(lay and d.loot or {}) do
-            for _ = 1, math.max(1, tonumber(l.count) or 1) do
-              local x, y = C.place(l.at)
-              if type(rawget(_G, "createLootByName")) == "function" then
-                createLootByName(l.item, x, y)
-                local list = p.lootables
-                if type(list) == "table" and list[#list] then list[#list].life = 999 end
-              end
-            end
-          end
-          for _, o in ipairs(d.ordnance or {}) do
-            local g = G and G.find and G.find(o.id, d.mod_id)
-            if g and o.every ~= nil then
-              C.repeating(g, o)
-            elseif g then
-              for _ = 1, math.max(1, tonumber(o.count) or 1) do
-                local x, y = C.place(o.at or "enemy", o.by)
-                G.callIn(g, x, y, nil, o.by)
-              end
-            else
-              warn(tostring(d.id) .. ": there is no ordnance " .. tostring(o.id))
-            end
-          end
-          local M = _G.QM and _G.QM.Map
-          if type(d.place) == "table" and M and M.place_list then
-            local id = "condition:" .. tostring(e.id)
-            if #M.objects({ placed = id }) == 0 then M.place_list(d.place, { id = id, by = "allied", side = "allied" }) end
-          end
-          local O = _G.QM and _G.QM.Objectives
-          if type(d.objective) == "table" and O and O.begin then
-            local def = {}
-            for k, v in pairs(d.objective) do def[k] = v end
-            def.title = def.title or d.title
-            O.begin(def, tostring(e.id))
-          end
-          if type(d.on_start) == "function" then
-            local ok, err = pcall(d.on_start)
-            if not ok then warn(tostring(d.id) .. ": on_start failed: " .. tostring(err)) end
-          end
+      for _, e in ipairs(C.drawn()) do begin(e, lay) end
+    end
+
+    -- The numbers that act all through a battle, so conditions can bring and take them while one
+    -- runs; true: a switch. The rest the game reads as a battle starts or ends.
+    C.MIDWAY = { bcModNight = true, bcModRain = true, bcModDarkClouds = true, bcModTankHunter = true }
+    for _, name in ipairs({ "allies_speed", "axis_speed", "allies_detect", "axis_detect", "allies_jam", "axis_jam",
+      "allies_burst_length", "axis_burst_length", "allies_surprised", "axis_surprised", "allies_morale_regen",
+      "axis_troop_bonus", "allies_no_air", "axis_no_air", "axis_air_repeat", "axis_no_gear", "allies_traverse",
+      "axis_traverse", "arty", "spawn_fj", "spawn_jagers", "spawn_haltrack_on_death", "gravy", "partisan", "replacement" }) do
+      C.MIDWAY[C.BC_MODS[name][1]] = false
+    end
+    -- What the conditions of now make of them, worked out by the game on a profile of nothing.
+    local function midway_numbers()
+      local p, own = _G.player, {}
+      local scratch = setmetatable(own, { __index = function(_, k)
+        if type(k) == "string" and k:match("^bc%a") then return 0 end
+        return p[k]
+      end })
+      rawset(_G, "player", scratch)
+      local ok, err = pcall(C.game_affect or function() end)
+      rawset(_G, "player", p)
+      if not ok then warn("set: " .. tostring(err)) end
+      local want, flags = wanted()
+      local out = {}
+      for field, switch in pairs(C.MIDWAY) do
+        local v = tonumber(rawget(own, field)) or 0
+        out[field] = switch and math.max(v, flags[field] or 0) or v + (want[field] or 0)
+      end
+      return out
+    end
+
+    -- What the game sets up for night and weather as a battle starts (preGameAdmin, menu_goButton).
+    local function sound(name, on)
+      local s = rawget(_G, name)
+      if not s then return end
+      if on and not s:isPlaying() then s:play() elseif not on then s:stop() end
+    end
+    local function follow_sky(p, before)
+      local function turned(field) return (before[field] or 0) ~= (p[field] or 0) end
+      local much = tonumber(p.option_maxParticles) or 1
+      if turned("bcModNight") then
+        local night, step = p.bcModNight > 0, tonumber(p.gainz) or 0
+        sound("nightBgSound", night)
+        sound(step > 231 and step < 268 and "cologneBGSound" or "bgSound", not night)
+        -- By night the game holds counter-attacks back with this; Mazocore's dawn frees them so.
+        if not night and (tonumber(p.immobility) or 0) < -9000 then p.immobility = -180 end
+      end
+      if turned("bcModRain") then
+        sound("rainSound", p.bcModRain > 0)
+        p.rainParticles = {}
+        for i = 1, p.bcModRain > 0 and 10 + much * 50 or 0 do
+          p.rainParticles[i] = { frame = random(11), x = (p.screenx or 0) + random(3600) - 1800, y = random(720), alpha = 200, timer = random(5) / 100 }
         end
-        if E and E.emit then E.emit("condition_start", e.id, e.number) end
+      end
+      if turned("bcModDarkClouds") then
+        p.clouds = {}
+        for i = 1, p.bcModDarkClouds > 0 and 15 + much * 5 or 0 do
+          p.clouds[i] = { type = random(4), speed = random(10), x = (p.screenx or 0) + random(1500) - 750, y = random(1020) - 300 }
+        end
       end
     end
 
-    -- A save from when a mod's condition was loaded: drawn again while that mod is not.
+    -- Other conditions from now on, in a battle that runs.
+    function C.set(ids)
+      local p = _G.player
+      if type(ids) ~= "table" then warn("set takes a list of conditions") return false end
+      if not in_campaign(p) or p.gameState ~= 0 or type(p.bc) ~= "table" then
+        warn("set: conditions change in a battle of the Campaign or of a mod's mode")
+        return false
+      end
+      local list, seen = {}, {}
+      for _, id in ipairs(ids) do
+        local n = C.number(id)
+        if not n or not C.byNumber[n] and not C.GAME[n] then warn("set: there is no condition " .. tostring(id)) return false end
+        if not seen[n] then list[#list + 1], seen[n] = n, true end
+      end
+      C.use()
+      C.refresh()
+      local was, had, sky = C.drawn(), {}, {}
+      for _, e in ipairs(was) do had[e.number] = true end
+      for field in pairs(C.MIDWAY) do sky[field] = p[field] end
+      local before = midway_numbers()
+      p.bc = {}
+      for i = 1, math.max(3, #list) do p.bc[i] = { id = list[i] or C.NONE } end
+      C.refresh()
+      local after = midway_numbers()
+      for field, switch in pairs(C.MIDWAY) do
+        if switch and after[field] ~= before[field] then p[field] = after[field] > 0 and 1 or 0
+        elseif not switch then p[field] = (tonumber(p[field]) or 0) + after[field] - before[field] end
+      end
+      -- All of theirs counts as added: what only a battle's start uses isn't laid on it later.
+      local want, flags = wanted()
+      for field, v in pairs(flags) do want[field] = v end
+      p.qmBcAdded = next(want) and want or nil
+      C.release()
+      C.hold()
+      follow_sky(p, sky)
+      local E, O = _G.QM.Events, _G.QM.Objectives
+      for _, e in ipairs(was) do
+        if not seen[e.number] then
+          if O and O.drop then O.drop(tostring(e.id)) end
+          if E and E.emit then E.emit("condition_end", e.id, e.number) end
+        end
+      end
+      p.qmLootLaid = true
+      for _, e in ipairs(C.drawn()) do begin(e, not had[e.number], had[e.number]) end
+      return true
+    end
+
+    -- A save from when a mod's condition was loaded, or an empty card's from when a mod took the
+    -- game's out: drawn again while that mod is not.
     function C.tidy()
       local p = _G.player
       if type(p) ~= "table" or type(p.bc) ~= "table" then return end
       local used = {}
-      for i = 1, 3 do
+      for i = 1, #p.bc do
         if type(p.bc[i]) == "table" then used[tonumber(p.bc[i].id) or 0] = true end
       end
-      for i = 1, 3 do
+      for i = 1, #p.bc do
         local b = p.bc[i]
         local n = type(b) == "table" and tonumber(b.id)
-        if n and n >= C.FIRST and not C.byNumber[n] then
+        if n and (n >= C.FIRST and not C.byNumber[n] or n == C.NONE and not C.active) then
           for _ = 1, 50 do
             local m = random(#C.GAME)
-            if not used[m] then b.id = m used[m] = true break end
+            local g = C.game[m]
+            if not used[m] and not (g and (g.remove or (g.weight or 1) <= 0)) then
+              b.id = m
+              used[m] = true
+              break
+            end
           end
+          if b.id == n then b.id = C.NONE end
         end
       end
       C.refresh()
@@ -871,9 +1046,12 @@ do
     local E = _G.QM.Events
     if E and type(E.on) == "function" then
       E.on("battle_start", function()
-        if C.active then C.apply() C.wrap() end
+        local bc = type(_G.player) == "table" and player.bc
+        if C.active or type(bc) == "table" and #bc > 3 then C.use() end
         C.tidy()
-        if C.active then C.hold() C.start() end
+        if C.active then C.hold() C.start() return end
+        -- No mod changes a condition: a mod that listens still hears of the game's.
+        for _, e in ipairs(held()) do E.emit("condition_start", e.id, e.number) end
       end, "qm:conditions")
       E.on("battle_end", function() C.gen = (C.gen or 0) + 1 end, "qm:conditions")
       E.on("game_loaded", function()

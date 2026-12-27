@@ -2,10 +2,15 @@ name = "Weapon behaviour"
 page = "Weapon behaviour"
 order = 6
 section = "Weapon behaviour: `QM.Weapons`"
-summary = "Game weapons given other behaviour with QM.Weapons: a quiet night-sight kind on the M1 Carbine and the Sten, the PzB 39 bursting like the Boys rifle, a bayonet on the M1, and an M1919 that damages armoured cars."
+summary = "Game weapons given other behaviour with QM.Weapons: a quiet night-sight kind on the M1 Carbine and the Sten, the PzB 39 bursting like the Boys rifle, a bayonet on the M1, an M1919 that damages armoured cars, and a rifle of the mod's own that fires a beam."
 open = "weapons.lua"
 try_next = ["Start a kind from another game weapon: like = \"shotgun\" brings its spread and close range.", "Make a weapon fire ordnance: fires = \"<a QM.Ordnance id>\" (template custom-grenade).", "A faction sets the same keys in faction.toml (template faction-weapon-kinds)."]
 [[examples]]
 section = "Weapon behaviour: `QM.Weapons`"
 block = 1
 file = "weapons.lua"
+
+[[examples]]
+section = "Weapons in `qm.toml`: `[[weapons]]`"
+block = 1
+file = "qm.toml"

@@ -8,7 +8,8 @@ class ModsStore {
   async load(): Promise<void> {
     const seq = ++this.#seq;
     const list = await call(commands.modsList());
-    if (seq === this.#seq) this.list = list;
+    // While the mods are read again, the last list stays.
+    if (seq === this.#seq && (list.status === "ready" || this.list.status !== "ready")) this.list = list;
   }
 
   handle(e: QmEvent): void {

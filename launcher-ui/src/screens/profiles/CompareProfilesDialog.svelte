@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
+  import { untrack } from "svelte";
   import { call } from "../../lib/api";
   import { commands, type ProfileDiff } from "../../lib/bindings";
   import { Dialog, EmptyState, Section, Select, Skeleton } from "../../components/ui";
@@ -27,8 +28,10 @@
   // Each time it opens: A is the given profile, B the first other one.
   $effect(() => {
     if (!open) return;
-    a = start ?? profiles.activeSummary?.id ?? profiles.list[0]?.id;
-    b = profiles.list.find((p) => p.id !== a)?.id;
+    untrack(() => {
+      a = start ?? profiles.activeSummary?.id ?? profiles.list[0]?.id;
+      b = profiles.list.find((p) => p.id !== a)?.id;
+    });
   });
 
   $effect(() => {

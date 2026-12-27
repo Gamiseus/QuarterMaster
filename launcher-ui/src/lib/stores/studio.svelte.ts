@@ -58,8 +58,9 @@ class StudioStore {
   draft = $state<PatchDraft | null>(null);
   /** The patch being edited; null for a new one. */
   editing = $state<StudioPatchRef | null>(null);
-  /** The hash of the edited patch's file as read. */
+  /** The hash of the edited patch's file as read, and the patch as it stands there. */
   #editingHash = "";
+  #from: PatchDraft | null = null;
   preview = $state<StudioPreview | null>(null);
   previewing = $state(false);
   saving = $state(false);
@@ -67,7 +68,9 @@ class StudioStore {
   idTouched = $state(false);
   /** Counts drafts opened, so the payload editor knows a new one from an edit. */
   draftSeq = $state(0);
-  #saved = "";
+  /** Bumped to bring the chosen line of the game file into view. */
+  shown = $state<{ line: number; focus: boolean; seq: number }>({ line: 0, focus: false, seq: 0 });
+  #saved = $state("");
   #previewTimer: ReturnType<typeof setTimeout> | undefined;
   #previewSeq = 0;
   #matchSeq = 0;
@@ -125,9 +128,18 @@ class StudioStore {
     const seq = ++this.#fileSeq;
     const file = await call(commands.studioGameFile(path, this.withMods));
     if (seq !== this.#fileSeq) return;
-    this.file = file;
+    // The editor ends its lines with one letter, whatever the file has there.
+    this.file = { ...file, text: file.text.replaceAll("\r\n", "\n") };
     this.selection = null;
     this.matches = null;
+  }
+
+  /** A line of a game file, in view. A patch that has its lines already keeps them. */
+  async showLine(folder: string, path: string, line: number, focus: boolean): Promise<void> {
+    if (this.folder !== folder || !this.files) await this.load(folder);
+    if (this.file?.path !== path) await this.openFile(path);
+    if (!this.draft?.pattern.trim()) this.select({ from: line, to: line });
+    this.shown = { line, focus, seq: this.shown.seq + 1 };
   }
 
   async setWithMods(on: boolean): Promise<void> {
@@ -170,11 +182,11 @@ class StudioStore {
     this.select(up ? { from: s.from - 1, to: s.to } : { from: s.from, to: s.to + 1 });
   }
 
-  /** One line fewer, from the bottom (or the top, with `up`). */
-  shrink(up = false): void {
+  /** One line fewer, from the bottom. */
+  shrink(): void {
     const s = this.selection;
     if (!s || s.from === s.to) return;
-    this.select(up ? { from: s.from + 1, to: s.to } : { from: s.from, to: s.to - 1 });
+    this.select({ from: s.from, to: s.to - 1 });
   }
 
   async #countMatches(): Promise<void> {
@@ -203,10 +215,20 @@ class StudioStore {
     this.draft = d;
     this.draftSeq++;
     this.editing = null;
+    this.#from = null;
     this.idTouched = false;
     this.preview = null;
-    this.#saved = "";
+    // Nothing to lose until something is typed.
+    this.#saved = JSON.stringify(d);
     this.schedulePreview();
+  }
+
+  /** Back to the patch as saved; a new one starts over. */
+  async revert(): Promise<void> {
+    const at = this.editing;
+    const p = at && this.patches?.patches.find((x) => sameRef(x.at, at));
+    if (p) await this.edit(p);
+    else if (this.draft) this.newPatch(this.draft.kind ?? "pattern");
   }
 
   /** Opens an existing patch in the form, and its game file. */
@@ -215,6 +237,7 @@ class StudioStore {
     this.draftSeq++;
     this.editing = p.at;
     this.#editingHash = p.hash;
+    this.#from = structuredClone($state.snapshot(p.draft) as PatchDraft);
     this.idTouched = true;
     this.preview = null;
     this.#saved = JSON.stringify(this.draft);
@@ -222,6 +245,8 @@ class StudioStore {
     if (target && this.files?.files.some((f) => f.path === target)) {
       await this.openFile(target).catch(() => {});
       this.#selectPattern();
+      // Its lines in the game file, in view.
+      if (this.selection) this.shown = { line: this.selection.from, focus: false, seq: this.shown.seq + 1 };
     }
     this.schedulePreview();
   }
@@ -291,22 +316,43 @@ class StudioStore {
     }
   }
 
+  /** Finds the opened patch again where its file has changed around it. One that was itself changed
+   * there isn't found, and saving it says so. */
+  async #follow(): Promise<void> {
+    await this.reloadPatches();
+    const was = JSON.stringify(this.#from);
+    const at = this.editing;
+    if (!at || !this.#from) return;
+    const same = (this.patches?.patches ?? []).filter((x) => x.at.file === at.file && JSON.stringify(x.draft) === was);
+    const p = same.find((x) => sameRef(x.at, at)) ?? same[0];
+    if (!p) return;
+    this.editing = p.at;
+    this.#editingHash = p.hash;
+  }
+
   /** Writes the draft into qm.toml. Returns false when it was not saved. */
   async save(): Promise<boolean> {
     const folder = this.folder;
     const d = this.draft;
     if (!folder || !d) return false;
     this.saving = true;
+    // What is typed while it saves is not saved yet.
+    const sent = $state.snapshot(d) as PatchDraft;
     try {
+      await this.#follow().catch(() => {});
       const saved = await call(
-        commands.studioSave(folder, $state.snapshot(d) as PatchDraft, this.editing, this.editing ? this.#editingHash : (this.patches?.hash ?? null)),
+        commands.studioSave(folder, sent, this.editing, this.editing ? this.#editingHash : (this.patches?.hash ?? null)),
         { expect: ["conflict"] },
       );
       this.editing = saved.at;
       this.#editingHash = saved.hash;
-      this.#saved = JSON.stringify(d);
+      this.#saved = JSON.stringify(sent);
+      this.#from = sent;
       if (saved.feature_added) toasts.info(t("studio.short_added"));
       await this.reloadPatches();
+      // As the file has it: a key left at its default is not written.
+      const there = this.patches?.patches.find((x) => sameRef(x.at, saved.at));
+      if (there) this.#from = $state.snapshot(there.draft) as PatchDraft;
       return true;
     } catch (e) {
       if (e instanceof QmCommandError && e.kind === "conflict") {
@@ -322,15 +368,13 @@ class StudioStore {
   async remove(at: StudioPatchRef): Promise<void> {
     const folder = this.folder;
     if (!folder) return;
-    const p = this.patches?.patches.find((x) => sameRef(x.at, at));
-    await call(commands.studioRemove(folder, at, p?.hash ?? this.patches?.hash ?? null));
-    if (this.editing && sameRef(this.editing, at)) this.closeDraft();
+    const mine = this.editing !== null && sameRef(this.editing, at);
+    if (mine) await this.#follow();
+    const now = (mine && this.editing) || at;
+    const p = this.patches?.patches.find((x) => sameRef(x.at, now));
+    await call(commands.studioRemove(folder, now, p?.hash ?? this.patches?.hash ?? null));
+    if (mine) this.closeDraft();
     await this.reloadPatches();
-  }
-
-  /** Settles an unsaved draft: true when there is none or it may be dropped. */
-  confirmDrop(): boolean {
-    return !this.dirty;
   }
 }
 

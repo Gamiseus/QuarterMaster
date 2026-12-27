@@ -10,16 +10,22 @@
 --   QM.AI.target(who, enemy)           who fires at enemy (a soldier or a vehicle) whenever he
 --                                      can; nil clears it. For a soldier, a vehicle the game's
 --                                      soldiers would not fire at (no one aboard) is refused,
---                                      and the order ends when it empties
+--                                      and the order ends when it empties; a soldier who is
+--                                      down (10 health or less) is refused the same way
 --   QM.AI.worth(vehicle)               whether the game's soldiers fire at that vehicle
 --   QM.AI.move(who, x, y[, force])     who goes to x, y; force: no stopping on the way
 --   QM.AI.on_route(fn, owner)          fn(who, x, y) -> { { x, y }, ... } or nil: the spots a
 --                                      move goes through first (a mod that finds paths); the
 --                                      first hook giving a route wins, none: straight there
+--   QM.AI.on_sight(fn, owner)          fn(from, to) whenever the game asks whether somebody or a
+--                                      vehicle sees another: false, he doesn't; "through_smoke",
+--                                      smoke is no hindrance to him; nil, as the game has it. to
+--                                      may be a bare spot, { x, y }. nil for fn takes it away
 --   QM.AI.hold(who[, seconds])         who stays where he is, still fighting
 --   QM.AI.state(soldier, state[, seconds])  a pose of the game's: idle, aim, proneAim, observe,
---                                      point, call, analyze, brief (he does not fight in the
---                                      last five)
+--                                      call, analyze, brief (he does not fight in the last
+--                                      four); false when he has no picture for it, as the
+--                                      game's Germans for analyze and brief
 --   QM.AI.clear(who)                   every order on who; QM.AI.order(who) the orders now
 -- How it holds: infantryUpdate and vehicleUpdate run as the game's, then the hooks and the
 -- orders; a target goes through the game's own choice of target (a soldier prefers the enemy
@@ -38,8 +44,10 @@ do
     M.RATE = { 0.1, 30 }
     M.DEFAULT_RATE = 2
     -- The game's poses an order can hold; true: he goes on fighting in it.
-    M.STATES = { idle = true, aim = true, proneAim = true, observe = false, point = false,
+    M.STATES = { idle = true, aim = true, proneAim = true, observe = false,
       call = false, analyze = false, brief = false }
+
+    local no_frame = {}   -- pictures already told of
 
     local function set_of(v)
       if v == nil then return nil end
@@ -72,6 +80,9 @@ do
       return aboard > 0 or ARMED[v.tag] == true
     end
     M.worth = worth
+
+    -- The game fires at no soldier who is down.
+    local function down(e) return (tonumber(e.health) or 0) <= 10 end
 
     -- Hooks ----------------------------------------------------------------------------------
 
@@ -187,6 +198,7 @@ do
       if enemy.faction == who.faction then warn("a target is of the other side") return false end
       local enemy_vehicle = is_vehicle(enemy)
       if enemy_vehicle and not is_vehicle(who) and not worth(enemy) then return false end
+      if not enemy_vehicle and down(enemy) then return false end
       local o = order_of(who)
       o.target = enemy
       o.target_vehicle = enemy_vehicle
@@ -222,6 +234,62 @@ do
       M.routes[#M.routes + 1] = { fn = fn, owner = owner }
       return fn
     end
+    -- Who sees whom. The game asks los2 or los3 for each pair it looks at, for soldiers and vehicles.
+    M.sights = {}
+    local sights_wrapped = false
+    local function look(game, from, to, ...)
+      local through, i = false, 1
+      while i <= #M.sights do
+        local h = M.sights[i]
+        local ok, answer = pcall(h.fn, from, to)
+        if ok and answer == false then return false end
+        if ok and type(answer) == "string" and answer ~= "through_smoke" then
+          ok, answer = false, "it returned \"" .. answer .. "\", not false, \"through_smoke\" or nil"
+        end
+        if ok then
+          through = through or answer == "through_smoke"
+          i = i + 1
+        else
+          table.remove(M.sights, i)
+          warn("a sight hook failed and is taken away (" .. tostring(h.owner or "?") .. "): " .. tostring(answer))
+        end
+      end
+      local p = rawget(_G, "player")
+      local all = through and p.losBlockers
+      if not all or #all == 0 then return game(from, to, ...) end
+      local rest = {}
+      for _, b in ipairs(all) do if b.type ~= "smoke" then rest[#rest + 1] = b end end
+      p.losBlockers = rest
+      local ok, sees = pcall(game, from, to, ...)
+      p.losBlockers = all
+      if not ok then error(sees, 0) end
+      return sees
+    end
+    local function wrap_sights()
+      if sights_wrapped or #M.sights == 0 or type(rawget(_G, "los2")) ~= "function" then return end
+      sights_wrapped = true
+      local w = rawget(_G, "__qm_wrap") or function(name, make) _G[name] = make(_G[name]) end
+      for _, name in ipairs({ "los2", "los3" }) do
+        if rawget(_G, name) then
+          w(name, function(game) return function(from, to, ...)
+            if #M.sights == 0 then return game(from, to, ...) end
+            return look(game, from, to, ...)
+          end end)
+        end
+      end
+    end
+    function M.on_sight(fn, owner)
+      for i = #M.sights, 1, -1 do
+        if owner ~= nil and M.sights[i].owner == owner then table.remove(M.sights, i) end
+      end
+      if fn == nil then return nil end
+      if type(fn) ~= "function" then warn("on_sight needs a function") return nil end
+      M.sights[#M.sights + 1] = { fn = fn, owner = owner }
+      wrap_sights()
+      return fn
+    end
+    if _G.QM.Events and type(_G.QM.Events.on) == "function" then _G.QM.Events.on("battle_start", wrap_sights, "qm:ai") end
+
     function M.route(who, x, y)
       for _, r in ipairs(M.routes) do
         local ok, list = pcall(r.fn, who, x, y)
@@ -277,6 +345,16 @@ do
       end
       local o = order_of(who)
       if o.vehicle then warn("a vehicle has no states") return false end
+      -- The game stops at drawing a frame that is not there.
+      local Art = _G.QM.Art
+      local frame = Art and Art.name(who, "_" .. name, true) or tostring(who.tag) .. "_" .. name
+      if _G[frame] == nil then
+        if not no_frame[frame] then
+          no_frame[frame] = true
+          warn("state " .. name .. ": a " .. tostring(who.tag) .. " soldier has no picture for it (" .. frame .. "); refused")
+        end
+        return false
+      end
       o.state = { name = name, x = who.x, y = who.y, till = tonumber(seconds) and (M.clock + tonumber(seconds)) or nil }
       who.state = name
       if name == "aim" or name == "proneAim" then who.aim = 0 end
@@ -291,10 +369,15 @@ do
 
     local function empty(o) return not (o.target or o.move or o.hold or o.state) end
 
-    -- An ordered target still there: alive, and for a soldier a vehicle still worth firing at.
+    -- An order's target is gone: dead, or for a soldier a vehicle no longer worth firing at.
+    local function over(o)
+      return not alive(o.target) or (o.target_vehicle and not o.vehicle and not worth(o.target)) or false
+    end
+
+    -- One to fire at now. While a soldier is down the order waits, for the game fires at none:
+    -- he may get up, and a mod that finishes the wounded goes by the order.
     local function standing(o)
-      local e = o.target
-      return alive(e) and not (o.target_vehicle and not o.vehicle and not worth(e))
+      return not over(o) and (o.target_vehicle or not down(o.target))
     end
 
     function M.order(who)
@@ -310,7 +393,7 @@ do
 
     -- After the game's update: each order put back where the game moved it.
     local function apply_soldier(s, o)
-      if o.target and not standing(o) then o.target = nil end
+      if o.target and over(o) then o.target = nil end
       if o.state then
         local st = o.state
         local pinned = (tonumber(s.pinned) or 0) ~= 0
@@ -352,7 +435,7 @@ do
     end
 
     local function apply_vehicle(v, o)
-      if o.target and not standing(o) then o.target = nil end
+      if o.target and over(o) then o.target = nil end
       if o.hold then
         local h = o.hold
         if h.till and M.clock >= h.till then
@@ -486,7 +569,7 @@ do
       end
       local o = M.orders[soldier]
       local e = o and o.target
-      if not e or not alive(e) or o.target_vehicle then return ordered_turn(game, soldier, i, ...) end
+      if not e or not standing(o) or o.target_vehicle then return ordered_turn(game, soldier, i, ...) end
       local r = { ordered_turn(game, soldier, i, ...) }
       pin_gunner(soldier, e)
       return (table.unpack or unpack)(r)

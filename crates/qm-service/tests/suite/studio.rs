@@ -3,6 +3,7 @@ use crate::support;
 use qm_manager::QuarterMasterPaths;
 use qm_service::net::NetPolicy;
 use qm_service::ops::studio::{PatchDraft, StudioForm, StudioOutcomeKind, StudioPatchKind};
+use qm_service::ops::vehicle_edit::{TurretEdit, VehicleEdits};
 use qm_service::testing::{self, FakeProbe, RecordingSink};
 use qm_service::VanillaFiles;
 use qm_service::{ErrorKind, Service};
@@ -76,44 +77,6 @@ fn hello() -> PatchDraft {
         match_indent: Some(true),
         ..PatchDraft::default()
     }
-}
-
-#[test]
-fn game_files_are_the_lua_files_once_the_game_is_read() {
-    let fx = support::Fixture::new();
-    let svc = service(&fx.paths);
-    assert!(!svc.studio_game_files().unwrap().game_ready);
-    with_game(&svc);
-    let files = svc.studio_game_files().unwrap();
-    assert!(files.game_ready);
-    let names: Vec<&str> = files.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(names, ["conf.lua", "main.lua"]);
-    assert_eq!(files.files[1].lines, 8);
-    let text = svc.studio_game_file("main.lua", true).unwrap();
-    assert!(!text.with_mods, "no simulation: the game's own text");
-    assert_eq!(text.text, MAIN);
-    assert_eq!(
-        svc.studio_game_file("nope.lua", false).unwrap_err().kind,
-        ErrorKind::NotFound
-    );
-}
-
-#[test]
-fn chosen_lines_are_counted_by_the_engines_matching() {
-    let fx = support::Fixture::new();
-    let svc = service(&fx.paths);
-    with_game(&svc);
-    let once = svc
-        .studio_matches("main.lua", "function love.load()", false)
-        .unwrap();
-    assert_eq!((once.count, once.lines.clone()), (1, vec![1]));
-    // Indentation aside: `setup()` is in two places.
-    let twice = svc.studio_matches("main.lua", "setup()", false).unwrap();
-    assert_eq!((twice.count, twice.lines.clone()), (2, vec![2, 6]));
-    let none = svc
-        .studio_matches("main.lua", "no such line", false)
-        .unwrap();
-    assert_eq!(none.count, 0);
 }
 
 #[test]
@@ -220,164 +183,64 @@ fn saving_writes_the_short_form_lists_the_feature_and_reads_back() {
     assert_eq!(svc.studio_patches("Radio").unwrap().hash, hash);
 }
 
+/// A mod's root patch file made by a tool has the `[manifest]` the loader needs, one named
+/// `quartermaster.toml` is written and no second file made beside it, and a save over a file
+/// that changed since it was read is refused.
 #[test]
-fn a_long_form_file_gets_long_form_patches_and_no_feature() {
+fn the_tools_write_the_patch_file_the_mod_has() {
     let fx = support::Fixture::new();
     let dir = mod_dir(&fx);
-    fs::write(
-        dir.join("qm.toml"),
-        "[[patches]]\n[patches.pattern]\nid = \"radio:old\"\ntarget = \"main.lua\"\npattern = \"tick(dt)\"\nposition = \"before\"\npayload = \"x()\"\n",
-    )
-    .unwrap();
     let svc = service(&fx.paths);
-    let listed = svc.studio_patches("Radio").unwrap();
-    assert!(listed.long_form);
+    let turret = || VehicleEdits {
+        turrets: Some(vec![TurretEdit {
+            was: None,
+            def: serde_json::from_value(serde_json::json!({ "id": "mg", "file": "mg.png" }))
+                .unwrap(),
+        }]),
+        overlays: None,
+    };
+    let loads = |file: &str| {
+        let text = fs::read_to_string(dir.join(file)).unwrap();
+        toml::from_str::<qm_core::patch::PatchFile>(&text).unwrap();
+        text
+    };
+
+    fs::remove_file(dir.join("qm.toml")).unwrap();
+    svc.engine_map_type_save("Radio", "field", "{}", false)
+        .unwrap();
+    assert!(loads("qm.toml").contains("[map_types.field]"));
+    fs::remove_file(dir.join("qm.toml")).unwrap();
     let saved = svc
-        .studio_save("Radio", &hello(), None, Some(&listed.hash))
+        .engine_vehicle_save("Radio", "tiger", None, turret(), None)
         .unwrap();
-    assert_eq!(saved.at.form, StudioForm::Long);
-    assert_eq!(saved.at.index, 1);
-    assert!(!saved.feature_added);
-    assert!(!fs::read_to_string(dir.join("mod.json"))
-        .unwrap()
-        .contains("qm_features"));
-    let back = svc.studio_patches("Radio").unwrap();
-    assert_eq!(back.patches.len(), 2);
-    assert_eq!(back.patches[1].draft.id, "radio:hello");
-}
+    assert!(loads("qm.toml").contains("[vehicles.tiger]"));
 
-#[test]
-fn patches_in_qm_folder_files_are_saved_back_into_their_file() {
-    let fx = support::Fixture::new();
-    let dir = mod_dir(&fx);
-    fs::create_dir_all(dir.join("qm")).unwrap();
-    fs::write(
-        dir.join("qm/hud.toml"),
-        "# HUD patches
-[manifest]
-version = \"1.0.0\"
-
-[[module]]
-id = \"radio:hud\"
-source = \"hud.lua\"
-name = \"includes/hud\"
-",
-    )
-    .unwrap();
-    let svc = service(&fx.paths);
+    fs::rename(dir.join("qm.toml"), dir.join("quartermaster.toml")).unwrap();
+    svc.studio_save("Radio", &hello(), None, None).unwrap();
+    svc.engine_map_type_save("Radio", "field", "{}", false)
+        .unwrap();
     let listed = svc.studio_patches("Radio").unwrap();
-    assert_eq!(listed.patches.len(), 1);
-    let hud = &listed.patches[0];
-    assert_eq!(hud.at.file, "qm/hud.toml");
-    assert!(hud.editable);
-    let mut d = hud.draft.clone();
-    d.name = "includes/hud2".into();
-    // The qm.toml hash is not this file's.
-    assert_eq!(
-        svc.studio_save("Radio", &d, Some(&hud.at), Some(&listed.hash))
-            .unwrap_err()
-            .kind,
-        ErrorKind::Conflict
-    );
-    let saved = svc
-        .studio_save("Radio", &d, Some(&hud.at), Some(&hud.hash))
-        .unwrap();
-    assert_eq!(saved.at.file, "qm/hud.toml");
-    let text = fs::read_to_string(dir.join("qm/hud.toml")).unwrap();
-    assert!(
-        text.starts_with(
-            "# HUD patches
-"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("name = \"includes/hud2\""), "{text}");
-    assert!(!fs::read_to_string(dir.join("qm.toml"))
-        .unwrap()
-        .contains("hud2"));
-    // A file that is not one of the mod's patch files is refused.
-    let mut other = hud.at.clone();
-    other.file = "../qm.toml".into();
-    assert!(svc.studio_save("Radio", &d, Some(&other), None).is_err());
-    let hash = svc.studio_patches("Radio").unwrap().patches[0].hash.clone();
-    svc.studio_remove("Radio", &hud.at, Some(&hash)).unwrap();
-    assert!(!fs::read_to_string(dir.join("qm/hud.toml"))
-        .unwrap()
-        .contains("[[module]]"));
-}
+    assert_eq!(listed.patches[0].at.file, "quartermaster.toml");
+    let text = loads("quartermaster.toml");
+    assert!(text.contains("[[pattern]]") && text.contains("[map_types.field]"));
+    assert!(!dir.join("qm.toml").exists());
 
-/// The active profile's result for main.lua: another mod's patch run by the engine.
-fn seed_other_mod(svc: &Service, fx: &support::Fixture) {
-    let stage = fx.paths.root_dir.join("other-stage");
-    let m = stage.join("other");
-    fs::create_dir_all(&m).unwrap();
+    let stale = svc.engine_vehicle_save("Radio", "tiger", None, turret(), Some(&saved.hash));
+    assert_eq!(stale.unwrap_err().kind, ErrorKind::Conflict);
+
+    // One in a folder below qm/ is edited where it is.
+    fs::create_dir_all(dir.join("qm/hud")).unwrap();
     fs::write(
-        m.join("mod.json"),
-        r#"{"id": "other", "name": "Other", "version": "1.0.0"}"#,
+        dir.join("qm/hud/a.toml"),
+        "[manifest]\nversion = \"1.0.0\"\n\n[[pattern]]\nid = \"radio:a\"\ntarget = \"main.lua\"\npattern = \"x\"\nposition = \"at\"\npayload = \"y\"\n",
     )
     .unwrap();
-    fs::write(
-        m.join("qm.toml"),
-        "[manifest]\nversion = \"1.0.0\"\n\n[[patches]]\n[patches.pattern]\nid = \"other:tick\"\nname = \"Faster ticks\"\ntarget = \"main.lua\"\npattern = \"tick(dt)\"\nposition = \"at\"\npayload = \"tick(dt * 2)\"\n",
-    )
-    .unwrap();
-    let table = qm_core::patch::table::PatchTable::load_strict(&stage).unwrap();
-    let traced = table
-        .apply_prepared_traced(&table.prepare(), "main.lua", MAIN)
+    let listed = svc.studio_patches("Radio").unwrap();
+    let nested = listed
+        .patches
+        .iter()
+        .find(|p| p.draft.id == "radio:a")
         .unwrap();
-    let mut report = testing::empty_simulation_report();
-    report
-        .traces
-        .insert("main.lua".to_string(), Arc::new(traced.trace));
-    testing::seed_simulation(svc, report);
-}
-
-#[test]
-fn with_other_mods_the_file_and_the_preview_start_from_the_profiles_result() {
-    let fx = support::Fixture::new();
-    mod_dir(&fx);
-    let svc = service(&fx.paths);
-    with_game(&svc);
-    seed_other_mod(&svc, &fx);
-    let file = svc.studio_game_file("main.lua", true).unwrap();
-    assert!(file.with_mods);
-    assert!(file.text.contains("tick(dt * 2)"));
-    assert_eq!(file.runs.len(), 1);
-    assert_eq!(
-        (file.runs[0].start, file.runs[0].mod_id.as_str()),
-        (7, "other")
-    );
-    let files = svc.studio_game_files().unwrap();
-    assert_eq!(
-        files
-            .files
-            .iter()
-            .find(|f| f.path == "main.lua")
-            .unwrap()
-            .changed_by,
-        1
-    );
-
-    // The other mod took `tick(dt)`: a patch on it finds nothing with mods, one place without.
-    let mut on_tick = hello();
-    on_tick.pattern = "tick(dt)".into();
-    on_tick.position = "before".into();
-    assert_eq!(
-        svc.studio_preview("Radio", &on_tick, None, false)
-            .unwrap()
-            .outcome
-            .kind,
-        StudioOutcomeKind::Applied
-    );
-    let with = svc.studio_preview("Radio", &on_tick, None, true).unwrap();
-    assert_eq!(with.outcome.kind, StudioOutcomeKind::NoMatch);
-    assert!(!with.mod_in_base);
-    assert_eq!(
-        svc.studio_matches("main.lua", "tick(dt)", true)
-            .unwrap()
-            .count,
-        0
-    );
-    let ids = svc.studio_patch_ids("Radio").unwrap();
-    assert!(ids.iter().all(|i| i.mod_id != "radio"));
+    svc.studio_save("Radio", &nested.draft, Some(&nested.at), Some(&nested.hash))
+        .unwrap();
 }

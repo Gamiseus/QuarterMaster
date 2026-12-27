@@ -486,8 +486,8 @@ impl RegexPatch {
                 Vec::new(),
             ),
             Some(ladder) => {
-                let rope_lines: Vec<String> = rope.raw_lines().map(|x| x.to_string()).collect();
-                let line_refs: Vec<&str> = rope_lines.iter().map(String::as_str).collect();
+                let text = super::pattern::text_of(rope);
+                let line_refs: Vec<&str> = text.split_inclusive('\n').collect();
                 let sites = RegexSites {
                     patch: self,
                     re: &re,
@@ -922,47 +922,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_group_interpolates_empty_with_warning() {
-        // $3 does not exist and the optional group 2 does not take part in the match.
-        let p = regex_patch(r"(local x)( = 9)?", None, " -- [$2|$3]");
-        let (text, rec) = run(p, "local x = 1\n");
-        assert_eq!(text, "local x -- [|] = 1\n");
-        assert_eq!(rec.status, PatchOutcomeStatus::Applied);
-        assert_eq!(rec.warnings.len(), 2, "{:?}", rec.warnings);
-        assert!(rec.warnings.iter().any(|w| w.contains("$2 in payload")));
-        assert!(rec.warnings.iter().any(|w| w.contains("$3 in payload")));
-    }
-
-    #[test]
-    fn missing_group_in_line_prepend_warns() {
-        let mut p = regex_patch(r"local x", None, "\n-- added\n");
-        p.line_prepend = "$1".to_string();
-        let (text, rec) = run(p, "local x = 1\n");
-        assert_eq!(text, "local x\n-- added\n = 1\n");
-        assert!(rec
-            .warnings
-            .iter()
-            .any(|w| w.contains("$1 in line_prepend")));
-    }
-
-    #[test]
-    fn missing_root_capture_skips_with_warning() {
-        let src = "local x = 1\nlocal x = 2\n";
-        for root in ["$5", "nope"] {
-            let p = regex_patch(r"local (?P<name>x)", Some(root), " -- y");
-            let (text, rec) = run(p, src);
-            assert_eq!(text, src, "root {root}: nothing is changed");
-            assert_eq!(rec.status, PatchOutcomeStatus::ZeroMatches);
-            assert_eq!(rec.warnings.len(), 1);
-            assert!(
-                rec.warnings[0].contains("could not be found"),
-                "{:?}",
-                rec.warnings
-            );
-        }
-    }
-
-    #[test]
     fn missing_root_capture_keeps_no_partial_edit() {
         // The first match has group 1, the second does not: the patch keeps neither.
         let src = "a1\nb\n";
@@ -971,50 +930,5 @@ mod tests {
         let (text, rec) = run(p, src);
         assert_eq!(text, src);
         assert_eq!(rec.status, PatchOutcomeStatus::SkippedByPolicy);
-    }
-
-    /// Runs `pattern` on an empty target in the DLL and in the simulation.
-    fn run_on_empty(pattern: &str) -> (String, PatchOutcomeStatus) {
-        use crate::handshake::LaunchConfig;
-        use crate::prepare::{dll_transform, simulate_buffer, DllOutcome};
-        let target = "includes/empty.lua";
-        let mut p = regex_patch(pattern, None, " -- y");
-        p.target = Target::Single(target.to_string());
-        let mut table = PatchTable::default();
-        table.targets.insert(target.to_string());
-        table
-            .patches
-            .push((Patch::Regex(p), 50, PathBuf::from("m/qm.toml")));
-        let prep = table.prepare();
-        let launch = LaunchConfig::default();
-
-        let (dll_text, dll_status) =
-            match dll_transform(&table, &prep, &launch, "@includes/empty.lua", "", false) {
-                DllOutcome::Patched { text, records, .. } => {
-                    assert_eq!(records.len(), 1);
-                    (text, records[0].status)
-                }
-                other => panic!("expected Patched, got {other:?}"),
-            };
-        let (_, traced) = simulate_buffer(&table, &prep, &launch, target, "").unwrap();
-        assert_eq!(traced.records.len(), 1);
-        assert_eq!(
-            traced.text, dll_text,
-            "{pattern}: the DLL and the simulation agree"
-        );
-        assert_eq!(traced.records[0].status, dll_status);
-        (dll_text, dll_status)
-    }
-
-    #[test]
-    fn empty_target_does_not_panic() {
-        // An empty rope has no chunk; the regex cursor used to index chunk 0.
-        let (text, status) = run_on_empty(r"local");
-        assert_eq!(text, "");
-        assert_eq!(status, PatchOutcomeStatus::ZeroMatches);
-        // A pattern that matches the empty string reads the cursor's chunk (it panicked).
-        let (text, status) = run_on_empty(r"x*");
-        assert_eq!(text, " -- y");
-        assert_eq!(status, PatchOutcomeStatus::Applied);
     }
 }

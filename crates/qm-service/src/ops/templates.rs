@@ -1,4 +1,4 @@
-//! Mod templates in the Mod Engine (Stage D): the catalog, a preview of a template's files, a
+//! Mod templates in QM Engine (Stage D): the catalog, a preview of a template's files, a
 //! new workspace mod made from one, and an example added to a mod being made.
 //!
 //! Adding an example never overwrites: new files are copied in, patch, option and keybind
@@ -8,14 +8,15 @@
 //! preview says what.
 use crate::error::{ErrorKind, QmError, QmResult};
 use crate::events::Scope;
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::engine::{decode_text, encode_text, root_patch_file, write_atomic};
 use crate::ops::studio::{mod_id_of, with_feature};
+use crate::ops::toml_merge::read_value;
 use crate::service::Service;
 use qm_manager::templates::{self, TemplateInfo, TemplateNames};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 /// A template file as the catalog shows it, with the template's own names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -144,7 +145,9 @@ fn not_found(msg: impl Into<String>) -> QmError {
 fn mod_name_of(dir: &Path, folder: &str) -> String {
     std::fs::read_to_string(dir.join("mod.json"))
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|t| {
+            serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()
+        })
         .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| folder.to_string())
@@ -221,16 +224,53 @@ fn renumber(t: &mut Table, next: &mut isize) {
     t.set_position(Some(*next));
     *next += 1;
     for (_, item) in t.iter_mut() {
-        match item {
-            Item::Table(sub) => renumber(sub, next),
-            Item::ArrayOfTables(list) => {
-                for sub in list.iter_mut() {
-                    renumber(sub, next);
-                }
-            }
-            _ => {}
-        }
+        renumber_item(item, next);
     }
+}
+
+fn renumber_item(item: &mut Item, next: &mut isize) {
+    match item {
+        Item::Table(sub) => renumber(sub, next),
+        Item::ArrayOfTables(list) => {
+            for sub in list.iter_mut() {
+                renumber(sub, next);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Adds the example's `v` as `k` to a table of the mod's, written either way.
+fn insert_copy(into: &mut Item, k: &str, v: &Item, next: &mut isize) {
+    let mut v = v.clone();
+    let inline = into.is_inline_table();
+    let Some(t) = into.as_table_like_mut() else {
+        return;
+    };
+    if inline {
+        // On one line there is no room for the comment behind it.
+        v.make_value();
+        if let Some(d) = v.as_value_mut().map(Value::decor_mut) {
+            d.clear();
+        }
+    } else {
+        renumber_item(&mut v, next);
+    }
+    t.insert(k, v);
+}
+
+fn plain(t: &Table) -> Option<toml::Value> {
+    read_value(&Value::InlineTable(t.clone().into_inline_table()))
+}
+
+/// The entries of a list as plain data, to tell which of the example's the mod has already.
+fn plain_entries(list: Option<&Item>) -> Vec<toml::Value> {
+    list.and_then(Item::as_array_of_tables)
+        .map_or(Vec::new(), |a| a.iter().filter_map(plain).collect())
+}
+
+fn has_entry(entries: &[toml::Value], t: &Table) -> bool {
+    plain(t).is_some_and(|t| entries.contains(&t))
 }
 
 /// Moves every table of `t` placed after `after` on by `gap`, so up to `gap` tables can go in
@@ -284,6 +324,7 @@ fn merge_doc(
         let Some(list) = example.get(key).and_then(Item::as_array_of_tables) else {
             continue;
         };
+        let had = plain_entries(mine.get(key));
         for t in list.iter() {
             if let Some(id) = entry_id(t).filter(|id| ids.contains(id)) {
                 clashes.push(format!("{rel} already has {id}."));
@@ -291,6 +332,9 @@ fn merge_doc(
             }
             if let Some(m) = module_name(key, t).filter(|m| modules.contains(m)) {
                 clashes.push(format!("{rel} already loads a module named {m}."));
+                continue;
+            }
+            if has_entry(&had, t) {
                 continue;
             }
             let mut entry = t.clone();
@@ -308,6 +352,9 @@ fn merge_doc(
             if let Some(target) = mine.get_mut(key).and_then(Item::as_array_of_tables_mut) {
                 target.push(entry);
                 added.push(entry_id(t).unwrap_or_else(|| format!("a [[{key}]] entry")));
+            } else {
+                clashes.push(not_a_list(rel, key));
+                break;
             }
         }
     }
@@ -322,14 +369,16 @@ fn merge_doc(
             next += 1;
             mine.insert(key, Item::Table(fresh));
         }
-        if let Some(target) = mine.get_mut(key).and_then(Item::as_table_mut) {
-            for (k, v) in table.iter() {
-                if target.contains_key(k) {
-                    clashes.push(format!("{rel} already has [{key}] {k}."));
-                } else {
-                    target.insert(k, v.clone());
-                    added.push(format!("[{key}] {k}"));
-                }
+        let Some(target) = mine.get_mut(key).filter(|t| t.is_table_like()) else {
+            clashes.push(format!("{rel} has {key} as something other than a table."));
+            continue;
+        };
+        for (k, v) in table.iter() {
+            if target.get(k).is_some() {
+                clashes.push(format!("{rel} already has [{key}] {k}."));
+            } else {
+                insert_copy(target, k, v, &mut next);
+                added.push(format!("[{key}] {k}"));
             }
         }
     }
@@ -337,23 +386,26 @@ fn merge_doc(
     // example's keys added; a key the mod has already is a clash, but for a list both have
     // ([map] types), whose items the mod lacks are added to it. Lists of tables ([[waves]])
     // get the example's entries.
-    if rel == "qm.toml" {
+    if rel != "config.toml" {
         let skip = ["manifest", "vars", "sprites", "publish"];
         for (key, item) in example.iter() {
             if skip.contains(&key) || lists.contains(&key) {
                 continue;
             }
             if let Some(list) = item.as_array_of_tables() {
+                let had = plain_entries(mine.get(key));
                 if !mine.contains_key(key) {
                     mine.insert(key, Item::ArrayOfTables(ArrayOfTables::new()));
                 }
                 if let Some(target) = mine.get_mut(key).and_then(Item::as_array_of_tables_mut) {
-                    for t in list.iter() {
+                    for t in list.iter().filter(|t| !has_entry(&had, t)) {
                         let mut entry = t.clone();
                         renumber(&mut entry, &mut next);
                         target.push(entry);
                         added.push(format!("a [[{key}]] entry"));
                     }
+                } else {
+                    clashes.push(not_a_list(rel, key));
                 }
                 continue;
             }
@@ -374,27 +426,24 @@ fn merge_doc(
                 added.push(format!("[{key}]"));
                 continue;
             }
-            let Some(target) = mine.get_mut(key).and_then(Item::as_table_mut) else {
+            let Some(target) = mine.get_mut(key).filter(|t| t.is_table_like()) else {
                 clashes.push(format!("{rel} has {key} as something other than a table."));
                 continue;
             };
             for (k, v) in table.iter() {
                 match (target.get_mut(k), v) {
                     (None, _) => {
-                        let mut v = v.clone();
-                        if let Some(t) = v.as_table_mut() {
-                            renumber(t, &mut next);
-                        }
-                        target.insert(k, v);
+                        insert_copy(target, k, v, &mut next);
                         added.push(format!("[{key}] {k}"));
                     }
                     (Some(have), _) => {
+                        let had = plain_entries(Some(have));
                         // A list both have: the example's items the mod's lacks are added; a
                         // list of tables ([[map.place]]): the example's entries are added.
                         if let (Some(have), Some(theirs)) =
                             (have.as_array_of_tables_mut(), v.as_array_of_tables())
                         {
-                            for t in theirs.iter() {
+                            for t in theirs.iter().filter(|t| !has_entry(&had, t)) {
                                 let mut entry = t.clone();
                                 renumber(&mut entry, &mut next);
                                 have.push(entry);
@@ -432,6 +481,10 @@ fn merge_doc(
         }
     }
     (added, clashes)
+}
+
+fn not_a_list(rel: &str, key: &str) -> String {
+    format!("{rel} has {key} as something other than [[{key}]] entries.")
 }
 
 /// What a `[[weapons]]` or `[[vehicles]]` entry of a faction stands for (the game's thing it
@@ -488,7 +541,9 @@ impl FactionMerge<'_> {
                                 .push(format!("faction.toml already has {sub}."));
                         }
                         _ => {
-                            mine.insert(k, v.clone());
+                            let mut v = v.clone();
+                            renumber_item(&mut v, &mut self.next);
+                            mine.insert(k, v);
                             self.added.push(sub);
                         }
                     }
@@ -550,6 +605,19 @@ fn merge_faction(
         .to_string();
     const GAP: isize = 100_000;
     for (key, item) in example.iter() {
+        // A file is one faction: at its top level, or in its own blocks.
+        if key == "faction"
+            && (mine.contains_key(key)
+                || qm_schema::faction::BLOCK_HEADER_KEYS
+                    .iter()
+                    .any(|k| mine.contains_key(k)))
+        {
+            m.clashes.push(
+                "faction.toml already has a faction, so the example's [[faction]] blocks can't be added to it."
+                    .to_string(),
+            );
+            continue;
+        }
         // A block's tables go right after its own, before the next block's header.
         let after = block_of(mine, &side)
             .filter(|_| qm_schema::faction::SIDE_KEYS.contains(&key))
@@ -566,22 +634,37 @@ fn merge_faction(
             };
         match item {
             Item::ArrayOfTables(list) => {
+                let had = plain_entries(dest.get(key));
                 for t in list.iter() {
                     let id = faction_entry_key(t);
                     // An entry for the same thing: the keys it lacks are added to it, the same
                     // values are already there, a different value is a clash.
                     let same = id.as_ref().and_then(|id| {
-                        dest.get_mut(key)
-                            .and_then(Item::as_array_of_tables_mut)?
-                            .iter_mut()
-                            .find(|e| faction_entry_key(e).as_ref() == Some(id))
+                        dest.get(key)
+                            .and_then(Item::as_array_of_tables)?
+                            .iter()
+                            .position(|e| faction_entry_key(e).as_ref() == Some(id))
                     });
-                    if let (Some(existing), Some(id)) = (same, id.as_ref()) {
+                    if let (Some(at), Some(id)) = (same, id.as_ref()) {
                         let mut keys = Vec::new();
                         for (k, v) in t.iter() {
+                            let Some(existing) = entry_at(dest, key, at) else {
+                                break;
+                            };
                             match existing.get(k) {
                                 None => {
-                                    existing.insert(k, v.clone());
+                                    // Its tables stand before the next entry, or they would be
+                                    // that one's.
+                                    let mut v = v.clone();
+                                    let end = max_position(existing);
+                                    let mut next = end + 1;
+                                    renumber_item(&mut v, &mut next);
+                                    let room = next - end - 1;
+                                    make_room(dest, end, room);
+                                    m.next += room;
+                                    if let Some(existing) = entry_at(dest, key, at) {
+                                        existing.insert(k, v);
+                                    }
                                     keys.push(k.to_string());
                                 }
                                 Some(e) if same_value(e, v) => {}
@@ -594,6 +677,9 @@ fn merge_faction(
                             m.added
                                 .push(format!("[[{label}]] {id}: {}", keys.join(", ")));
                         }
+                        continue;
+                    }
+                    if has_entry(&had, t) {
                         continue;
                     }
                     let mut entry = t.clone();
@@ -609,6 +695,9 @@ fn merge_faction(
                             Some(id) => format!("[[{label}]] {id}"),
                             None => format!("a [[{label}]] entry"),
                         });
+                    } else {
+                        m.clashes.push(not_a_list("faction.toml", &label));
+                        break;
                     }
                 }
             }
@@ -621,6 +710,10 @@ fn merge_faction(
         }
     }
     (m.added, m.clashes)
+}
+
+fn entry_at<'a>(t: &'a mut Table, key: &str, at: usize) -> Option<&'a mut Table> {
+    t.get_mut(key)?.as_array_of_tables_mut()?.get_mut(at)
 }
 
 /// The `[[faction]]` block of a mod's file that replaces `side`, else its first block; `None`
@@ -654,7 +747,10 @@ fn plan_add(dir: &Path, folder: &str, id: &str) -> QmResult<(TemplateAddPreview,
     let files = templates::render(&template.id, &names).map_err(not_found)?;
     let mut changes = Vec::new();
     let mut writes: Writes = Vec::new();
-    for (rel, bytes) in files {
+    for (mut rel, bytes) in files {
+        if rel == "qm.toml" {
+            rel = root_patch_file(dir).to_string();
+        }
         let exists = dir.join(&rel).exists();
         let text = String::from_utf8(bytes.clone()).ok();
         match rel.as_str() {
@@ -692,17 +788,25 @@ fn plan_add(dir: &Path, folder: &str, id: &str) -> QmResult<(TemplateAddPreview,
                 kind: TemplateChangeKind::Skip,
                 detail: "the mod has its own".to_string(),
             }),
-            "qm.toml" | "config.toml" if exists => {
-                let lists: &[&str] = if rel == "qm.toml" {
-                    &PATCH_LISTS
-                } else {
+            "qm.toml" | "quartermaster.toml" | "config.toml" if exists => {
+                let lists: &[&str] = if rel == "config.toml" {
                     &CONFIG_LISTS
+                } else {
+                    &PATCH_LISTS
                 };
                 let example = parse(&rel, text.as_deref().unwrap_or(""))?;
-                let Some((mine_text, crlf, bom)) = read_text(dir, &rel)? else {
-                    continue;
+                let read = read_text(dir, &rel).and_then(|f| {
+                    f.map(|(text, crlf, bom)| Ok((parse(&rel, &text)?, crlf, bom)))
+                        .transpose()
+                });
+                let (mut mine, crlf, bom) = match read {
+                    Ok(Some(f)) => f,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        blocked.push(e.message);
+                        continue;
+                    }
                 };
-                let mut mine = parse(&rel, &mine_text)?;
                 let (added, clashes) = merge_doc(&mut mine, &example, &rel, lists, &template);
                 blocked.extend(clashes);
                 if !added.is_empty() {
@@ -716,10 +820,18 @@ fn plan_add(dir: &Path, folder: &str, id: &str) -> QmResult<(TemplateAddPreview,
             }
             "faction.toml" if exists => {
                 let example = parse(&rel, text.as_deref().unwrap_or(""))?;
-                let Some((mine_text, crlf, bom)) = read_text(dir, &rel)? else {
-                    continue;
+                let read = read_text(dir, &rel).and_then(|f| {
+                    f.map(|(text, crlf, bom)| Ok((parse(&rel, &text)?, crlf, bom)))
+                        .transpose()
+                });
+                let (mut mine, crlf, bom) = match read {
+                    Ok(Some(f)) => f,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        blocked.push(e.message);
+                        continue;
+                    }
                 };
-                let mut mine = parse(&rel, &mine_text)?;
                 let (added, clashes) = merge_faction(&mut mine, &example, &template);
                 blocked.extend(clashes);
                 if !added.is_empty() {

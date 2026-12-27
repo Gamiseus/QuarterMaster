@@ -1,10 +1,12 @@
 <script lang="ts">
   import { qm, t } from "../../lib/i18n.svelte";
+  import { idFrom as idText } from "../../lib/engine/newthing";
   import { Badge, Button, Callout, Dialog, Skeleton, TextField } from "../../components/ui";
   import { QmCommandError, call } from "../../lib/api";
   import { commands, type TemplateAddPreview, type TemplateChangeKind, type TemplateFileView, type TemplateInfo } from "../../lib/bindings";
   import { openExternal } from "../../lib/external";
   import { engine } from "../../lib/stores/engine.svelte";
+  import { outline } from "../../lib/stores/outline.svelte";
 
   /** Templates that are a whole mod: they make a new mod but add nothing to one. */
   const MOD_ONLY = new Set(["empty", "compat-patch"]);
@@ -50,8 +52,9 @@
   const picked = $derived(engine.templates.find((t) => t.id === pickedId) ?? null);
   const file = $derived(files?.find((f) => f.path === shownFile) ?? null);
 
-  // New mod: the folder the name makes, and what is wrong with the name or id.
-  const folder = $derived([...name.trim()].filter((c) => /[A-Za-z0-9_-]/.test(c)).join(""));
+  // New mod: the folder the name makes, or the id where the name has none of these letters, and what
+  // is wrong with the name or id.
+  const folder = $derived(name.trim() && ([...name].filter((c) => /[A-Za-z0-9_-]/.test(c)).join("") || modId));
   const taken = $derived(folder !== "" && (engine.projects?.projects.some((p) => p.folder.toLowerCase() === folder.toLowerCase()) ?? false));
   const idProblem = $derived(
     modId === "" ? null : /^[a-z][a-z0-9_-]*$/.test(modId) ? null : t("modengine.template_dialog.id_rule"),
@@ -61,10 +64,7 @@
 
   /** An id from the name: lower case, words joined by _. */
   function idFrom(text: string): string {
-    const id = text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "");
+    const id = idText(text);
     return id && !/^[a-z]/.test(id) ? `mod_${id}` : id;
   }
 
@@ -85,7 +85,7 @@
   });
 
   $effect(() => {
-    if (engine.templateDialog !== null && pickedId === null && offered.length > 0) pickedId = offered[0].id;
+    if (engine.templateDialog !== null && pickedId === null && offered.length > 0) pickedId = offered.find((x) => x.id === engine.templateAsked)?.id ?? offered[0].id;
   });
 
   // The picked template's files, and in add mode what adding it would change.
@@ -131,12 +131,14 @@
     idEdited = true;
   }
 
+  const onEnter = (e: KeyboardEvent) => e.key === "Enter" && canCreate && void submit();
+
   async function submit() {
     if (!picked) return;
     busy = true;
     error = null;
     try {
-      const done = mode === "new" ? await engine.createFromTemplate(picked, name.trim(), modId) : await engine.addExample(picked);
+      const done = mode === "new" ? await engine.createFromTemplate(picked, name.trim(), modId) : await outline.watch(() => engine.addExample(picked));
       if (done) engine.templateDialog = null;
     } catch (e) {
       if (e instanceof QmCommandError) error = qm(e.message);
@@ -161,7 +163,7 @@
     ? t("modengine.template_dialog.intro_new")
     : t("modengine.template_dialog.intro_add")}
   size="xl"
-  explicitClose
+  explicitClose={name !== "" || modId !== ""}
   dismissible={!busy}
 >
   <div class="gallery">
@@ -175,7 +177,7 @@
         <div class="list" aria-label={t("modengine.template_dialog.templates")}>
           {#each groups as g (g.title)}
             {@const label = g.title}
-            <p class="qm-stencil part" aria-hidden="true">{label}</p>
+            <p class="qm-heading part" aria-hidden="true">{label}</p>
             <ul aria-label={label}>
               {#each g.items as tpl (tpl.id)}
                 <li>
@@ -242,8 +244,8 @@
   <div class="form">
     {#if mode === "new"}
       <div class="fields">
-        <TextField label={t("modengine.template_dialog.mod_name")} placeholder={t("modengine.template_dialog.field_radio")} bind:value={name} oninput={onName} data-autofocus="" />
-        <TextField label={t("modengine.template_dialog.mod_id")} placeholder="field_radio" bind:value={modId} oninput={onId} spellcheck="false" />
+        <TextField label={t("modengine.template_dialog.mod_name")} placeholder={t("modengine.common.such_as", { example: t("modengine.template_dialog.field_radio") })} bind:value={name} oninput={onName} onkeydown={onEnter} data-autofocus="" />
+        <TextField label={t("modengine.template_dialog.mod_id")} bind:value={modId} oninput={onId} onkeydown={onEnter} spellcheck="false" />
       </div>
       <p class={["hint", { "qm-muted": !taken && !idProblem, problem: taken || idProblem }]}>
         {#if taken}
@@ -297,7 +299,7 @@
   .gallery {
     display: grid;
     flex: 1;
-    grid-template-columns: minmax(16rem, 20rem) minmax(0, 1fr);
+    grid-template-columns: minmax(calc(var(--qm-text-13) * 19.7), calc(var(--qm-text-13) * 24.6)) minmax(0, 1fr);
     gap: var(--qm-space-4);
     min-height: 0;
   }
@@ -383,6 +385,8 @@
     gap: var(--qm-space-3);
     min-width: 0;
     min-height: 0;
+    /* A low window: it scrolls, and the file keeps a few lines. */
+    overflow: auto;
     padding-left: var(--qm-space-4);
     border-left: 1px solid var(--qm-border);
   }
@@ -427,10 +431,10 @@
 
   .files {
     display: flex;
-    flex: 1;
+    flex: 1 0 auto;
     flex-direction: column;
     gap: var(--qm-space-2);
-    min-height: 0;
+    height: calc(var(--qm-text-13) * 12);
   }
 
   .file-tabs {
@@ -510,7 +514,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--qm-space-1);
-    max-height: 7rem;
+    max-height: calc(var(--qm-text-13) * 8.6);
     margin: 0;
     padding: 0;
     overflow: auto;

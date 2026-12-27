@@ -114,9 +114,9 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--qm-space-2);
-    min-height: 28px;
+    min-height: var(--qm-row-h);
     padding: 0 var(--qm-space-2);
-    border-bottom: 1px solid var(--qm-border);
+    border-top: 1px solid var(--qm-border);
   }
 
   .name {

@@ -9,5 +9,5 @@
   ],
   "description": "A mod.json and a qm.toml with no patches yet: the start of any mod.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0"
 }

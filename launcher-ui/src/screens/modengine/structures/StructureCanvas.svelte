@@ -47,8 +47,8 @@
 
   type Drag =
     | { kind: "pan"; from: { x: number; y: number }; origin: { x: number; y: number } }
-    | { kind: "move"; i: number; from: Pt; start: StructureZone }
-    | { kind: "handle"; i: number; h: number; start: StructureZone }
+    | { kind: "move"; i: number; from: Pt; start: StructureZone; at: { x: number; y: number }; moved: boolean }
+    | { kind: "handle"; i: number; h: number; start: StructureZone; at: { x: number; y: number }; moved: boolean }
     | { kind: "draw"; shape: "line" | "box" | "circle"; from: Pt; to: Pt }
     | { kind: "test"; which: "shooter" | "soldier" };
   let drag = $state<Drag | null>(null);
@@ -249,14 +249,12 @@
       const h = handleAt(p);
       const sel = structures.selected;
       if (h !== null && sel !== null && structures.zone) {
-        structures.beginChange();
-        drag = { kind: "handle", i: sel, h, start: structures.zone };
+        drag = { kind: "handle", i: sel, h, start: structures.zone, at: p, moved: false };
       } else {
         const i = zoneAt(w);
         if (i !== null) {
           structures.selected = i;
-          structures.beginChange();
-          drag = { kind: "move", i, from: toFrame(w), start: profile.zones[i] };
+          drag = { kind: "move", i, from: toFrame(w), start: profile.zones[i], at: p, moved: false };
         } else {
           structures.selected = null;
           startPan(p);
@@ -289,6 +287,12 @@
       else if (tool === "test") cursor = testAt(p) ? "move" : "crosshair";
       else cursor = "crosshair";
       return;
+    }
+    // A click picks a zone and leaves it where it is.
+    if ((d.kind === "move" || d.kind === "handle") && !d.moved) {
+      if (Math.hypot(p.x - d.at.x, p.y - d.at.y) < 3) return;
+      structures.beginChange();
+      d.moved = true;
     }
     if (d.kind === "pan") {
       origin = { x: d.origin.x + p.x - d.from.x, y: d.origin.y + p.y - d.from.y };
@@ -328,7 +332,10 @@
   }
 
   function ondblclick() {
-    if (structures.tool === "poly") finishPoly();
+    if (structures.tool !== "poly") return;
+    // The second press of the two put the last corner down once more.
+    poly = poly.slice(0, -1);
+    finishPoly();
   }
 
   let wheel = 0;
@@ -342,6 +349,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
+    if (drag) return;
     const sel = structures.selected;
     const z = structures.zone;
     const step = e.shiftKey ? 10 : 1;
@@ -541,14 +549,12 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
     touch-action: none;
     user-select: none;
   }
 
   .stage:focus-visible {
-    box-shadow: var(--qm-focus-ring);
+    box-shadow: inset var(--qm-focus-ring);
     outline: none;
   }
 
@@ -591,7 +597,7 @@
     background: #000000a0;
     color: #ffffff;
     font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     white-space: nowrap;
     pointer-events: none;
   }
@@ -686,7 +692,7 @@
     background: #000000a0;
     color: #ffffff;
     font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .readout:empty {

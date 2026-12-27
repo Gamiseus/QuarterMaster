@@ -1,6 +1,6 @@
 # Example Mod: options.
-# These rows appear in the game under Mod Operations > Mod Settings and on the mod's Options tab
-# in the launcher; their values are kept per profile. "Advanced" opens a page of the options with
+# These rows appear in the game under Settings on QuarterMaster's page and on the mod's Options
+# tab in the launcher; their values are kept per profile. "Advanced" opens a page of the options with
 # submenu = "advanced", "Extra Enemies" shows only while Difficulty is "Custom", "Enemy Health" is
 # locked unless Difficulty is "Custom", and "Squad Name" takes typing. options.lua reads them, and
 # the button calls its ExampleMod.resetStats.

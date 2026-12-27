@@ -205,6 +205,200 @@ async openRequestsTake() : Promise<Result<OpenRequest[], QmError>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Shows QM Engine's window, with a mod in it when one is given.
+ */
+async engineWindowOpen(what: EngineOpen | null) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_window_open", { what }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What QM Engine was asked to show since the last call.
+ */
+async engineOpenTake() : Promise<Result<EngineOpen | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_open_take") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * QM Engine's page was asked to close and shows its question about unsaved work.
+ */
+async engineCloseHeard() : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_close_heard") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * QM Engine's plugins, and which of them this project uses.
+ */
+async enginePlugins(folder: string) : Promise<Result<PluginInfo[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugins", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Turns a plugin on or off for a project.
+ */
+async enginePluginSet(folder: string, id: string, on: boolean, everywhere: boolean) : Promise<Result<PluginInfo[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_set", { folder, id, on, everywhere }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds the plugin in a folder or a zip. Returns its id.
+ */
+async enginePluginAdd(folder: string, path: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_add", { folder, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Makes a plugin to start from. Returns its id.
+ */
+async enginePluginNew(folder: string, name: string, inMod: boolean) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_new", { folder, name, inMod }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async enginePluginRemove(folder: string, id: string) : Promise<Result<PluginInfo[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_remove", { folder, id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens a plugin's folder in Explorer, or the folder plugins are kept in.
+ */
+async enginePluginReveal(folder: string, id: string | null) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_reveal", { folder, id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens a picture or drawing of the open mod in the picked program, or a sound or text in the
+ * program Windows has for it.
+ */
+async enginePluginFile(folder: string, path: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_file", { folder, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The programs there are for pictures and for drawings, and the ones that were picked.
+ */
+async painters() : Promise<Result<Painters, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("painters") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Picks the program pictures or drawings open in; without a path the one Windows has.
+ */
+async painterSet(kind: PaintKind, path: string | null) : Promise<Result<Painters, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("painter_set", { kind, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Has the open mod need another mod.
+ */
+async enginePluginRequire(folder: string, id: string, range: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_plugin_require", { folder, id, range }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts a plugin for a project; `hello` is the first line it gets. Returns the number of this
+ * start, which its `qm://plugin` events carry.
+ */
+async pluginStart(folder: string, id: string, hello: string) : Promise<Result<number, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_start", { folder, id, hello }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * One line of JSON to a running plugin.
+ */
+async pluginSend(id: string, line: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_send", { id, line }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Puts a plugin's window at its place, or away.
+ */
+async pluginPlace(id: string, place: PluginPlace | null) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_place", { id, place }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async pluginStop(id: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("plugin_stop", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Shows the launcher's window on one of its pages, for QM Engine.
+ */
+async launcherWindowOpen(page: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("launcher_window_open", { page }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async profilesList() : Promise<Result<ProfileSummary[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("profiles_list") };
@@ -376,6 +570,14 @@ async modPatchesGet(modId: string) : Promise<Result<Loadable<ModPatchStatus[]>, 
     else return { status: "error", error: e  as any };
 }
 },
+async modsPatchesGet(ids: string[]) : Promise<Result<Loadable<Partial<{ [key in string]: ModPatchStatus[] }>>, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mods_patches_get", { ids }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async compatChangesGet(modId: string) : Promise<Result<Loadable<CompatChangesView>, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compat_changes_get", { modId }) };
@@ -400,9 +602,9 @@ async compatExport(req: CompatExportRequest) : Promise<Result<CompatExportResult
     else return { status: "error", error: e  as any };
 }
 },
-async modSetEnabled(id: string, enabled: boolean) : Promise<Result<ModSummary, QmError>> {
+async modsSetEnabled(ids: string[], enabled: boolean) : Promise<Result<null, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("mod_set_enabled", { id, enabled }) };
+    return { status: "ok", data: await TAURI_INVOKE("mods_set_enabled", { ids, enabled }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -755,6 +957,22 @@ async saveBackup(id: string, label: string) : Promise<Result<SaveBackupEntry, Qm
 async saveRestore(id: string, backupId: string) : Promise<Result<null, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("save_restore", { id, backupId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async savePutBackOffer() : Promise<Result<SavePutBackOffer | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_put_back_offer") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async savePutBackAnswer(offer: SavePutBackOffer, putBack: boolean) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_put_back_answer", { offer, putBack }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1209,12 +1427,23 @@ async windowSettingsSet(window: WindowSettings) : Promise<Result<SettingsView, Q
 }
 },
 /**
- * Stores the mods source and starts the launcher again, so it opens on the other set of
- * mods and profiles.
+ * Stores the mods source, and the profile picked there, and starts the launcher again, so it
+ * opens on the other set of mods and profiles.
  */
-async modsSourceSet(source: ModsSource) : Promise<Result<null, QmError>> {
+async modsSourceSet(source: ModsSource, profile: string | null) : Promise<Result<null, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("mods_source_set", { source }) };
+    return { status: "ok", data: await TAURI_INVOKE("mods_source_set", { source, profile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The profiles of the set of mods that is not in use.
+ */
+async profilesOther() : Promise<Result<ProfileSummary[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("profiles_other") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1255,6 +1484,17 @@ async fileView(source: string, path: string) : Promise<Result<FileView, QmError>
 async modReadmeImage(id: string, path: string) : Promise<Result<string | null, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("mod_readme_image", { id, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens a mod's folder in Explorer; the id is checked by the backend.
+ */
+async modReveal(id: string) : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("mod_reveal", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1316,6 +1556,22 @@ async engineFileCreate(folder: string, path: string, isFolder: boolean) : Promis
     else return { status: "error", error: e  as any };
 }
 },
+async engineFilesImport(folder: string, into: string, files: EngineImport[]) : Promise<Result<string[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_files_import", { folder, into, files }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineSound(folder: string, name: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_sound", { folder, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async engineFileRename(folder: string, from: string, to: string) : Promise<Result<null, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_file_rename", { folder, from, to }) };
@@ -1351,6 +1607,138 @@ async engineLint(folder: string) : Promise<Result<EngineLint, QmError>> {
 async engineSymbols() : Promise<Result<EngineSymbol[], QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("engine_symbols") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * QuarterMaster's Lua functions, with what they do.
+ */
+async engineApi() : Promise<Result<ApiFunction[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_api") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineOutline(folder: string, unsaved: EngineText[]) : Promise<Result<EngineOutline, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_outline", { folder, unsaved }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The game's sounds, with what the mod plays in their place.
+ */
+async engineSounds(folder: string, unsaved: EngineText[]) : Promise<Result<EngineSound[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_sounds", { folder, unsaved }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineRenameThing(folder: string, unsaved: EngineText[], kind: ThingKind, id: string, to: string) : Promise<Result<EngineRename, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_rename_thing", { folder, unsaved, kind, id, to }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineRenamePath(folder: string, unsaved: EngineText[], from: string, to: string) : Promise<Result<EngineText[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_rename_path", { folder, unsaved, from, to }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineSearch(folder: string, unsaved: EngineText[], ask: EngineSearch) : Promise<Result<EngineHits, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_search", { folder, unsaved, ask }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineReplace(folder: string, unsaved: EngineText[], ask: EngineSearch, to: string, only: EngineLine | null) : Promise<Result<EngineText[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_replace", { folder, unsaved, ask, to, only }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What a file of the mod was before QM Engine wrote it, the newest first.
+ */
+async engineVersions(folder: string, path: string) : Promise<Result<EngineVersion[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_versions", { folder, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineVersion(folder: string, path: string, id: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_version", { folder, path, id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Copies a file of the mod beside itself; gives the copy's path.
+ */
+async engineFileDuplicate(folder: string, path: string) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_file_duplicate", { folder, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineAddFeatures(folder: string, features: string[]) : Promise<Result<boolean, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_add_features", { folder, features }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineGameThings(kind: ThingKind) : Promise<Result<GameThings, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_game_things", { kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineFieldValues(text: string, key: KeyStep[]) : Promise<Result<JsonValue, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_field_values", { text, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineFieldLine(text: string, key: KeyStep[]) : Promise<Result<number | null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_field_line", { text, key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async engineFieldEdits(text: string, changes: FieldChange[]) : Promise<Result<string, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_field_edits", { text, changes }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1537,9 +1925,9 @@ async engineStructureKey(folder: string, sprite: SpriteRef) : Promise<Result<str
 /**
  * A structure to edit: its picture, the game's floors, its saved profile.
  */
-async engineStructureOpen(folder: string, key: string) : Promise<Result<StructureOpened, QmError>> {
+async engineStructureOpen(folder: string, key: string, text: string | null) : Promise<Result<StructureOpened, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("engine_structure_open", { folder, key }) };
+    return { status: "ok", data: await TAURI_INVOKE("engine_structure_open", { folder, key, text }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1548,9 +1936,9 @@ async engineStructureOpen(folder: string, key: string) : Promise<Result<Structur
 /**
  * Saves a profile into the mod's structures.toml, or takes it out.
  */
-async engineStructureSave(folder: string, req: StructureSaveRequest) : Promise<Result<StructureSaved, QmError>> {
+async engineStructureSave(folder: string, req: StructureSaveRequest, expectedHash: string | null) : Promise<Result<StructureSaved, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("engine_structure_save", { folder, req }) };
+    return { status: "ok", data: await TAURI_INVOKE("engine_structure_save", { folder, req, expectedHash }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1658,9 +2046,9 @@ async engineVehicleTurretsRun(folder: string, tag: string, req: TurretRunRequest
 /**
  * Writes a vehicle's edited turrets and overlays back where each list came from.
  */
-async engineVehicleSave(folder: string, tag: string, variant: string | null, edits: VehicleEdits) : Promise<Result<VehicleSaved, QmError>> {
+async engineVehicleSave(folder: string, tag: string, variant: string | null, edits: VehicleEdits, expectedHash: string | null) : Promise<Result<VehicleSaved, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_save", { folder, tag, variant, edits }) };
+    return { status: "ok", data: await TAURI_INVOKE("engine_vehicle_save", { folder, tag, variant, edits, expectedHash }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1749,9 +2137,53 @@ async engineTestPlan(folder: string) : Promise<Result<EngineTestPlan, QmError>> 
     else return { status: "error", error: e  as any };
 }
 },
-async engineTestLaunch(folder: string) : Promise<Result<GameStatus, QmError>> {
+async engineTestLaunch(folder: string, how: LiveTest) : Promise<Result<GameStatus, QmError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("engine_test_launch", { folder }) };
+    return { status: "ok", data: await TAURI_INVOKE("engine_test_launch", { folder, how }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ends the test that runs: the game saves and closes by itself.
+ */
+async engineTestStop() : Promise<Result<null, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_test_stop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Whether a test runs that listens to QM Engine.
+ */
+async engineLiveReady() : Promise<Result<boolean, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_live_ready") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Runs Lua in the test that runs, and gives what it prints and returns.
+ */
+async engineLiveRun(code: string) : Promise<Result<LiveAnswer, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_live_run", { code }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Hands the test that runs what changed in the mod's data tables, without starting it again.
+ */
+async engineLiveSend(folder: string) : Promise<Result<LiveSent, QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("engine_live_send", { folder }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1776,6 +2208,25 @@ async releasePrepare(folder: string, version: string, lines: string[]) : Promise
 async releasePack(folder: string) : Promise<Result<ReleaseZip, QmError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("release_pack", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async releaseChanges(folder: string) : Promise<Result<ReleaseChange[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("release_changes", { folder }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The pictures, sounds and fonts of a workspace mod that none of its files names.
+ */
+async releaseUnnamed(folder: string) : Promise<Result<UnnamedFile[], QmError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("release_unnamed", { folder }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1920,6 +2371,18 @@ export type AnchorReport = { sites: SiteResolution[];
  * Where the rungs came from: "author", "profile:<fix id>" or "compat:<mod id>".
  */
 source: string }
+/**
+ * One of QuarterMaster's Lua functions.
+ */
+export type ApiFunction = { 
+/**
+ * `QM.Waves.spawn`.
+ */
+name: string; 
+/**
+ * `(entry[, x, y])`.
+ */
+args: string; about: string }
 export type AppInfo = { version: string; data_dir: string; is_portable: boolean; game: Loadable<GameInfo | null> }
 /**
  * How an `at` patch runs. Absent means literal.
@@ -2034,6 +2497,26 @@ export type AssetSlotChange = { slot: string; name: string;
  */
 from: string; to: string }
 export type AttributedCodeLine = { line_number: number; text: string; mod_id: string | null; patch_id: string | null; patch_name: string | null }
+/**
+ * `beam`: a line from the muzzle to where the shot ended.
+ */
+export type BeamDef = { 
+/**
+ * `[r, g, b]`, each 0 to 255 (white).
+ */
+colour?: number[] | null; 
+/**
+ * Pixels (2).
+ */
+width?: number | null; 
+/**
+ * Seconds it takes to fade (0.12).
+ */
+time?: number | null; 
+/**
+ * A light round it.
+ */
+glow?: boolean | null }
 export type BindingStatus = { state: "bound" } | { state: "rebound"; from: string; to: string } | { state: "drifted"; anchor: boolean; payload: boolean } | { state: "ambiguous"; candidates: string[] } | { state: "missing" } | 
 /**
  * The fix's mods are off, so it does nothing until they are on again.
@@ -2117,6 +2600,10 @@ export type CandidateSource =
  * An enabled mod, once nothing above is left to test.
  */
 "mod"
+/**
+ * The casing a shot drops (the game: by class, a shotgun its own).
+ */
+export type Casing = "shell" | "small_shell" | "big_shell" | "shotgun_shell" | "none"
 export type CatalogEntry = { id: string; name: string; repo_full_name: string; owner: string; description: string; stargazers_count: number; forks_count: number; updated_at: string; html_url: string; topics: string[]; license: string | null; source_type: string; latest_release_tag: string | null; 
 /**
  * The version an install from here gives.
@@ -2161,6 +2648,11 @@ prerelease: boolean; download_url: string;
  * "needs QuarterMaster 2.7.0 or newer (this is 2.6.0)"; none when it runs.
  */
 skipped: string | null }
+export type ChangeHow = "new" | "changed" | "gone"
+/**
+ * A value of a thing that is another one now; empty where it is not set.
+ */
+export type ChangedValue = { key: string; was: string; now: string }
 /**
  * One source's file for a slot.
  */
@@ -2591,6 +3083,10 @@ sites_lost?: [number, number] | null;
  */
 same_line?: SameLineDetail | null }
 export type DetectedPaths = { game_exe_path: string | null; save_dir_path: string | null; workspace_mods_dir: string | null; library_dir_path: string; is_steam: boolean; game_version: string | null }
+/**
+ * On a problem's line, the text `old` made `new` puts it right. `old` stands there once.
+ */
+export type DiagnosticFix = { old: string; new: string }
 export type DiagnosticRunPreview = { globals: WatchSuggestion[]; hooks: WatchSuggestion[] }
 /**
  * A diagnostic test run of the active profile (Phase E D91).
@@ -2686,6 +3182,22 @@ lua_checked: boolean }
  */
 export type EngineCheckCounts = { errors: number; warnings: number }
 /**
+ * What a Lua file does that the Outline can't list as a thing.
+ */
+export type EngineCode = { file: string; 
+/**
+ * The events it listens to, in the order written.
+ */
+events: string[]; 
+/**
+ * The parts of `QM` it uses.
+ */
+uses: string[]; 
+/**
+ * How many things it makes whose id is worked out while the game runs.
+ */
+unnamed: number }
+/**
  * One problem. Lines and columns are 1-based; `None` when the check has no place for it
  * (the message is about the whole file or the whole mod).
  */
@@ -2693,7 +3205,20 @@ export type EngineDiagnostic = {
 /**
  * The file it is in; `None` for the mod as a whole.
  */
-path: string | null; line: number | null; column: number | null; end_line: number | null; end_column: number | null; severity: EngineSeverity; message: string; 
+path: string | null; 
+/**
+ * The key of a TOML file it is about, as deep as the message names it; empty when it
+ * names none.
+ */
+key: KeyStep[]; line: number | null; column: number | null; end_line: number | null; end_column: number | null; severity: EngineSeverity; message: string; 
+/**
+ * The part of QuarterMaster this asks the mod to list in `qm_features`.
+ */
+feature: string | null; 
+/**
+ * Ways to put it right, the likeliest first.
+ */
+fixes: DiagnosticFix[]; 
 /**
  * What found it: `toml`, `json`, `lua`, `patches`, `manifest`, `config`, `faction`, `lint`.
  */
@@ -2713,10 +3238,37 @@ export type EngineFile = { path: string; text: string;
  */
 hash: string; crlf: boolean; bom: boolean }
 export type EngineFileKind = "lua" | "toml" | "json" | "markdown" | "text" | "image" | "audio" | "other"
+export type EngineHit = { path: string; 
+/**
+ * 1-based, as is the column (in UTF-16 units, as editors count).
+ */
+line: number; column: number; 
+/**
+ * The line around the hit: what is before it, the hit, what follows.
+ */
+before: string; hit: string; after: string }
+export type EngineHits = { hits: EngineHit[]; 
+/**
+ * Every line that has it, also those past the list's end.
+ */
+lines: number; files: number }
+/**
+ * A file brought into a mod: one dropped on the window by its place on this computer, or the
+ * contents of one picked, as base64.
+ */
+export type EngineImport = { name: string; path: string | null; data: string | null }
 /**
  * An installed library mod, for the read-only list.
  */
 export type EngineLibraryMod = { id: string; name: string; version: string }
+/**
+ * One line of a file, to replace in there only.
+ */
+export type EngineLine = { path: string; 
+/**
+ * 1-based.
+ */
+line: number }
 export type EngineLint = { passed: boolean; diagnostics: EngineDiagnostic[]; patch_count: number; matched_patches: number; zero_match_patches: number; 
 /**
  * The capabilities the security scan found, as the launcher names them.
@@ -2746,9 +3298,22 @@ export type EngineModKind =
  * Has none of the mod files yet.
  */
 "unmanaged"
+/**
+ * A mod QM Engine is asked to show, and a patch of it.
+ */
+export type EngineOpen = { id: string; name: string; version: string; 
+/**
+ * The copy in the workspace, to edit; else the installed one, to read.
+ */
+workspace: boolean; patch: string | null }
+export type EngineOutline = { things: EngineThing[]; code: EngineCode[]; 
+/**
+ * Files that can't be read as they are now (a TOML error): their things are missing.
+ */
+unread: string[] }
 export type EngineProject = { 
 /**
- * The folder's name in the workspace: how the Mod Engine names the mod.
+ * The folder's name in the workspace: how QM Engine names the mod.
  */
 folder: string; 
 /**
@@ -2768,7 +3333,66 @@ export type EngineProjects = {
  * False when no workspace mods folder is set (`projects` is then empty).
  */
 workspace_set: boolean; projects: EngineProject[] }
+export type EngineRename = { 
+/**
+ * The files with the new name in them, as they are now.
+ */
+texts: EngineText[]; 
+/**
+ * Lua files that have the old name as a text of its own. It may mean something else there,
+ * so they are left alone.
+ */
+code: string[] }
+export type EngineSearch = { text: string; 
+/**
+ * Capitals count.
+ */
+case: boolean; 
+/**
+ * Not inside a longer word.
+ */
+word: boolean; 
+/**
+ * In the game's Lua files, not the mod's.
+ */
+game: boolean; 
+/**
+ * The text is a pattern (a regular expression); `$1` in what replaces it is its first group.
+ */
+pattern: boolean }
 export type EngineSeverity = "error" | "warning" | "info"
+/**
+ * One of the game's sounds, and what the mod has for it.
+ */
+export type EngineSound = { name: string; 
+/**
+ * The game's folder its files are in (`sounds/vo/allied`).
+ */
+folder: string; 
+/**
+ * How many files it has; more than one is a set the game picks from.
+ */
+files: number; 
+/**
+ * The game's functions that play it (`ai.lua:soldierAI`).
+ */
+played: string[]; 
+/**
+ * The mod's files that play in its place.
+ */
+mine: string[]; 
+/**
+ * How many of its files the mod stands in for, with a file of its own or with silence.
+ */
+covered: number; 
+/**
+ * The mod turns some of it off: a line without files.
+ */
+silent: boolean; 
+/**
+ * The mod's sound that does it, by its id; none for a file in `assets/` or a voice folder.
+ */
+by: string | null }
 /**
  * A global the game's own code defines.
  */
@@ -2795,17 +3419,13 @@ export type EngineTestBlock =
  */
 "not_in_set" | 
 /**
- * The active profile has the mod turned off.
+ * The active profile has the mod, or one it requires, turned off.
  */
 "off" | 
 /**
  * A mod it requires is not installed.
  */
 "required_missing" | 
-/**
- * A mod it requires is turned off in the active profile.
- */
-"required_off" | 
 /**
  * The Vanilla profile runs no mods.
  */
@@ -2831,17 +3451,84 @@ message: string | null;
  * The launcher is on the Workspace side.
  */
 workspace_mode: boolean }
+/**
+ * A file as the editor holds it, not saved yet.
+ */
+export type EngineText = { path: string; text: string }
+export type EngineThing = { kind: ThingKind; 
+/**
+ * How the mod names it; empty for a thing that has no id (a wave, a civilians group).
+ */
+id: string; 
+/**
+ * The name players see, where it has one.
+ */
+name: string | null; file: string; 
+/**
+ * Its place in a TOML file; empty for a file of its own and for one made by code.
+ */
+key: KeyStep[]; 
+/**
+ * 1-based; both 0 for a picture, a sound or a font.
+ */
+line: number; end_line: number; 
+/**
+ * The game's thing it changes; none for a new one.
+ */
+replaces: string | null; 
+/**
+ * What it starts from or belongs to, as written: a patch's game file, a weapon's
+ * `based_on`, a variant's vehicle, an option's type.
+ */
+of: string | null; 
+/**
+ * The side it is for, where the file says so.
+ */
+side: string | null; 
+/**
+ * How many parts it has: a unit's variants, a structure's zones, texts in a language file.
+ */
+count: number | null; 
+/**
+ * Set for a patch: where the patch editor finds it.
+ */
+patch: StudioPatchRef | null; 
+/**
+ * Made by code while the game runs, by a call at `line`.
+ */
+by_code: boolean; 
+/**
+ * Things of this mod it names.
+ */
+uses: ThingRef[]; 
+/**
+ * Files of this mod it names.
+ */
+files: string[] }
 export type EngineTree = { entries: EngineEntry[]; 
 /**
  * More entries than `MAX_TREE_ENTRIES` were found and left out.
  */
 truncated: boolean }
+export type EngineVersion = { 
+/**
+ * Its name, for reading it.
+ */
+id: string; 
+/**
+ * When it was written over, in seconds since 1970.
+ */
+until: number; lines: number }
 export type EngineWriteRequest = { path: string; text: string; 
 /**
  * The hash the file had when it was opened; `None` for a new file or an overwrite.
  */
 expected_hash: string | null; crlf: boolean; bom: boolean }
-export type ErrorKind = "not_found" | "invalid_input" | "conflict" | "game_running" | "io" | "network" | "integrity" | "cancelled" | "internal"
+export type ErrorKind = "not_found" | "invalid_input" | "conflict" | "game_running" | "io" | "network" | "integrity" | "cancelled" | 
+/**
+ * The save could not be backed up before a launch without mods; the player is asked.
+ */
+"backup_failed" | "internal"
 /**
  * One enabled faction that replaces a side.
  */
@@ -2939,6 +3626,14 @@ export type FallbackNotice = { file: string; patch_id: string;
  * 1-based line of the place in the game's file, as the file shows it (0 when unknown).
  */
 site_line: number; reason: string }
+/**
+ * What is changed in one thing of a file.
+ */
+export type FieldChange = { thing: KeyStep[]; edits: FieldEdit[] }
+/**
+ * A key to set, below the thing it belongs to; `None` takes it out, and the game's value holds.
+ */
+export type FieldEdit = { key: KeyStep[]; value: JsonValue | null }
 export type FileDiff = { result: SimulatedFileResult; original_lines: string[] }
 /**
  * What the patches do to one game file.
@@ -3198,9 +3893,47 @@ before: string;
  */
 after: string | null }
 export type GameInfo = { version: string; exe_sha256: string; lua_file_count: number }
+/**
+ * Why a value is not the whole story.
+ */
+export type GameNote = 
+/**
+ * This much and more: with the player's squad, the difficulty and the days gone by.
+ */
+"grows" | 
+/**
+ * Rolled between the two numbers each time.
+ */
+"rolled" | 
+/**
+ * Another number in Trench, Classic or the Campaign.
+ */
+"by_mode" | 
+/**
+ * Drawn from a weapon pool or by dice.
+ */
+"drawn"
 export type GameStage = { stage: "idle" } | { stage: "deploying" } | { stage: "waiting_for_steam" } | { stage: "running"; pid: number } | { stage: "cleaning_up" } | { stage: "failed"; reason: string }
 export type GameStatus = { stage: GameStage; profile_id: string | null; is_modded: boolean }
+/**
+ * One of the game's things.
+ */
+export type GameThing = { id: string; name: string | null; 
+/**
+ * What it is, where its name doesn't say it all.
+ */
+about: string | null; side: string | null; 
+/**
+ * Its values by a mod's key for them, dotted (`stats.damage`).
+ */
+values: Partial<{ [key in string]: GameValue }> }
+export type GameThings = { things: GameThing[]; 
+/**
+ * False while the game's files are not read: values that stand in them are missing.
+ */
+game_read: boolean }
 export type GameUpdateDetected = { previous_sha256: string; current_sha256: string }
+export type GameValue = { value: JsonValue; note: GameNote | null }
 /**
  * One change of a watched global in a diagnostic test run, with the line that made it.
  */
@@ -3541,6 +4274,11 @@ export type JournalView = { index: number; at: string;
  * "migrated" | "compat_export".
  */
 op: string; label: string; removed: number; added: number }
+export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
+/**
+ * A step into a file's tables: a key, or a place in a list.
+ */
+export type KeyStep = number | string
 export type KeybindDef = { id: string; name: string; category?: string; default: string; secondary?: string | null; modifiers?: string[]; tab?: string | null; description?: string | null; on_trigger?: string | null }
 /**
  * A language pack that was added from a file.
@@ -3605,7 +4343,11 @@ export type LaunchRequest = { profile_id: string; method: LaunchMethod | null;
  * mods" after a plan error, D16). The DLL still runs with its built-in edits, and the
  * profile and its save slot stay active.
  */
-without_mods?: boolean }
+without_mods?: boolean; 
+/**
+ * Launch without mods although the save could not be backed up (the player was asked).
+ */
+without_backup?: boolean }
 export type LauncherUpdateInfo = { current_version: string; latest_version: string; update_available: boolean; opt_in_prereleases: boolean; 
 /**
  * The tag of the latest release (`v1.9.0`); empty until a check found one.
@@ -3691,6 +4433,47 @@ export type LineSource = {
  */
 kind: string; patch_id: string; mod_id: string }
 /**
+ * What the game made of a piece of Lua.
+ */
+export type LiveAnswer = { 
+/**
+ * False when it failed: `text` says why.
+ */
+ok: boolean; 
+/**
+ * What it printed and gave back, a line each.
+ */
+text: string }
+/**
+ * What came of handing the running test a mod's tables as they are now.
+ */
+export type LiveSent = { 
+/**
+ * The tables that had changed and are in the game now.
+ */
+done: string[]; 
+/**
+ * What was taken out of the files and still holds until the next test.
+ */
+stays: string[]; 
+/**
+ * What the loader said about the files.
+ */
+warnings: string[] }
+export type LiveStart = "classic" | "campaign" | "trench"
+/**
+ * How a test of QM Engine's begins.
+ */
+export type LiveTest = { 
+/**
+ * Where it begins; none for the main menu.
+ */
+start: LiveStart | null; 
+/**
+ * It plays a career kept for tests, in a save folder of its own.
+ */
+own_career: boolean }
+/**
  * A mod that could not be loaded. It is skipped, together with every enabled mod that
  * requires it, directly or through another skipped mod.
  */
@@ -3711,6 +4494,26 @@ export type LoadOrderResolution = { ordered_mods: ResolvedModOrderEntry[]; diagn
 export type LoadOrderUpdate = { mod_priorities: Partial<{ [key in string]: number }>; user_load_after: Partial<{ [key in string]: string[] }>; locked_mods: string[]; separators: ProfileSeparator[] }
 export type Loadable<T> = { status: "loading" } | { status: "ready"; data: T }
 export type LogSource = "runtime" | "runtime_errors" | "launcher"
+/**
+ * One of the game's by name, or the mod's own.
+ */
+export type Look<N> = N | LookDef
+/**
+ * A tracer or casing of the mod's own.
+ */
+export type LookDef = { 
+/**
+ * An image file in the mod.
+ */
+image?: string | null; 
+/**
+ * Times the image's own size (1).
+ */
+scale?: number | null; 
+/**
+ * `[r, g, b]`, each 0 to 255; a tracer's only.
+ */
+colour?: number[] | null }
 export type ManualImportResult = { 
 /**
  * Names of the mods now in the library.
@@ -4288,7 +5091,15 @@ export type OpenRequest =
  * `--launch <profile id>` (a desktop shortcut): the game with that profile's mods. The
  * launcher starts it itself; the window is only brought to the front.
  */
-{ kind: "launch"; profile: string }
+{ kind: "launch"; profile: string } | 
+/**
+ * `--engine` (its Start menu entry): QM Engine's window.
+ */
+{ kind: "engine" } | 
+/**
+ * A page of the launcher's, asked for by QM Engine.
+ */
+{ kind: "page"; page: string }
 /**
  * A profile rule: `patch` runs before every patch in `before` and after every patch in `after`.
  */
@@ -4376,6 +5187,18 @@ status: string;
  * The same in plain words.
  */
 detail: string }
+/**
+ * What a program is for: pictures of pixels, or drawings of lines (`.svg`).
+ */
+export type PaintKind = "picture" | "drawing"
+/**
+ * A program to paint with.
+ */
+export type Painter = { name: string; path: string }
+/**
+ * The programs for pictures and those for drawings.
+ */
+export type Painters = { picture: Programs; drawing: Programs }
 export type Patch = { pattern: PatternPatch } | { regex: RegexPatch } | { copy: CopyPatch } | { module: ModulePatch }
 export type PatchChange = { patch_id: string; mod_id: string; target_file: string; 
 /**
@@ -4634,6 +5457,72 @@ folders: boolean; multiple: boolean;
  */
 filter: PickFilter | null }
 /**
+ * Where a plugin comes from. When two have the same id, the first of these is used.
+ */
+export type PluginFrom = 
+/**
+ * A mod in the workspace.
+ */
+"workspace" | 
+/**
+ * The plugins folder.
+ */
+"folder" | 
+/**
+ * A folder somewhere else that was added.
+ */
+"linked" | 
+/**
+ * An installed mod.
+ */
+"library"
+/**
+ * A plugin that can be turned on for a project.
+ */
+export type PluginInfo = { 
+/**
+ * Its own, else the one of the mod it comes with, else its folder's name.
+ */
+id: string; name: string; version: string; about: string; from: PluginFrom; path: string; kinds: PluginKind[]; on: boolean; 
+/**
+ * On for every mod.
+ */
+everywhere: boolean; 
+/**
+ * Why it can't be used.
+ */
+problem: string | null }
+/**
+ * A kind of thing a plugin works on.
+ */
+export type PluginKind = { id: string; name: string; 
+/**
+ * The files that are such things: a path in the mod, with a star in place of the thing's
+ * name. Two stars and a slash before a file's name find it in every folder; the folder is
+ * the name then.
+ */
+files: string; 
+/**
+ * Files that make a folder another kind's: what lies beside one of them is not a thing of this.
+ */
+unless?: string[]; 
+/**
+ * New offers one.
+ */
+new?: boolean; 
+/**
+ * What New says about it.
+ */
+about?: string }
+/**
+ * Where a plugin's window goes, in pixels of the window, and what lies over it there.
+ */
+export type PluginPlace = { x: number; y: number; width: number; height: number; 
+/**
+ * Boxes (x, y, width, height) that show the page: menus and lists open over the view.
+ */
+holes: ([number, number, number, number])[] }
+/**
  * A what-if change set for `simulation_preview`; nothing in it is saved.
  */
 export type PreviewChanges = { disable?: string[]; enable?: string[]; 
@@ -4765,6 +5654,14 @@ export type ProfileSummary = { id: string; name: string; description: string; en
  */
 is_builtin: boolean }
 /**
+ * What there is to pick from, and what was picked.
+ */
+export type Programs = { found: Painter[]; picked: Painter | null; 
+/**
+ * Nothing was picked yet, not even what Windows has.
+ */
+unasked: boolean }
+/**
  * Where a fix came from.
  */
 export type Provenance = { created_at: string; source: FixSource; conflict_id?: string | null; conflict_kind?: string | null; option_key?: string | null; 
@@ -4775,7 +5672,7 @@ mods?: ([string, string | null])[]; approved?: ApprovedImpact | null; history?: 
 export type QmError = { kind: ErrorKind; message: string; details: string | null }
 export type QmEvent = { type: "game_status_changed"; status: GameStatus } | { type: "job_progress"; id: JobId; kind: JobKind; progress: number; label: string } | { type: "job_finished"; id: JobId; kind: JobKind; error: QmError | null; output: string | null } | { type: "invalidated"; scope: Scope } | { type: "log_line"; source: LogSource; line: string } | { type: "recovered"; summary: string } | 
 /**
- * A file of a workspace mod changed on disk (the Mod Engine reloads it).
+ * A file of a workspace mod changed on disk (QM Engine reloads it).
  */
 { type: "workspace_changed"; folder: string; path: string }
 /**
@@ -4893,6 +5790,10 @@ export type RelationWarning = {
  * The rule's patch.
  */
 rule: string; mod_id: string; depends_on: string; text: string }
+/**
+ * A thing of the mod that is not as it is in the last zip.
+ */
+export type ReleaseChange = { kind: ThingKind; id: string; name: string | null; how: ChangeHow; values: ChangedValue[] }
 export type ReleaseInfo = { mod_id: string; name: string; 
 /**
  * `version` in `mod.json` (None without the file or the key).
@@ -5001,7 +5902,11 @@ crashes: string[]; outcome: RunOutcome;
 /**
  * The first crash's error, the load problem, or why the outcome is unknown.
  */
-message: string | null; trial: TrialInfo | null }
+message: string | null; trial: TrialInfo | null; 
+/**
+ * Set for a run without mods, until the player has said whether the save goes back.
+ */
+save_backup?: RunSaveBackup | null }
 /**
  * How a run ended.
  */
@@ -5031,6 +5936,10 @@ export type RunOutcome =
  * newer launcher wrote.
  */
 "unknown"
+/**
+ * The save slot a run used and the backup made just before it.
+ */
+export type RunSaveBackup = { slot_id: string; backup_id: string }
 /**
  * One rung of a patch's anchor ladder.
  */
@@ -5169,6 +6078,10 @@ locked_vanilla?: boolean;
  * The built-in Vanilla slot.
  */
 builtin?: boolean; created_at: string; last_played_at: string | null; active_mods_fingerprint?: Partial<{ [key in string]: string }>; backups?: SaveBackupEntry[] }
+/**
+ * The last launch ran without the profile's mods: the save can go back to its backup.
+ */
+export type SavePutBackOffer = { profile_id: string; run_id: string; slot_id: string; backup_id: string }
 /**
  * Embedded `_qm_meta` mod fingerprint stamped into `saveMNB3.lua` / `saveMNB2.lua` on save.
  */
@@ -5501,7 +6414,7 @@ export type SpriteSaveRequest = { global: string; target: SpriteTarget; place: S
 box_width: number; box_height: number }
 export type SpriteSaved = { 
 /**
- * The file written: `qm.toml` or `faction.toml`.
+ * The file written: `qm.toml`, one in `qm/` or `faction.toml`.
  */
 file: string; 
 /**
@@ -5746,7 +6659,11 @@ problem: string | null;
 /**
  * What to know about the picture, in plain words.
  */
-note: string | null }
+note: string | null; 
+/**
+ * The hash of `structures.toml` as read (empty when there is none), for saving.
+ */
+hash: string }
 /**
  * A profile as the view edits it.
  */
@@ -5768,7 +6685,11 @@ written: string; message: string; warnings: string[]; feature_added: string | nu
 /**
  * The profile read back, its zones with their new places; None when taken out.
  */
-profile: StructureProfile | null }
+profile: StructureProfile | null; 
+/**
+ * The file's hash now, for the next save.
+ */
+hash: string }
 /**
  * One zone as the view edits it: its shape as points (a line's two ends, a box's two
  * corners, a circle's middle, a polygon's corners), in the picture's frame.
@@ -6023,6 +6944,26 @@ examples: WikiExample[];
  */
 files: string[] }
 /**
+ * What a thing is.
+ */
+export type ThingKind = "mod" | "patch" | "override" | "asset_choice" | "faction" | 
+/**
+ * A unit of the game's soldiers: how it looks.
+ */
+"soldier" | 
+/**
+ * A unit of the game's soldiers: its numbers.
+ */
+"soldier_numbers" | "class" | "skill" | "ranks" | "names" | "voices" | "intro" | "standard_issue" | "weapon_swap" | "launcher" | "weapon" | "weapon_kind" | "vehicle" | "vehicle_variant" | "ordnance" | "explosion" | "map_type" | "map_objects" | "spawn_zone" | "zone" | "campaign" | "condition" | "wave" | "civilians" | "formation" | "ability" | "perk" | "buff" | "resource" | "pool" | "body" | "hud" | "game_mode" | "scene" | "structure" | "sprite" | "sound" | "text" | "font" | "option" | "code" | "particle" | "decal" | "ribbon"
+/**
+ * A thing of this mod's that another one names.
+ */
+export type ThingRef = { kind: ThingKind; id: string }
+/**
+ * The tracer a missed shot leaves (rounds with special ammo keep theirs).
+ */
+export type Tracer = "normal" | "red" | "armor_piercing" | "incendiary" | "heavy" | "none"
+/**
  * What a trial run leaves out (D68). It changes a copy of the profile in memory; the profile
  * file is never written.
  */
@@ -6067,7 +7008,11 @@ search_ended?: boolean;
  * Set for a diagnostic test run (Phase E D91): what the game watches. Such a run
  * leaves nothing out.
  */
-diagnostics?: Diagnostics | null }
+diagnostics?: Diagnostics | null; 
+/**
+ * Set for a test of QM Engine's: the game listens to it while it runs.
+ */
+live?: LiveTest | null }
 /**
  * A trial run of the active profile (D68): one launch with `changes` applied to a copy of
  * the profile. The profile file is never written.
@@ -6235,7 +7180,19 @@ crew?: string | null;
 /**
  * A flamethrower in place of a machine gun.
  */
-flame?: FlameDef | null }
+flame?: FlameDef | null; 
+/**
+ * A machine gun's shots: a line from the muzzle to where each ended.
+ */
+beam?: BeamDef | null; 
+/**
+ * The tracer its misses leave.
+ */
+tracer?: Look<Tracer> | null; 
+/**
+ * The casing each shot drops.
+ */
+casing?: Look<Casing> | null }
 /**
  * A target marker, in game pixels from the vehicle's middle.
  */
@@ -6389,6 +7346,10 @@ also?: UndoRecord[] } } |
  * rule and the other block's rule can both go). Undo puts every one back.
  */
 also?: UndoRecord[] } }
+/**
+ * A picture, sound or font nothing of the mod names.
+ */
+export type UnnamedFile = { path: string; size_bytes: number }
 export type UpdatesReport = { checked_at: string; 
 /**
  * `normal`, or `busy` when github.com answered 429 and some mods were not checked.
@@ -6463,7 +7424,11 @@ turns: string;
  * `passengers` are in.
  */
 when: string; shown: ShownImage }
-export type VehicleSaved = { message: string; warnings: string[] }
+export type VehicleSaved = { message: string; warnings: string[]; 
+/**
+ * The hash of the vehicle's files now, for the next save.
+ */
+hash: string }
 /**
  * A turret of the mod's, with the keys it takes from its parent filled in.
  */
@@ -6529,7 +7494,11 @@ muzzle: [number, number] | null;
 /**
  * What to know, in plain words.
  */
-notes: string[] }
+notes: string[]; 
+/**
+ * The hash of the files the turrets and overlays are in, as read, for saving.
+ */
+hash: string }
 /**
  * A name a diagnostic test run would watch, and the code checks that flagged it.
  */

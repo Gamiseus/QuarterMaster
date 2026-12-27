@@ -1,36 +1,37 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { Button, Dialog } from "../../components/ui";
-  import { engine, isDirty } from "../../lib/stores/engine.svelte";
-  import { sprites } from "../../lib/stores/sprites.svelte";
-  import { structures } from "../../lib/stores/structures.svelte";
-  import { studio } from "../../lib/stores/studio.svelte";
-  import { vehicleEdits } from "../../lib/stores/vehicles.svelte";
-  import { mapEdits } from "../../lib/stores/mapedits.svelte";
+  import { engine } from "../../lib/stores/engine.svelte";
+  import { unsavedWork } from "../../lib/stores/unsaved.svelte";
 
   let busy = $state(false);
-  const dirty = $derived([
-    ...engine.files.filter(isDirty).map((f) => f.path),
-    ...(studio.dirty && studio.draft ? [t("modengine.unsaved_dialog.patch", { name: studio.draft.name || studio.draft.id || t("modengine.unsaved_dialog.being_written") })] : []),
-    ...(sprites.dirty ? [t("modengine.unsaved_dialog.sprite", { name: sprites.mine?.item.name ?? t("modengine.unsaved_dialog.your_sprite") })] : []),
-    ...(structures.dirty ? [t("modengine.unsaved_dialog.structure", { name: structures.opened?.key ?? t("modengine.unsaved_dialog.a_structure") })] : []),
-    ...(vehicleEdits.dirty ? [t("modengine.unsaved_dialog.vehicle", { name: vehicleEdits.tag })] : []),
-    ...(mapEdits.dirty ? [t("modengine.unsaved_dialog.map_type", { name: mapEdits.key })] : []),
-  ]);
+  let kept: string[] = [];
+  /** The one tool it is about, when a tab is closed. */
+  const only = $derived(engine.pendingLeave?.of ?? null);
+  /** What the question is about; while it saves and closes, what it was about. */
+  const dirty = $derived.by(() => {
+    if (engine.pendingLeave && !busy) kept = unsavedWork().filter((w) => !only || w.view === only).map((w) => w.name);
+    return kept;
+  });
 
   async function saveAll() {
+    const of = only;
     busy = true;
     try {
-      await engine.saveAll();
+      if (of) await engine.saveTool(of);
+      else
+      // What comes next leaves the mod: it does not wait for a check.
+      await engine.saveAll(false);
     } finally {
       busy = false;
     }
     // A file that could not be saved (changed on disk, an error) keeps the screen where it is.
-    engine.pendingLeave?.resolve(!engine.hasUnsaved);
+    engine.pendingLeave?.resolve(of ? !engine.dirtyIn(of) : !engine.hasUnsaved);
   }
 
   function dontSave() {
-    engine.discardAll();
+    if (only) engine.discardTool(only);
+    else engine.discardAll();
     engine.pendingLeave?.resolve(true);
   }
 </script>
@@ -49,7 +50,7 @@
   {#snippet footer()}
     <Button variant="ghost" disabled={busy} onclick={() => engine.pendingLeave?.resolve(false)}>{t("common.cancel")}</Button>
     <Button variant="secondary" disabled={busy} onclick={dontSave}>{t("modengine.unsaved_dialog.don_t_save")}</Button>
-    <Button variant="primary" disabled={busy} aria-busy={busy} data-autofocus="" onclick={saveAll}>{t("modengine.unsaved_dialog.save_all")}</Button>
+    <Button variant="primary" disabled={busy} aria-busy={busy} data-autofocus="" onclick={saveAll}>{only ? t("common.save") : t("modengine.unsaved_dialog.save_all")}</Button>
   {/snippet}
 </Dialog>
 

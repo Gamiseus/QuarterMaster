@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Button, FieldRow, Panel, Select, StencilHeading, TextField } from "../../components/ui";
+  import { Button, FieldRow, Section, Select, TextField } from "../../components/ui";
   import { call, errorText } from "../../lib/api";
   import { commands, type WindowSettings } from "../../lib/bindings";
   import { EMPTY_WINDOW, parseWindowNumber, sameWindow, windowCounts, windowIsEmpty } from "../../lib/settings/window";
@@ -29,7 +29,13 @@
   let sharp = $state<Tri>("");
   let busy = $state(false);
 
+  /** The saved values the form was last filled with. */
+  let filled: WindowSettings = EMPTY_WINDOW;
+
   function fill(w: WindowSettings) {
+    // Another setting was saved: what is typed here stays.
+    if (sameWindow(w, filled)) return;
+    filled = w;
     width = w.width ? String(w.width) : "";
     height = w.height ? String(w.height) : "";
     display = w.display ? String(w.display) : "";
@@ -78,13 +84,12 @@
   }
 </script>
 
-<Panel class="settings-card">
-  <StencilHeading level={2}>{t("settings.game_window_card.game_window")}</StencilHeading>
+<Section title={t("settings.game_window_card.game_window")} level={2} class="settings-card" data-part="window" tabindex={-1}>
   <p class="qm-muted note">
     {t("settings.game_window_card.left_on_game_default_a")}
   </p>
   <p class="qm-muted note">{t("settings.game_window_card.games_own_options")}</p>
-  <div class="settings-fields">
+  <div>
     <FieldRow label={t("settings.game_window_card.sharp")} help={t("settings.game_window_card.sharp_help")}>
       <Select label={t("settings.game_window_card.sharp")} hideLabel class="control-select" items={choices(false)} bind:value={sharp} />
     </FieldRow>
@@ -114,7 +119,7 @@
     </Button>
     {#if blocked}<span class="qm-muted note">{blocked}</span>{/if}
   </div>
-</Panel>
+</Section>
 
 <style>
   .note {

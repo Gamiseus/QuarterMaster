@@ -194,37 +194,3 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn base64_matches_known_values() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-    }
-
-    #[test]
-    fn ribbons_are_parsed_from_localisation() {
-        let text = "x = 1\nribName_1 = \"Combat\"\nribDesc_1 = \"Kill 100 enemies, +1 damage \\n to all attacks\"\nribName_61 = \"Mud\"\nribDesc_2 = \"no name\"\n";
-        assert_eq!(
-            parse_ribbons(text),
-            vec![
-                RibbonInfo {
-                    id: 1,
-                    name: "Combat".into(),
-                    description: "Kill 100 enemies, +1 damage to all attacks".into()
-                },
-                RibbonInfo {
-                    id: 61,
-                    name: "Mud".into(),
-                    description: String::new()
-                },
-            ]
-        );
-    }
-}

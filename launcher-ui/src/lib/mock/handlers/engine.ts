@@ -195,7 +195,7 @@ function modKind(f: Folder): EngineModKind {
 }
 
 function diag(path: string, line: number | null, severity: EngineDiagnostic["severity"], message: string, source: string): EngineDiagnostic {
-  return { path, line, column: line === null ? null : 1, end_line: null, end_column: null, severity, message, source };
+  return { path, line, column: line === null ? null : 1, end_line: null, end_column: null, severity, message, source, key: [], feature: null, fixes: [] };
 }
 
 type SchemaNode = {
@@ -366,6 +366,15 @@ export const handlers: Handlers = {
     f.set(p, req.text);
     return { path: p, text: req.text, hash: hash(req.text), crlf: req.crlf, bom: req.bom };
   },
+  engine_versions: () => [],
+  engine_version: () => "",
+  engine_file_duplicate: (args) => {
+    const f = project(String(args.folder));
+    const p = safePath(String(args.path));
+    const made = p.replace(/(\.[^./]+)?$/, "_2$1");
+    f.set(made, f.get(p) ?? "");
+    return made;
+  },
   engine_file_create: (args) => {
     const f = project(String(args.folder));
     const p = safePath(String(args.path));
@@ -406,6 +415,9 @@ export const handlers: Handlers = {
     return check(safePath(String(args.path)), String(args.text));
   },
   engine_lint: (args) => lint(String(args.folder)),
+  engine_api: () => [{ name: "QM.Sounds.play", args: "(line or game sound[, volume])", about: "plays it; returns the copy playing" }],
+  engine_sounds: () =>
+    ["contact", "alliedHurt", "rainSound", "axisHurt"].map((name, i) => ({ name, folder: name === "rainSound" ? "sounds" : `sounds/vo/${name.startsWith("axis") ? "axis" : "allied"}`, files: i === 2 ? 1 : 30, played: ["ai.lua:soldierAI"], mine: i === 0 ? ["vo/spotted.wav"] : [], covered: i === 0 ? 30 : 0, silent: false, by: null })),
   engine_symbols: (): EngineSymbol[] => [
     { name: "Radio.call", kind: "function", signature: "function(target)", file: "includes/radio.lua", line: 3 },
     { name: "Squad", kind: "table", signature: "", file: "includes/squad.lua", line: 1 },
@@ -427,6 +439,7 @@ export const handlers: Handlers = {
     );
     return folder;
   },
+  mod_reveal: () => null,
   engine_reveal: (args) => {
     project(String(args.folder));
     log.engineReveals.push(String(args.folder));

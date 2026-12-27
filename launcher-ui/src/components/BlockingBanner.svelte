@@ -26,28 +26,25 @@
 <style>
   .banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--qm-space-3);
-    padding: var(--qm-space-2) var(--qm-space-4) var(--qm-space-2) var(--qm-space-5);
-    background: var(--qm-raised);
-    border-bottom: 1px solid var(--qm-border);
-    box-shadow: inset 3px 0 0 var(--qm-danger);
-    color: var(--qm-text);
+    gap: var(--qm-space-2);
+    margin-bottom: var(--qm-space-2);
   }
 
   .message {
     min-width: 0;
+    color: var(--qm-danger);
+    overflow-wrap: anywhere;
   }
 
   .actions {
     display: flex;
-    flex: none;
-    gap: var(--qm-space-2);
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .more {
-    margin-left: var(--qm-space-1);
     color: var(--qm-text-muted);
   }
 </style>

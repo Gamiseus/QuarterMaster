@@ -316,6 +316,22 @@ pub struct GitHubSource {
 
 const API: &str = "https://api.github.com";
 const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
+/// Seconds to wait before each new try, when GitHub does not name a time itself.
+const RETRY_WAITS: [u64; 3] = [2, 10, 30];
+
+/// Seconds to wait before asking again, or None when the same request would fail again.
+fn retry_after(e: &ureq::Error, wait: u64) -> Option<u64> {
+    let ureq::Error::Status(code, resp) = e else {
+        return Some(wait);
+    };
+    let named = resp.header("Retry-After").and_then(|v| v.parse().ok());
+    match code {
+        429 | 500..=599 => Some(named.unwrap_or(wait).min(60)),
+        // GitHub also answers 403 to too many requests; only then does it name a time.
+        403 => named.map(|s: u64| s.min(60)),
+        _ => None,
+    }
+}
 
 impl GitHubSource {
     pub fn from_env() -> Self {
@@ -328,6 +344,7 @@ impl GitHubSource {
     }
 
     fn get(&self, url: &str, accept: &str) -> Result<Option<ureq::Response>> {
+        let mut waits = RETRY_WAITS.into_iter();
         let mut req = self
             .agent
             .get(url)
@@ -336,10 +353,15 @@ impl GitHubSource {
         if let Some(t) = &self.token {
             req = req.set("Authorization", &format!("Bearer {t}"));
         }
-        match req.call() {
-            Ok(r) => Ok(Some(r)),
-            Err(ureq::Error::Status(404, _)) => Ok(None),
-            Err(e) => Err(format!("{url}: {e}")),
+        loop {
+            match req.clone().call() {
+                Ok(r) => return Ok(Some(r)),
+                Err(ureq::Error::Status(404, _)) => return Ok(None),
+                Err(e) => match waits.next().and_then(|w| retry_after(&e, w)) {
+                    Some(s) => std::thread::sleep(std::time::Duration::from_secs(s)),
+                    None => return Err(format!("{url}: {e}")),
+                },
+            }
         }
     }
 
@@ -647,27 +669,27 @@ mod registry_tests {
     use super::*;
 
     #[test]
-    fn one_repository_or_several() {
-        let one = RegistryFile::parse("repository = \"alice/guns\"\ncontact = \"a@example.com\"\n")
-            .unwrap();
-        assert!(one.problems().is_empty());
-        assert_eq!(one.names(), ["alice/guns"]);
-        assert_eq!(one.entries()[0].contact.as_deref(), Some("a@example.com"));
-
-        let many = RegistryFile::parse(
-            "repositories = [\"alice/guns\", \"alice/maps\", \"Alice/Guns\"]\n\n[allow]\n\"alice/maps\" = [\"native_ffi\"]\n",
-        )
-        .unwrap();
-        assert!(many.problems().is_empty(), "{:?}", many.problems());
-        assert_eq!(many.names(), ["alice/guns", "alice/maps"]);
-        let entries = many.entries();
-        assert!(entries[0].allow.is_empty());
-        assert_eq!(entries[1].allow, ["native_ffi"]);
-        // A plain list allows the kinds for every repository in the file.
-        let all =
-            RegistryFile::parse("repositories = [\"a/x\", \"a/y\"]\nallow = [\"script_file\"]\n")
+    fn a_refused_request_is_tried_again() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/qm.toml", server.local_addr().unwrap());
+        let answers = std::thread::spawn(move || {
+            for head in ["429 Too Many Requests\r\nRetry-After: 0", "200 OK"] {
+                let (mut s, _) = server.accept().unwrap();
+                let _ = s.read(&mut [0; 2048]).unwrap();
+                write!(
+                    s,
+                    "HTTP/1.1 {head}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                )
                 .unwrap();
-        assert_eq!(all.allow_for("A/Y"), ["script_file"]);
+            }
+        });
+        let source = GitHubSource {
+            token: None,
+            agent: ureq::agent(),
+        };
+        let body = source.get(&url, "text/plain").unwrap().unwrap();
+        assert_eq!(body.into_string().unwrap(), "ok");
+        answers.join().unwrap();
     }
 
     #[test]

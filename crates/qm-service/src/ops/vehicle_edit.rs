@@ -5,14 +5,15 @@
 //! and the rest of the file stay as they were.
 
 use crate::error::{ErrorKind, QmError, QmResult};
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
-use crate::ops::studio::add_feature;
+use crate::ops::engine::{decode_text, encode_text, patch_tables, root_patch_file, write_atomic};
+use crate::ops::studio::{add_feature, check_hash, with_manifest};
+use crate::ops::toml_merge::{edit_value, merge_array, merge_headed, put_item, whole, Style};
 use crate::service::Service;
 use qm_schema::faction::{resolve_overlays, resolve_turrets, vanilla, OverlayDef, TurretDef};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+use toml_edit::{Array, DocumentMut, Item, Table, Value};
 
 /// A turret as edited: its place in the list read from the file (none: a new one).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -38,13 +39,15 @@ pub struct VehicleEdits {
 pub struct VehicleSaved {
     pub message: String,
     pub warnings: Vec<String>,
+    /// The hash of the vehicle's files now, for the next save.
+    pub hash: String,
 }
 
 /// Where a list is written.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Home {
-    /// `qm.toml` `[vehicles.<key>]`.
-    Qm(String),
+    /// The mod's `[vehicles.<key>]`, and the patch file it is in.
+    Qm(String, String),
     /// The faction's vehicle for the tag.
     Faction,
     /// The faction's variant of the tag.
@@ -52,9 +55,10 @@ pub(crate) enum Home {
 }
 
 impl Home {
-    fn file(&self) -> &'static str {
+    /// The file it is in.
+    fn file(&self) -> &str {
         match self {
-            Home::Qm(_) => "qm.toml",
+            Home::Qm(_, file) => file,
             _ => "faction.toml",
         }
     }
@@ -62,7 +66,7 @@ impl Home {
     /// The entry, as the loader's checks name it.
     pub(crate) fn label(&self, tag: &str) -> String {
         match self {
-            Home::Qm(k) => format!("qm.toml [vehicles.{k}]"),
+            Home::Qm(k, file) => format!("{file} [vehicles.{k}]"),
             Home::Faction => format!("faction.toml vehicle {tag}"),
             Home::Variant(v) => format!("faction.toml variant {v}"),
         }
@@ -71,13 +75,13 @@ impl Home {
     /// Where a save writes, in plain words.
     pub(crate) fn words(&self, tag: &str) -> String {
         match self {
-            Home::Qm(k) if k == "all" => {
-                "qm.toml [vehicles.all], which every vehicle without its own takes".into()
+            Home::Qm(k, file) if k == "all" => {
+                format!("{file} [vehicles.all], which every vehicle without its own takes")
             }
-            Home::Qm(k) if k == "allied" || k == "axis" => {
-                format!("qm.toml [vehicles.{k}], which every {k} vehicle without its own takes")
+            Home::Qm(k, file) if k == "allied" || k == "axis" => {
+                format!("{file} [vehicles.{k}], which every {k} vehicle without its own takes")
             }
-            Home::Qm(k) => format!("qm.toml [vehicles.{k}]"),
+            Home::Qm(k, file) => format!("{file} [vehicles.{k}]"),
             Home::Faction => format!("faction.toml, its vehicle {tag}"),
             Home::Variant(v) => format!("faction.toml, its variant {v}"),
         }
@@ -204,6 +208,17 @@ fn list_in<T: DeserializeOwned>(t: &Table, key: &str) -> Result<Option<Vec<T>>, 
         .map_err(|e| format!("{key} has a mistake: {}", e.message()))
 }
 
+/// One hash of the files a vehicle's lists can be in, so that a save sees any change.
+pub(crate) fn files_hash(dir: &Path) -> String {
+    let mut files = qm_core::patch::loader::dir_patch_files(dir);
+    files.push(dir.join("faction.toml"));
+    let all: Vec<String> = files
+        .iter()
+        .map(|f| std::fs::read(f).map_or(String::new(), |b| qm_schema::sha256_hex(&b)))
+        .collect();
+    qm_schema::sha256_hex(all.join(" ").as_bytes())
+}
+
 fn read_doc(dir: &Path, file: &str) -> QmResult<Option<(DocumentMut, bool, bool)>> {
     let bytes = match std::fs::read(dir.join(file)) {
         Ok(b) => b,
@@ -234,10 +249,20 @@ pub(crate) fn written_lists(
     variant: Option<&str>,
 ) -> (Written<TurretDef>, Written<OverlayDef>, bool, Vec<String>) {
     let mut notes = Vec::new();
-    let qm = read_doc(dir, "qm.toml").unwrap_or_else(|e| {
-        notes.push(e.message);
-        None
-    });
+    let root = root_patch_file(dir);
+    // The patch files with vehicles, the one that holds first.
+    let mut qm = Vec::new();
+    for (file, _) in patch_tables(dir, "vehicles")
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+    {
+        match read_doc(dir, &file) {
+            Ok(Some((doc, ..))) => qm.push((file, doc)),
+            Ok(None) => {}
+            Err(e) => notes.push(e.message),
+        }
+    }
     let faction = read_doc(dir, "faction.toml").unwrap_or_else(|e| {
         notes.push(e.message);
         None
@@ -270,22 +295,28 @@ pub(crate) fn written_lists(
         ));
     }
     for key in [tag, side, "all"] {
-        let t = qm
-            .as_ref()
-            .and_then(|(d, ..)| d.get("vehicles")?.as_table()?.get(key)?.as_table());
-        places.push((Home::Qm(key.to_string()), t));
+        let had = places.len();
+        for (file, doc) in &qm {
+            let vehicles = doc.get("vehicles").and_then(Item::as_table);
+            if let Some(t) = vehicles.and_then(|v| v.get(key)?.as_table()) {
+                places.push((Home::Qm(key.to_string(), file.clone()), Some(t)));
+            }
+        }
+        if places.len() == had {
+            places.push((Home::Qm(key.to_string(), root.to_string()), None));
+        }
     }
     // A list nothing sets is saved to the variant shown, else the faction's vehicle, else
     // qm.toml [vehicles.<tag>].
     let fallback = places
         .iter()
-        .find(|(h, t)| t.is_some() || matches!(h, Home::Qm(k) if k == tag))
+        .find(|(h, t)| t.is_some() || matches!(h, Home::Qm(k, _) if k == tag))
         .map(|(h, _)| h.clone())
-        .unwrap_or_else(|| Home::Qm(tag.to_string()));
+        .unwrap_or_else(|| Home::Qm(tag.to_string(), root.to_string()));
     fn pick<T: DeserializeOwned>(
         places: &[(Home, Option<&Table>)],
         key: &str,
-        tag: &str,
+        words: &dyn Fn(&Home) -> String,
         fallback: &Home,
         notes: &mut Vec<String>,
     ) -> Written<T> {
@@ -299,7 +330,7 @@ pub(crate) fn written_lists(
                     }
                 }
                 Ok(None) => {}
-                Err(e) => notes.push(format!("{}: {e}", home.words(tag))),
+                Err(e) => notes.push(format!("{}: {e}", words(home))),
             }
         }
         Written {
@@ -307,8 +338,9 @@ pub(crate) fn written_lists(
             list: None,
         }
     }
-    let turrets = pick(&places, "turrets", tag, &fallback, &mut notes);
-    let overlays = pick(&places, "overlays", tag, &fallback, &mut notes);
+    let words = |h: &Home| h.words(tag);
+    let turrets = pick(&places, "turrets", &words, &fallback, &mut notes);
+    let overlays = pick(&places, "overlays", &words, &fallback, &mut notes);
     let fixed_gun = places
         .iter()
         .filter_map(|(_, t)| t.as_ref()?.get("fixed_gun")?.as_bool())
@@ -319,39 +351,11 @@ pub(crate) fn written_lists(
 
 // ---- Writing ----
 
-/// A number as the file would have it: whole numbers without a point.
-fn num(v: f64) -> Value {
-    let r = (v * 1000.0).round() / 1000.0;
-    if r.fract() == 0.0 && r.abs() < 1e15 {
-        Value::from(r as i64)
-    } else {
-        Value::from(r)
-    }
-}
-
-fn edit_value(v: &toml::Value) -> Value {
-    match v {
-        toml::Value::String(s) => Value::from(s.as_str()),
-        toml::Value::Integer(i) => Value::from(*i),
-        toml::Value::Float(f) => num(*f),
-        toml::Value::Boolean(b) => Value::from(*b),
-        toml::Value::Datetime(d) => Value::from(d.to_string().as_str()),
-        toml::Value::Array(a) => {
-            let mut out = Array::new();
-            for x in a {
-                out.push(edit_value(x));
-            }
-            Value::Array(out)
-        }
-        toml::Value::Table(t) => {
-            let mut out = InlineTable::new();
-            for (k, x) in ordered(t) {
-                out.insert(k, edit_value(x));
-            }
-            Value::InlineTable(out)
-        }
-    }
-}
+/// Numbers to three places.
+const STYLE: Style = Style {
+    num: |v| whole((v * 1000.0).round() / 1000.0),
+    order: ORDER,
+};
 
 /// The order keys are written in, as the wiki and templates write them (turrets, overlays,
 /// guns); another key goes after.
@@ -387,95 +391,6 @@ const ORDER: &[&str] = &[
     "flame",
 ];
 
-fn ordered(t: &toml::Table) -> Vec<(&String, &toml::Value)> {
-    let mut out: Vec<(&String, &toml::Value)> = t.iter().collect();
-    out.sort_by_key(|(k, _)| ORDER.iter().position(|o| o == k).unwrap_or(ORDER.len()));
-    out
-}
-
-/// The same value, a whole float and an integer alike.
-fn same(a: &toml::Value, b: &toml::Value) -> bool {
-    use toml::Value::*;
-    match (a, b) {
-        (Integer(x), Float(y)) | (Float(y), Integer(x)) => (*x as f64 - y).abs() < 1e-9,
-        (Float(x), Float(y)) => (x - y).abs() < 1e-9,
-        (Array(x), Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
-        (Table(x), Table(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
-        }
-        _ => a == b,
-    }
-}
-
-fn read_value(v: &Value) -> Option<toml::Value> {
-    toml::from_str::<Wrap<toml::Value>>(&format!("v = {}", v.to_string().trim()))
-        .ok()
-        .map(|w| w.v)
-}
-
-/// An inline table made to hold `new`: keys it no longer has taken out, changed ones set in
-/// their place, new ones added at the end; a key left as it was keeps its writing.
-fn merge_inline(it: &mut InlineTable, new: &toml::Table) {
-    let gone: Vec<String> = it
-        .iter()
-        .map(|(k, _)| k.to_string())
-        .filter(|k| !new.contains_key(k))
-        .collect();
-    let mut reshaped = !gone.is_empty();
-    for k in gone {
-        it.remove(&k);
-    }
-    for (k, v) in ordered(new) {
-        match (it.get_mut(k), v) {
-            (Some(Value::InlineTable(sub)), toml::Value::Table(nt)) => merge_inline(sub, nt),
-            (Some(old), v) => {
-                if !read_value(old).is_some_and(|o| same(&o, v)) {
-                    let decor = old.decor().clone();
-                    *old = edit_value(v);
-                    *old.decor_mut() = decor;
-                }
-            }
-            (None, v) => {
-                it.insert(k, edit_value(v));
-                reshaped = true;
-            }
-        }
-    }
-    // Keys added or taken out: spaced as the rest of the file writes them.
-    if reshaped {
-        it.fmt();
-    }
-}
-
-/// The same for a table written as `[[...]]`.
-fn merge_table(t: &mut Table, new: &toml::Table) {
-    let gone: Vec<String> = t
-        .iter()
-        .map(|(k, _)| k.to_string())
-        .filter(|k| !new.contains_key(k))
-        .collect();
-    for k in gone {
-        t.remove(&k);
-    }
-    for (k, v) in ordered(new) {
-        match (t.get_mut(k), v) {
-            (Some(Item::Value(Value::InlineTable(sub))), toml::Value::Table(nt)) => {
-                merge_inline(sub, nt)
-            }
-            (Some(Item::Value(old)), v) => {
-                if !read_value(old).is_some_and(|o| same(&o, v)) {
-                    let decor = old.decor().clone();
-                    *old = edit_value(v);
-                    *old.decor_mut() = decor;
-                }
-            }
-            _ => {
-                t.insert(k, Item::Value(edit_value(v)));
-            }
-        }
-    }
-}
-
 fn as_table<T: Serialize>(def: &T) -> QmResult<toml::Table> {
     match toml::Value::try_from(def) {
         Ok(toml::Value::Table(t)) => Ok(t),
@@ -489,66 +404,17 @@ fn as_table<T: Serialize>(def: &T) -> QmResult<toml::Table> {
 /// Writes `key` (`turrets` or `overlays`) into the table as `items`: (its place in the list
 /// read, what it holds now), in order.
 fn write_list(t: &mut Table, key: &str, items: &[(Option<usize>, toml::Table)]) {
+    let value = |t: &toml::Table| toml::Value::Table(t.clone());
     match t.get_mut(key) {
-        Some(Item::ArrayOfTables(aot)) if !items.is_empty() => {
-            let old: Vec<Table> = aot.iter().cloned().collect();
-            // The file writes tables in the order of their places: each takes the next of the
-            // old places, and one more the last, so all stay under the same entry.
-            let mut places: Vec<isize> = old.iter().filter_map(Table::position).collect();
-            places.sort_unstable();
-            let mut out = ArrayOfTables::new();
-            for (n, (was, new)) in items.iter().enumerate() {
-                let mut table = was.and_then(|i| old.get(i).cloned()).unwrap_or_default();
-                merge_table(&mut table, new);
-                table.set_position(places.get(n).or(places.last()).copied());
-                out.push(table);
-            }
-            *aot = out;
-        }
-        Some(Item::Value(Value::Array(arr))) => {
-            let old: Vec<Value> = arr.iter().cloned().collect();
-            let lines = old.is_empty()
-                || old.iter().any(|v| {
-                    v.decor()
-                        .prefix()
-                        .and_then(|p| p.as_str())
-                        .is_some_and(|p| p.contains('\n'))
-                });
-            let mut out = Array::new();
-            for (was, new) in items {
-                let mut it = match was.and_then(|i| old.get(i)) {
-                    Some(Value::InlineTable(it)) => it.clone(),
-                    _ => InlineTable::new(),
-                };
-                let fresh = it.is_empty();
-                merge_inline(&mut it, new);
-                let mut v = Value::InlineTable(it);
-                if fresh {
-                    v.decor_mut().set_prefix(if lines { "\n  " } else { " " });
-                } else if let Some(Value::InlineTable(o)) = was.and_then(|i| old.get(i)) {
-                    *v.decor_mut() = o.decor().clone();
-                }
-                out.push_formatted(v);
-            }
-            if items.is_empty() {
-                out.set_trailing("");
-                out.set_trailing_comma(false);
-            } else if old.is_empty() {
-                out.set_trailing("\n");
-                out.set_trailing_comma(true);
-            } else {
-                out.set_trailing(arr.trailing().as_str().unwrap_or(""));
-                out.set_trailing_comma(arr.trailing_comma());
-            }
-            *out.decor_mut() = arr.decor().clone();
-            *arr = out;
+        Some(Item::ArrayOfTables(a)) if !items.is_empty() => merge_headed(a, items, &STYLE),
+        Some(Item::Value(Value::Array(a))) if !a.is_empty() && !items.is_empty() => {
+            let items: Vec<_> = items.iter().map(|(was, t)| (*was, value(t))).collect();
+            merge_array(a, &items, &STYLE);
         }
         _ => {
             let mut out = Array::new();
             for (_, new) in items {
-                let mut it = InlineTable::new();
-                merge_inline(&mut it, new);
-                let mut v = Value::InlineTable(it);
+                let mut v = edit_value(&value(new), &STYLE);
                 v.decor_mut().set_prefix("\n  ");
                 out.push_formatted(v);
             }
@@ -556,7 +422,7 @@ fn write_list(t: &mut Table, key: &str, items: &[(Option<usize>, toml::Table)]) 
                 out.set_trailing("\n");
                 out.set_trailing_comma(true);
             }
-            t.insert(key, Item::Value(Value::Array(out)));
+            put_item(t, key, Item::Value(Value::Array(out)));
         }
     }
 }
@@ -566,9 +432,10 @@ fn home_table<'a>(
     doc: &'a mut DocumentMut,
     home: &Home,
     tag: &str,
+    file: &str,
 ) -> Result<&'a mut Table, String> {
     match home {
-        Home::Qm(key) => {
+        Home::Qm(key, _) => {
             let root = doc.as_table_mut();
             if !root.contains_key("vehicles") {
                 let mut v = Table::new();
@@ -578,14 +445,14 @@ fn home_table<'a>(
             let vehicles = root
                 .get_mut("vehicles")
                 .and_then(Item::as_table_mut)
-                .ok_or("qm.toml's vehicles is not a table [vehicles.<tag>].")?;
+                .ok_or_else(|| format!("{file}'s vehicles is not a table [vehicles.<tag>]."))?;
             if !vehicles.contains_key(key) {
                 vehicles.insert(key, Item::Table(Table::new()));
             }
             vehicles
                 .get_mut(key)
                 .and_then(Item::as_table_mut)
-                .ok_or_else(|| format!("qm.toml's vehicles.{key} is not a table."))
+                .ok_or_else(|| format!("{file}'s vehicles.{key} is not a table."))
         }
         Home::Faction | Home::Variant(_) => {
             let v = match home {
@@ -614,18 +481,27 @@ fn invalid(msg: impl Into<String>) -> QmError {
 }
 
 impl Service {
-    /// Writes a vehicle's edited turrets and overlays back where each list came from.
+    /// Writes a vehicle's edited turrets and overlays back where each list came from. `Conflict`
+    /// when one of its files changed since `expected_hash`.
     pub fn engine_vehicle_save(
         &self,
         folder: &str,
         tag: &str,
         variant: Option<String>,
         edits: VehicleEdits,
+        expected_hash: Option<&str>,
     ) -> QmResult<VehicleSaved> {
         self.ensure_no_install()?;
         let side = vanilla::vehicle_side(tag)
             .ok_or_else(|| invalid(format!("'{tag}' is not a game vehicle.")))?;
         let dir = self.engine_project_dir(folder)?;
+        let root = root_patch_file(&dir);
+        check_hash(
+            &files_hash(&dir),
+            expected_hash,
+            &format!("{root} or faction.toml"),
+        )?;
+        patch_tables(&dir, "vehicles").map_err(invalid)?;
         let (turrets, overlays, _, _) = written_lists(&dir, tag, side.as_str(), variant.as_deref());
         let mut warnings = Vec::new();
         let mut errors = Vec::new();
@@ -671,24 +547,25 @@ impl Service {
         }
         let mut written = Vec::new();
         let mut features = Vec::new();
-        for file in ["qm.toml", "faction.toml"] {
+        let files: std::collections::BTreeSet<&str> = lists.iter().map(|l| l.home.file()).collect();
+        for file in files {
             let mine: Vec<&ToWrite> = lists.iter().filter(|l| l.home.file() == file).collect();
-            if mine.is_empty() {
-                continue;
-            }
             let (mut doc, crlf, bom) = match read_doc(&dir, file)? {
                 Some(d) => d,
-                None if file == "qm.toml" => (DocumentMut::new(), true, false),
+                None if file == root => {
+                    let new = with_manifest(&dir, "").parse::<DocumentMut>();
+                    (new.map_err(|e| invalid(e.to_string()))?, true, false)
+                }
                 None => return Err(invalid("The mod has no faction.toml.")),
             };
             for l in mine {
-                let t = home_table(&mut doc, &l.home, tag).map_err(invalid)?;
+                let t = home_table(&mut doc, &l.home, tag, file).map_err(invalid)?;
                 write_list(t, l.key, &l.items);
                 written.push(format!("{} to {}", l.key, l.home.words(tag)));
                 if !l.items.is_empty() {
                     features.push(l.feature);
                 }
-                if matches!(l.home, Home::Qm(_)) {
+                if matches!(l.home, Home::Qm(..)) {
                     features.push("vehicles");
                 }
             }
@@ -713,179 +590,33 @@ impl Service {
                 added.join(" and ")
             ));
         }
-        Ok(VehicleSaved { message, warnings })
+        Ok(VehicleSaved {
+            message,
+            warnings,
+            hash: files_hash(&dir),
+        })
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    const FACTION: &str = r#"[[faction]]
-side = "allied"
-
-[[faction.vehicles]]
-reskin = "sherman"
-turrets = [
-  # The cupola.
-  { id = "cmdr", parent = "turret", offset = [-27, -14], aims = "target", range = 900 },
-  # Its gun.
-  { id = "mg", parent = "cmdr", gun = { burst = [4, 8], muzzle = [9, 61] } },
-]
-
-[[faction.vehicle_variants]]
-of = "sherman"
-id = "worn"
-turrets = []
-"#;
-
-    fn items(defs: &[(Option<usize>, TurretDef)]) -> Vec<(Option<usize>, toml::Table)> {
-        defs.iter()
-            .map(|(w, d)| (*w, as_table(d).unwrap()))
-            .collect()
-    }
-
-    fn read(doc: &DocumentMut, path: &[Seg]) -> Vec<TurretDef> {
-        list_in(table_at(doc.as_table(), path).unwrap(), "turrets")
-            .unwrap()
-            .unwrap()
-    }
-
-    /// The faction's entry is found inside a [[faction]] block; a changed key is set in place,
-    /// an untouched turret keeps its comment and writing, and a new one goes at the end.
     #[test]
-    fn a_turret_list_is_edited_in_place() {
-        let mut doc = FACTION.parse::<DocumentMut>().unwrap();
-        let path = faction_entry(&doc, "sherman", None).unwrap().unwrap();
-        let mut defs = read(&doc, &path);
-        assert_eq!(defs.len(), 2);
-        defs[0].arc = Some([-90.0, 45.5]);
-        defs[0].range = None;
-        let new = TurretDef {
-            id: "bow".into(),
-            offset: Some([20.0, 58.0]),
-            ..TurretDef::default()
-        };
-        let t = table_at_mut(doc.as_table_mut(), &path).unwrap();
-        write_list(
-            t,
-            "turrets",
-            &items(&[
-                (Some(0), defs[0].clone()),
-                (Some(1), defs[1].clone()),
-                (None, new),
-            ]),
+    fn a_turrets_own_tables_stay_with_it() {
+        let file = "[vehicles.tiger]\n\n# Bow.\n[[vehicles.tiger.turrets]]\nid = \"bow\"\n\n# Its gun.\n[vehicles.tiger.turrets.gun]\nburst = [3, 6] # short\n\n# Cupola.\n[[vehicles.tiger.turrets]]\nid = \"cupola\"\n\n[vehicles.panther]\nfixed_gun = true\n";
+        let mut doc = file.parse::<DocumentMut>().unwrap();
+        let new = |t: &str| toml::from_str::<toml::Table>(t).unwrap();
+        let items = [
+            (Some(1), new("id = \"cupola\"")),
+            (Some(0), new("id = \"bow\"\ngun = { burst = [3, 8] }")),
+        ];
+        let t = doc["vehicles"]["tiger"].as_table_mut().unwrap();
+        write_list(t, "turrets", &items);
+        assert_eq!(
+            doc.to_string(),
+            "[vehicles.tiger]\n\n# Cupola.\n[[vehicles.tiger.turrets]]\nid = \"cupola\"\n\n# Bow.\n[[vehicles.tiger.turrets]]\nid = \"bow\"\n\n# Its gun.\n[vehicles.tiger.turrets.gun]\nburst = [3, 8] # short\n\n[vehicles.panther]\nfixed_gun = true\n"
         );
-        let text = doc.to_string();
-        assert!(
-            text.contains("  # The cupola.\n  { id = \"cmdr\", parent = \"turret\", offset = [-27, -14], aims = \"target\", arc = [-90, 45.5] },"),
-            "{text}"
-        );
-        assert!(
-            text.contains("  # Its gun.\n  { id = \"mg\", parent = \"cmdr\", gun = { burst = [4, 8], muzzle = [9, 61] } },"),
-            "{text}"
-        );
-        assert!(
-            text.contains("  { id = \"bow\", offset = [20, 58] },\n]"),
-            "{text}"
-        );
-        let doc2 = text.parse::<DocumentMut>().unwrap();
-        let back = read(&doc2, &path);
-        assert_eq!(back[0].arc, Some([-90.0, 45.5]));
-        assert_eq!(back[2].id, "bow");
-        // The variant's empty list takes a first turret on lines of its own.
-        let vpath = faction_entry(&doc2, "sherman", Some("worn"))
-            .unwrap()
-            .unwrap();
-        let mut doc3 = doc2.clone();
-        write_list(
-            table_at_mut(doc3.as_table_mut(), &vpath).unwrap(),
-            "turrets",
-            &items(&[(None, back[0].clone())]),
-        );
-        assert!(
-            doc3.to_string().contains("turrets = [\n  { id = \"cmdr\""),
-            "{}",
-            doc3
-        );
-    }
-
-    /// Reordered and one taken out: the order written is the order given.
-    #[test]
-    fn turrets_reorder_and_go() {
-        let mut doc = FACTION.parse::<DocumentMut>().unwrap();
-        let path = faction_entry(&doc, "sherman", None).unwrap().unwrap();
-        let defs = read(&doc, &path);
-        let t = table_at_mut(doc.as_table_mut(), &path).unwrap();
-        write_list(t, "turrets", &items(&[(Some(1), defs[1].clone())]));
-        let text = doc.to_string();
-        assert!(!text.contains("cmdr\", parent"), "{text}");
-        assert!(text.contains("# Its gun."), "{text}");
-    }
-
-    /// In qm.toml a table [vehicles.<tag>] is made for a vehicle that has none.
-    #[test]
-    fn qm_toml_takes_a_new_vehicle_table() {
-        let mut doc = "[manifest]\nversion = \"1.0.0\"\n"
-            .parse::<DocumentMut>()
-            .unwrap();
-        let t = home_table(&mut doc, &Home::Qm("puma".into()), "puma").unwrap();
-        let def = TurretDef {
-            id: "launcher".into(),
-            parent: Some("turret".into()),
-            ..TurretDef::default()
-        };
-        write_list(t, "turrets", &items(&[(None, def)]));
-        let text = doc.to_string();
-        assert!(
-            text.contains(
-                "[vehicles.puma]\nturrets = [\n  { id = \"launcher\", parent = \"turret\" },\n]"
-            ),
-            "{text}"
-        );
-        assert!(!text.contains("[vehicles]\n"), "{text}");
-    }
-
-    /// Turrets written as [[...turrets]] tables: a new one goes under the same vehicle, not
-    /// at the end of the file, where it would belong to another.
-    #[test]
-    fn a_new_table_turret_stays_under_its_vehicle() {
-        let mut doc = "[vehicles.puma]\n\n[[vehicles.puma.turrets]]\nid = \"a\"\n\n[[vehicles.puma.turrets]]\nid = \"b\" # the second\n\n[vehicles.jeep]\ndeflect = 10\n"
-            .parse::<DocumentMut>()
-            .unwrap();
-        let t = home_table(&mut doc, &Home::Qm("puma".into()), "puma").unwrap();
-        let def = |id: &str| TurretDef {
-            id: id.into(),
-            ..TurretDef::default()
-        };
-        write_list(
-            t,
-            "turrets",
-            &items(&[(Some(1), def("b")), (None, def("c")), (Some(0), def("a"))]),
-        );
-        let text = doc.to_string();
-        let at = |s: &str| text.find(s).unwrap_or(usize::MAX);
-        assert!(at("id = \"b\" # the second") < at("id = \"c\""), "{text}");
-        assert!(at("id = \"c\"") < at("[vehicles.jeep]"), "{text}");
-        let back: toml::Table = toml::from_str(&text).unwrap();
-        let ids: Vec<&str> = back["vehicles"]["puma"]["turrets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, ["b", "c", "a"]);
-    }
-
-    /// Two entries for one vehicle: the editor says so rather than guess.
-    #[test]
-    fn two_entries_for_one_vehicle_are_refused() {
-        let doc = format!(
-            "{FACTION}\n[[faction]]\nside = \"axis\"\n[[faction.vehicles]]\nreskin = \"sherman\"\n"
-        )
-        .parse::<DocumentMut>()
-        .unwrap();
-        assert!(faction_entry(&doc, "sherman", None).is_err());
     }
 }

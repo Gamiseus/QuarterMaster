@@ -5,9 +5,12 @@
 #   tools\sync-site.ps1            copy whatever changed, then commit the site repository
 #   tools\sync-site.ps1 -Check     only say whether the copies are current (exit code 1 if not)
 #   tools\sync-site.ps1 -Site DIR  use a site repository somewhere else
+#
+# Every build runs it with -Quiet, which says nothing where there is no site repository.
 param(
     [string]$Site,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Quiet
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
@@ -25,6 +28,7 @@ if (-not $Site -or -not (Test-Path $Site)) {
         Write-Host "The site repository is not next to this workspace; nothing to check."
         exit 0
     }
+    if ($Quiet) { exit 0 }
     Write-Host "The site repository was not found. Pass -Site <folder>."
     exit 1
 }
@@ -41,6 +45,7 @@ foreach ($schema in Get-ChildItem (Join-Path $root "schemas") -Filter *.json | S
 $stale = @()
 foreach ($f in $files) {
     if (-not (Test-Path $f.From)) {
+        if ($Quiet) { exit 0 }
         Write-Host "Missing: $($f.From)"
         exit 1
     }
@@ -55,7 +60,7 @@ foreach ($f in $files) {
 }
 
 if ($stale.Count -eq 0) {
-    Write-Host "The site's content is current."
+    if (-not $Quiet) { Write-Host "The site's content is current." }
     exit 0
 }
 if ($Check) {

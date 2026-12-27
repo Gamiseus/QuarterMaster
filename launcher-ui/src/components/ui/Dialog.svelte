@@ -16,7 +16,6 @@
     description?: string;
     /** Action row, usually Buttons. */
     footer?: Snippet;
-    corners?: boolean;
     /** "first" focuses the first control in the body on open; "content" focuses the dialog itself. Never Close. */
     initialFocus?: "first" | "content";
     /** "lg" widens the dialog to --qm-dialog-lg; "xl" to --qm-dialog-xl and most of the window's
@@ -35,7 +34,6 @@
     title,
     description,
     footer,
-    corners = true,
     initialFocus = "first",
     size = "md",
     dismissible = true,
@@ -163,7 +161,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <dialog
     bind:this={content}
-    class={["qm-dialog", `qm-dialog-${size}`, { "qm-corners": corners }]}
+    class={["qm-dialog", `qm-dialog-${size}`]}
     style:pointer-events="auto"
     tabindex={-1}
     aria-labelledby="{uid}-title"
@@ -196,25 +194,28 @@
 <style>
   /* The dialog is portalled out of this component, so its rules are global. */
   :global(.qm-dialog::backdrop) {
-    background: color-mix(in srgb, var(--qm-canvas) 70%, transparent);
+    background: var(--qm-shade);
   }
 
   :global(.qm-dialog) {
+    --width: min(var(--want, var(--qm-dialog-md)), 100vw - var(--qm-notice-w, var(--qm-space-3)) - var(--qm-space-3));
     top: 50%;
-    left: 50%;
+    left: max((100vw - var(--width)) / 2, var(--qm-notice-w, var(--qm-space-3)));
     flex-direction: column;
     gap: var(--qm-space-3);
-    width: min(calc(var(--qm-detail-w) * 1.5), calc(100vw - var(--qm-space-6)));
+    width: var(--width);
     max-width: none;
     max-height: calc(100vh - var(--qm-space-6));
     margin: 0;
-    padding: var(--qm-space-5);
+    padding: 0;
     overflow: visible;
-    transform: translate(-50%, -50%);
-    border: 1px solid var(--qm-border);
+    transform: translateY(-50%);
+    border: 1px solid var(--qm-menu-edge);
     border-radius: var(--qm-radius-lg);
     background: var(--qm-popover);
     color: var(--qm-text);
+    /* Fields stand out from the dialog as they do from the page. */
+    --qm-field: var(--qm-canvas);
   }
 
   /* Only while open: an author display would override the browser's hiding of a closed dialog. */
@@ -223,11 +224,11 @@
   }
 
   :global(.qm-dialog.qm-dialog-lg) {
-    width: min(var(--qm-dialog-lg), calc(100vw - var(--qm-space-6)));
+    --want: var(--qm-dialog-lg);
   }
 
   :global(.qm-dialog.qm-dialog-xl) {
-    width: min(var(--qm-dialog-xl), calc(100vw - var(--qm-space-6)));
+    --want: var(--qm-dialog-xl);
     height: min(52rem, calc(100vh - var(--qm-space-6)));
   }
 
@@ -245,33 +246,58 @@
 
   .head {
     display: flex;
-    align-items: center;
+    flex: none;
+    align-items: flex-start;
     justify-content: space-between;
     gap: var(--qm-space-3);
+    padding: var(--qm-space-3) var(--qm-space-5);
+    border-bottom: 1px solid var(--qm-border);
+  }
+
+  .head > h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .head > :global(:last-child) {
+    margin: -2px -6px 0 0;
   }
 
   :global(.qm-dialog-title) {
-    margin: 0;
-    font-family: var(--qm-font-stencil);
-    font-size: var(--qm-text-16);
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-family: var(--qm-font-display);
+    font-size: var(--qm-text-20);
+    line-height: 1.25;
   }
 
   :global(.qm-dialog-description) {
+    flex: none;
     margin: 0;
+    padding: 0 var(--qm-space-5);
     color: var(--qm-text-muted);
     font-size: var(--qm-text-13);
+    overflow-wrap: anywhere;
+  }
+
+  :global(.qm-dialog-description:last-child) {
+    padding-bottom: var(--qm-space-5);
   }
 
   .body {
+    padding: 2px var(--qm-space-5);
     overflow: auto;
+  }
+
+  .body:last-child {
+    padding-bottom: var(--qm-space-5);
   }
 
   .footer {
     display: flex;
+    flex: none;
+    flex-wrap: wrap;
     justify-content: flex-end;
-    gap: var(--qm-space-2);
+    gap: 6px;
+    padding: var(--qm-space-3) var(--qm-space-5);
+    border-top: 1px solid var(--qm-border);
   }
 </style>

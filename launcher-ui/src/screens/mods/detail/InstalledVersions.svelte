@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
-  import { Button, ConfirmDialog } from "../../../components/ui";
+  import { Button, ConfirmDialog, Section } from "../../../components/ui";
   import { call } from "../../../lib/api";
   import { commands, type ModSummary } from "../../../lib/bindings";
   import { installs } from "../../../lib/stores/installs.svelte";
@@ -30,8 +30,7 @@
   }
 </script>
 
-<div class="versions" data-testid="installed-versions">
-  <span class="label">{t("mods.installed_versions.installed_versions")}</span>
+<Section title={t("mods.installed_versions.installed_versions")} description={t("mods.installed_versions.pick_the_version_a_profile")} flush data-testid="installed-versions">
   <ul aria-label={t("mods.installed_versions.of", { name: summary.name })}>
     {#each summary.installed_versions as v (v)}
       <li>
@@ -45,8 +44,7 @@
       </li>
     {/each}
   </ul>
-  <span class="qm-muted help">{t("mods.installed_versions.pick_the_version_a_profile")}</span>
-</div>
+</Section>
 
 <ConfirmDialog
   bind:open={confirmOpen}
@@ -57,22 +55,9 @@
 />
 
 <style>
-  .versions {
-    display: flex;
-    flex-direction: column;
-    gap: var(--qm-space-1);
-  }
-
-  .label {
-    font-size: var(--qm-text-12);
-    color: var(--qm-text-muted);
-  }
-
   ul {
     margin: 0;
     padding: 0;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
     list-style: none;
   }
 
@@ -80,8 +65,8 @@
     display: flex;
     align-items: center;
     gap: var(--qm-space-3);
-    min-height: 32px;
-    padding: 0 var(--qm-space-1) 0 var(--qm-space-2);
+    min-height: calc(var(--qm-row-h) + 6px);
+    padding: 3px var(--qm-space-3);
   }
 
   li + li {
@@ -100,9 +85,5 @@
 
   li :global(button) {
     margin-left: auto;
-  }
-
-  .help {
-    font-size: var(--qm-text-12);
   }
 </style>

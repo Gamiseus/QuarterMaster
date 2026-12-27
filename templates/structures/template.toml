@@ -5,7 +5,7 @@ section = "Structures: `structures.toml`"
 summary = "Walls with a window and a door in the game's church, its altar and a pew, and a broken wall in its ruins, without Lua: sight through the window and door only, cover under the window against shooters outside, cover beside the altar and the pew, and cover either side of the ruins' wall."
 open = "structures.toml"
 aliases = ["structure", "buildings", "walls", "cover-zones"]
-try_next = ["Open structures.toml in the Mod Engine's Structures view and drag the walls onto the church's picture.", "Shut the door: sight = false on the east door.", "Stone that rifles don't go through: resist = 20 on the cover under the north window.", "Ruins that only count once destroyed: when = \"destroyed\" on a zone of the church."]
+try_next = ["Open structures.toml in QM Engine's Structures view and drag the walls onto the church's picture.", "Shut the door: sight = false on the east door.", "Stone that rifles don't go through: resist = 20 on the cover under the north window.", "Ruins that only count once destroyed: when = \"destroyed\" on a zone of the church."]
 [[examples]]
 section = "Structures: `structures.toml`"
 block = 1

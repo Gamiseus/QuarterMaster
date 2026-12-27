@@ -1,4 +1,4 @@
-//! The Mod Engine's map editor. A map type of the mod's `qm.toml` is read as the editor holds it
+//! QM Engine's map editor. A map type of the mod's `qm.toml` is read as the editor holds it
 //! (JSON) and saved back in place with `toml_edit`: keys left as they were keep their comments
 //! and form, changed ones are written anew, dropped ones go; groups and their children stay
 //! tables of their own, the rest is written inline. (The editor's panels read the qm.toml
@@ -7,8 +7,10 @@
 //! (`engine/map-groups`), which a mod never refers to: adding one copies it, images and all.
 
 use crate::error::{ErrorKind, QmError, QmResult};
-use crate::ops::engine::{encode_text, write_atomic};
+use crate::ops::engine::{encode_text, patch_file_of, write_atomic};
 use crate::ops::sprite_lineup::SpriteItem;
+use crate::ops::studio::with_manifest;
+use crate::ops::toml_merge::{set_item, split_head, with_head, PLAIN};
 use crate::Service;
 use qm_schema::faction::maps::MapTypeDef;
 use serde::{Deserialize, Serialize};
@@ -90,60 +92,12 @@ pub(crate) fn json_to_toml(json: &str) -> QmResult<toml::Value> {
     toml::Value::try_from(v).map_err(|e| invalid(format!("The map type can't be written: {e}")))
 }
 
-/// A value written inline, as a key's value.
-fn inline(v: &toml::Value) -> toml_edit::Value {
-    match v {
-        toml::Value::String(s) => s.as_str().into(),
-        toml::Value::Integer(i) => (*i).into(),
-        toml::Value::Float(f) => (*f).into(),
-        toml::Value::Boolean(b) => (*b).into(),
-        toml::Value::Datetime(d) => d.to_string().into(),
-        toml::Value::Array(a) => {
-            let mut out = toml_edit::Array::new();
-            for x in a {
-                out.push(inline(x));
-            }
-            toml_edit::Value::Array(out)
-        }
-        toml::Value::Table(t) => {
-            let mut out = InlineTable::new();
-            for (k, x) in t {
-                out.insert(k, inline(x));
-            }
-            toml_edit::Value::InlineTable(out)
-        }
-    }
-}
-
-/// What an item holds, to tell whether a key changed.
-fn value_of(item: &Item) -> Option<toml::Value> {
-    let text = match item {
-        Item::Value(v) => format!("v = {v}"),
-        Item::Table(t) => {
-            let mut d = DocumentMut::new();
-            d.insert("v", Item::Table(t.clone()));
-            d.to_string()
-        }
-        Item::ArrayOfTables(a) => {
-            let mut d = DocumentMut::new();
-            d.insert("v", Item::ArrayOfTables(a.clone()));
-            d.to_string()
-        }
-        Item::None => return None,
-    };
-    toml::from_str::<toml::Table>(&text)
-        .ok()
-        .and_then(|mut t| t.remove("v"))
-}
-
-/// Where a table sits: a map type, a group container (`groups`, `children`), a group, or a
-/// headed list's entry.
+/// Where a table sits: a map type, a group container (`groups`, `children`) or a group.
 #[derive(Clone, Copy, PartialEq)]
 enum Level {
     MapType,
     Groups,
     Group,
-    Row,
 }
 
 /// `new` into `t`: unchanged keys stay as written, changed ones are written anew, the rest go.
@@ -161,9 +115,9 @@ fn merge(t: &mut Table, new: &toml::Table, level: Level) {
             Level::MapType => k == "groups",
             Level::Groups => true,
             Level::Group => k == "children",
-            Level::Row => false,
         };
-        if let (true, toml::Value::Table(nt)) = (as_table, v) {
+        let inline = t.get(k).is_some_and(Item::is_value);
+        if let (true, toml::Value::Table(nt)) = (as_table && !inline, v) {
             let inner = match level {
                 Level::Groups => Level::Group,
                 _ => Level::Groups,
@@ -179,62 +133,57 @@ fn merge(t: &mut Table, new: &toml::Table, level: Level) {
             }
             continue;
         }
-        if t.get(k).and_then(value_of).as_ref() == Some(v) {
-            continue;
+        // Areas read best one to a header; a list written otherwise in the file stays so.
+        if level == Level::MapType && k == "areas" && !t.contains_key(k) {
+            t.insert(k, Item::ArrayOfTables(ArrayOfTables::new()));
         }
-        // Areas read best one to a header; a list written so in the file stays so.
-        let headed = matches!(t.get(k), Some(Item::ArrayOfTables(_)))
-            || (level == Level::MapType && k == "areas");
-        if let (true, Some(rows)) = (headed, tables(v)) {
-            let was = match t.remove(k) {
-                Some(Item::ArrayOfTables(a)) => a,
-                _ => ArrayOfTables::new(),
-            };
-            let mut out = ArrayOfTables::new();
-            for (i, row) in rows.into_iter().enumerate() {
-                // Each keeps its comments and what of it did not change.
-                let mut one = was.get(i).cloned().unwrap_or_default();
-                merge(&mut one, row, Level::Row);
-                out.push(one);
-            }
-            t.insert(k, Item::ArrayOfTables(out));
-            continue;
-        }
-        t.insert(k, Item::Value(inline(v)));
+        set_item(t, k, v, &PLAIN);
     }
 }
 
-/// A list of tables, one at least.
-fn tables(v: &toml::Value) -> Option<Vec<&toml::Table>> {
-    let rows = v.as_array()?;
-    (!rows.is_empty())
-        .then(|| rows.iter().map(|r| r.as_table()).collect())
-        .flatten()
-}
-
-fn read_text(path: &Path) -> QmResult<Option<(String, bool, bool)>> {
-    match std::fs::read(path) {
+fn read_text(dir: &Path, name: &str) -> QmResult<Option<(String, bool, bool)>> {
+    match std::fs::read(dir.join(name)) {
         Ok(bytes) => {
-            let f = crate::ops::engine::decode_text("qm.toml", &bytes)?;
+            let f = crate::ops::engine::decode_text(name, &bytes)?;
             Ok(Some((f.text, f.crlf, f.bom)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(QmError::new(
             ErrorKind::Io,
-            format!("qm.toml could not be read: {e}"),
+            format!("{name} could not be read: {e}"),
         )),
     }
+}
+
+/// Changes a patch file in place, and writes it when `change` says it did something.
+fn edit_file(
+    dir: &Path,
+    name: &str,
+    change: impl FnOnce(&mut DocumentMut) -> bool,
+) -> QmResult<bool> {
+    let Some((text, crlf, bom)) = read_text(dir, name)? else {
+        return Ok(false);
+    };
+    let (head, rest) = split_head(&text);
+    let mut doc = rest
+        .parse::<DocumentMut>()
+        .map_err(|e| invalid(format!("{name} has a mistake: {}", e.message())))?;
+    let changed = change(&mut doc);
+    if changed {
+        let text = with_head(head, &doc.to_string());
+        write_atomic(&dir.join(name), &encode_text(&text, crlf, bom))?;
+    }
+    Ok(changed)
 }
 
 impl Service {
     /// A map type of workspace mod `folder`'s `qm.toml`, as JSON.
     pub fn engine_map_type_get(&self, folder: &str, key: &str) -> QmResult<MapTypeDoc> {
         let dir = self.engine_project_dir(folder)?;
-        let text = read_text(&dir.join("qm.toml"))?
-            .map(|t| t.0)
-            .unwrap_or_default();
+        let name = patch_file_of(&dir, "map_types", key)?;
+        let text = read_text(&dir, &name)?.map(|t| t.0).unwrap_or_default();
         let table: toml::Table = toml::from_str(&text)
-            .map_err(|e| invalid(format!("qm.toml has a mistake: {}", e.message())))?;
+            .map_err(|e| invalid(format!("{name} has a mistake: {}", e.message())))?;
         let found = table.get("map_types").and_then(|m| m.get(key)).cloned();
         let json = match &found {
             Some(v) => serde_json::to_string(v)
@@ -290,11 +239,13 @@ impl Service {
         if !errors.is_empty() {
             return Err(invalid(format!("Not saved: {}", errors.join(" "))));
         }
-        let path = dir.join("qm.toml");
-        let (text, crlf, bom) = read_text(&path)?.unwrap_or_else(|| (String::new(), true, false));
+        let name = patch_file_of(&dir, "map_types", key)?;
+        let list_file = patch_file_of(&dir, "map", "types")?;
+        let (text, crlf, bom) =
+            read_text(&dir, &name)?.unwrap_or_else(|| (with_manifest(&dir, ""), true, false));
         let mut doc = text
             .parse::<DocumentMut>()
-            .map_err(|e| invalid(format!("qm.toml has a mistake: {}", e.message())))?;
+            .map_err(|e| invalid(format!("{name} has a mistake: {}", e.message())))?;
         if !doc.contains_key("map_types") {
             let mut t = Table::new();
             t.set_implicit(true);
@@ -302,7 +253,7 @@ impl Service {
         }
         let types = doc["map_types"]
             .as_table_mut()
-            .ok_or_else(|| invalid("qm.toml's map_types is not a table."))?;
+            .ok_or_else(|| invalid(format!("{name}'s map_types is not a table.")))?;
         if !types.get(key).is_some_and(|i| i.is_table()) {
             types.insert(key, Item::Table(Table::new()));
         }
@@ -310,8 +261,11 @@ impl Service {
             .as_table_mut()
             .ok_or_else(|| invalid("not a table"))?;
         merge(t, &new, Level::MapType);
-        let listed = fight_on && list_in_map(&mut doc, key);
-        write_atomic(&path, &encode_text(&doc.to_string(), crlf, bom))?;
+        let mut listed = fight_on && list_file == name && list_in_map(&mut doc, key);
+        write_atomic(&dir.join(&name), &encode_text(&doc.to_string(), crlf, bom))?;
+        if fight_on && list_file != name {
+            listed = edit_file(&dir, &list_file, |doc| list_in_map(doc, key))?;
+        }
         let mut added = Vec::new();
         for f in qm_schema::faction::maps::map_type_features(&def) {
             if crate::ops::studio::add_feature(&dir, f)? {
@@ -335,53 +289,28 @@ impl Service {
             return Err(invalid("A map type's key is letters, digits and _."));
         }
         let dir = self.engine_project_dir(folder)?;
-        let path = dir.join("qm.toml");
-        let Some((text, crlf, bom)) = read_text(&path)? else {
-            return Err(QmError::new(ErrorKind::NotFound, "The mod has no qm.toml."));
-        };
-        let mut doc = text
-            .parse::<DocumentMut>()
-            .map_err(|e| invalid(format!("qm.toml has a mistake: {}", e.message())))?;
-        let gone = doc
-            .get_mut("map_types")
-            .and_then(|m| m.as_table_mut())
-            .and_then(|m| m.remove(key))
-            .is_some();
+        let name = patch_file_of(&dir, "map_types", key)?;
+        let list_file = patch_file_of(&dir, "map", "types")?;
+        // Left with none, [map_types], [map] types and then [map] go too, as they were before.
+        let gone = edit_file(&dir, &name, |doc| {
+            let types = doc.get_mut("map_types").and_then(|m| m.as_table_mut());
+            let Some(types) = types.filter(|m| m.contains_key(key)) else {
+                return false;
+            };
+            types.remove(key);
+            if types.is_empty() {
+                doc.remove("map_types");
+            }
+            true
+        })?;
         if !gone {
             return Err(QmError::new(
                 ErrorKind::NotFound,
-                format!("qm.toml has no map type {key}."),
+                format!("{name} has no map type {key}."),
             ));
         }
-        // Left with none, [map_types], [map] types and then [map] go too, as they were before.
-        if doc
-            .get("map_types")
-            .and_then(|m| m.as_table())
-            .is_some_and(|m| m.is_empty())
-        {
-            doc.remove("map_types");
-        }
-        if let Some(map) = doc.get_mut("map").and_then(|m| m.as_table_mut()) {
-            let mut emptied = false;
-            if let Some(list) = map.get_mut("types").and_then(|t| t.as_array_mut()) {
-                let before = list.len();
-                list.retain(|e| {
-                    e.as_inline_table()
-                        .and_then(|t| t.get("type"))
-                        .and_then(|v| v.as_str())
-                        != Some(key)
-                });
-                emptied = list.is_empty() && before > 0;
-            }
-            if emptied {
-                map.remove("types");
-            }
-            if emptied && map.is_empty() {
-                doc.remove("map");
-            }
-        }
-        write_atomic(&path, &encode_text(&doc.to_string(), crlf, bom))?;
-        Ok(format!("Took the map type {key} out of qm.toml."))
+        edit_file(&dir, &list_file, |doc| unlist_in_map(doc, key))?;
+        Ok(format!("Took the map type {key} out of {name}."))
     }
 
     /// The pieces a group member can be: the game's map objects with their first image, its
@@ -582,6 +511,31 @@ fn list_in_map(doc: &mut DocumentMut, key: &str) -> bool {
     true
 }
 
+/// Takes `key` out of `[map] types`; false when it is not in it.
+fn unlist_in_map(doc: &mut DocumentMut, key: &str) -> bool {
+    let Some(map) = doc.get_mut("map").and_then(|m| m.as_table_mut()) else {
+        return false;
+    };
+    let Some(list) = map.get_mut("types").and_then(|t| t.as_array_mut()) else {
+        return false;
+    };
+    let before = list.len();
+    list.retain(|e| {
+        e.as_inline_table()
+            .and_then(|t| t.get("type"))
+            .and_then(|v| v.as_str())
+            != Some(key)
+    });
+    let changed = list.len() != before;
+    if changed && list.is_empty() {
+        map.remove("types");
+        if map.is_empty() {
+            doc.remove("map");
+        }
+    }
+    changed
+}
+
 /// The mod's image files under `dir` (its `.png` and the like), as paths from `root`.
 fn collect_images(root: &Path, dir: &Path, out: &mut Vec<String>) {
     let Ok(read) = std::fs::read_dir(dir) else {
@@ -634,84 +588,28 @@ fn rewrite_images(v: &mut toml::Value, f: &mut dyn FnMut(&str) -> Option<String>
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    /// Saving keeps what didn't change as written, comments too, and writes groups as tables.
     #[test]
-    fn a_saved_map_type_keeps_its_comments() {
-        let text = "# the mod\n[map_types.woods]\nlength = 9000   # long\ntrees = 40\n\n[map_types.woods.groups.pines]\nmembers = [{ tree = 9 }]\ncount = 50 # many\n";
-        let mut doc: DocumentMut = text.parse().unwrap();
-        let new: toml::Table = toml::from_str(
-            "length = 9000\nrocks = 5\n[groups.pines]\nmembers = [{ tree = 9 }]\ncount = 60\n[groups.oaks]\nmembers = [{ tree = 2 }]\narea = { from = 1000 }\n",
+    fn a_saved_map_type_keeps_what_was_not_changed() {
+        let file = "[woods]\nname = \"Woods\"\nscale = 1.0 # full size\n\n# The village.\n[[woods.areas]]\nname = \"village\"\nfrom = 5000\n\n# The bog.\n[[woods.areas]]\nkind = \"bog\" # wet\nradius = 90\n\n[woods.groups.trees]\ndensity = 4   # for each 1000\nmembers = [ # what grows\n  { tree = 2, weight = 1.0 }, # oak\n  # Tall ones.\n  { tree = 9 }, # pine\n]\n";
+        let mut doc = file.parse::<DocumentMut>().unwrap();
+        // As the interface sends it: 1 for 1.0. The village goes, the oak and the density change.
+        let new = json_to_toml(
+            r#"{ "name": "Forest", "scale": 1, "areas": [{ "kind": "bog", "radius": 95 }],
+                "groups": { "trees": { "density": 6, "members": [{ "tree": 9 }, { "tree": 2, "weight": 3 }] } } }"#,
         )
         .unwrap();
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        let out = doc.to_string();
-        assert!(out.contains("length = 9000   # long"), "{out}");
-        assert!(!out.contains("trees = 40"), "{out}");
-        assert!(out.contains("rocks = 5"), "{out}");
-        assert!(out.contains("[map_types.woods.groups.pines]"), "{out}");
-        assert!(out.contains("count = 60"), "{out}");
-        assert!(out.contains("[map_types.woods.groups.oaks]"), "{out}");
-        assert!(out.contains("area = { from = 1000 }"), "{out}");
-        assert!(!out.contains("[map_types.woods.groups]\n"), "{out}");
-        let again: toml::Table = toml::from_str(&out).unwrap();
-        assert_eq!(
-            again["map_types"]["woods"]["groups"]["oaks"]["members"][0]["tree"].as_integer(),
-            Some(2)
+        merge(
+            doc["woods"].as_table_mut().unwrap(),
+            new.as_table().unwrap(),
+            Level::MapType,
         );
-    }
-
-    /// Areas are written one to a header, before the groups' tables or after them; one that did
-    /// not change keeps its comments; a list with a header of its own stays so; none left, the
-    /// key goes.
-    #[test]
-    fn areas_are_written_under_headers() {
-        let text = "[map_types.woods]\nlength = 9000\n\n# the farm\n[[map_types.woods.areas]]\nname = \"farm\" # held\nfrom = 100\n\n[map_types.woods.groups.pines]\nmembers = [{ tree = 9 }]\n\n[[map_types.woods.fixed]]\nobject = \"barn\"\nx = 10\ny = 20\n";
-        let mut doc: DocumentMut = text.parse().unwrap();
-        let mut new: toml::Table = toml::from_str(
-            "length = 9000\nareas = [{ name = \"farm\", from = 150, zone = { owner = \"axis\" } }, { x = 5, y = 6, radius = 7 }]\n\
-             fixed = [{ object = \"barn\", x = 30, y = 20 }]\n[groups.pines]\nmembers = [{ tree = 9 }]\n",
-        )
-        .unwrap();
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        let out = doc.to_string();
-        assert_eq!(out.matches("[[map_types.woods.areas]]").count(), 2, "{out}");
-        assert_eq!(out.matches("[[map_types.woods.fixed]]").count(), 1, "{out}");
-        for keep in [
-            "# the farm",
-            "name = \"farm\" # held",
-            "zone = { owner = \"axis\" }",
-            "x = 30",
-        ] {
-            assert!(out.contains(keep), "{keep}: {out}");
-        }
-        let again: toml::Table = toml::from_str(&out).unwrap();
         assert_eq!(
-            again["map_types"]["woods"].as_table().unwrap(),
-            &new,
-            "{out}"
+            doc.to_string(),
+            "[woods]\nname = \"Forest\"\nscale = 1.0 # full size\n\n# The bog.\n[[woods.areas]]\nkind = \"bog\" # wet\nradius = 95\n\n[woods.groups.trees]\ndensity = 6   # for each 1000\nmembers = [ # what grows\n  # Tall ones.\n  { tree = 9 }, # pine\n  { tree = 2, weight = 3 }, # oak\n]\n"
         );
-        new.remove("areas");
-        let t = doc["map_types"]["woods"].as_table_mut().unwrap();
-        merge(t, &new, Level::MapType);
-        assert!(!doc.to_string().contains("areas"));
-    }
-
-    /// The editor's nulls are dropped; a library group's images are rewritten.
-    #[test]
-    fn json_and_images() {
-        let v = json_to_toml(
-            r#"{"count": 3, "spacing": null, "members": [{"image": "art/a.png", "weight": null}]}"#,
-        )
-        .unwrap();
-        assert!(v.get("spacing").is_none() && v["members"][0].get("weight").is_none());
-        let mut v = v;
-        rewrite_images(&mut v, &mut |p| Some(format!("map/lib/{p}")));
-        assert_eq!(v["members"][0]["image"].as_str(), Some("map/lib/art/a.png"));
     }
 }

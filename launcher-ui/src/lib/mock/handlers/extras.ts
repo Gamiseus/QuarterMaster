@@ -94,11 +94,16 @@ export const handlers: Handlers = {
     const source = args.source as ModsSource;
     if (source === "workspace" && !settings.workspace_mods_dir) fail("not_found", "Set a workspace mods folder in Settings first.");
     // The real launcher starts again here; the mock flips in place.
+    if (args.profile) settings.active_profile_id = String(args.profile);
     settings.mods_source = source;
     settings.workspace_mode = source === "workspace";
     settingsChanged();
     return null;
   },
+  profiles_other: () =>
+    settings.workspace_mods_dir
+      ? [{ id: "workspace_dev", name: "Development", description: "", enabled_count: 2, is_active: true, linked_save_profile_id: "default", updated_at: "2026-11-02 10:00", is_builtin: false }]
+      : [],
   leftover_backups_list: () => leftoverList().map((b) => ({ ...b })),
   leftover_backup_delete: (args) => {
     const name = String(args.name);

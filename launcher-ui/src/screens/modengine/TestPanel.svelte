@@ -1,25 +1,32 @@
 <script lang="ts">
   import { qm, t } from "../../lib/i18n.svelte";
   import { untrack } from "svelte";
-  import { Badge, Button, Callout, Switch } from "../../components/ui";
+  import { Badge, Button, Callout, Checkbox, Select, Switch } from "../../components/ui";
   import { call } from "../../lib/api";
-  import { commands } from "../../lib/bindings";
+  import { commands, type LiveStart } from "../../lib/bindings";
   import { app } from "../../lib/stores/app.svelte";
   import { loadOrder } from "../../lib/stores/loadorder.svelte";
+  import { showLauncher } from "../../lib/engine/windows";
   import { isProblemLine, linkOf } from "../../lib/engine/testlog";
   import { engine } from "../../lib/stores/engine.svelte";
   import { game } from "../../lib/stores/game.svelte";
+  import { layout } from "../../lib/stores/layout.svelte";
+  import { live } from "../../lib/stores/live.svelte";
   import { logs } from "../../lib/stores/logs.svelte";
   import { saves } from "../../lib/stores/saves.svelte";
   import { studio } from "../../lib/stores/studio.svelte";
-
-  interface Props {
-    onclose: () => void;
-  }
-
-  let { onclose }: Props = $props();
+  import { toasts } from "../../lib/stores/toasts.svelte";
+  import LiveConsole from "./LiveConsole.svelte";
 
   let all = $state(false);
+  let find = $state("");
+
+  const STARTS = $derived([
+    { value: "menu", label: t("modengine.live.menu") },
+    { value: "classic", label: t("modengine.live.classic") },
+    { value: "campaign", label: t("modengine.live.campaign") },
+    { value: "trench", label: t("modengine.live.trench") },
+  ]);
 
   $effect(() => {
     logs.ensureLoaded("runtime");
@@ -37,7 +44,9 @@
   );
   const lines = $derived.by(() => {
     const merged = [...logs.lines.runtime_errors, ...logs.lines.runtime].sort((a, b) => a.seq - b.seq);
-    const shown = all ? merged : merged.filter((l) => isProblemLine(l.line));
+    const q = find.trim().toLowerCase();
+    // A text looked for is looked for in every line.
+    const shown = q ? merged.filter((l) => l.line.toLowerCase().includes(q)) : all ? merged : merged.filter((l) => isProblemLine(l.line));
     return shown.slice(-300).map((l) => ({ ...l, link: linkOf(l.line, files, modules) }));
   });
 
@@ -66,26 +75,28 @@
   let restoreAsked = $state(false);
   let restoring = $state(false);
   let restored = $state(false);
-  let ran = false;
 
-  // When a test ends, find the save backup it made.
+  // When the test ends, the save backup it made.
   $effect(() => {
-    if (stage !== "idle") {
-      ran = true;
-      return;
-    }
-    if (!ran) return;
-    ran = false;
-    untrack(() => void findBackup());
+    const id = engine.testRun;
+    backup = null;
+    if (id && stage === "idle") untrack(() => void findBackup(id));
   });
 
-  async function findBackup() {
+  // The names of the mod's modules, for the links of their log lines.
+  $effect(() => {
+    const folder = engine.folder;
+    if (folder && studio.folder !== folder) untrack(() => void studio.load(folder).catch(() => {}));
+  });
+
+  /** Only while the test is the profile's last run: a later one's progress is not the test's. */
+  async function findBackup(id: string) {
     const profileId = app.settings?.active_profile_id;
     if (!profileId) return;
-    const runs = await call(commands.runsList(profileId)).catch(() => []);
-    const tests = runs.filter((r) => r.trial?.label.startsWith("Test of ") && r.trial.save_slot_id && r.trial.save_backup_id);
-    const last = tests.sort((a, b) => b.started_at.localeCompare(a.started_at))[0]?.trial;
-    backup = last?.save_slot_id && last.save_backup_id ? { slot: last.save_slot_id, id: last.save_backup_id } : null;
+    const last = (await call(commands.runsList(profileId)).catch(() => []))[0];
+    if (last?.run_id !== id || engine.testRun !== id || game.isBusy) return;
+    const { save_slot_id: slot, save_backup_id: made } = last.trial ?? {};
+    backup = slot && made ? { slot, id: made } : null;
     restored = false;
     restoreAsked = false;
   }
@@ -104,19 +115,31 @@
     }
   }
 
-  async function turnOn(id: string) {
-    await loadOrder.whileChanging(() => call(commands.modSetEnabled(id, true))).catch(() => {});
-    await engine.loadTestPlan().catch(() => {});
-  }
+  let readying = $state(false);
 
-  async function sync() {
-    await app.syncWorkspace().catch(() => {});
-    await engine.load().catch(() => {});
-    await engine.loadTestPlan().catch(() => {});
+  /** All that stands in the test's way and can be helped: the launcher's copy, then what is turned off. */
+  async function makeReady() {
+    readying = true;
+    try {
+      if (engine.testPlan?.blocked === "not_in_set") {
+        await app.syncWorkspace();
+        await engine.load();
+        await engine.loadTestPlan();
+      }
+      const p = engine.testPlan;
+      if (p?.blocked === "off") {
+        const off = [...(p.enabled ? [] : [p.mod_id]), ...p.requires.filter((r) => !r.enabled).map((r) => r.id)];
+        await loadOrder.whileChanging(() => call(commands.modsSetEnabled(off, true)));
+        await engine.loadTestPlan();
+      }
+    } catch {
+      // call() reported it.
+    } finally {
+      readying = false;
+    }
   }
 
   async function open(path: string, line: number) {
-    engine.view = "files";
     await engine.open(path).catch(() => {});
     engine.jumpTo(path, line);
   }
@@ -124,23 +147,24 @@
 
 <section class="test" aria-label={t("modengine.test_panel.test_run")}>
   <header class="head">
-    <h2 class="qm-stencil title">{t("modengine.test_panel.test_run")}</h2>
     <Badge tone={STAGE[stage]?.tone ?? "info"}>{STAGE[stage]?.text ?? stage}</Badge>
+    <div class="begin">
+      <span>{t("modengine.live.start_in")}</span>
+      <Select label={t("modengine.live.start_in")} hideLabel items={STARTS} bind:value={() => layout.testStart ?? "menu", (v) => (layout.testStart = v === "menu" ? null : (v as LiveStart))} />
+      <Checkbox label={t("modengine.live.own_career")} title={t("modengine.live.own_career_title")} bind:checked={layout.testCareer} />
+      <Checkbox label={t("modengine.live.send_saved")} title={t("modengine.live.send_title")} bind:checked={layout.testSend} />
+    </div>
     <span class="spacer"></span>
+    <input class="qm-field" type="search" placeholder={t("modengine.live.log_find")} aria-label={t("modengine.live.log_find")} bind:value={find} />
+    <Button size="sm" variant="ghost" disabled={lines.length === 0} onclick={() => void navigator.clipboard.writeText(lines.map((l) => l.line).join("\n")).then(() => toasts.info(t("modengine.live.log_copied", { count: lines.length })))}>{t("modengine.live.log_copy")}</Button>
     <Switch label={t("modengine.test_panel.show_every_log_line")} checked={all} onCheckedChange={(v: boolean) => (all = v)} />
-    <Button size="sm" variant="ghost" onclick={onclose}>{t("common.hide")}</Button>
   </header>
   {#if plan?.blocked}
     <Callout tone="warn" title={t("modengine.test_panel.this_test_cannot_run_yet")}>
       {qm(plan.message)}
       {#snippet action()}
-        {#if plan.blocked === "off"}
-          <Button size="sm" onclick={() => turnOn(plan.mod_id)}>{t("modengine.test_panel.turn_it_on")}</Button>
-        {:else if plan.blocked === "required_off"}
-          {@const off = plan.requires.find((r) => !r.enabled)}
-          {#if off}<Button size="sm" onclick={() => turnOn(off.id)}>{t("modengine.test_panel.turn_on", { name: off.name })}</Button>{/if}
-        {:else if plan.blocked === "not_in_set"}
-          <Button size="sm" onclick={sync}>{t("modengine.test_panel.sync_now")}</Button>
+        {#if plan.blocked === "off" || plan.blocked === "not_in_set"}
+          <Button size="sm" disabled={readying} onclick={makeReady}>{t("modengine.test_panel.make_ready")}</Button>
         {/if}
       {/snippet}
     </Callout>
@@ -148,7 +172,7 @@
     <p class="qm-muted summary">
       {summary}
       {app.settings?.debug_mode ? t("modengine.test_panel.debug_on") : t("modengine.test_panel.debug_off")}
-      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => app.goTo("launcher", "settings")}>{t("common.settings")}</button>{/if}
+      {#if !app.settings?.debug_mode}<button type="button" class="link" onclick={() => showLauncher("settings")}>{t("common.settings")}</button>{/if}
     </p>
   {/if}
   {#if backup && stage === "idle"}
@@ -165,8 +189,18 @@
       {/if}
     </div>
   {/if}
+  {#if engine.folder}
+    {@const folder = engine.folder}
+    <details class="first">
+      <summary>{t("modengine.live.first")}{#if layout.testFirst[folder]}<code>{layout.testFirst[folder]}</code>{/if}</summary>
+      <textarea class="qm-field" rows="3" spellcheck="false" aria-label={t("modengine.live.first")} placeholder={t("modengine.live.first_hint")} value={layout.testFirst[folder] ?? ""} onchange={(e) => (layout.testFirst = { ...layout.testFirst, [folder]: e.currentTarget.value })}></textarea>
+    </details>
+  {/if}
+  <div class="both">
+  {#if live.ready || live.lines.length > 0}<LiveConsole />{/if}
+  <div class="logs">
   {#if lines.length === 0}
-    <p class="qm-muted empty">{all ? t("modengine.test_panel.nothing_yet") : t("modengine.test_panel.no_errors")}</p>
+    <p class="qm-muted empty">{find.trim() ? t("modengine.outline.nothing_found") : all ? t("modengine.test_panel.nothing_yet") : t("modengine.test_panel.no_errors")}</p>
   {:else}
     <ol class="log" aria-label={t("modengine.test_panel.log_lines")}>
       {#each lines as l (l.seq)}
@@ -182,6 +216,8 @@
       {/each}
     </ol>
   {/if}
+  </div>
+  </div>
 </section>
 
 <style>
@@ -192,24 +228,70 @@
     min-width: 0;
     gap: var(--qm-space-1);
     min-height: 0;
-    padding-top: var(--qm-space-2);
-    border-top: 1px solid var(--qm-border);
+    padding: var(--qm-space-2) var(--qm-space-3);
+    overflow: auto;
+  }
+
+  .head input[type="search"] {
+    flex: 0 1 14em;
+    width: auto;
+    min-width: 8em;
   }
 
   .head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--qm-space-3);
   }
 
-  .title {
-    margin: 0;
-    font-size: var(--qm-text-13);
+  .spacer {
+    flex: 1;
+  }
+
+  .begin {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--qm-space-1) var(--qm-space-3);
+  }
+
+  .first {
+    font-size: var(--qm-text-12);
+  }
+
+  .first summary {
+    overflow: hidden;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .first code {
+    margin-left: var(--qm-space-2);
     color: var(--qm-text-muted);
   }
 
-  .spacer {
+  .first textarea {
+    width: 100%;
+    margin-top: var(--qm-space-1);
+    font-family: var(--qm-font-mono);
+  }
+
+  .both {
+    display: grid;
     flex: 1;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24em), 1fr));
+    gap: var(--qm-space-2);
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .logs {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 4em;
   }
 
   .restore {
@@ -232,6 +314,8 @@
 
   .log {
     position: relative;
+    flex: 1;
+    min-height: 0;
     margin: 0;
     padding: 0;
     overflow: auto;

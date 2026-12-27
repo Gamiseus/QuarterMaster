@@ -94,7 +94,7 @@
   <section class={["notes", { open }]} aria-label={t("mods.patch_notes.notes_on_this_profile_s")} data-testid="patch-notes">
     <div class="bar">
       <StatusIcon tone={openList.length > 0 ? "warn" : "info"} />
-      <span class="summary">{parts.join(", ")}</span>
+      <span class="summary" title={parts.join(", ")}>{parts.join(", ")}</span>
       <Button size="sm" variant="ghost" aria-expanded={open} onclick={toggle}>{open ? t("common.hide") : t("common.show")}</Button>
     </div>
     {#if open}
@@ -232,8 +232,9 @@
 
   li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--qm-space-3);
+    gap: var(--qm-space-1) var(--qm-space-3);
     padding: var(--qm-space-1) 0;
     border-bottom: 1px solid var(--qm-border);
   }
@@ -243,7 +244,7 @@
   }
 
   .text {
-    flex: 1;
+    flex: 1 1 20em;
     min-width: 0;
     overflow-wrap: anywhere;
   }

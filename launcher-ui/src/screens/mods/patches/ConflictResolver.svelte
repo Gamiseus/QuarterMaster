@@ -96,8 +96,8 @@
     if (!c) return;
     const [a, b] = await Promise.all([detail(c.patch_a_id), c.patch_b_id ? detail(c.patch_b_id) : undefined]);
     const [aDeps, bDeps, diff, region] = await Promise.all([
-      dependentsToDisable(c.patch_a_id, detail),
-      c.patch_b_id ? dependentsToDisable(c.patch_b_id, detail) : Promise.resolve([]),
+      dependentsToDisable([c.patch_a_id], detail),
+      c.patch_b_id ? dependentsToDisable([c.patch_b_id], detail) : Promise.resolve([]),
       call(commands.fileDiffGet(c.target_file), { expect: ["not_found"] })
         .then((r) => (r.status === "ready" ? r.data : null))
         .catch(() => null),

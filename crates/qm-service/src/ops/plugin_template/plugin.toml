@@ -1,0 +1,16 @@
+# What QM Engine needs to know about this plugin. The wiki has the whole list:
+# https://gamiseus.github.io/wiki/plugins-a-view-of-your-own/
+editor_api = 1
+id = "@ID@"
+name = "@NAME@"
+version = "0.1.0"
+about = "What it is for, in one line."
+main = "main.lua"
+
+# One for each kind of thing it works on. This one finds every banners/<name>.lua in the open mod.
+[[kinds]]
+id = "banner"
+name = "Banners"
+files = "banners/*.lua"
+new = true
+about = "A flag in two colors."

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://gamiseus.github.io/schemas/mod.schema.json",
+  "schema_version": 1,
+  "id": "example_mod",
+  "name": "Example Mod",
+  "version": "1.0.0",
+  "authors": [
+    "Your Name"
+  ],
+  "description": "The battle's screen: teams of two in place of the squad's faces, buttons with a price, a menu and a target, a radio crate that opens a panel, and a line drawn with the right mouse button that the selected soldiers take up.",
+  "category": "UI",
+  "game_version": ">=1.0",
+  "qm_features": [
+    "short_patches",
+    "hud",
+    "resources",
+    "abilities",
+    "ability_kinds",
+    "events",
+    "placed_objects"
+  ]
+}

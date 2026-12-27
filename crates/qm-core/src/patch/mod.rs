@@ -18,6 +18,7 @@ pub use regex::RegexPatch;
 
 pub mod anchor;
 pub mod art;
+pub mod bodies;
 pub mod buffs;
 pub mod camera;
 pub mod campaign;
@@ -30,12 +31,16 @@ pub mod darkness;
 pub mod debrief;
 pub mod edits;
 pub mod faction;
+#[cfg(test)]
+mod fight_runtime_tests;
 pub mod fingerprint;
+pub mod hud;
 pub mod layers;
 pub mod linemap;
 pub mod loader;
 pub mod map;
 pub mod menu;
+pub mod modes;
 pub mod module;
 pub mod objectives;
 pub mod obstacles;
@@ -49,6 +54,7 @@ pub mod pools;
 pub mod regex;
 #[cfg(test)]
 mod runtime_tests;
+pub mod scenes;
 pub mod stack;
 pub mod table;
 pub mod tp;
@@ -58,8 +64,6 @@ pub mod waves;
 pub mod weapons;
 pub mod zones;
 
-#[cfg(test)]
-mod events_combat_tests;
 #[cfg(test)]
 mod events_runtime_tests;
 #[cfg(test)]
@@ -139,6 +143,7 @@ pub const DATA_TABLES: &[&str] = &[
     "strings",
     "buffs",
     "vehicles",
+    "vehicle_variants",
     "perks",
     "abilities",
     "conditions",
@@ -152,6 +157,14 @@ pub const DATA_TABLES: &[&str] = &[
     "map_types",
     "resources",
     "sound_lines",
+    "bodies",
+    "soldiers",
+    "game_modes",
+    "hud",
+    "scenes",
+    "formations",
+    "weapons",
+    "weapon_kinds",
 ];
 
 /// `qm.toml` as written. A patch is either an entry of `[[patches]]` holding one table named
@@ -188,6 +201,8 @@ struct RawPatchFile {
     #[serde(default)]
     vehicles: Option<toml::Value>,
     #[serde(default)]
+    vehicle_variants: Option<toml::Value>,
+    #[serde(default)]
     perks: Option<toml::Value>,
     #[serde(default)]
     abilities: Option<toml::Value>,
@@ -213,6 +228,22 @@ struct RawPatchFile {
     resources: Option<toml::Value>,
     #[serde(default)]
     sound_lines: Option<toml::Value>,
+    #[serde(default)]
+    bodies: Option<toml::Value>,
+    #[serde(default)]
+    soldiers: Option<toml::Value>,
+    #[serde(default)]
+    game_modes: Option<toml::Value>,
+    #[serde(default)]
+    hud: Option<toml::Value>,
+    #[serde(default)]
+    scenes: Option<toml::Value>,
+    #[serde(default)]
+    formations: Option<toml::Value>,
+    #[serde(default)]
+    weapons: Option<toml::Value>,
+    #[serde(default)]
+    weapon_kinds: Option<toml::Value>,
 }
 
 impl From<RawPatchFile> for PatchFile {
@@ -257,6 +288,7 @@ impl From<RawPatchFile> for PatchFile {
                 ("strings", raw.strings),
                 ("buffs", raw.buffs),
                 ("vehicles", raw.vehicles),
+                ("vehicle_variants", raw.vehicle_variants),
                 ("perks", raw.perks),
                 ("abilities", raw.abilities),
                 ("conditions", raw.conditions),
@@ -270,6 +302,14 @@ impl From<RawPatchFile> for PatchFile {
                 ("map_types", raw.map_types),
                 ("resources", raw.resources),
                 ("sound_lines", raw.sound_lines),
+                ("bodies", raw.bodies),
+                ("soldiers", raw.soldiers),
+                ("game_modes", raw.game_modes),
+                ("hud", raw.hud),
+                ("scenes", raw.scenes),
+                ("formations", raw.formations),
+                ("weapons", raw.weapons),
+                ("weapon_kinds", raw.weapon_kinds),
             ]
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_string(), v)))
@@ -693,19 +733,5 @@ impl Patch {
                 )
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod publish_table_tests {
-    use super::PatchFile;
-
-    /// The `[publish]` table is for the site builder; the game must still load the file.
-    #[test]
-    fn qm_toml_with_publish_table_still_parses() {
-        let raw = "[manifest]\nversion = \"1.0.0\"\n\n[publish]\nrepository = \"Gamiseus/MnB-Mods\"\nsummary = \"Core fixes.\"\n";
-        let f: PatchFile = toml::from_str(raw).expect("qm.toml with [publish] parses");
-        assert_eq!(f.manifest.version, "1.0.0");
-        assert!(f.patches.is_empty());
     }
 }

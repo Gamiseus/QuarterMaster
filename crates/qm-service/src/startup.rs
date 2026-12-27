@@ -20,6 +20,7 @@ pub struct StartupReport {
 
 impl Service {
     pub fn start(&self) -> StartupReport {
+        crate::ops::history::keep_in(self.paths().root_dir.join("engine-history"));
         // First, so an unreadable profile.json is reported before anything lists profiles.
         let (_, notices) = self.paths().list_profiles_reporting();
         self.report_profile_notices(notices);

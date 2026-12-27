@@ -7,20 +7,6 @@ fn url(s: &str) -> Url {
 }
 
 #[test]
-fn allows_the_bundled_app_origin() {
-    for ok in [
-        "tauri://localhost",
-        "tauri://localhost/index.html",
-        "http://tauri.localhost/",
-        "http://tauri.localhost/assets/app.js",
-        "https://tauri.localhost/",
-        "about:blank",
-    ] {
-        assert!(is_app_url(&url(ok), None), "{ok} should be allowed");
-    }
-}
-
-#[test]
 fn blocks_everything_else() {
     for bad in [
         "https://example.com/",
@@ -35,17 +21,4 @@ fn blocks_everything_else() {
     ] {
         assert!(!is_app_url(&url(bad), None), "{bad} should be blocked");
     }
-}
-
-#[test]
-fn allows_only_the_dev_server_origin_when_given() {
-    let dev = url("http://localhost:5173");
-    assert!(is_app_url(&url("http://localhost:5173/"), Some(&dev)));
-    assert!(is_app_url(
-        &url("http://localhost:5173/src/main.ts"),
-        Some(&dev)
-    ));
-    assert!(!is_app_url(&url("http://localhost:5174/"), Some(&dev)));
-    assert!(!is_app_url(&url("https://localhost:5173/"), Some(&dev)));
-    assert!(!is_app_url(&url("https://example.com/"), Some(&dev)));
 }

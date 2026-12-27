@@ -10,7 +10,7 @@ use std::ffi::{c_int, CStr};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, TryLockError};
 use std::time::Instant;
 
 use log::*;
@@ -29,16 +29,19 @@ use crate::patch::table::{PatchTable, Prepared};
 use crate::patch::Target;
 use crate::prepare::DllOutcome;
 
+pub mod api;
 pub mod chunk_vec_cursor;
 pub mod compile;
 pub mod crash;
 pub mod dump;
 pub mod features;
 pub use features::QM_FEATURES;
+pub mod files;
 pub mod guard;
 pub mod handshake;
 pub mod language;
 pub mod lenient;
+pub mod live;
 pub mod log;
 pub mod lua_scan;
 pub mod patch;
@@ -62,11 +65,16 @@ pub static RUNTIME: OnceLock<QuarterMaster> = OnceLock::new();
 
 /// The code QuarterMaster adds at the end of main.lua: crash attribution, the save stamp, its
 /// wrappers put back after love.load, its page in the game's menus (`patch/qm_page_runtime.lua`),
-/// and the pages mods draw (`patch/ui_runtime.lua`).
+/// the pages mods draw (`patch/ui_runtime.lua`) and their scenes (`patch/scenes_runtime.lua`).
 pub const QM_RUNTIME_FOOTER_PAYLOAD: &str = concat!(
     r#"
 -- Quartermaster: Crash Attribution, Save Fingerprinting & Hot-Reload Hooks
 do
+  local qm_live = (function()
+"#,
+    include_str!("patch/live_runtime.lua"),
+    r#"
+  end)()
   local ok_qm, qm_mod = pcall(require, "qm")
   if ok_qm and qm_mod and love then
     local qm_unpack = unpack or table.unpack
@@ -181,7 +189,10 @@ do
     if type(qm_services) == "table" and type(qm_services.install) == "function" then
       local game_install = qm_services.install
       qm_services.install = function(...)
+        local late = rawget(_G, "__qm_late")
+        local held = type(late) == "table" and late.before()
         local r = qm_pack(game_install(...))
+        if held then late.after(held) end
         local again = rawget(_G, "__qm_reassert_wrappers")
         if type(again) == "function" then pcall(again, true) end
         return qm_unpack(r, 1, r.n)
@@ -332,6 +343,17 @@ do
         end
         -- What the mods' data and code set off while the game loaded.
         pcall(qm_record_warnings)
+        -- A test of QM Engine's: it runs what is asked of it, first thing in a frame.
+        if qm_mod.live then
+          local ok_l, live = pcall(qm_live, qm_mod)
+          local live_update = love.update
+          if ok_l and type(live_update) == "function" then
+            love.update = function(...)
+              pcall(live.tick)
+              return live_update(...)
+            end
+          end
+        end
         return qm_unpack(r, 1, r.n)
       end
     end
@@ -451,7 +473,7 @@ end
 "#,
     "(function()\n",
     include_str!("patch/qm_page_runtime.lua"),
-    "\nend)()\nif QM.UI and QM.UI.start then QM.UI.start() end\n"
+    "\nend)()\nif QM.UI and QM.UI.start then QM.UI.start() end\nif QM.Hud and QM.Hud._start then QM.Hud._start() end\nif QM.Scenes then QM.Scenes.start_up() end\n"
 );
 
 /// Printed (to the game console and log) by the first chunk after mods were turned off.
@@ -537,8 +559,7 @@ unsafe extern "C" fn setvar(state: *mut LuaState) -> c_int {
         let Some(qm) = RUNTIME.get() else {
             return 0;
         };
-        let mut vars = qm.lua_vars.write().unwrap_or_else(PoisonError::into_inner);
-        vars.insert(key, val);
+        qm.set_var(key, val);
         0
     })
 }
@@ -558,8 +579,7 @@ unsafe extern "C" fn removevar(state: *mut LuaState) -> c_int {
         let Some(qm) = RUNTIME.get() else {
             return 0;
         };
-        let mut vars = qm.lua_vars.write().unwrap_or_else(PoisonError::into_inner);
-        let val = vars.remove(&key);
+        let val = qm.remove_var(&key);
         if let Some(val) = val {
             state.push(val);
             return 1;
@@ -1057,7 +1077,11 @@ fn load_for_init(
 /// the error when it cannot be read or parsed (D65).
 fn read_launch_config(mod_dir: &Path) -> (LaunchConfig, Option<String>) {
     match LaunchConfig::load_from_mod_dir(mod_dir) {
-        Ok(config) => (config.unwrap_or_default(), None),
+        Ok(config) => {
+            let mut config = config.unwrap_or_default();
+            live::use_once(&mut config, mod_dir);
+            (config, None)
+        }
         Err(e) => (LaunchConfig::default(), Some(e)),
     }
 }
@@ -1102,6 +1126,8 @@ fn inject_test_panic(name: &str) {
 struct Runtime {
     table: PatchTable,
     prepared: OnceLock<Prepared>,
+    /// What `QM.Files` has read of the mods' folders and zips.
+    files: Mutex<files::Files>,
 }
 
 #[cfg_attr(
@@ -1118,6 +1144,7 @@ impl Runtime {
         Self {
             table,
             prepared: OnceLock::new(),
+            files: Mutex::default(),
         }
     }
 
@@ -1126,6 +1153,7 @@ impl Runtime {
         Self {
             table,
             prepared: OnceLock::from(prepared),
+            files: Mutex::default(),
         }
     }
 
@@ -1147,7 +1175,10 @@ pub struct QuarterMaster {
     /// The game's developer commands are unlocked (`dev_commands`, `-dev`, `QM_DEV=1`):
     /// `qm.dev` in Lua.
     pub dev: bool,
+    /// What `qm.get_var` reads: the mods' `[vars]` and what Lua changed.
     lua_vars: Arc<RwLock<HashMap<String, String>>>,
+    /// What `qm.set_var` set, shared with the table, which puts it into payloads.
+    set_vars: Arc<RwLock<HashMap<String, String>>>,
     patch_report: Arc<RwLock<PatchReport>>,
     debug_by_file: Arc<RwLock<HashMap<String, FileDebug>>>,
     /// Set by the first caught panic: from then on every chunk gets only the builtin edits
@@ -1474,6 +1505,7 @@ impl QuarterMaster {
             Some(prep) => Runtime::with_prepared(loaded.table, prep),
             None => Runtime::new(loaded.table),
         };
+        let set_vars = Arc::clone(&runtime.table.set_vars);
         let qm = QuarterMaster {
             mod_dir,
             is_vanilla,
@@ -1484,6 +1516,7 @@ impl QuarterMaster {
             debug: false,
             dev: false,
             lua_vars: Arc::new(RwLock::new(loaded.lua_vars)),
+            set_vars,
             patch_report: Arc::new(RwLock::new(loaded.report)),
             debug_by_file: Arc::new(RwLock::new(HashMap::new())),
             degraded: AtomicBool::new(loaded.panic.is_some()),
@@ -1642,12 +1675,37 @@ impl QuarterMaster {
         report.save_to_mod_dir(&self.mod_dir)
     }
 
+    /// `qm.set_var`: the value for `qm.get_var`, and for the payloads of files loaded from now on.
+    fn set_var(&self, key: String, val: String) {
+        self.set_vars
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.clone(), val.clone());
+        self.lua_vars
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, val);
+    }
+
+    /// `qm.remove_var`: payloads go back to the mods' `[vars]` value, if there is one.
+    fn remove_var(&self, key: &str) -> Option<String> {
+        self.set_vars
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+        self.lua_vars
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key)
+    }
+
     /// Hot reload: loads the Mods folder again and replaces the table and its prepared state
     /// under one write lock. Keeps the old table when any mod fails, as before.
     pub fn reload(&self) -> Result<(), String> {
         // The `Prepared` built for the order dump is kept, as `init` does.
-        let (table, prep) =
+        let (mut table, prep) =
             PatchTable::load_strict_prepared(&self.mod_dir).map_err(|e| format!("{e:?}"))?;
+        table.set_vars = Arc::clone(&self.set_vars);
         // A `load_now` module calling this runs under this thread's read lock: waiting would hang.
         let mut runtime = match self.runtime.try_write() {
             Ok(r) => r,
@@ -1656,6 +1714,10 @@ impl QuarterMaster {
                 return Err("cannot reload while a file is loading".to_string())
             }
         };
+        *self
+            .lua_vars
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = table.current_vars().into_owned();
         *runtime = Runtime::with_prepared(table, prep);
         Ok(())
     }
@@ -2254,6 +2316,20 @@ impl QuarterMaster {
         runtime.table.module_owner(order, name, source)
     }
 
+    /// Runs `f` with what `QM.Files` has read and the loaded mods; None during a reload.
+    pub(crate) fn with_files<T>(
+        &self,
+        f: impl FnOnce(&mut files::Files, &[patch::plan::ModMeta]) -> T,
+    ) -> Option<T> {
+        let runtime = match self.runtime.try_read() {
+            Ok(r) => r,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let mut files = runtime.files.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(f(&mut files, &runtime.table.mods))
+    }
+
     /// The detour's entry (D34): `apply_buffer_patches` under the panic guard. On a caught
     /// panic, in this order: mods go off for the session (`degraded`), the crash report is
     /// written with no lock held, and the chunk loads with the builtin edits only, computed
@@ -2480,13 +2556,18 @@ impl QuarterMaster {
     }
 
     /// The Lua side of the main.lua load: the print override and the `qm` module.
-    unsafe fn inject_builtins(&self, state: *mut LuaState, patch_table: &PatchTable) {
+    unsafe fn inject_builtins(
+        &self,
+        state: *mut LuaState,
+        patch_table: &PatchTable,
+        order: Option<&patch::order::OrderResult>,
+    ) {
         self.run_language(state);
         let closure: LuaFunc = sys::override_print;
         state.push(closure);
         sys::lua_setfield(state, sys::LUA_GLOBALSINDEX, c"print".as_ptr());
 
-        patch_table.inject_metadata(state);
+        patch_table.inject_metadata(state, order);
     }
 
     /// Degraded mode (D34): the builtin edits only, no mod patches and no mod modules.
@@ -2507,7 +2588,7 @@ impl QuarterMaster {
         if prepare::chunk_file(name).is_root(prepare::MAIN_LUA) {
             self.show_load_errors_once();
             let runtime = self.runtime.read().unwrap_or_else(PoisonError::into_inner);
-            unsafe { self.inject_builtins(state, &runtime.table) };
+            unsafe { self.inject_builtins(state, &runtime.table, None) };
         }
         let prepared = self.builtin_text(buf_ptr, size, name_ptr);
         self.load_prepared(state, prepared, buf_ptr, size, name_ptr, mode_ptr)
@@ -2558,7 +2639,7 @@ impl QuarterMaster {
         if file.is_root(prepare::MAIN_LUA) {
             self.show_load_errors_once();
             unsafe {
-                self.inject_builtins(state, patch_table);
+                self.inject_builtins(state, patch_table, Some(runtime.prepared().order()));
 
                 let module_patches: Vec<_> = runtime
                     .prepared()

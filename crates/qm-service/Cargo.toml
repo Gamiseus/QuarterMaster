@@ -1,6 +1,6 @@
 [package]
 name = "qm-service"
-version = "3.2.0"
+version.workspace = true
 edition = "2021"
 description = "Tauri-free application layer for QuarterMaster"
 authors = ["QuarterMaster Team"]
@@ -30,7 +30,8 @@ regex = "1.10"
 # Checks the signature on QuarterMaster's own update zips (verification only).
 ed25519-compact = { version = "2.6", default-features = false }
 
-flate2 = "1.1"
+# Reads the masks of map types for the map preview; Tauri already links it.
+png = "0.18"
 
 [dev-dependencies]
 sha2 = "0.10.8"

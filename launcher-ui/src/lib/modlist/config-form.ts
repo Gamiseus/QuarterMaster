@@ -1,7 +1,8 @@
 import type { ConfigOptionDef, ConfigValue, ModConfigSchema } from "../bindings";
 
-/** `group` is a submenu: a heading over the fields whose `parent` names it. It holds no value. */
-export type FieldKind = "bool" | "number" | "string" | "select" | "readonly" | "group";
+/** `group` is a submenu: a heading over the fields whose `parent` names it. It holds no value.
+ * `heading` is a separator: its label over the fields after it. */
+export type FieldKind = "bool" | "number" | "string" | "select" | "readonly" | "group" | "heading";
 
 export type FieldModel = {
   key: string;
@@ -51,11 +52,12 @@ function kindOf(def: ConfigOptionDef, value: ConfigValue): FieldKind {
 export function buildForm(schema: ModConfigSchema, saved: Partial<Record<string, ConfigValue>>): FieldModel[] {
   return schema.options.map((def) => {
     const group = def.option_type === "submenu";
-    const value = group ? null : (saved[def.id] ?? def.default ?? null);
+    const heading = def.option_type === "separator";
+    const value = group || heading ? null : (saved[def.id] ?? def.default ?? null);
     const field: FieldModel = {
       key: def.id,
       label: def.label || def.id,
-      kind: group ? "group" : value === null ? "readonly" : kindOf(def, value),
+      kind: group ? "group" : heading ? "heading" : value === null ? "readonly" : kindOf(def, value),
       value,
     };
     if (def.description) field.description = def.description;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "../../../lib/i18n.svelte";
   import { axisRange, getAt, type Field, type Json, type Obj, type Path, type Pair } from "../../../lib/engine/mapedit";
+  import { editDoc } from "../../../lib/engine/editdoc";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
 
   interface Props {
@@ -21,13 +22,18 @@
 
   let { pair, path, parent, within, keep, describedby, row = "" }: Props = $props();
 
-  const table = $derived(getAt(mapEdits.doc, path));
+  const edits = editDoc(mapEdits);
+  /** As in SchemaField: outside the Maps view only where a slider is let go counts. */
+  const live = edits === mapEdits;
+  let held = $state<{ which: "lo" | "hi"; at: number } | null>(null);
+
+  const table = $derived(getAt(edits.doc, path));
   const obj = $derived(table !== null && typeof table === "object" && !Array.isArray(table) ? (table as Obj) : {});
   const numAt = (k: string) => (typeof obj[k] === "number" ? (obj[k] as number) : undefined);
   const lo = $derived(numAt(pair.lo.key));
   const hi = $derived(numAt(pair.hi.key));
   /** Measured on the map: over its length or height, in pixels. */
-  const axis = $derived(axisRange(parent, pair.lo.key, mapEdits.length, mapEdits.height));
+  const axis = $derived(axisRange(parent, pair.lo.key, edits.length, edits.height));
   const range = $derived.by((): [number, number] | null => {
     if (axis) return axis;
     const a = pair.lo.min ?? pair.hi.min;
@@ -39,8 +45,8 @@
   /** Each end's default: its help's, else the end of the range it sits at. */
   const loDef = $derived(pair.lo.def ?? range?.[0]);
   const hiDef = $derived(pair.hi.def ?? range?.[1]);
-  const loAt = $derived(lo ?? loDef ?? 0);
-  const hiAt = $derived(hi ?? hiDef ?? 0);
+  const loAt = $derived(held?.which === "lo" ? held.at : (lo ?? loDef ?? 0));
+  const hiAt = $derived(held?.which === "hi" ? held.at : (hi ?? hiDef ?? 0));
   const span = $derived(range ? Math.max(1e-9, range[1] - range[0]) : 1);
   const pct = (v: number) => (range ? Math.min(100, Math.max(0, ((v - range[0]) / span) * 100)) : 0);
 
@@ -52,8 +58,8 @@
     else next[k] = v;
     const near = pair.lo.key;
     if (axis && k === pair.hi.key && v !== undefined && next[near] === undefined) next[near] = axis[0];
-    if (Object.keys(next).length === 0) mapEdits.unset(path, keep);
-    else mapEdits.set(path, next as Json);
+    if (Object.keys(next).length === 0) edits.unset(path, keep);
+    else edits.set(path, next as Json);
   }
 
   function numberOf(e: Event): number | undefined {
@@ -69,6 +75,11 @@
     if (v === undefined) return;
     const kept = which === "lo" ? Math.min(v, hiAt) : Math.max(v, loAt);
     (e.currentTarget as HTMLInputElement).value = String(kept);
+    if (!live && e.type === "input") {
+      held = { which, at: kept };
+      return;
+    }
+    held = null;
     put(which === "lo" ? pair.lo.key : pair.hi.key, kept);
   }
 
@@ -87,7 +98,7 @@
       min={range?.[0]}
       max={range?.[1]}
       step={integer ? 1 : "any"}
-      value={lo ?? ""}
+      value={held?.which === "lo" ? held.at : (lo ?? "")}
       placeholder={loDef !== undefined ? String(loDef) : t("modengine.maps_editor.default")}
       title={loDef !== undefined ? t("modengine.maps_editor.default_is", { value: loDef }) : undefined}
       aria-label={name(pair.lo)}
@@ -101,7 +112,7 @@
       min={range?.[0]}
       max={range?.[1]}
       step={integer ? 1 : "any"}
-      value={hi ?? ""}
+      value={held?.which === "hi" ? held.at : (hi ?? "")}
       placeholder={hiDef !== undefined ? String(hiDef) : t("modengine.maps_editor.default")}
       title={hiDef !== undefined ? t("modengine.maps_editor.default_is", { value: hiDef }) : undefined}
       aria-label={name(pair.hi)}
@@ -125,6 +136,7 @@
         aria-label={name(pair.lo)}
         aria-valuetext={valueText(loAt)}
         oninput={(e) => slide("lo", e)}
+        onchange={(e) => !live && slide("lo", e)}
       />
       <input
         type="range"
@@ -136,6 +148,7 @@
         aria-label={name(pair.hi)}
         aria-valuetext={valueText(hiAt)}
         oninput={(e) => slide("hi", e)}
+        onchange={(e) => !live && slide("hi", e)}
       />
     </div>
   {/if}
@@ -159,7 +172,7 @@
   .num {
     flex: 1 1 0;
     min-width: 0;
-    max-width: 7rem;
+    max-width: calc(var(--qm-text-13) * 8.6);
   }
 
   .to,

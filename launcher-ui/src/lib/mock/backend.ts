@@ -1,9 +1,11 @@
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { emitMock } from "../events";
+import { catalogFixture } from "./catalog";
 import { mods as fixtureMods, profileDocs, settings, soundSwap } from "./fixtures";
 import { handlers as app } from "./handlers/app";
 import { handlers as diagnostics } from "./handlers/diagnostics";
 import { handlers as engine, writeFromOutside } from "./handlers/engine";
+import { handlers as outline } from "./handlers/outline";
 import { handlers as sprites } from "./handlers/sprites";
 import { handlers as structures } from "./handlers/structures";
 import { handlers as maps } from "./handlers/maps";
@@ -27,7 +29,7 @@ import { fail, log, openRequests, restoreProfiles, state, type Handlers, type Mo
 export type { MockInit, MockLog } from "./state";
 
 const all = new Map<string, Handlers[string]>(
-  [app, settingsHandlers, setupHandlers, profiles, savesHandlers, mods, install, updates, diagnostics, extras, engine, studio, sprites, structures, maps, templates, release].flatMap((h) => Object.entries(h)),
+  [app, settingsHandlers, setupHandlers, profiles, savesHandlers, mods, install, updates, diagnostics, extras, engine, outline, studio, sprites, structures, maps, templates, release].flatMap((h) => Object.entries(h)),
 );
 
 function handle(cmd: string, args: Record<string, unknown> | undefined): unknown {
@@ -54,6 +56,11 @@ function applyInit(): void {
     const hud = fixtureMods.find((m) => m.id === "tactical-hud");
     if (hud) hud.version = "2.1.0";
   }
+  if (init.hudCompassSkipped) {
+    const { all = null, old = null } = init.hudCompassSkipped;
+    const hud = catalogFixture.find((c) => c.manifest.id === "hud-compass");
+    for (const v of hud?.entry.versions ?? []) v.skipped = all ?? (v.version === "1.3.0" ? old : null);
+  }
   if (init.twoVersions) {
     const gcore = fixtureMods.find((m) => m.id === "gcore");
     if (gcore) gcore.installed_versions = [gcore.version, "1.0.0"];
@@ -76,6 +83,14 @@ function applyInit(): void {
   if (init.compatMod && addCompatScenario() && !restored) {
     profileDocs.default.enabled_mods.push(COMPAT_MOD);
     profileDocs.default.mod_priorities = { ...profileDocs.default.mod_priorities, [COMPAT_MOD]: 70 };
+  }
+  for (let i = 0; active && i < (init.many ?? 0); i++) {
+    const id = `extra-${i}`;
+    const words = ["Field", "Winter", "Heavy", "Better", "Old", "Quiet", "Second"];
+    fixtureMods.push({ ...fixtureMods[2], id, name: `${words[i % 7]} ${["Guns", "Uniforms", "Weather", "Sounds", "Maps"][i % 5]} ${i + 1}`, enabled: i % 4 !== 0, load_priority: 100 + i, patch_count: 1 + (i % 9) });
+    active.mod_priorities = { ...active.mod_priorities, [id]: 100 + i };
+    if (i % 4 !== 0) active.enabled_mods.push(id);
+    if (i % 25 === 0) active.separators?.push({ id: `sep-${id}`, title: `Group ${i / 25 + 1}`, color: `sep-${(i / 25) % 8 + 1}`, insert_before_mod_id: id });
   }
   if (init.appearance) Object.assign(settings, init.appearance);
   if (init.open) openRequests.push(...init.open);

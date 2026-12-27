@@ -172,6 +172,16 @@ pub const SITES: &[Site] = &[
         keys: &["night_sight"],
     },
     Site {
+        // Mazocore's day and night has a check of its own.
+        id: "qm_weapons_night_sight_mazocore",
+        name: "QuarterMaster Weapons: the IR StG 44's sight (night_sight)",
+        target: "includes/mazocoreDayNight.lua",
+        pattern: r#"soldier\.weapon\.tag~="irstg44""#,
+        payload: r#"not __qm_wk_night_sight(soldier.weapon)"#,
+        times: 1,
+        keys: &["night_sight"],
+    },
+    Site {
         id: "qm_weapons_pellets",
         name: "QuarterMaster Weapons: a shotgun's spread (pellets)",
         target: "includes/urb_engine.lua",
@@ -190,7 +200,7 @@ pub const SITES: &[Site] = &[
         pattern: r#"elseif\(shooter\.weapon\.class == "atRifle"\) then(\s+)tracerType = "tracerAA"(\s+)[^\r\n]*moraleHit\([^\r\n]*"#,
         payload: r#"elseif(__qm_wk_tracer(shooter.weapon) ~= "tracer" or __qm_wk_miss_morale(shooter.weapon)) then${1}tracerType = __qm_wk_tracer(shooter.weapon)${2}if(__qm_wk_miss_morale(shooter.weapon)) then moraleHit(target, 1) end"#,
         times: 1,
-        keys: &["tracer", "miss_morale"],
+        keys: &["tracer", "beam", "miss_morale"],
     },
     Site {
         id: "qm_weapons_breaks_trees",
@@ -293,6 +303,27 @@ pub const SITES: &[Site] = &[
         keys: &["prone"],
     },
     Site {
+        // Each frame he stands still with a readied AT rifle the game lays him down: not with
+        // prone = false, and not while a magazine reloads.
+        id: "qm_weapons_prone_ready",
+        name: "QuarterMaster Weapons: a readied pick-up keeps him prone (prone, ammo)",
+        target: "includes/ai.lua",
+        pattern: r#"if\(player\.deployedTroops\[i\]\.primarySwap ~= "" and player\.deployedTroops\[i\]\.pinned == 0"#,
+        payload: r#"if(__qm_wk_prone_ready(player.deployedTroops[i]) and player.deployedTroops[i].pinned == 0"#,
+        times: 1,
+        keys: &["prone", "ammo", "when_empty", PICKUP_KEY],
+    },
+    Site {
+        // The player readies an AT rifle: the game has laid him down just before.
+        id: "qm_weapons_prone_readied",
+        name: "QuarterMaster Weapons: he readies a pick-up standing (prone)",
+        target: "main.lua",
+        pattern: r#"(\n[ \t]*)(player\.deployedTroops\[ii\]\.primarySwap = player\.deployedTroops\[ii\]\.weapon\.tag\s+weaponCreator\(player\.deployedTroops\[ii\]\.weapon, "(?:boysRifle|pz39)"\))"#,
+        payload: r#"${1}${2}${1}if(not __qm_wk_prone(player.deployedTroops[ii])) then player.deployedTroops[ii].state = "idle" end"#,
+        times: 2,
+        keys: &["prone"],
+    },
+    Site {
         id: "qm_weapons_prone_fire_player",
         name: "QuarterMaster Weapons: the firing frame of a prone weapon (prone)",
         target: "includes/urb_engine.lua",
@@ -369,11 +400,41 @@ pub const SITES: &[Site] = &[
         keys: &["ranged", "charge"],
     },
     Site {
+        // infantryVsVehicle, after the grenades and launchers he may use instead: he leaves the
+        // vehicle alone.
+        id: "qm_weapons_melee_vehicle",
+        name: "QuarterMaster Weapons: a hand-to-hand weapon is never aimed at a vehicle (ranged)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)else(\s+-- then aim\s+dude\.aim = 1\s+dude\.reloading = 0\s+-- change the state for the soldier)"#,
+        payload: r#"${1}elseif(__qm_wk_leaves_vehicle(dude)) then${1}else${2}"#,
+        times: 1,
+        keys: &["ranged"],
+    },
+    Site {
         // The reload's first step, where the game starts it after the last round.
         id: "qm_weapons_reload_start",
         name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
         target: "includes/urb_engine.lua",
         pattern: r#"(player\.deployedTroops\[idz\]\.state = "reload1"\s+player\.deployedTroops\[idz\]\.aim = 0\s+player\.deployedTroops\[idz\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[idz])"#,
+        times: 1,
+        keys: &["reload_time"],
+    },
+    Site {
+        // The first step after the last round went at a vehicle, and with an empty gun taken up.
+        id: "qm_weapons_reload_start_ai",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/ai.lua",
+        pattern: r#"((player\.deployedTroops\[idz\]|soldier)\.state = "reload"\.\.[^\n]+\s+[^\n]+\.stateTimer = )(\d+(?:\.\d+)?)"#,
+        payload: r#"${1}${3} * __qm_wk_reload(${2})"#,
+        times: 3,
+        keys: &["reload_time"],
+    },
+    Site {
+        id: "qm_weapons_reload_start_empty",
+        name: "QuarterMaster Weapons: how long a reload takes (reload_time)",
+        target: "includes/urb_engine.lua",
+        pattern: r#"(player\.deployedTroops\[idz\]\.state = "reload"\.\.[^\n]+\s+player\.deployedTroops\[idz\]\.stateTimer = )(\d+(?:\.\d+)?)"#,
         payload: r#"${1}${2} * __qm_wk_reload(player.deployedTroops[idz])"#,
         times: 1,
         keys: &["reload_time"],
@@ -396,7 +457,26 @@ pub const SITES: &[Site] = &[
         pattern: r#"(\n[ \t]*)(if\(player\.deployedTroops\[idz\]\.weapon\.action == "semi"\) then\s+player\.deployedTroops\[idz\]\.consShot)"#,
         payload: r#"${1}__qm_wk_fired(player.deployedTroops[idz], player.deployedTroops[tgt], dicez < baseBonus)${1}${2}"#,
         times: 1,
-        keys: &[FIRED_KEY],
+        keys: &[FIRED_KEY, "beam"],
+    },
+    Site {
+        // A shot at a vehicle: its beam, where the game has rolled the hit.
+        id: "qm_weapons_beam_vehicle_hit",
+        name: "QuarterMaster Weapons: a shot's beam (beam)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)(vehicleHitBySmallArms\(player\.deployedTroops\[idz\], player\.deployedVehicles\[tgt\]\))"#,
+        payload: r#"${1}__qm_wk_beam(player.deployedTroops[idz], player.deployedVehicles[tgt], true)${1}${2}"#,
+        times: 1,
+        keys: &["beam"],
+    },
+    Site {
+        id: "qm_weapons_beam_vehicle_miss",
+        name: "QuarterMaster Weapons: a shot's beam (beam)",
+        target: "includes/ai.lua",
+        pattern: r#"(\n[ \t]*)(player\.delayedAction\[#player\.delayedAction\+1\] = \{\}\s+player\.delayedAction\[#player\.delayedAction\]\.action = "vehicleMissed")"#,
+        payload: r#"${1}__qm_wk_beam(player.deployedTroops[idz], player.deployedVehicles[tgt], false)${1}${2}"#,
+        times: 1,
+        keys: &["beam"],
     },
     Site {
         // A shot at a vehicle (the game rolls its hit later).
@@ -423,11 +503,17 @@ pub const ERA_FEATURE: &str = "era_weapons";
 /// The weapon keys of `era_weapons` that need hooks.
 pub const ERA_KEYS: [&str; 4] = ["ranged", "charge", "reload_time", "muzzle_smoke"];
 
+/// Stands for a weapon with `replaces_pickup`, whatever behaviour it has.
+const PICKUP_KEY: &str = "replaces_pickup";
+
 /// The behaviour keys a faction's weapons set.
 fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
     let mut keys = BTreeSet::new();
     for lf in active {
         for w in &lf.faction.weapons {
+            if w.replaces_pickup.is_some() {
+                keys.insert(PICKUP_KEY);
+            }
             let v = serde_json::to_value(&w.behaviour).unwrap_or_default();
             if let Some(map) = v.as_object() {
                 for site in SITES {
@@ -443,15 +529,61 @@ fn faction_keys(active: &[LoadedFaction]) -> BTreeSet<&'static str> {
     keys
 }
 
+/// The weapon keys whose hooks a mod's Lua or `[[weapons]]` may need with `weapon_looks` alone.
+pub const LOOK_KEYS: [&str; 3] = ["beam", "tracer", "casing"];
+
+/// Whether an active faction has a beam, or a tracer or casing of its own: those are drawn from
+/// QuarterMaster's particle lists.
+pub fn faction_looks(active: &[LoadedFaction]) -> bool {
+    use qm_schema::faction::{GunLook, Look};
+    let gun = |g: &GunLook| {
+        g.beam.is_some()
+            || matches!(g.tracer, Some(Look::Own(_)))
+            || matches!(g.casing, Some(Look::Own(_)))
+    };
+    active.iter().any(|lf| {
+        let f = &lf.faction;
+        let turrets = f
+            .vehicles
+            .iter()
+            .filter_map(|v| v.turrets.as_ref())
+            .chain(f.vehicle_variants.iter().filter_map(|v| v.turrets.as_ref()));
+        f.weapons.iter().any(|w| {
+            gun(&GunLook {
+                beam: w.behaviour.beam.clone(),
+                tracer: w.behaviour.tracer.clone(),
+                casing: w.behaviour.casing.clone(),
+                muzzle: None,
+            })
+        }) || crate::patch::vehicles::faction_guns(active)
+            || turrets.flatten().filter_map(|t| t.gun.as_ref()).any(|g| {
+                g.beam.is_some()
+                    || matches!(g.tracer, Some(Look::Own(_)))
+                    || matches!(g.casing, Some(Look::Own(_)))
+            })
+    })
+}
+
 /// The hooks: all of them when a loaded mod lists the feature, else those the factions' weapons
 /// need; nothing otherwise.
 pub fn build_weapon_patches(mods: &[ModMeta], active: &[LoadedFaction]) -> Vec<Patch> {
-    let all = mods.iter().any(|m| m.features.contains(FEATURE));
+    // [[weapons]] in qm.toml may set any key.
+    let all = mods.iter().any(|m| {
+        m.features.contains(FEATURE)
+            || m.features
+                .contains(qm_schema::faction::vanilla::WEAPON_TABLES_FEATURE)
+    });
     let mut keys = faction_keys(active);
     if mods.iter().any(|m| m.features.contains(EVENTS_FEATURE)) {
         keys.insert(FIRED_KEY);
     }
     // A mod's Lua may set the era keys on any weapon.
+    if mods.iter().any(|m| {
+        m.features
+            .contains(qm_schema::faction::vanilla::WEAPON_LOOKS_FEATURE)
+    }) {
+        keys.extend(LOOK_KEYS);
+    }
     if mods.iter().any(|m| m.features.contains(ERA_FEATURE)) {
         keys.extend(ERA_KEYS);
     }

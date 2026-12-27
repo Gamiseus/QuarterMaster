@@ -1,38 +1,30 @@
-/** Window widths below this get the list alone, with details in an overlay. */
+/** Window widths below this get the list alone, with the mod's page over it. */
 export const NARROW_MAX = 1100;
-/** The list column never grows past this (spec 3.3); the default never starts below 480. */
-export const LIST_MAX = 760;
-export const LIST_DEFAULT_MIN = 480;
-/** The smallest width a user can drag the list to. */
-export const LIST_MIN = 360;
-/** The detail column keeps at least this much. */
-export const DETAIL_MIN = 420;
-/** The splitter's own width. */
-export const SPLITTER_W = 8;
+/** The mod's page: the smallest and largest width it can be dragged to. */
+export const PAGE_MIN = 340;
+export const PAGE_MAX = 1100;
+/** The table of mods keeps at least this much. */
+export const LIST_MIN = 420;
 
 export type WidthClass = "narrow" | "medium" | "wide";
 
-export function widthClass(windowWidth: number): WidthClass {
-  if (windowWidth < NARROW_MAX) return "narrow";
-  return windowWidth < 1600 ? "medium" : "wide";
+/** `scale` is the text size: large text needs a wider window for the same. */
+export function widthClass(windowWidth: number, scale = 1): WidthClass {
+  if (windowWidth < NARROW_MAX * scale) return "narrow";
+  return windowWidth < 1600 * scale ? "medium" : "wide";
 }
 
-/** The largest list width that still leaves the detail column its minimum. */
-function maxList(areaWidth: number): number {
-  return Math.max(LIST_MIN, Math.min(LIST_MAX, areaWidth - DETAIL_MIN - SPLITTER_W));
+/** A width for the page that leaves the table its own. */
+export function clampPageWidth(width: number, areaWidth: number): number {
+  const most = Math.max(PAGE_MIN, Math.min(PAGE_MAX, areaWidth - LIST_MIN));
+  return Math.round(Math.min(most, Math.max(PAGE_MIN, width)));
 }
 
-export function clampListWidth(width: number, areaWidth: number): number {
-  return Math.round(Math.min(maxList(areaWidth), Math.max(LIST_MIN, width)));
+export function defaultPageWidth(areaWidth: number): number {
+  return clampPageWidth(areaWidth * 0.4, areaWidth);
 }
 
-/** Half the area, between 480 and 760, and never so wide the detail column drops below its minimum. */
-export function defaultListWidth(areaWidth: number): number {
-  const preferred = Math.min(LIST_MAX, Math.max(LIST_DEFAULT_MIN, areaWidth * 0.5));
-  return clampListWidth(preferred, areaWidth);
-}
-
-const key = (cls: WidthClass) => `qm.mods.split.${cls}`;
+const key = (cls: WidthClass) => `qm.mods.page.${cls}`;
 
 /** The width the user chose for this window class; a per-viewer convenience, so storage failures are ignored. */
 export function loadSplit(cls: WidthClass): number | null {

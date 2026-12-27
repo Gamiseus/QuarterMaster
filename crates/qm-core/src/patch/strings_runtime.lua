@@ -2,8 +2,8 @@
 -- Much of the game's text is not a text variable but a string written into its code: the
 -- campaign's sector names ("OMAHA BEACH"), "DDAY + ", announcements, floating texts. Replacing
 -- it where it is drawn reaches all of it and never changes what the code does: once a
--- replacement is set, love.graphics.print and printf (and a font's width and wrap, so centred
--- and wrapped text still fits) are given the text with every replacement made.
+-- replacement is set, love.graphics.print, printf and newText (and a font's width and wrap, so
+-- centred and wrapped text still fits) are given the text with every replacement made.
 --   QM.Strings.set(from, to, { whole = true })  replace text; whole: only a text that is exactly from
 --   QM.Strings.remove(from)                    stop replacing it
 --   QM.Strings.apply(text)                     a text (or a coloured text table) with them made
@@ -88,6 +88,13 @@ do
       local print0, printf0 = g.print, g.printf
       g.print = function(text, ...) return print0(S.apply(text), ...) end
       g.printf = function(text, ...) return printf0(S.apply(text), ...) end
+      local newText0 = g.newText
+      if type(newText0) == "function" then
+        g.newText = function(font, ...)
+          if select("#", ...) == 0 then return newText0(font) end
+          return newText0(font, S.apply((...)), select(2, ...))
+        end
+      end
       -- A font measures the text as it will be drawn.
       local ok, font = pcall(function() return g.getFont and g.getFont() end)
       local mt = ok and font and getmetatable(font)

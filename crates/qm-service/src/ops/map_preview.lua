@@ -1,8 +1,8 @@
--- The Mod Engine's map preview: a battle map built by the game's own code (a sector of the
+-- QM Engine's map preview: a battle map built by the game's own code (a sector of the
 -- Campaign, a battle or event of the Classic mode, or a mod's map type through QM.Maps), with the mod's data
 -- tables applied as the game applies them, then drawn by the game's own drawState0 with every
--- draw recorded. The service puts RUN at the top (data only: the game's Lua folder, its images
--- and sizes, what to build, the mod's data payload and QuarterMaster's runtimes) and reads the
+-- draw recorded. The service puts RUN at the top (data only: the game's Lua files, its images
+-- and sizes, the sizes of the mod's images, what to build, the mod's data payload and QuarterMaster's runtimes) and reads the
 -- lines this returns:
 --   I <id> <global or -> <path or ->     an image the draws use
 --   D <id> <a b c d e f> <r g b a> <add> [<qx qy qw qh>]   a draw: the image's box under that
@@ -12,7 +12,6 @@
 --   O <id> <alpha>                        the night the game lays over each screen (nightSky)
 --   L <endLine>   H <height>   N <list> <count>   T <the map type that built it>   W <warning>   E <error>
 local RUN = assert(rawget(_G, "RUN"), "run by the service")
-local GAME = RUN.game
 local unpack = unpack or table.unpack
 local out = {}
 local function emit(s) out[#out + 1] = s end
@@ -26,13 +25,6 @@ end
 local function png_size(bytes)
   if type(bytes) ~= "string" or #bytes < 24 or bytes:sub(2, 4) ~= "PNG" then return 1, 1 end
   return be32(bytes, 17), be32(bytes, 21)
-end
-local function head(path)
-  local f = path and io.open(path, "rb")
-  if not f then return nil end
-  local s = f:read(32)
-  f:close()
-  return s
 end
 
 local Img = {}
@@ -56,6 +48,16 @@ end
 local function game_file(path)
   local s = RUN.paths[tostring(path):gsub("\\", "/"):lower()]
   if s then return image(nil, s[3], s[1], s[2]) end
+  return nil
+end
+
+-- A mod's image by its full path, at its size from the Rust side: io.open takes paths in the
+-- Windows code page, so it finds none in a folder with a letter outside it.
+local function mod_file(path)
+  local full = tostring(path):gsub("\\", "/")
+  local lower = full:lower()
+  local s = lower:sub(1, #RUN.mod_dir + 1) == RUN.mod_dir .. "/" and RUN.mod_images[lower:sub(#RUN.mod_dir + 2)]
+  if s then return image(nil, full, s[1], s[2]) end
   return nil
 end
 
@@ -108,8 +110,7 @@ G.newImage = function(src)
   end
   if type(src) == "string" then
     if src:match("^%a:[/\\]") or src:match("^/") then
-      local w, h = png_size(head(src))
-      return image(nil, src, w, h)
+      return mod_file(src) or image(nil, src, 1, 1)
     end
     return game_file(src) or image(nil, nil, 1, 1)
   end
@@ -190,7 +191,13 @@ QM = { Sprites = {
 __qm_wrap = function(name, make) _G[name] = make(rawget(_G, name)) end
 
 -- The game ---------------------------------------------------------------------------------------
-package.path = GAME .. "/?.lua;" .. package.path
+local function game_lua(file) return RUN.files[file:lower()] end
+table.insert(package.loaders, 2, function(name)
+  local file = name:gsub("%.", "/") .. ".lua"
+  local text = game_lua(file)
+  if not text then return "\n\tthe game has no " .. file end
+  return assert(loadstring(text, "@" .. file))
+end)
 package.preload["luasteam"] = function() return lenient({}) end
 -- The shader effects library: anything called or read gives another of its kind.
 local function effects()
@@ -220,7 +227,7 @@ end
 -- main.lua first: it loads the game's modules into globals (SoldierStats, Weapons ...) before
 -- the files that read them as they load. Then any file it did not get to, on its own.
 do
-  local chunk, err = loadfile(GAME .. "/main.lua")
+  local chunk, err = loadstring(game_lua("main.lua") or "", "@main.lua")
   if not chunk then warn("the game's main.lua: " .. tostring(err)) else
     local ok, e = pcall(chunk)
     if not ok then warn("the game's main.lua: " .. tostring(e)) end
@@ -251,16 +258,19 @@ for _, r in ipairs(RUN.runtimes) do
   end
 end
 -- A mod's image file keeps its full path, for the preview to show it.
-if QM.Data and QM.Data.image then
-  local read = QM.Data.image
-  QM.Data.image = function(path)
-    local img = read(path)
-    if is_image(img) then img.path = tostring(path) end
-    return img
+if QM.Data then
+  QM.Data.image = mod_file
+  QM.Data.image_data = function(path)
+    local img = mod_file(path)
+    return img and love.image.newImageData(img.w, img.h)
   end
 end
 QM.Log = QM.Log or {}
 QM.Log.warn = function(_, text) warn(text) end
+-- Only what draws a map runs here: the mod's tables for the rest of the game have no reader.
+for name, reader in pairs(QM.Data and QM.Data.readers or {}) do
+  if type(reader) == "string" and type(QM[reader]) ~= "table" then QM.Data.readers[name] = function() end end
+end
 if RUN.data then
   local chunk, err = loadstring(RUN.data, "=the mod's data tables")
   if not chunk then warn(err) else
@@ -293,9 +303,7 @@ seed(RUN.seed)
 -- The Campaign's ground for the step, by the game's own lines: menu_goButton picks it as the
 -- battle starts, after the map is built (a map type's own ground is held over it).
 do
-  local f = io.open(GAME .. "/includes/bcChecks.lua", "rb")
-  local s = f and f:read("*a") or ""
-  if f then f:close() end
+  local s = game_lua("includes/bcChecks.lua") or ""
   local at = s:find('bg = love.graphics.newImage("sprites/mudBg.png")', 1, true)
   local from, to
   for i in s:sub(1, at or 1):gmatch("()\n  if%(") do from = i end

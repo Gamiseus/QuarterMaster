@@ -99,12 +99,12 @@ function recordAt(records: PatchExecutionRecord[], line: number): { mod?: string
 
 /**
  * Keeps `context` unchanged rows around every change and folds longer unchanged runs.
- * `expanded` holds the `start` of folds the user opened.
+ * `expanded` holds the `start` of folds the user opened, `found` the rows a search shows.
  */
-export function collapse(rows: DiffRow[], context = 3, expanded: ReadonlySet<number> = new Set()): DisplayRow[] {
+export function collapse(rows: DiffRow[], context = 3, expanded: ReadonlySet<number> = new Set(), found: ReadonlySet<number> = new Set()): DisplayRow[] {
   const keep = rows.map((r) => r.kind !== "same");
   rows.forEach((r, i) => {
-    if (r.kind === "same") return;
+    if (r.kind === "same" && !found.has(i)) return;
     for (let k = Math.max(0, i - context); k <= Math.min(rows.length - 1, i + context); k++) keep[k] = true;
   });
   const out: DisplayRow[] = [];
@@ -117,7 +117,9 @@ export function collapse(rows: DiffRow[], context = 3, expanded: ReadonlySet<num
       const { patch, mod } = rows[i];
       while (i < rows.length && rows[i].kind !== "same" && rows[i].patch === patch) i++;
       const from = start + LONG_CHANGE_HEAD;
-      if (i - start > LONG_CHANGE && !expanded.has(from)) {
+      let hit = false;
+      for (let k = from; found.size > 0 && k < i && !hit; k++) hit = found.has(k);
+      if (i - start > LONG_CHANGE && !expanded.has(from) && !hit) {
         out.push(...rows.slice(start, from), { kind: "fold", start: from, end: i, changed: true, mod, patch });
       } else {
         out.push(...rows.slice(start, i));
@@ -152,17 +154,42 @@ export type ViewLine = {
   patch?: string;
   /** For a fold: the rows it hides. */
   fold?: FoldRow;
+  /** In a replaced line: what is different, as the start and end of it on each side. */
+  parts?: ChangedParts;
   key: string;
 };
+
+export type ChangedParts = { left: [number, number]; right: [number, number] };
+
+const isWord = (c: string | undefined) => c !== undefined && /\w/.test(c);
+
+/** What two lines do not share, in whole words. Null where they share too little for that to say anything. */
+export function changedParts(a: string, b: string): ChangedParts | null {
+  const short = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < short && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < short - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  while (start > 0 && isWord(a[start - 1]) && (isWord(a[start]) || isWord(b[start]))) start--;
+  while (end > 0 && isWord(a[a.length - end]) && (isWord(a[a.length - end - 1]) || isWord(b[b.length - end - 1]))) end--;
+  const shared = (a.slice(0, start) + a.slice(a.length - end)).replace(/\s/g, "").length;
+  const most = Math.max(a.replace(/\s/g, "").length, b.replace(/\s/g, "").length);
+  if (a === b || shared * 3 < most) return null;
+  return { left: [start, a.length - end], right: [start, b.length - end] };
+}
 
 export function viewLines(rows: DisplayRow[], mode: "split" | "unified"): ViewLine[] {
   const out: ViewLine[] = [];
   rows.forEach((r, i) => {
     if (r.kind === "fold") {
       out.push({ kind: "fold", fold: r, mod: r.mod, patch: r.patch, key: `f${r.start}` });
-    } else if (mode === "unified" && r.kind === "replaced") {
-      out.push({ kind: "removed", left: r.left, mod: r.mod, patch: r.patch, key: `${i}-` });
-      out.push({ kind: "added", right: r.right, mod: r.mod, patch: r.patch, key: `${i}+` });
+    } else if (r.kind === "replaced") {
+      const parts = changedParts(r.left?.text ?? "", r.right?.text ?? "") ?? undefined;
+      if (mode === "split") out.push({ ...r, parts, key: `${i}` });
+      else {
+        out.push({ kind: "removed", left: r.left, mod: r.mod, patch: r.patch, parts, key: `${i}-` });
+        out.push({ kind: "added", right: r.right, mod: r.mod, patch: r.patch, parts, key: `${i}+` });
+      }
     } else {
       out.push({ ...r, key: `${i}` });
     }

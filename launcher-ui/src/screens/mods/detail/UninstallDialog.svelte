@@ -6,7 +6,6 @@
   import { loadOrder } from "../../../lib/stores/loadorder.svelte";
   import { mods } from "../../../lib/stores/mods.svelte";
   import { patches } from "../../../lib/stores/patches.svelte";
-  import { selection } from "../../../lib/stores/selection.svelte";
   import { toasts } from "../../../lib/stores/toasts.svelte";
 
   interface Props {
@@ -24,12 +23,6 @@
     list.length === 0 ? t("mods.uninstall_dialog.uninstall") : list.length === 1 ? t("mods.uninstall_dialog.title_one", { name: list[0].name }) : t("mods.uninstall_dialog.title_many", { count: list.length }),
   );
 
-  /** Drops the mod from the selection and focus first, so the detail panel never reloads a removed mod. */
-  function forget(id: string): void {
-    if (selection.selected.has(id)) selection.selected = new Set([...selection.selected].filter((k) => k !== id));
-    if (selection.focused === id) selection.focused = null;
-  }
-
   async function uninstall(): Promise<void> {
     const todo = [...list];
     if (todo.length === 0) return;
@@ -37,14 +30,7 @@
     try {
       await loadOrder.whileChanging(async () => {
         for (const mod of todo) {
-          const wasFocused = selection.focused === mod.id;
-          forget(mod.id);
-          try {
-            await call(commands.modUninstall(mod.id));
-          } catch (e) {
-            if (wasFocused && selection.focused === null) selection.focused = mod.id;
-            throw e;
-          }
+          await call(commands.modUninstall(mod.id));
           removed.push(mod);
         }
       });

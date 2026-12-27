@@ -182,9 +182,9 @@ class UpdatesStore {
     }
   }
 
-  /** Installs every available update, one at a time; stops at the first failure. */
+  /** Installs every update the user can take, one at a time; stops at the first failure. */
   installAll(): Promise<void> {
-    return this.installMods(this.available.map((m) => m.mod_id));
+    return this.installMods(this.eligible.map((m) => m.mod_id));
   }
 
   /** Installs these mods' updates one at a time (skipping any no longer available); stops at the first failure. */

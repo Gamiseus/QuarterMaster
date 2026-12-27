@@ -7,7 +7,7 @@ export const settings: SettingsView = {
   game_exe_path: "C:\\Games\\Mud and Blood\\mnb.exe",
   save_dir_path: null,
   workspace_mods_dir: "C:\\Dev\\MnB-Mods",
-  theme: "system",
+  theme: "graphite",
   default_launch_method: "steam_url",
   opt_in_prereleases: false,
   auto_backup_saves: true,

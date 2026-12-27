@@ -2,7 +2,7 @@
 //! it matches in the game's file, which patch took each place, and how.
 //!
 //! The places are the patch's matches in the prepared file before any patch ran. The text just
-//! before the patch ran is replayed from the run's journal (`origin::trace` over the edits of
+//! before the patch ran is replayed from the run's journal (`origin::Replay` over the edits of
 //! the earlier records); a place the patch did not match there is lost, and the lines of the
 //! place tell what happened to it. Only the simulation reads this; the game's output is
 //! unchanged.
@@ -16,7 +16,7 @@ use qm_core::handshake::{PatchExecutionRecord, PatchOutcomeStatus};
 use qm_core::patch::edits;
 use qm_core::patch::fingerprint::site_context;
 use qm_core::patch::linemap::{match_filter, match_filter_lines};
-use qm_core::patch::origin::{self, FileTrace, JournalEdit, LineOrigin};
+use qm_core::patch::origin::{FileTrace, JournalEdit, LineOrigin, Replay};
 use qm_core::patch::pattern::{find_split_windows, Window};
 use qm_core::patch::table::PatchTable;
 use qm_core::patch::{InsertPosition, Patch, PatternPatch, RegexPatch};
@@ -175,25 +175,51 @@ impl<'a> Original<'a> {
 }
 
 /// The text just before one record ran, with where each line came from.
-struct Before {
-    trace: FileTrace,
+struct Before<'a> {
+    trace: &'a FileTrace,
     /// Lines of `trace.text`.
-    lines: Vec<String>,
-    /// 1-based prepared line -> index in `lines`, for lines that still stand for it.
-    at: HashMap<usize, usize>,
+    lines: Vec<&'a str>,
+    /// Index in `lines` of the line that still stands for a 1-based prepared line.
+    at: Vec<Option<usize>>,
 }
 
-impl Before {
-    fn new(original: &str, edits: Vec<JournalEdit>) -> Self {
-        let trace = origin::trace(original, edits);
-        let lines: Vec<String> = trace.text.lines().map(str::to_string).collect();
-        let mut at = HashMap::new();
+/// Walks a file's edits once, stopping before each record that asks. The records of a file
+/// have to be asked about in their order.
+struct Replays<'a> {
+    replay: Replay,
+    edits: &'a [JournalEdit],
+}
+
+impl<'a> Replays<'a> {
+    fn new(original: &str, trace: &'a FileTrace) -> Self {
+        Replays {
+            replay: Replay::new(original),
+            edits: &trace.edits,
+        }
+    }
+
+    fn before(&mut self, record: usize) -> Before<'_> {
+        while let Some((e, rest)) = self.edits.split_first().filter(|(e, _)| e.record < record) {
+            self.replay.step(e.clone());
+            self.edits = rest;
+        }
+        Before::new(self.replay.trace())
+    }
+}
+
+impl<'a> Before<'a> {
+    fn new(trace: &'a FileTrace) -> Self {
+        let lines: Vec<&str> = trace.text.lines().collect();
+        let mut at: Vec<Option<usize>> = Vec::with_capacity(lines.len() + 1);
         for (i, o) in trace.lines.iter().enumerate() {
             if matches!(o, LineOrigin::Inserted { .. }) {
                 continue;
             }
             if let Some(v) = o.vanilla() {
-                at.entry(v).or_insert(i);
+                if at.len() <= v {
+                    at.resize(v + 1, None);
+                }
+                at[v].get_or_insert(i);
             }
         }
         Before { trace, lines, at }
@@ -208,13 +234,13 @@ impl Before {
     }
 
     /// The lines edit `edit` added that are still there.
-    fn inserted_by(&self, edit: usize) -> Vec<String> {
+    fn inserted_by(&self, edit: usize) -> Vec<&'a str> {
         self.trace
             .lines
             .iter()
             .zip(&self.lines)
             .filter(|(o, _)| matches!(o, LineOrigin::Inserted { edit: e } if *e == edit))
-            .map(|(_, l)| l.clone())
+            .map(|(_, l)| *l)
             .collect()
     }
 }
@@ -241,7 +267,7 @@ fn classify(before: &Before, w: &Window, pos: InsertPosition) -> Option<Classifi
     let anchor = anchor_line(w, pos);
     let found: Vec<Option<usize>> = vlines
         .iter()
-        .map(|v| before.at.get(&(v + 1)).copied())
+        .map(|v| before.at.get(v + 1).copied().flatten())
         .collect();
     let origin_at = |i: usize| before.trace.lines.get(i).copied();
 
@@ -261,9 +287,7 @@ fn classify(before: &Before, w: &Window, pos: InsertPosition) -> Option<Classifi
                 .clone()
                 .find_map(|i| origin_at(i).and_then(|o| o.edit()))?;
             let splitter = before.record_of(split_edit)?;
-            let text: Vec<&str> = gap
-                .filter_map(|i| before.lines.get(i).map(String::as_str))
-                .collect();
+            let text: Vec<&str> = gap.filter_map(|i| before.lines.get(i).copied()).collect();
             return Some(Classified {
                 kind: ConsumerKind::Split,
                 record: splitter,
@@ -278,7 +302,7 @@ fn classify(before: &Before, w: &Window, pos: InsertPosition) -> Option<Classifi
                     kind: ConsumerKind::Rewritten1to1,
                     record: before.record_of(edit)?,
                     site: before.site_of(edit),
-                    new_text: before.lines.get(i).cloned(),
+                    new_text: before.lines.get(i).map(|l| l.to_string()),
                 });
             }
         }
@@ -327,7 +351,7 @@ fn classify(before: &Before, w: &Window, pos: InsertPosition) -> Option<Classifi
                 kind: ConsumerKind::Reemitted,
                 record,
                 site: before.site_of(by),
-                new_text: before.lines.get(i).cloned(),
+                new_text: before.lines.get(i).map(|l| l.to_string()),
             });
         }
     }
@@ -344,7 +368,10 @@ fn classify(before: &Before, w: &Window, pos: InsertPosition) -> Option<Classifi
     } else if inserted_new == removed_new {
         // The same slot among the lines it did not write back.
         let slot = gone.iter().take(k).filter(|r| !r.kept).count();
-        (ConsumerKind::Rewritten1to1, added.get(slot).cloned())
+        (
+            ConsumerKind::Rewritten1to1,
+            added.get(slot).map(|l| l.to_string()),
+        )
     } else {
         let text = (!added.is_empty()).then(|| added.join("\n"));
         (ConsumerKind::ReplacedByBlock, text)
@@ -395,13 +422,12 @@ impl Host<'_> {
     fn replay(&self, before: &Before, buf: &PreparedBuffer, record: usize) -> Vec<Window> {
         match self {
             Host::Pattern(a) => {
-                let now: Vec<&str> = before.lines.iter().map(String::as_str).collect();
                 let wm: Vec<WildMatch> = a
                     .pattern
                     .lines()
                     .map(|l| WildMatch::new(l.trim()))
                     .collect();
-                replay_windows(before, buf, &now, &wm, a, record)
+                replay_windows(before, buf, &wm, a, record)
             }
             Host::Regex(a) => a.site_windows(&before.trace.text, |l, removes| {
                 match_filter_lines(buf, l.filter_map(|i| prepared_line(before, i)), removes)
@@ -449,13 +475,12 @@ fn is_exact(a: &PatternPatch) -> bool {
 }
 
 /// The engine's own match of pattern patch `a` (record `record`) on the text just before it
-/// ran (`now`, the lines of `before`): windows over QuarterMaster's lines are refused as the
+/// ran: windows over QuarterMaster's lines are refused as the
 /// engine refuses them (D42). In edits mode a window skips other patches' new lines, and a
 /// split site the engine refuses is refused here too (D48).
 fn replay_windows(
     before: &Before,
     buf: &PreparedBuffer,
-    now: &[&str],
     wm: &[WildMatch],
     a: &PatternPatch,
     record: usize,
@@ -474,7 +499,7 @@ fn replay_windows(
                 Some(LineOrigin::Inserted { edit }) if before.record_of(*edit) != Some(record)
             )
     };
-    find_split_windows(now, wm, a.exact_lines(), skip, |w| {
+    find_split_windows(&before.lines, wm, a.exact_lines(), skip, |w| {
         let ok = match_filter_lines(
             buf,
             (w.line..w.line + w.len).filter_map(|l| prepared_line(before, l)),
@@ -511,6 +536,7 @@ pub(crate) fn find_losses(
     records: &[PatchExecutionRecord],
     file_line: &dyn Fn(usize) -> usize,
 ) -> Vec<SiteLoss> {
+    let mut replays = Replays::new(&buf.text, trace);
     let original = Original::new(buf);
     let is_builtin = |i: usize| buf.is_builtin(i) || buf.builtin_edited.contains(&i);
     let mut out = Vec::new();
@@ -543,13 +569,7 @@ pub(crate) fn find_losses(
         if rec.matched_count >= vanilla.len() && rec.anchoring.is_none() {
             continue;
         }
-        let edits: Vec<JournalEdit> = trace
-            .edits
-            .iter()
-            .filter(|e| e.record < f)
-            .cloned()
-            .collect();
-        let before = Before::new(&buf.text, edits);
+        let before = replays.before(f);
         let matched = a.replay(&before, buf, f);
         let first_lines: Vec<usize> = matched
             .iter()
@@ -646,6 +666,7 @@ pub(crate) fn find_gains(
     trace: &FileTrace,
     records: &[PatchExecutionRecord],
 ) -> Vec<SiteGain> {
+    let mut replays = Replays::new(&buf.text, trace);
     let original = Original::new(buf);
     let mut out = Vec::new();
     for (f, rec) in records.iter().enumerate() {
@@ -668,20 +689,13 @@ pub(crate) fn find_gains(
         }
         // 1-based first lines of the game's places.
         let starts: Vec<usize> = vanilla.iter().map(|w| w.line + 1).collect();
-        let edits: Vec<JournalEdit> = trace
-            .edits
-            .iter()
-            .filter(|e| e.record < f)
-            .cloned()
-            .collect();
-        let before = Before::new(&buf.text, edits);
-        let now: Vec<&str> = before.lines.iter().map(String::as_str).collect();
+        let before = replays.before(f);
         let wm: Vec<WildMatch> = a
             .pattern
             .lines()
             .map(|l| WildMatch::new(l.trim()))
             .collect();
-        let matched = replay_windows(&before, buf, &now, &wm, a, f);
+        let matched = replay_windows(&before, buf, &wm, a, f);
         let mut sources: Vec<usize> = Vec::new();
         for w in &matched {
             let first = before.trace.lines.get(w.line);
@@ -857,6 +871,7 @@ pub(crate) fn find_uses(
     trace: &FileTrace,
     records: &[PatchExecutionRecord],
 ) -> Vec<Use> {
+    let mut replays = Replays::new(&buf.text, trace);
     let original = Original::new(buf);
     let mut out = Vec::new();
     for (f, rec) in records.iter().enumerate() {
@@ -879,20 +894,13 @@ pub(crate) fn find_uses(
         }
         let mut found: Vec<usize> = Vec::new();
         if rec.matched_count > 0 {
-            let edits: Vec<JournalEdit> = trace
-                .edits
-                .iter()
-                .filter(|e| e.record < f)
-                .cloned()
-                .collect();
-            let before = Before::new(&buf.text, edits);
-            let now: Vec<&str> = before.lines.iter().map(String::as_str).collect();
+            let before = replays.before(f);
             let wm: Vec<WildMatch> = a
                 .pattern
                 .lines()
                 .map(|l| WildMatch::new(l.trim()))
                 .collect();
-            for w in replay_windows(&before, buf, &now, &wm, a, f) {
+            for w in replay_windows(&before, buf, &wm, a, f) {
                 for i in w.line..w.line + w.len {
                     let by = before
                         .trace

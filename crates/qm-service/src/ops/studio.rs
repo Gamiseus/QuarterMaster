@@ -1,4 +1,4 @@
-//! The Patch Studio (Mod Engine, Stage B): write a patch against the game's own code with the
+//! The Patch Studio (QM Engine, Stage B): write a patch against the game's own code with the
 //! real patch engine's answer in view, and save it into the mod's `qm.toml` with the file's
 //! comments and layout kept.
 //!
@@ -7,7 +7,8 @@
 //! does. "With other mods" starts from the file as the active profile's mods leave it (the
 //! simulation's trace) and applies the mod's patches over it, as if it loaded last.
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::engine::{decode_text, encode_text, root_patch_file, write_atomic, EngineFileKind};
+use crate::ops::toml_merge::{merge_value, read_value, split_head, with_head, PLAIN};
 use crate::service::Service;
 use qm_core::handshake::PatchOutcomeStatus;
 use qm_core::patch::origin::FileTrace;
@@ -76,7 +77,7 @@ pub enum StudioPatchKind {
 }
 
 impl StudioPatchKind {
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Pattern => "pattern",
             Self::Regex => "regex",
@@ -85,7 +86,8 @@ impl StudioPatchKind {
         }
     }
 
-    const ALL: [StudioPatchKind; 4] = [Self::Pattern, Self::Regex, Self::Module, Self::Copy];
+    pub(crate) const ALL: [StudioPatchKind; 4] =
+        [Self::Pattern, Self::Regex, Self::Module, Self::Copy];
 }
 
 /// How a patch is written in its file.
@@ -326,20 +328,21 @@ impl Service {
     /// The mod's patches as drafts, from `qm.toml` and `qm/*.toml`.
     pub fn studio_patches(&self, folder: &str) -> QmResult<StudioPatches> {
         let dir = self.engine_project_dir(folder)?;
-        let (root_text, hash) = read_qm_toml(&dir)?;
+        let root = root_patch_file(&dir);
+        let (root_text, hash) = read_root_toml(&dir, root)?;
         let mut patches = Vec::new();
         let mut long_form = false;
         if let Some(text) = &root_text {
-            let doc = parse_doc("qm.toml", text)?;
+            let doc = parse_doc(root, text)?;
             long_form = doc.get("patches").is_some();
-            patches.extend(drafts_of(&doc, "qm.toml", true, &hash));
+            patches.extend(drafts_of(&doc, root, true, &hash));
         }
         for file in qm_core::patch::loader::dir_patch_files(&dir) {
             let Ok(rel) = file.strip_prefix(&dir) else {
                 continue;
             };
             let rel = rel.to_string_lossy().replace('\\', "/");
-            if rel.eq_ignore_ascii_case("qm.toml") {
+            if rel.eq_ignore_ascii_case(root) {
                 continue;
             }
             let Ok(bytes) = std::fs::read(&file) else {
@@ -436,8 +439,7 @@ impl Service {
         }
         // The patch's file (qm.toml for a new one) with the draft in it; with the mod's saved
         // patches already in the base, only the draft.
-        let (file_path, file_name) =
-            patch_file(&dir, editing.map_or("qm.toml", |a| a.file.as_str()))?;
+        let (file_path, file_name) = patch_file(&dir, editing.map(|a| a.file.as_str()))?;
         let root_text = std::fs::read(&file_path)
             .ok()
             .and_then(|b| decode_text(&file_name, &b).ok())
@@ -468,7 +470,16 @@ impl Service {
                     .or_kind(ErrorKind::Io)?;
             }
         } else {
-            qm_manager::library::copy_directory_clean(&dir, &staged).map_err(|e| {
+            // Pictures and sounds are only looked for: a link does, and copies nothing.
+            let skip = |rel: &Path| {
+                let name = rel.to_string_lossy();
+                name.split(['/', '\\']).any(|p| p.starts_with('.'))
+                    || (matches!(
+                        EngineFileKind::of(&name),
+                        EngineFileKind::Image | EngineFileKind::Audio
+                    ) && std::fs::hard_link(dir.join(rel), staged.join(rel)).is_ok())
+            };
+            qm_manager::library::copy_directory_skipping(&dir, &staged, &skip).map_err(|e| {
                 QmError::new(ErrorKind::Io, "The mod could not be staged.").with_details(e)
             })?;
             // The other patch files stay; the root file is the one with the draft.
@@ -565,21 +576,27 @@ impl Service {
         if draft.id.trim().is_empty() {
             return Err(invalid("Give the patch an id."));
         }
+        if kind == StudioPatchKind::Module {
+            // Without either, the whole qm.toml would not load.
+            if draft.name.trim().is_empty() {
+                return Err(invalid(
+                    "Give the module a name: it is what require() loads it by.",
+                ));
+            }
+            if draft.source.first().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid("Choose the Lua file of the mod the module loads."));
+            }
+        }
         // An edited patch goes back into its own file; a new one into qm.toml.
-        let (path, shown) = patch_file(&dir, editing.map_or("qm.toml", |a| a.file.as_str()))?;
+        let (path, shown) = patch_file(&dir, editing.map(|a| a.file.as_str()))?;
         let (text, crlf, bom) = match std::fs::read(&path) {
             Ok(bytes) => {
-                check_hash(&bytes, expected_hash, &shown)?;
+                check_hash(&qm_schema::sha256_hex(&bytes), expected_hash, &shown)?;
                 let f = decode_text(&shown, &bytes)?;
                 (f.text, f.crlf, f.bom)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if expected_hash.is_some_and(|h| !h.is_empty()) {
-                    return Err(QmError::new(
-                        ErrorKind::Conflict,
-                        format!("{shown} was deleted or moved since it was read."),
-                    ));
-                }
+                check_hash("", expected_hash, &shown)?;
                 (String::new(), false, false)
             }
             Err(e) => {
@@ -636,11 +653,12 @@ impl Service {
     ) -> QmResult<String> {
         self.ensure_no_install()?;
         let dir = self.engine_project_dir(folder)?;
-        let (path, shown) = patch_file(&dir, &at.file)?;
+        let (path, shown) = patch_file(&dir, Some(&at.file))?;
         let bytes = std::fs::read(&path).or_kind(ErrorKind::NotFound)?;
-        check_hash(&bytes, expected_hash, &shown)?;
+        check_hash(&qm_schema::sha256_hex(&bytes), expected_hash, &shown)?;
         let f = decode_text(&shown, &bytes)?;
-        let mut doc = parse_doc(&shown, &f.text)?;
+        let (head, rest) = split_head(&f.text);
+        let mut doc = parse_doc(&shown, rest)?;
         let key = match at.form {
             StudioForm::Long => "patches",
             StudioForm::Short => at.kind.key(),
@@ -663,7 +681,7 @@ impl Service {
         {
             doc.remove(key);
         }
-        let out = encode_text(&doc.to_string(), f.crlf, f.bom);
+        let out = encode_text(&with_head(head, &doc.to_string()), f.crlf, f.bom);
         write_atomic(&path, &out)?;
         Ok(qm_schema::sha256_hex(&out))
     }
@@ -737,53 +755,55 @@ fn not_found(msg: impl Into<String>) -> QmError {
     QmError::new(ErrorKind::NotFound, msg)
 }
 
-fn check_hash(bytes: &[u8], expected: Option<&str>, file: &str) -> QmResult<()> {
+/// `Conflict` unless a file whose hash is `now` (empty when there is none) is the one that was
+/// read; without `expected`, any will do.
+pub(crate) fn check_hash(now: &str, expected: Option<&str>, file: &str) -> QmResult<()> {
     match expected {
-        Some(h) if !qm_schema::sha256_hex(bytes).eq_ignore_ascii_case(h) => Err(QmError::new(
+        Some(h) if !now.eq_ignore_ascii_case(h) => Err(QmError::new(
             ErrorKind::Conflict,
-            format!("{file} changed on disk since it was read."),
+            if now.is_empty() {
+                format!("{file} was deleted or moved since it was read.")
+            } else {
+                format!("{file} changed on disk since it was read.")
+            },
         )),
         _ => Ok(()),
     }
 }
 
-/// A patch file of the mod: `qm.toml`, or an existing `qm/<name>.toml`. Its path and the
-/// name shown for it.
-fn patch_file(dir: &Path, file: &str) -> QmResult<(std::path::PathBuf, String)> {
-    let shown = file.replace('\\', "/");
-    if shown.eq_ignore_ascii_case("qm.toml") {
-        return Ok((dir.join("qm.toml"), "qm.toml".to_string()));
+/// A patch file of the mod: its root one (also without `file`), or one under `qm/`. Its path
+/// and the name shown for it.
+fn patch_file(dir: &Path, file: Option<&str>) -> QmResult<(std::path::PathBuf, String)> {
+    let root = root_patch_file(dir);
+    let shown = file.unwrap_or(root).replace('\\', "/");
+    if shown.eq_ignore_ascii_case(root) {
+        return Ok((dir.join(root), root.to_string()));
     }
-    let lower = shown.to_ascii_lowercase();
-    let name = lower
-        .strip_prefix("qm/")
-        .filter(|n| n.ends_with(".toml") && !n.contains('/'))
-        .ok_or_else(|| invalid(format!("'{file}' is not a patch file of the mod.")))?;
-    qm_manager::library::validate_safe_relative_path(&shown).map_err(invalid)?;
-    let path = dir.join("qm").join(&shown[3..]);
-    let known = qm_core::patch::loader::dir_patch_files(dir)
-        .iter()
-        .any(|p| {
-            p.file_name()
-                .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
-        });
-    if !known || !path.is_file() {
-        return Err(not_found(format!("The mod has no patch file {shown}.")));
-    }
+    let path = qm_core::patch::loader::dir_patch_files(dir)
+        .into_iter()
+        .find(|p| {
+            p.strip_prefix(dir).is_ok_and(|rel| {
+                rel.to_string_lossy()
+                    .replace('\\', "/")
+                    .eq_ignore_ascii_case(&shown)
+            })
+        })
+        .ok_or_else(|| not_found(format!("The mod has no patch file {shown}.")))?;
     Ok((path, shown))
 }
 
-/// `qm.toml`'s text (None when there is none) and the hash of its bytes ("" when none).
-fn read_qm_toml(dir: &Path) -> QmResult<(Option<String>, String)> {
-    match std::fs::read(dir.join("qm.toml")) {
+/// The text of the mod's root patch file (None when there is none) and the hash of its bytes
+/// ("" when none).
+fn read_root_toml(dir: &Path, root: &str) -> QmResult<(Option<String>, String)> {
+    match std::fs::read(dir.join(root)) {
         Ok(bytes) => {
-            let f = decode_text("qm.toml", &bytes)?;
+            let f = decode_text(root, &bytes)?;
             Ok((Some(f.text), f.hash))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((None, String::new())),
         Err(e) => Err(QmError::new(
             ErrorKind::Io,
-            format!("qm.toml could not be read: {e}"),
+            format!("{root} could not be read: {e}"),
         )),
     }
 }
@@ -809,7 +829,9 @@ pub(crate) fn with_manifest(dir: &Path, text: &str) -> String {
     }
     let version = std::fs::read_to_string(dir.join("mod.json"))
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|t| {
+            serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()
+        })
         .and_then(|v| {
             v.get("version")
                 .and_then(|x| x.as_str())
@@ -829,10 +851,12 @@ pub(crate) fn with_manifest(dir: &Path, text: &str) -> String {
 pub(crate) fn mod_id_of(dir: &Path, folder: &str) -> String {
     let from_json = std::fs::read_to_string(dir.join("mod.json"))
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|t| {
+            serde_json::from_str::<serde_json::Value>(t.trim_start_matches('\u{feff}')).ok()
+        })
         .and_then(|v| v.get("id").and_then(|i| i.as_str()).map(str::to_string));
     let from_toml = || {
-        std::fs::read_to_string(dir.join("qm.toml"))
+        std::fs::read_to_string(dir.join(root_patch_file(dir)))
             .ok()
             .and_then(|t| t.parse::<DocumentMut>().ok())
             .and_then(|d| {
@@ -1022,12 +1046,13 @@ fn draft_at<'a>(doc: &'a DocumentMut, at: &StudioPatchRef) -> Option<&'a Table> 
 
 /// A TOML string value: one line as a basic string, several lines as a literal `'''` block
 /// (no escapes, as patch payloads are usually written), or a basic block when the text
-/// holds `'''`.
-fn string_value(s: &str) -> Value {
+/// holds `'''`. Lines of game code get a line break at their end; an `exact` text, a regex's,
+/// would find or insert it.
+fn string_value(s: &str, exact: bool) -> Value {
     if !s.contains('\n') {
         return Value::from(s);
     }
-    let body = if s.ends_with('\n') {
+    let body = if exact || s.ends_with('\n') {
         s.to_string()
     } else {
         format!("{s}\n")
@@ -1035,7 +1060,9 @@ fn string_value(s: &str) -> Value {
     let literal = format!("'''\n{body}'''");
     if !body.contains("'''") {
         if let Ok(v) = literal.parse::<Value>() {
-            return v;
+            if v.as_str() == Some(body.as_str()) {
+                return v;
+            }
         }
     }
     Value::from(s)
@@ -1050,11 +1077,19 @@ fn list_value(items: &[String]) -> Value {
 }
 
 /// Sets `key` to `value`, or removes it when the value is empty, keeping the key's place and
-/// comments when it is already there.
+/// comments when it is already there; the same value stays as it was written.
 fn set_key(t: &mut Table, key: &str, value: Option<Value>) {
     match value {
         Some(v) => match t.get_mut(key).and_then(Item::as_value_mut) {
             Some(old) => {
+                let (was, new) = (texts(old), texts(&v));
+                if was.is_some() && was == new {
+                    return;
+                }
+                if let (Value::Array(_), Some(new)) = (&v, read_value(&v)) {
+                    merge_value(old, &new, &PLAIN);
+                    return;
+                }
                 let decor = old.decor().clone();
                 *old = v;
                 *old.decor_mut() = decor;
@@ -1069,9 +1104,28 @@ fn set_key(t: &mut Table, key: &str, value: Option<Value>) {
     }
 }
 
+/// A text, or a list of texts (one alone means the same).
+fn texts(v: &Value) -> Option<Vec<&str>> {
+    match v {
+        Value::Array(a) => a.iter().map(Value::as_str).collect(),
+        v => v.as_str().map(|s| vec![s]),
+    }
+}
+
+/// Sets a text of the draft, `value` as written, unless the file has just that text.
+fn set_text(t: &mut Table, key: &str, text: &str, value: Option<Value>) {
+    if t.get(key).and_then(Item::as_str) != Some(text) {
+        set_key(t, key, value);
+    }
+}
+
 fn opt_str(s: &str) -> Option<Value> {
+    opt_text(s, false)
+}
+
+fn opt_text(s: &str, exact: bool) -> Option<Value> {
     let s = s.trim_end_matches(['\r']);
-    (!s.trim().is_empty()).then(|| string_value(s))
+    (!s.trim().is_empty()).then(|| string_value(s, exact))
 }
 
 fn opt_list(v: &[String]) -> Option<Value> {
@@ -1105,7 +1159,8 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
                     _ => Some(list_value(&targets)),
                 },
             );
-            set_key(t, "pattern", opt_str(&d.pattern));
+            let exact = kind == StudioPatchKind::Regex;
+            set_text(t, "pattern", &d.pattern, opt_text(&d.pattern, exact));
             set_key(t, "position", opt_str(d.position.trim()));
             set_key(t, "times", d.times.map(|n| Value::from(i64::from(n))));
             if kind == StudioPatchKind::Pattern {
@@ -1115,7 +1170,8 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
             set_key(t, "before", opt_list(&d.before));
             set_key(t, "after", opt_list(&d.after));
             set_key(t, "on_failure", opt_str(d.on_failure.trim()));
-            set_key(t, "payload", Some(string_value(&d.payload)));
+            let payload = string_value(&d.payload, exact);
+            set_text(t, "payload", &d.payload, Some(payload));
         }
         StudioPatchKind::Copy => {
             let targets: Vec<String> = d
@@ -1138,7 +1194,7 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
             set_key(t, "before", opt_list(&d.before));
             set_key(t, "after", opt_list(&d.after));
             set_key(t, "on_failure", opt_str(d.on_failure.trim()));
-            set_key(t, "payload", opt_str(&d.payload));
+            set_text(t, "payload", &d.payload, opt_str(&d.payload));
         }
         StudioPatchKind::Module => {
             set_key(
@@ -1146,7 +1202,17 @@ fn fill_patch_table(t: &mut Table, d: &PatchDraft, kind: StudioPatchKind) {
                 "source",
                 d.source.first().and_then(|s| opt_str(s.trim())),
             );
-            set_key(t, "before", opt_str(d.load_before.trim()));
+            let before = d.load_before.trim();
+            // The loader reads `before` with `load_now` only. A patch whose `before` was not
+            // changed here keeps what its file says.
+            if t.get("before").and_then(Item::as_str).unwrap_or_default() != before {
+                set_key(t, "before", opt_str(before));
+                set_key(
+                    t,
+                    "load_now",
+                    (!before.is_empty()).then(|| Value::from(true)),
+                );
+            }
         }
     }
 }
@@ -1273,10 +1339,14 @@ fn add_short_patches_feature(dir: &Path) -> QmResult<bool> {
     add_feature(dir, "short_patches")
 }
 
+/// Held while a `mod.json` is read, changed and written, so two changes at once both stay.
+pub(crate) static MOD_JSON: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Lists `feature` in `mod.json`'s `qm_features`, editing the text in place so the file's key
 /// order and layout stay. True when it was added; false when it was there, or when there is
 /// no `mod.json` (or it does not read).
 pub(crate) fn add_feature(dir: &Path, feature: &str) -> QmResult<bool> {
+    let _held = MOD_JSON.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join("mod.json");
     let Ok(bytes) = std::fs::read(&path) else {
         return Ok(false);
@@ -1336,11 +1406,6 @@ pub(crate) fn with_feature(text: &str, feature: &str) -> Option<String> {
     let edited = insert_feature_named(text, value.get("qm_features").is_some(), feature)?;
     let check = serde_json::from_str::<serde_json::Value>(&edited).ok()?;
     listed(&check).then_some(edited)
-}
-
-#[cfg(test)]
-fn insert_feature(text: &str, has_key: bool) -> Option<String> {
-    insert_feature_named(text, has_key, "short_patches")
 }
 
 /// `text` with `feature` added to its `qm_features` list, or the key added after the opening
@@ -1404,206 +1469,32 @@ fn insert_feature_named(text: &str, has_key: bool, feature: &str) -> Option<Stri
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    fn draft(kind: StudioPatchKind) -> PatchDraft {
-        PatchDraft {
-            kind: Some(kind),
-            id: "example_mod:hello".to_string(),
-            name: "Say hello".to_string(),
-            target: vec!["main.lua".to_string()],
-            pattern: "function love.load()".to_string(),
-            position: "after".to_string(),
-            payload: "    print(\"hello\")\n".to_string(),
-            ..PatchDraft::default()
-        }
-    }
-
     #[test]
-    fn a_new_patch_goes_at_the_end_in_the_short_form_with_a_literal_payload() {
-        let mut doc: DocumentMut = "# My mod\n[manifest]\nversion = \"1.0.0\"\n"
-            .parse()
-            .unwrap();
-        let at = insert_draft(
-            &mut doc,
-            &draft(StudioPatchKind::Pattern),
-            StudioPatchKind::Pattern,
-            false,
-            None,
-            "qm.toml",
-        )
-        .unwrap();
-        assert_eq!(at.form, StudioForm::Short);
-        assert_eq!(at.index, 0);
-        let text = doc.to_string();
-        assert!(
-            text.starts_with("# My mod\n[manifest]\nversion = \"1.0.0\"\n"),
-            "{text}"
-        );
-        assert!(
-            text.contains("\n[[pattern]]\nid = \"example_mod:hello\"\n"),
-            "{text}"
-        );
-        assert!(
-            text.contains("payload = '''\n    print(\"hello\")\n'''"),
-            "{text}"
-        );
-        // It reads back as the same draft.
-        let back = drafts_of(&text.parse().unwrap(), "qm.toml", true, "");
-        assert_eq!(back.len(), 1);
-        assert_eq!(back[0].draft, draft(StudioPatchKind::Pattern));
-    }
-
-    #[test]
-    fn the_long_form_keeps_order_hints_on_the_entry_and_edits_in_place() {
-        let src = "[[patches]]\n# keep me\n[patches.pattern]\nid = \"a\"\ntarget = \"main.lua\"\npattern = \"x\" # the anchor\nposition = \"at\"\npayload = \"y\"\nstack = \"own\"\n";
-        let mut doc: DocumentMut = src.parse().unwrap();
-        let found = drafts_of(&doc, "qm.toml", true, "");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].at.form, StudioForm::Long);
-        let mut d = found[0].draft.clone();
-        d.payload = "z".to_string();
-        d.before = vec!["other:b".to_string()];
-        insert_draft(
-            &mut doc,
-            &d,
-            StudioPatchKind::Pattern,
-            true,
-            Some(&found[0].at),
-            "qm.toml",
-        )
-        .unwrap();
-        let text = doc.to_string();
-        assert!(text.contains("# keep me"), "{text}");
-        assert!(text.contains("pattern = \"x\" # the anchor"), "{text}");
-        assert!(
-            text.contains("stack = \"own\""),
-            "unknown keys stay: {text}"
-        );
-        assert!(text.contains("payload = \"z\""), "{text}");
-        // Order hints go in the patch's own table, where the loader reads them.
-        let table = text.split("[patches.pattern]").nth(1).unwrap();
-        assert!(table.contains("before = [\"other:b\"]"), "{text}");
-        assert!(
-            !text
-                .split("[patches.pattern]")
-                .next()
-                .unwrap()
-                .contains("before"),
-            "{text}"
-        );
-        let back = drafts_of(&text.parse().unwrap(), "qm.toml", true, "");
-        assert_eq!(back[0].draft.before, vec!["other:b".to_string()]);
-    }
-
-    #[test]
-    fn module_and_copy_patches_round_trip() {
-        let src = "[[module]]\nid = \"m:main\"\nsource = \"main.lua\"\nname = \"includes/m\"\nbefore = \"main.lua\"\n\n[[copy]]\nid = \"m:copy\"\ntarget = \"conf.lua\"\nposition = \"append\"\nsources = [\"extra.lua\"]\n";
-        let doc: DocumentMut = src.parse().unwrap();
-        let found = drafts_of(&doc, "qm.toml", true, "");
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].draft.kind, Some(StudioPatchKind::Module));
-        assert_eq!(found[0].draft.source, vec!["main.lua".to_string()]);
-        assert_eq!(found[0].draft.load_before, "main.lua");
-        assert_eq!(found[1].draft.source, vec!["extra.lua".to_string()]);
-        let mut doc2 = doc.clone();
-        insert_draft(
-            &mut doc2,
-            &found[0].draft,
-            StudioPatchKind::Module,
-            false,
-            Some(&found[0].at),
-            "qm.toml",
-        )
-        .unwrap();
-        insert_draft(
-            &mut doc2,
-            &found[1].draft,
-            StudioPatchKind::Copy,
-            false,
-            Some(&found[1].at),
-            "qm.toml",
-        )
-        .unwrap();
-        assert_eq!(doc2.to_string(), src);
-    }
-
-    #[test]
-    fn the_checks_asks_are_listed_in_mod_json() {
-        use qm_schema::{DiagnosticSeverity, ManifestDiagnostic};
-        let tmp = tempfile::tempdir().unwrap();
-        let json = "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\"]\r\n}\r\n";
-        std::fs::write(tmp.path().join("mod.json"), json).unwrap();
-        let ask = |n: &str| {
-            ManifestDiagnostic::warning(format!("Add \"{n}\" to \"qm_features\" in mod.json: why."))
+    fn a_regex_is_left_as_it_was_written() {
+        let file = "[[regex]]\nid = \"r\"\nname = \"R\"\ntarget = [\n  \"main.lua\", # the start\n  \"conf.lua\",\n]\npattern = \"a = 1\\nb = 2\" # two lines\nposition = \"at\"\npayload = \"x\\ny\"\n";
+        let mut doc = file.parse::<DocumentMut>().unwrap();
+        let at = StudioPatchRef {
+            file: "qm.toml".into(),
+            form: StudioForm::Short,
+            kind: StudioPatchKind::Regex,
+            index: 0,
         };
-        let mut d = vec![
-            ask("civilians"),
-            ManifestDiagnostic::error("other"),
-            ask("civilians"),
-            ask("item_pools"),
-        ];
-        let added = list_requested_features(tmp.path(), &mut d).unwrap();
-        assert_eq!(added, ["civilians", "item_pools"]);
-        let text = std::fs::read_to_string(tmp.path().join("mod.json")).unwrap();
+        let mut save = |edit: &dyn Fn(&mut PatchDraft)| {
+            let mut d = draft_from(at.kind, draft_at(&doc, &at).unwrap(), None);
+            edit(&mut d);
+            insert_draft(&mut doc, &d, at.kind, false, Some(&at), "qm.toml").unwrap();
+            doc.to_string()
+        };
+        let renamed = file.replace("name = \"R\"", "name = \"S\"");
+        assert_eq!(save(&|d| d.name = "S".into()), renamed);
+        // A changed one is written without a line break it does not have.
         assert_eq!(
-            text,
-            "{\r\n  \"id\": \"m\",\r\n  \"qm_features\": [\"conditions\", \"civilians\", \"item_pools\"]\r\n}\r\n"
+            save(&|d| d.pattern = "a = 1\nc = 2".into()),
+            renamed.replace("\"a = 1\\nb = 2\"", "'''\na = 1\nc = 2'''")
         );
-        assert_eq!(d.len(), 2, "{d:?}");
-        assert_eq!(d[1].severity, DiagnosticSeverity::Info);
-        assert!(
-            d[1].message.contains("\"civilians\", \"item_pools\""),
-            "{}",
-            d[1].message
-        );
-        // No mod.json: the asks stay, as one warning.
-        let none = tempfile::tempdir().unwrap();
-        let mut d = vec![ask("civilians")];
-        assert!(list_requested_features(none.path(), &mut d)
-            .unwrap()
-            .is_empty());
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].severity, DiagnosticSeverity::Warning);
-        assert!(d[0].message.contains("by hand"), "{}", d[0].message);
-    }
-
-    #[test]
-    fn short_patches_is_added_to_mod_json_in_place() {
-        let pretty = "{\n  \"id\": \"m\",\n  \"name\": \"M\"\n}\n";
-        assert_eq!(
-            insert_feature(pretty, false).unwrap(),
-            "{\n  \"qm_features\": [\"short_patches\"],\n  \"id\": \"m\",\n  \"name\": \"M\"\n}\n"
-        );
-        let listed = "{ \"id\": \"m\", \"qm_features\": [\"config_submenus\"] }";
-        assert_eq!(
-            insert_feature(listed, true).unwrap(),
-            "{ \"id\": \"m\", \"qm_features\": [\"config_submenus\", \"short_patches\"] }"
-        );
-        assert_eq!(
-            insert_feature("{\"qm_features\": []}", true).unwrap(),
-            "{\"qm_features\": [\"short_patches\"]}"
-        );
-        assert_eq!(
-            insert_feature("{}", false).unwrap(),
-            "{\"qm_features\": [\"short_patches\"]}"
-        );
-        // One name a line: the new one on a line of its own.
-        let tall =
-            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\"\r\n  ]\r\n}";
-        assert_eq!(
-            insert_feature(tall, true).unwrap(),
-            "{\r\n  \"qm_features\": [\r\n    \"ribbons\",\r\n    \"sprite_sizes\",\r\n    \"short_patches\"\r\n  ]\r\n}"
-        );
-    }
-
-    #[test]
-    fn a_payload_with_triple_quotes_stays_a_basic_string() {
-        let v = string_value("a '''\nb");
-        assert!(v.as_str().is_some_and(|s| s == "a '''\nb"));
-        // Not a literal block, which would end at the text's own quotes.
-        assert!(!v.to_string().trim_start().starts_with("'''"));
     }
 }

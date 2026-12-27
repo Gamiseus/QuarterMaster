@@ -81,8 +81,8 @@
   {#if option.note}<p class="qm-muted">{qm(option.note)}.</p>{/if}
   {#if option.oldText && option.newText}
     <dl class="lines">
-      <dt>{t("mods.fix_option.was")}</dt><dd><code>{option.oldText.trim()}</code></dd>
-      <dt>{t("mods.fix_option.now")}</dt><dd><code>{option.newText.trim()}</code></dd>
+      <dt>{t("mods.fix_option.was")}</dt><dd title={option.oldText.trim()}><code>{option.oldText.trim()}</code></dd>
+      <dt>{t("mods.fix_option.now")}</dt><dd title={option.newText.trim()}><code>{option.newText.trim()}</code></dd>
     </dl>
   {/if}
   {#if option.nextTo && !unavailable}<p class="qm-muted">{fallbackLine(option.nextTo)}</p>{/if}
@@ -222,6 +222,6 @@
   }
 
   .preview {
-    height: 240px;
+    height: clamp(12em, 34vh, 30em);
   }
 </style>

@@ -36,7 +36,7 @@
 <ul class="mods" aria-label={listLabel}>
   {#each preview.mods as m (m.id)}
     <li>
-      <span class="name">{m.name || m.id}</span>
+      <span class="name" title={m.name || m.id}>{m.name || m.id}</span>
       <span class="qm-muted version">{m.other_version ?? m.version}</span>
       {#if m.source === "installed"}
         <Badge tone="ok">{t("profiles.pack_import.installed")}</Badge>

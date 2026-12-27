@@ -186,7 +186,3 @@ pub(crate) fn failure_groups(
     }
     out
 }
-
-#[cfg(test)]
-#[path = "failure_groups_tests.rs"]
-mod tests;

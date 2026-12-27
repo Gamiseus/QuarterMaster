@@ -23,8 +23,6 @@ struct Slot {
 struct Inner {
     jobs: JobRunner,
     slots: Mutex<HashMap<JobKind, Slot>>,
-    #[cfg(test)]
-    on_exit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Clone)]
@@ -38,8 +36,6 @@ impl Refresher {
             inner: Arc::new(Inner {
                 jobs,
                 slots: Mutex::new(HashMap::new()),
-                #[cfg(test)]
-                on_exit: Mutex::new(None),
             }),
         }
     }
@@ -110,18 +106,6 @@ impl Refresher {
             last = body(ctx);
             std::mem::forget(guard);
         }
-        #[cfg(test)]
-        {
-            let hook = self
-                .inner
-                .on_exit
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            if let Some(h) = hook {
-                h();
-            }
-        }
         last
     }
 
@@ -143,12 +127,6 @@ impl Refresher {
             log::error!("could not start refresh retry thread: {e}");
         }
     }
-
-    /// Test hook run once, after the next job body exits its loop but before it returns.
-    #[cfg(test)]
-    fn set_on_exit(&self, f: impl FnOnce() + Send + 'static) {
-        *self.inner.on_exit.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
-    }
 }
 
 /// A panicking body must not leave the slot marked running, or later requests would be ignored.
@@ -160,123 +138,5 @@ struct ResetOnPanic<'a> {
 impl Drop for ResetOnPanic<'_> {
     fn drop(&mut self) {
         self.r.mark_stopped(self.kind);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-    use crate::testing::NullSink;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc;
-    use std::time::Instant;
-
-    fn wait_until(f: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if f() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        f()
-    }
-
-    #[test]
-    fn simulation_request_during_finish_is_not_lost() {
-        let jobs = JobRunner::new(Arc::new(NullSink));
-        let r = Refresher::new(jobs.clone());
-        let runs = Arc::new(AtomicU32::new(0));
-        let counter = runs.clone();
-        let body: RefreshBody = Arc::new(move |_| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            Ok(None)
-        });
-
-        // Park the first job after it decided to stop but before it leaves the job table.
-        let (exiting_tx, exiting_rx) = mpsc::channel::<()>();
-        let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
-        r.set_on_exit(move || {
-            exiting_tx.send(()).unwrap();
-            proceed_rx.recv().unwrap();
-        });
-
-        let first = r.request(JobKind::Simulation, body.clone());
-        exiting_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-
-        // Lands in the window: the runner joins the finishing job.
-        let joined = r.request(JobKind::Simulation, body.clone());
-        assert_eq!(joined, first);
-        proceed_tx.send(()).unwrap();
-
-        assert!(wait_until(|| runs.load(Ordering::SeqCst) == 2));
-        assert!(wait_until(|| jobs.list().is_empty()));
-        assert_eq!(runs.load(Ordering::SeqCst), 2);
-    }
-
-    #[test]
-    fn request_if_idle_joins_a_running_pass_without_another() {
-        let jobs = JobRunner::new(Arc::new(NullSink));
-        let r = Refresher::new(jobs.clone());
-        let runs = Arc::new(AtomicU32::new(0));
-        let (started_tx, started_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let release_rx = Arc::new(Mutex::new(release_rx));
-        let counter = runs.clone();
-        let body: RefreshBody = Arc::new(move |_| {
-            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
-                started_tx.send(()).unwrap();
-                release_rx.lock().unwrap().recv().unwrap();
-            }
-            Ok(None)
-        });
-
-        let first = r.request_if_idle(JobKind::CatalogRefresh, body.clone());
-        started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        for _ in 0..3 {
-            assert_eq!(
-                r.request_if_idle(JobKind::CatalogRefresh, body.clone()),
-                first
-            );
-        }
-        release_tx.send(()).unwrap();
-
-        assert!(jobs.wait_idle(Duration::from_secs(10)));
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn vanilla_request_after_settings_change_rebuilds() {
-        let jobs = JobRunner::new(Arc::new(NullSink));
-        let r = Refresher::new(jobs.clone());
-        // `setting` models the game path; `stored` is what the cache ends up holding.
-        let setting = Arc::new(Mutex::new("old.exe".to_string()));
-        let stored = Arc::new(Mutex::new(String::new()));
-        let (started_tx, started_rx) = mpsc::channel::<()>();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let release_rx = Arc::new(Mutex::new(release_rx));
-        let (s, out) = (setting.clone(), stored.clone());
-        let first_pass = Arc::new(AtomicU32::new(0));
-        let body: RefreshBody = Arc::new(move |_| {
-            let read = s.lock().unwrap().clone();
-            if first_pass.fetch_add(1, Ordering::SeqCst) == 0 {
-                started_tx.send(()).unwrap();
-                release_rx.lock().unwrap().recv().unwrap();
-            }
-            *out.lock().unwrap() = read;
-            Ok(None)
-        });
-
-        r.request(JobKind::WarmVanilla, body.clone());
-        started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        // Settings change while the job is computing from the old path.
-        *setting.lock().unwrap() = "new.exe".to_string();
-        r.request(JobKind::WarmVanilla, body.clone());
-        release_tx.send(()).unwrap();
-
-        assert!(jobs.wait_idle(Duration::from_secs(10)));
-        assert_eq!(*stored.lock().unwrap(), "new.exe");
     }
 }

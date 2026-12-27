@@ -7,7 +7,7 @@
 # battles in three.
 # mod.json lists "map_types" and "map_groups" for the map type, and "buffs", "buff_auras" and
 # "object_buffs" for the woods' buff. map/bush.png is a placeholder.
-# Change first: the members and counts, then the spacing and weights. The Mod Engine's Maps
+# Change first: the members and counts, then the spacing and weights. QM Engine's Maps
 # view builds the map for any seed.
 # Wiki: https://gamiseus.github.io/wiki/map-types/#groups-objects-trees-and-rocks-by-rules
 

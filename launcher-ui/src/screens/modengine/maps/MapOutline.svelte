@@ -1,16 +1,25 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { t } from "../../../lib/i18n.svelte";
   import { Button, Menu } from "../../../components/ui";
   import { IconChevronDown } from "../../../components/icons";
-  import { ENTRY_LISTS, GROUP_DRAG, PIECE_DRAG, groupColour, groupTree, memberLabel, setsOf, sharesOf, slotKind, summaryOf, type Json, type Path } from "../../../lib/engine/mapedit";
+  import { ENTRY_LISTS, groupColour, groupTree, memberLabel, setsOf, sharesOf, slotKind, summaryOf, type Json, type Path } from "../../../lib/engine/mapedit";
   import { carriedBy } from "../../../lib/engine/maparea";
   import { mapEdits } from "../../../lib/stores/mapedits.svelte";
+  import NameDialog from "../../profiles/NameDialog.svelte";
+  import { DROP, pull, pullable, type Dropped } from "./pull.svelte";
+
+  let { onadded }: { onadded: () => void } = $props();
 
   const tree = $derived(groupTree(mapEdits.doc));
   const fixed = $derived(Array.isArray(mapEdits.doc.fixed) ? mapEdits.doc.fixed : []);
   const selKey = $derived(mapEdits.sel.join("/"));
-  /** The group a dragged piece would join. */
-  let over = $state<string | null>(null);
+  let list = $state<HTMLElement | null>(null);
+  /** The group a pulled piece would join. */
+  const over = $derived(pull.now && "piece" in pull.now.what ? pull.now.over?.closest<HTMLElement>("[data-group]")?.dataset.group : undefined);
+  /** The name asked for: that of the group or area picked. */
+  let naming = $state<string | null>(null);
+  let refused = $state("");
 
   const on = (p: Path) => p.join("/") === selKey;
   const entries = (list: string) => {
@@ -48,10 +57,22 @@
   };
   const members = (spec: { [k: string]: Json }) => (Array.isArray(spec.members) ? spec.members : []);
 
-  /** One tab stop for the outline: the arrows, Home and End move along its rows and pick them. */
+  const rowsNow = () => [...(list?.querySelectorAll<HTMLButtonElement>("button.row") ?? [])];
+
+  /** One tab stop for the outline: the arrows, Home and End move along its rows and pick them; F2
+   * and Delete work on the one they are at. */
   function keys(e: KeyboardEvent) {
-    const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>("button.row")];
+    const rows = rowsNow();
     const i = rows.indexOf(document.activeElement as HTMLButtonElement);
+    if (i >= 0 && (e.key === "F2" || e.key === "Delete")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      rows[i].click();
+      if (e.key === "F2") rename();
+      else void remove(i);
+      return;
+    }
     const next = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : null;
     if (next === null || i < 0) return;
     e.preventDefault();
@@ -60,19 +81,61 @@
     to.focus();
   }
 
-  function drop(e: DragEvent, path: Path) {
-    e.preventDefault();
-    over = null;
-    const piece = e.dataTransfer?.getData(PIECE_DRAG) ?? "";
-    const at = piece.indexOf(":");
-    if (at > 0) mapEdits.addMember(piece.slice(0, at), piece.slice(at + 1), path);
+  /** Takes out what is picked; the row now in its place is next. */
+  async function remove(i: number) {
+    if (mapEdits.sel.length === 0) return;
+    mapEdits.removeSelected();
+    await tick();
+    const rows = rowsNow();
+    const next = rows[Math.min(i, rows.length - 1)];
+    next?.click();
+    next?.focus();
   }
+
+  function rename() {
+    refused = "";
+    const path = mapEdits.sel;
+    if (mapEdits.kind === "group") naming = String(path[path.length - 1]);
+    else if (mapEdits.kind === "area") naming = areaLabel(areas[Number(path[1])], Number(path[1]));
+  }
+
+  function named(name: string) {
+    if (mapEdits.kind === "area") mapEdits.set([...mapEdits.sel, "name"], name);
+    else {
+      const why = mapEdits.renameGroup(name);
+      refused = why === "name" ? t("modengine.maps_editor.name_rule") : why === "taken" ? t("modengine.maps_editor.name_taken") : "";
+      // The dialog stays open.
+      if (why) throw new Error(refused);
+    }
+  }
+
+  /** The keys go back to the row, which is another one after a rename, once the dialog has let go of them. */
+  function doneNaming() {
+    naming = null;
+    setTimeout(() => rowsNow().find((r) => r.ariaCurrent === "true")?.focus(), 50);
+  }
+
+  // A piece pulled onto a group joins it.
+  function dropped(e: Event) {
+    const { what } = (e as CustomEvent<Dropped>).detail;
+    const key = (e.target as Element).closest<HTMLElement>("[data-group]")?.dataset.group;
+    const to = tree.find((n) => n.path.join("/") === key);
+    if (!to || !("piece" in what)) return;
+    const at = what.piece.indexOf(":");
+    if (at > 0) mapEdits.addMember(what.piece.slice(0, at), what.piece.slice(at + 1), to.path);
+  }
+  $effect(() => {
+    const el = list;
+    if (!el) return;
+    el.addEventListener(DROP, dropped);
+    return () => el.removeEventListener(DROP, dropped);
+  });
 </script>
 
 <div class="outline">
   <div class="tools">
-    <Button size="sm" variant="ghost" title={t("modengine.maps_editor.add_group_title")} onclick={() => mapEdits.addGroup(false)}>{t("modengine.maps_editor.add_group")}</Button>
-    <Button size="sm" variant="ghost" title={t("modengine.maps_editor.add_child_title")} onclick={() => mapEdits.addGroup(true)} disabled={!mapEdits.groupPath}>{t("modengine.maps_editor.add_child")}</Button>
+    <Button size="sm" variant="ghost" title={t("modengine.maps_editor.add_group_title")} onclick={() => (mapEdits.addGroup(false), onadded())}>{t("modengine.maps_editor.add_group")}</Button>
+    <Button size="sm" variant="ghost" title={t("modengine.maps_editor.add_child_title")} onclick={() => (mapEdits.addGroup(true), onadded())} disabled={!mapEdits.groupPath}>{t("modengine.maps_editor.add_child")}</Button>
     <Menu
       items={[
         { label: t("modengine.maps_editor.add_area"), description: t("modengine.maps_editor.add_area_text"), onselect: () => (mapEdits.drawing = true) },
@@ -85,10 +148,11 @@
         <Button {...props} size="sm" variant="ghost">{t("modengine.maps_editor.add_more")} <IconChevronDown /></Button>
       {/snippet}
     </Menu>
+    <Button size="sm" variant="ghost" title={t("modengine.maps_editor.duplicate_title")} onclick={() => mapEdits.duplicateGroup()} disabled={mapEdits.kind !== "group"}>{t("modengine.outline.duplicate")}</Button>
     <Button size="sm" variant="ghost" title={t("modengine.maps_editor.remove_title")} onclick={() => mapEdits.removeSelected()} disabled={mapEdits.sel.length === 0}>{t("modengine.maps_editor.remove")}</Button>
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <ul class="tree" aria-label={t("modengine.maps_editor.tree")} aria-describedby="maps-outline-keys" onkeydown={keys}>
+  <ul class="tree" bind:this={list} aria-label={t("modengine.maps_editor.tree")} aria-describedby="maps-outline-keys" onkeydown={keys}>
     <li>
       <button type="button" class="row type" tabindex={selKey === "" ? 0 : -1} aria-current={selKey === "" ? "true" : undefined} onclick={() => (mapEdits.sel = [])}>{mapEdits.key}</button>
     </li>
@@ -114,18 +178,13 @@
           type="button"
           class="row group"
           class:over={over === key}
-          draggable="true"
+          data-group={key}
+          data-takes="piece"
           title={t("modengine.maps_editor.group_drag_title")}
-          ondragstart={(e) => e.dataTransfer?.setData(GROUP_DRAG, n.name)}
+          use:pullable={() => ({ what: { group: n.name }, label: n.name })}
           tabindex={on(n.path) ? 0 : -1}
           aria-current={on(n.path) ? "true" : undefined}
           onclick={() => (mapEdits.sel = n.path)}
-          ondragover={(e) => {
-            e.preventDefault();
-            over = key;
-          }}
-          ondragleave={() => (over = null)}
-          ondrop={(e) => drop(e, n.path)}
         >
           <span class="dot" style:background={groupColour(n.name)} aria-hidden="true"></span>
           <span class="label">{n.name}</span>
@@ -175,10 +234,20 @@
       {/each}
     {/if}
   </ul>
-  <p id="maps-outline-keys" class="qm-visually-hidden">{t("modengine.maps_editor.tree_keys")}</p>
+  <p id="maps-outline-keys" class="qm-visually-hidden">{t("modengine.maps_editor.tree_keys")} {t("modengine.maps_editor.outline_keys")}</p>
 </div>
 
+<NameDialog bind:open={() => naming !== null, (v) => !v && doneNaming()} title={t("common.rename")} label={t("modengine.maps_editor.name")} initial={naming ?? ""} submitLabel={t("common.rename")} onsubmit={named}>
+  {#if refused}<p class="refused" role="alert">{refused}</p>{/if}
+</NameDialog>
+
 <style>
+  .refused {
+    margin: 0;
+    color: var(--qm-danger);
+    font-size: var(--qm-text-12);
+  }
+
   .outline {
     display: flex;
     flex-direction: column;
@@ -211,8 +280,8 @@
     align-items: center;
     gap: var(--qm-space-2);
     width: 100%;
-    min-height: 1.6rem;
-    padding: 0 var(--qm-space-2) 0 calc(var(--qm-space-2) + var(--depth, 0) * 0.9rem);
+    min-height: calc(var(--qm-text-13) * 2);
+    padding: 0 var(--qm-space-2) 0 calc(var(--qm-space-2) + var(--depth, 0) * calc(var(--qm-text-13) * 1.1));
     border: 1px solid transparent;
     border-radius: var(--qm-radius-sm);
     background: none;
@@ -242,7 +311,7 @@
   }
 
   .row.member {
-    padding-left: calc(var(--qm-space-2) + (var(--depth, 0) + 1) * 0.9rem + 0.9rem);
+    padding-left: calc(var(--qm-space-2) + (var(--depth, 0) + 1) * calc(var(--qm-text-13) * 1.1) + calc(var(--qm-text-13) * 1.1));
     color: var(--qm-text-muted);
     font-size: var(--qm-text-12);
   }
@@ -261,19 +330,19 @@
 
   .meta {
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     font-variant-numeric: tabular-nums;
   }
 
   .dot {
     flex: none;
-    width: 0.6rem;
-    height: 0.6rem;
+    width: calc(var(--qm-text-13) * 0.7);
+    height: calc(var(--qm-text-13) * 0.7);
     border-radius: 50%;
   }
 
   .row.entry {
-    padding-left: calc(var(--qm-space-2) + 0.9rem);
+    padding-left: calc(var(--qm-space-2) + calc(var(--qm-text-13) * 1.1));
     font-size: var(--qm-text-12);
   }
 
@@ -282,18 +351,16 @@
   }
 
   .set {
-    padding: 2px var(--qm-space-2) 0 calc(var(--qm-space-2) + 0.9rem);
+    padding: 2px var(--qm-space-2) 0 calc(var(--qm-space-2) + calc(var(--qm-text-13) * 1.1));
     color: var(--qm-text-muted);
     font-family: var(--qm-font-mono);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
   }
 
   .heading {
     padding: var(--qm-space-2) var(--qm-space-2) var(--qm-space-1);
     color: var(--qm-text-muted);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 </style>

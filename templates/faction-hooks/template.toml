@@ -4,7 +4,7 @@ order = 9
 section = "Code: `[hooks]`"
 summary = "A faction's Lua for what the file can't express: run once, and on every soldier, weapon and vehicle made."
 open = "hooks.lua"
-try_next = ["Change a soldier's stats by unit in on_soldier_created."]
+try_next = ["Change other numbers of the faction's soldiers in on_soldier_created."]
 [[examples]]
 section = "Code: `[hooks]`"
 block = 1

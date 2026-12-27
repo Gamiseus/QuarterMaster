@@ -125,6 +125,7 @@
 {#snippet edgeRow(s: RegionSite, edge: Edge)}
   {@const key = `edge:${s.site}:${edge}`}
   {@const check = edge === "start" ? s.edge_start : s.edge_end}
+  {@const label = edge === "start" ? t("mods.anchor_picker.start_of", { name: region?.modName }) : t("mods.anchor_picker.end_of", { name: region?.modName })}
   <li>
     <button
       type="button"
@@ -134,7 +135,7 @@
       onclick={() => pick({ kind: "edge", key, site: s.site, edge, boundary: boundaryOf(s, edge) })}
     >
       <span class="n"></span>
-      <span class="text">{edge === "start" ? t("mods.anchor_picker.start_of", { name: region?.modName }) : t("mods.anchor_picker.end_of", { name: region?.modName })}</span>
+      <span class="text" title={label}>{label}</span>
       {#if !check.allowed && check.reason}<span class="qm-muted why">{qm(check.reason)}</span>{/if}
     </button>
   </li>
@@ -145,9 +146,9 @@
     <RadioGroup label={t("mods.anchor_picker.which_place_to_move")} items={siteItems} bind:value={() => siteIndex, setSite} />
   {/if}
   {#if picked?.kind !== "edge"}
-    <div class="positions" role="group" aria-label={t("mods.anchor_picker.where_the_code_goes")}>
-      <Button size="sm" variant={position === "before" ? "secondary" : "ghost"} aria-pressed={position === "before"} onclick={() => setPosition("before")}>{t("mods.anchor_picker.before_the_line")}</Button>
-      <Button size="sm" variant={position === "after" ? "secondary" : "ghost"} aria-pressed={position === "after"} onclick={() => setPosition("after")}>{t("mods.anchor_picker.after_the_line")}</Button>
+    <div class="qm-segments" role="group" aria-label={t("mods.anchor_picker.where_the_code_goes")}>
+      <Button size="sm" variant="ghost" aria-pressed={position === "before"} onclick={() => setPosition("before")}>{t("mods.anchor_picker.before_the_line")}</Button>
+      <Button size="sm" variant="ghost" aria-pressed={position === "after"} onclick={() => setPosition("after")}>{t("mods.anchor_picker.after_the_line")}</Button>
     </div>
   {/if}
   {#if region}
@@ -164,7 +165,7 @@
             <button type="button" class={["line", { picked: picked?.key === key }]} aria-pressed={picked?.key === key} disabled={c.matches_in_region == null || (c.raw_text ?? c.text).trim() === ""}
               onclick={() => pick({ kind: "region", key, site: s.site, text: c.raw_text ?? c.text, nth: nthOf(s, i) })}>
               <span class="n">{c.line}</span>
-              <span class="text">{c.text}</span>
+              <span class="text" title={c.text}>{c.text}</span>
               <span class="qm-muted why">{tagOf(c)}{(c.matches_in_region ?? 0) > 1 ? ", " + t("mods.anchor_picker.same_lines", { count: c.matches_in_region }) : ""}</span>
             </button>
           </li>
@@ -187,7 +188,7 @@
             onclick={() => pick({ kind: "line", key, text: c.raw_text ?? c.text })}
           >
             <span class="n">{c.line}</span>
-            <span class="text">{c.text}</span>
+            <span class="text" title={c.text}>{c.text}</span>
             {#if c.matches_in_file > 1}<span class="qm-muted why">{t("mods.anchor_picker.matches", { count: c.matches_in_file })}</span>{/if}
           </button>
         </li>
@@ -231,7 +232,6 @@
     font-size: var(--qm-text-13);
   }
 
-  .positions,
   .result {
     display: flex;
     flex-wrap: wrap;
@@ -305,12 +305,12 @@
 
   .why {
     font-family: var(--qm-font-sans);
-    font-size: var(--qm-text-11);
+    font-size: var(--qm-text-12);
     font-style: normal;
   }
 
   .preview {
-    height: 220px;
+    height: clamp(12em, 34vh, 30em);
   }
   .replaces {
     margin: 0;

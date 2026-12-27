@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { MapImage, MapPieceMark, MapPreview } from "../../../lib/bindings";
-  import { GROUP_DRAG, PIECE_DRAG, groupColour } from "../../../lib/engine/mapedit";
+  import { groupColour } from "../../../lib/engine/mapedit";
   import { heightOf, prepare, render, type Loaded } from "../../../lib/engine/mapdraw";
   import { boxBetween, dragged, gripAt, gripsOf, inShape, reached, shapeFromMark, sizeOf, type Grip, type Shape } from "../../../lib/engine/maparea";
   import { t } from "../../../lib/i18n.svelte";
+  import { DROP, type Dropped } from "./pull.svelte";
 
   interface Props {
     preview: MapPreview;
@@ -52,9 +54,13 @@
     editing?: boolean;
     onpick?: (i: number | null) => void;
     /** A fixed placement dragged by dx, dy game pixels. */
+    /** An arrow key: moves the placement picked. False when none is, and the view scrolls. */
+    onnudge?: (dx: number, dy: number) => boolean;
     onmovefixed?: (fixed: number, dx: number, dy: number) => void;
     /** A piece ("kind:name") or a group dropped on the map, at a game x, y: placed by hand there. */
     onplace?: (what: { piece: string } | { group: string }, x: number, y: number) => void;
+    /** Fixed placements the build shows nothing for (a minefield, a fire): marked with their name. */
+    unseen?: MapPieceMark[];
     label: string;
   }
 
@@ -84,8 +90,10 @@
     onfocusbox,
     editing = false,
     onpick,
+    onnudge,
     onmovefixed,
     onplace,
+    unseen = [],
     label,
   }: Props = $props();
 
@@ -117,7 +125,8 @@
   /** The strip's scale: the whole map's width in the view's, no taller than 120 pixels. */
   const stripK = $derived(Math.min(viewW / Math.max(1, prep.width), 120 / H));
   const groupOf = (full: string) => full.split(":").slice(2).join(":");
-  const pieces = $derived(preview.pieces ?? []);
+  const seen = $derived(preview.pieces?.length ?? 0);
+  const pieces = $derived([...(preview.pieces ?? []), ...unseen]);
   const roofFade = (img: MapImage) => (fadeRoofs && img.global?.endsWith("_roof") ? 0.35 : 1);
 
   const CARRIED_NAMES: Record<string, string> = {
@@ -297,12 +306,13 @@
       ctx.fillText(focus.label, x0 + 6 / scale, y0 + 16 / scale);
       if (editing && onfocusbox) grips(ctx, { kind: "box", x0, y0, x1, y1 });
     }
-    if (footprints || selected !== null || dragging || focus || entry) {
+    if (footprints || selected !== null || dragging || focus || entry || unseen.length > 0) {
+      ctx.font = `${12 / scale}px sans-serif`;
       pieces.forEach((p, i) => {
         const sel = i === selected;
         const e = p.entry ?? null;
         const mine = (focus !== null && !e && groupOf(p.group) === focus.group) || (e !== null && entry !== null && e.list === entry.list && e.index === entry.index);
-        if (!footprints && !sel && !mine && dragging?.i !== i) return;
+        if (!footprints && !sel && !mine && dragging?.i !== i && i < seen) return;
         const [x0, y0, x1, y1] = p.bx;
         const off = dragging?.i === i ? dragging : null;
         // The group's own name, as the outline colours it.
@@ -310,6 +320,7 @@
         ctx.lineWidth = (sel || mine ? 3 : 2) / scale;
         ctx.setLineDash(p.fixed !== null ? [6 / scale, 4 / scale] : []);
         ctx.strokeRect(x0 + (off?.dx ?? 0), y0 + (off?.dy ?? 0), x1 - x0, y1 - y0);
+        if (i >= seen) tag(ctx, p.member, x0 + (off?.dx ?? 0), y0 + (off?.dy ?? 0) - 6 / scale);
       });
       ctx.setLineDash([]);
     }
@@ -349,7 +360,7 @@
 
   // Drawn again when anything it shows changes, once a frame at most.
   $effect(() => {
-    void [preview, prep, version, scale, screens, night, areas, footprints, starts, fadeRoofs, auras, selected, focus, entry, drawn, area, links, shaping, dragging, left, top, viewW, viewH, canvas, strip];
+    void [preview, prep, version, scale, screens, night, areas, footprints, starts, fadeRoofs, auras, selected, focus, entry, unseen, drawn, area, links, shaping, dragging, left, top, viewW, viewH, canvas, strip];
     if (!raf) raf = requestAnimationFrame(paint);
   });
   $effect(() => () => cancelAnimationFrame(raf));
@@ -387,8 +398,33 @@
     return () => el.removeEventListener("wheel", wheel);
   });
 
+  // A piece or a group pulled here is put down where the pointer was let go, on the map.
+  function dropped(e: Event) {
+    if (!editing) return;
+    const d = (e as CustomEvent<Dropped>).detail;
+    const [x, y] = at(d);
+    onplace?.(d.what, Math.max(0, Math.min(preview.end_line, x)), Math.max(0, Math.min(H, y)));
+  }
+  $effect(() => {
+    const el = box;
+    if (!el) return;
+    el.addEventListener(DROP, dropped);
+    return () => el.removeEventListener(DROP, dropped);
+  });
+
+  // One picked in the outline comes into view.
+  $effect(() => {
+    const bx = selected !== null ? untrack(() => pieces[selected]?.bx) : undefined;
+    if (!bx || !box) return;
+    untrack(() => {
+      const [x, y] = [((bx[0] + bx[2]) / 2) * scale, ((bx[1] + bx[3]) / 2) * scale];
+      if (x < box!.scrollLeft || x > box!.scrollLeft + viewW) box!.scrollLeft = x - viewW / 2;
+      if (y < box!.scrollTop || y > box!.scrollTop + viewH) box!.scrollTop = y - viewH / 2;
+    });
+  });
+
   /** The game pixel under a pointer. */
-  function at(e: PointerEvent | MouseEvent): [number, number] {
+  function at(e: { clientX: number; clientY: number }): [number, number] {
     const r = box!.getBoundingClientRect();
     return [(e.clientX - r.left + box!.scrollLeft) / scale, (e.clientY - r.top + box!.scrollTop) / scale];
   }
@@ -567,22 +603,7 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={cancel}
-    ondragover={(e) => {
-      const types = e.dataTransfer?.types ?? [];
-      if (editing && onplace && (types.includes(PIECE_DRAG) || types.includes(GROUP_DRAG))) {
-        e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-      }
-    }}
-    ondrop={(e) => {
-      if (!editing || !onplace || !e.dataTransfer) return;
-      const piece = e.dataTransfer.getData(PIECE_DRAG);
-      const group = e.dataTransfer.getData(GROUP_DRAG);
-      if (!piece && !group) return;
-      e.preventDefault();
-      const [x, y] = at(e);
-      onplace(piece ? { piece } : { group }, x, y);
-    }}
+    data-takes={editing && onplace ? "piece group" : undefined}
     onkeydown={(e) => {
       if (drawing && box && (e.key === "Escape" || e.key === "Enter")) {
         e.preventDefault();
@@ -592,6 +613,9 @@
         else ondraw?.(boxBetween(x - 200, y - 120, x + 200, y + 120, preview.end_line, H));
         return;
       }
+      const by = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+      const far = e.shiftKey ? 10 : 1;
+      if (by && editing && onnudge?.(by[0] * far, by[1] * far)) return e.preventDefault();
       if (!box || (e.key !== "Home" && e.key !== "End")) return;
       e.preventDefault();
       box.scrollLeft = e.key === "Home" ? 0 : box.scrollWidth;
@@ -611,8 +635,7 @@
 <style>
   .strip {
     display: block;
-    margin-bottom: 0.25rem;
-    border: 1px solid var(--qm-border);
+    border-bottom: 1px solid var(--qm-border);
     background: #000;
     cursor: pointer;
   }
@@ -623,7 +646,7 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    min-height: 12rem;
+    min-height: calc(var(--qm-text-13) * 8);
   }
 
   .frame {
@@ -631,8 +654,6 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
-    border: 1px solid var(--qm-border);
-    border-radius: var(--qm-radius-sm);
     background: #000;
   }
 

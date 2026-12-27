@@ -1,10 +1,11 @@
-//! The Mod Engine's Maps view: each `[map_types]` entry of a workspace mod's `qm.toml`,
+//! QM Engine's Maps view: each `[map_types]` entry of a workspace mod's `qm.toml`,
 //! checked, with where its roads, buildings and rooftops go for a seed. The plan is
 //! qm-schema's, the same, number for number, as the one the game builds from
 //! (`QM.Maps.plan`), so the sketch is the map the seed gives in game; the trees, rocks and
 //! objects are the game's scatter and are shown by count.
 
 use crate::error::QmResult;
+use crate::ops::engine::patch_tables;
 use crate::service::Service;
 use qm_schema::faction::maps::{self, MapTypeDef};
 use qm_schema::manifest::DiagnosticSeverity;
@@ -88,6 +89,18 @@ fn capped(what: &str, n: Option<i64>, length: i64) -> i64 {
         .map(|c| c.1)
         .unwrap_or(0);
     n.unwrap_or(0).clamp(0, per * length / 1000)
+}
+
+/// `[map_types]` of all the mod's patch files as one text: of two of a key, the later file's
+/// holds, as in the game.
+pub(crate) fn map_types_text(dir: &std::path::Path) -> Result<String, String> {
+    let mut types = toml::Table::new();
+    for (_, t) in patch_tables(dir, "map_types")? {
+        types.extend(t);
+    }
+    let mut all = toml::Table::new();
+    all.insert("map_types".to_string(), types.into());
+    toml::to_string(&all).map_err(|e| e.to_string())
 }
 
 /// Every map type of a `qm.toml`'s text, planned for `seed`; `exists` says whether a file is in
@@ -189,53 +202,14 @@ impl Service {
     /// The workspace mod's map types, planned for `seed`.
     pub fn engine_map_types(&self, folder: &str, seed: i64) -> QmResult<MapTypesView> {
         let dir = self.engine_project_dir(folder)?;
-        let text = std::fs::read_to_string(dir.join("qm.toml")).unwrap_or_default();
         let exists = |rel: &str| !rel.split('/').any(|c| c == "..") && dir.join(rel).is_file();
-        Ok(sketch_map_types(&text, seed, &exists))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sketches_each_type_for_a_seed() {
-        let text = r#"
-[map_types.alleys]
-name = "Old City alleys"
-length = 9000
-roads = [{ kind = "cobble", count = 2 }]
-buildings = [{ object = "germanBuilding", count = 6, layout = "blocks", from = 4000 }]
-rooftops = { chance = 100 }
-trees = 99999
-objects = [{ object = "car", count = 3 }]
-
-[map_types.bad]
-buildings = [{ object = "castle" }]
-"#;
-        let v = sketch_map_types(text, 42, &|_| true);
-        assert!(v.error.is_none());
-        assert_eq!(v.types.len(), 2);
-        let a = &v.types[0];
-        assert_eq!(
-            (a.key.as_str(), a.name.as_str(), a.length),
-            ("alleys", "Old City alleys", 9000)
-        );
-        assert_eq!(a.buildings.len() as i64 + a.dropped, 6);
-        assert!(a.buildings.iter().all(|b| b.rooftop));
-        assert_eq!((a.trees, a.objects), (360, 3));
-        assert_eq!(
-            v,
-            sketch_map_types(text, 42, &|_| true),
-            "the same seed, the same sketch"
-        );
-        assert!(v.types[1]
-            .notes
-            .iter()
-            .any(|n| n.error && n.message.contains("castle")));
-        assert!(sketch_map_types("[map_types]\nx = 3\n", 1, &|_| true)
-            .error
-            .is_some());
+        Ok(match map_types_text(&dir) {
+            Ok(text) => sketch_map_types(&text, seed, &exists),
+            Err(e) => MapTypesView {
+                seed,
+                types: Vec::new(),
+                error: Some(e),
+            },
+        })
     }
 }

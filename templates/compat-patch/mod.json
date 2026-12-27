@@ -9,7 +9,7 @@
   ],
   "description": "A small mod that makes two other mods work together: it turns a patch off, orders another and anchors a third.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "relationships": {
     "requires": {
       "example_mod": ">=1.0.0",

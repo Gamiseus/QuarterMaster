@@ -20,7 +20,7 @@ function plan(folder: string): EngineTestPlan {
       requires: [{ id: "gmenu", name: "GMenu", installed: true, enabled: true }],
       turned_off: others,
       blocked: state.init.testOff ? "off" : null,
-      message: state.init.testOff ? "Field Radio is off in the active profile." : null,
+      message: state.init.testOff ? "Off in the active profile: Field Radio." : null,
       workspace_mode: false,
     };
   }
@@ -32,7 +32,7 @@ function plan(folder: string): EngineTestPlan {
     requires: [],
     turned_off: [],
     blocked: "not_in_set",
-    message: `The library has no copy of ${folder}. Sync now copies the workspace into the library, or switch to the Workspace side to run the folder itself.`,
+    message: `The library has no copy of ${folder}. "Make it ready" copies your workspace mods into it and turns on what the test needs.`,
     workspace_mode: false,
   };
 }
@@ -93,6 +93,14 @@ export const handlers: Handlers = {
     }, 50);
     return status;
   },
+  engine_test_stop: () => {
+    state.game = { stage: { stage: "idle" }, profile_id: null, is_modded: false };
+    emitMock({ type: "game_status_changed", status: state.game });
+    return null;
+  },
+  engine_live_ready: () => state.game.stage.stage === "running",
+  engine_live_run: (args) => ({ ok: !String(args.code).includes("nil."), text: String(args.code).includes("nil.") ? "console:1: attempt to index a nil value" : `1 of 1` }),
+  engine_live_send: () => ({ done: ["weapons"], stays: [], warnings: [] }),
   release_info: (args) => info(String(args.folder)),
   release_prepare: (args) => {
     const folder = String(args.folder);
@@ -128,5 +136,7 @@ export const handlers: Handlers = {
     zips.set(folder, zip);
     return zip;
   },
+  release_changes: () => [],
+  release_unnamed: () => [{ path: "art/old_radio.png", size_bytes: 18_400 }],
   release_reveal: () => null,
 };

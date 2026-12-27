@@ -9,10 +9,11 @@ import {
   type SpriteSaved,
   type SpriteShelf,
   type SpriteSource,
+  type SpriteUse,
   type SpriteUses,
 } from "../bindings";
 import { t } from "../i18n.svelte";
-import { comparisonRect, drawnBounds, guessFileScale, matchDrawn, samePlace, setOf, wholeBox, type Drawn, type Size } from "../engine/sprites";
+import { comparisonRect, drawnBounds, guessFileScale, matchDrawn, numbered, placeIn, samePlace, setOf, wholeBox, type Drawn, type Size } from "../engine/sprites";
 
 export type Ground = "checker" | "dark" | "light";
 
@@ -38,10 +39,22 @@ export function shelfKey(source: SpriteSource, owner: string): string {
   return `${source}:${owner}`;
 }
 
+/** Another picture of the numbered set, given a place from here; `use` has the place its file has. */
+interface Other {
+  use: SpriteUse;
+  place: SpritePlace;
+}
+
+/** What an undo step takes back. */
+interface Step {
+  place: SpritePlace;
+  others: Other[];
+}
+
 /** How many undo steps are kept. */
 const UNDO = 100;
 
-/** The Mod Engine's sprite line-up: your image over another, and its place in the game's box. */
+/** QM Engine's sprite line-up: your image over another, and its place in the game's box. */
 class SpriteStore {
   folder = $state<string | null>(null);
   shelves = $state<SpriteShelf[]>([]);
@@ -58,6 +71,8 @@ class SpriteStore {
   /** Your image's place now, and as saved. */
   place = $state<SpritePlace | null>(null);
   saved = $state<SpritePlace | null>(null);
+  /** The rest of its numbered set, once they were given its place. */
+  others = $state.raw<Other[]>([]);
   /** Corners keep the shape. */
   keepShape = $state(true);
   ground = $state<Ground>("checker");
@@ -73,8 +88,8 @@ class SpriteStore {
   redoSize = $state(0);
   /** How many times the game's resolution your file is drawn at (1 to 4), for Actual size. */
   fileScale = $state(1);
-  #undo: SpritePlace[] = [];
-  #redo: SpritePlace[] = [];
+  #undo: Step[] = [];
+  #redo: Step[] = [];
   #images = new Map<string, string>();
   /** The drawn part of each image, by its key (`refKey`); dropped when the file changes. */
   #drawn = new Map<string, Drawn | null>();
@@ -94,8 +109,11 @@ class SpriteStore {
   }
 
   get dirty(): boolean {
-    return this.use !== null && this.place !== null && !samePlace(this.place, this.saved);
+    return this.use !== null && this.place !== null && (!samePlace(this.place, this.saved) || this.unsavedOthers.length > 0);
   }
+
+  /** Those of the set whose place is not in the file yet. */
+  readonly unsavedOthers = $derived(this.others.filter((o) => !samePlace(o.place, o.use.place)));
 
   #counts(): void {
     this.undoSize = this.#undo.length;
@@ -122,6 +140,7 @@ class SpriteStore {
     this.other = null;
     this.place = null;
     this.saved = null;
+    this.others = [];
     this.lastSaved = null;
     this.blinking = false;
     this.request = null;
@@ -231,6 +250,7 @@ class SpriteStore {
   async #applyUse(seq: number): Promise<void> {
     const u = this.use;
     const box = this.box;
+    this.others = [];
     this.saved = u ? { ...u.place } : null;
     this.place = u ? { ...u.place } : box ? wholeBox(box) : null;
     if (u?.original) {
@@ -305,49 +325,71 @@ class SpriteStore {
     }
   }
 
+  /** Gives the place to the rest of the numbered set `items`. False when none of them can take it. */
+  async copyToSet(items: SpriteItem[]): Promise<boolean> {
+    const { folder, mine, use, place, box } = this;
+    if (!folder || !mine || !use || !place || !box) return false;
+    const base = numbered(use.global).base;
+    const files = items.filter((i) => i.sprite.path !== mine.item.sprite.path);
+    const all = await Promise.all(files.map((i) => call(commands.engineSpriteUses(folder, i.sprite.path))));
+    if (this.mine !== mine || this.use !== use || !this.place) return true;
+    const uses = all.flatMap((a) => a.uses.filter((u) => u.global !== use.global && numbered(u.global).n !== null && numbered(u.global).base === base));
+    if (uses.length === 0) return false;
+    const now = uses.map((u) => ({ use: u, place: this.others.find((o) => o.use.global === u.global)?.place ?? u.place }));
+    const next = uses.map((u) => ({ use: u, place: placeIn(place, box, { w: u.box_width, h: u.box_height }) }));
+    if (next.every((o, i) => samePlace(o.place, now[i].place))) return true;
+    this.others = now;
+    this.beginChange();
+    this.others = next;
+    return true;
+  }
+
   /** Changes the place; `record` keeps the old one for Undo (once per drag, not per move). */
   setPlace(p: SpritePlace, record = true): void {
-    if (this.place && record && !samePlace(this.place, p)) {
-      this.#undo.push({ ...this.place });
-      if (this.#undo.length > UNDO) this.#undo.shift();
-      this.#redo = [];
-      this.#counts();
-    }
+    if (this.place && record && !samePlace(this.place, p)) this.beginChange();
     this.place = p;
     this.lastSaved = null;
   }
 
-  /** Keeps the place before a drag, for Undo. */
+  /** Keeps what is there before a change, for Undo. */
   beginChange(): void {
     if (!this.place) return;
-    this.#undo.push({ ...this.place });
+    this.#undo.push({ place: { ...this.place }, others: this.others });
     if (this.#undo.length > UNDO) this.#undo.shift();
     this.#redo = [];
     this.#counts();
     this.lastSaved = null;
   }
 
-  undo(): void {
-    const p = this.#undo.pop();
-    if (!p || !this.place) return;
-    this.#redo.push({ ...this.place });
-    this.place = p;
+  #swap(from: Step[], to: Step[]): void {
+    const s = from.pop();
+    if (!s || !this.place) return;
+    to.push({ place: { ...this.place }, others: this.others });
+    this.place = s.place;
+    // Their places from the step; what the file has is known better now.
+    this.others = this.others.map((o) => ({ ...o, place: s.others.find((x) => x.use.global === o.use.global)?.place ?? o.use.place }));
     this.lastSaved = null;
     this.#counts();
   }
 
+  undo(): void {
+    this.#swap(this.#undo, this.#redo);
+  }
+
   redo(): void {
-    const p = this.#redo.pop();
-    if (!p || !this.place) return;
-    this.#undo.push({ ...this.place });
-    this.place = p;
-    this.lastSaved = null;
-    this.#counts();
+    this.#swap(this.#redo, this.#undo);
   }
 
   /** Back to the saved place. */
   discard(): void {
     if (this.saved && this.place) this.place = { ...this.saved };
+    this.others = this.others.map((o) => ({ ...o, place: o.use.place }));
+  }
+
+  /** The same, as a step that can be taken back. */
+  revert(): void {
+    this.beginChange();
+    this.discard();
   }
 
   /** Writes the place into the mod. False when it could not be saved. */
@@ -372,6 +414,10 @@ class SpriteStore {
           now.placed = !samePlace(p, wholeBox({ w: now.box_width, h: now.box_height }));
         }
       }
+      for (const { use: o, place } of this.unsavedOthers) {
+        await call(commands.engineSpriteSave(folder, { global: o.global, target: o.target, place, box_width: o.box_width, box_height: o.box_height }));
+        this.others = this.others.map((x) => (x.use.global === o.global ? { ...x, use: { ...x.use, place } } : x));
+      }
       return true;
     } catch {
       return false;
@@ -385,6 +431,10 @@ class SpriteStore {
   handle(e: QmEvent): void {
     if (e.type !== "workspace_changed" || e.folder !== this.folder) return;
     const path = e.path;
+    // One that is not on the canvas now is read anew when it is.
+    const old = `workspace:${e.folder}:${path}`;
+    this.#images.delete(old);
+    this.#drawn.delete(old);
     for (const which of ["mine", "other"] as const) {
       const layer = this[which];
       const s = layer?.item.sprite;
@@ -408,7 +458,7 @@ class SpriteStore {
       void this.catalog("workspace", e.folder, true).catch(() => {});
     }
     const lower = path.toLowerCase();
-    if ((lower === "qm.toml" || lower === "faction.toml") && this.mine && !this.dirty && !this.saving) {
+    if (/^(qm|quartermaster|faction)\.toml$|^qm\/.*\.toml$/.test(lower) && this.mine && !this.dirty && !this.saving) {
       void this.#reread();
     }
   }

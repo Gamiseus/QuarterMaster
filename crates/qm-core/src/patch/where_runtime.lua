@@ -13,7 +13,8 @@
 --   QM.Where.campaign() -> whether the game is in a Campaign
 --   QM.Mode.name() -> "campaign", or Classic's modes by the names on their buttons: "classic",
 --     "rush", "trench", "hasty", "close_protection", "special_operation", "proper_planning",
---     "last_stand", "airborne_challenge", "event:<name>"; or nil
+--     "last_stand", "airborne_challenge", "event:<name>"; "scene" on a scene's map (QM.Scenes); a mod's
+--     mode by its id, "<mod id>:<key>"; or nil
 --     before any game. The mode the game is set to: in a battle, the battle's (a Classic game
 --     ends back on the Campaign's profile).
 do
@@ -33,6 +34,9 @@ do
     function MODE.name()
       local p = rawget(_G, "player")
       if type(p) ~= "table" then return nil end
+      if _G.QM.Scenes and _G.QM.Scenes.on_map() then return "scene" end
+      -- A mod's own mode (modes_runtime.lua).
+      if type(p.qmMode) == "table" then return p.qmMode.id end
       if p.gameType == 0 then
         if type(p.mazocore) == "table" or rawget(_G, "__qm_in_mazocore") then return "mazocore" end
         return "campaign"
@@ -67,6 +71,11 @@ do
 
     function W.campaign()
       return MODE.name() == "campaign"
+    end
+    --- A battle on the Campaign's machinery: the Campaign's own, or one of a mod's mode.
+    function W._campaign_rules()
+      local p = rawget(_G, "player")
+      return W.campaign() or type(p) == "table" and type(p.qmMode) == "table"
     end
 
     -- A Campaign of another length ([campaign] length): its step's sector is the sector of the
@@ -114,7 +123,7 @@ do
             local n = number_of(k)
             if n then
               if v == "always" then c.sectors[n] = "always"
-              elseif tonumber(v) then c.sectors[n] = tonumber(v)
+              elseif tonumber(v) then c.sectors[n] = tonumber(v) > 0 and tonumber(v) or nil   -- 0: never there
               else c.sectors[n] = true end
             end
           end

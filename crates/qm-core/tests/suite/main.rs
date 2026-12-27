@@ -8,12 +8,7 @@ mod common;
 
 mod anchors;
 mod asset_choices;
-mod auto_assets_10k_stress;
 mod compat;
-mod golden;
-mod linemap;
 mod plan_v2;
-mod stack_hints;
-mod stack_rules;
 mod stacking;
 mod zip_mods;

@@ -1,0 +1,15 @@
+name = "A game mode of your own"
+page = "Making a game mode"
+order = 1
+section = "A mode in `qm.toml`: `[[game_modes]]`"
+summary = "Holdout: a card on the main menu, a save of its own, and five battles to hold a ruined town in eight days, with the attacks, the end of a battle and what follows it in Lua."
+open = "qm.toml"
+try_next = ["Give it a map type of your own in map.", "Draw the mode's page yourself with draw.", "Start with nobody (squad = \"none\") and put your own soldiers down in place."]
+[[examples]]
+section = "A mode in `qm.toml`: `[[game_modes]]`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A mode in Lua: `QM.Mode`"
+block = 1
+file = "mode.lua"

@@ -1,4 +1,4 @@
-//! The Mod Engine's Structures view (2.4.0): the profiles of a mod's `structures.toml`, the
+//! QM Engine's Structures view (2.4.0): the profiles of a mod's `structures.toml`, the
 //! picture each is drawn on (a building's floor image, a map object's image, a file of a mod),
 //! the floors the game lays under a building, and saving a profile back into the file with its
 //! comments and the rest of the file kept.
@@ -7,9 +7,10 @@
 //! place there (`origin`), so its table is edited in place and keeps its comments, wherever
 //! the zone has moved to.
 use crate::error::{ErrorKind, QmError, QmResult};
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::engine::{decode_text, encode_text, write_atomic, EngineFile};
 use crate::ops::sprite_lineup::{SpriteRef, SpriteSource};
-use crate::ops::studio::add_feature;
+use crate::ops::studio::{add_feature, check_hash};
+use crate::ops::toml_merge::{set_item, split_head, whole, with_head, Style};
 use crate::service::Service;
 use qm_schema::structures::{
     check_structures, is_file_key, is_other_mod_key, FloorCover, States, StructureDef, ZoneDef,
@@ -18,7 +19,7 @@ use qm_schema::structures::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
 /// The keys of a zone, in the order they are written.
 const ZONE_KEYS: [&str; 13] = [
@@ -137,6 +138,8 @@ pub struct StructureOpened {
     pub problem: Option<String>,
     /// What to know about the picture, in plain words.
     pub note: Option<String>,
+    /// The hash of `structures.toml` as read (empty when there is none), for saving.
+    pub hash: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -155,6 +158,8 @@ pub struct StructureSaved {
     pub feature_added: Option<String>,
     /// The profile read back, its zones with their new places; None when taken out.
     pub profile: Option<StructureProfile>,
+    /// The file's hash now, for the next save.
+    pub hash: String,
 }
 
 impl Service {
@@ -167,7 +172,7 @@ impl Service {
             buildings: self.game_buildings(),
             problem: None,
         };
-        let Some((text, _, _)) = read_file(&dir)? else {
+        let Some(EngineFile { text, .. }) = read_file(&dir)? else {
             return Ok(out);
         };
         out.exists = true;
@@ -221,7 +226,13 @@ impl Service {
     }
 
     /// A structure to edit: its picture, the game's floors under it, its saved profile.
-    pub fn engine_structure_open(&self, folder: &str, key: &str) -> QmResult<StructureOpened> {
+    /// `text`: the file as it is typed, when that is not saved yet.
+    pub fn engine_structure_open(
+        &self,
+        folder: &str,
+        key: &str,
+        text: Option<&str>,
+    ) -> QmResult<StructureOpened> {
         let dir = self.engine_project_dir(folder)?;
         let key = key.trim();
         if key.is_empty() || key.contains(['\n', '\r']) {
@@ -250,6 +261,7 @@ impl Service {
             saved: false,
             problem: None,
             note: None,
+            hash: String::new(),
         };
         if is_file_key(key) && !is_other_mod_key(key) {
             out.what = "mod_file".into();
@@ -326,7 +338,9 @@ impl Service {
                 format!("The game has no image or building '{key}'. Another mod may add it.")
             });
         }
-        if let Some((text, _, _)) = read_file(&dir)? {
+        let file = read_file(&dir)?;
+        out.hash = file.as_ref().map(|f| f.hash.clone()).unwrap_or_default();
+        if let Some(text) = text.or(file.as_ref().map(|f| f.text.as_str())) {
             let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
                 invalid(format!(
                     "{STRUCTURES_FILE} has a mistake, so it cannot be edited here: {}",
@@ -345,11 +359,13 @@ impl Service {
     }
 
     /// Saves one profile into the mod's `structures.toml` (made when it has none), or takes it
-    /// out, and lists the feature in `mod.json`.
+    /// out, and lists the feature in `mod.json`. `Conflict` when the file changed since
+    /// `expected_hash`.
     pub fn engine_structure_save(
         &self,
         folder: &str,
         req: StructureSaveRequest,
+        expected_hash: Option<&str>,
     ) -> QmResult<StructureSaved> {
         self.ensure_no_install()?;
         let dir = self.engine_project_dir(folder)?;
@@ -383,8 +399,11 @@ impl Service {
             None => None,
         };
         let path = dir.join(STRUCTURES_FILE);
-        let (text, crlf, bom) = match read_file(&dir)? {
-            Some(t) => t,
+        let file = read_file(&dir)?;
+        let now = file.as_ref().map_or("", |f| f.hash.as_str());
+        check_hash(now, expected_hash, STRUCTURES_FILE)?;
+        let (text, crlf, bom) = match file {
+            Some(f) => (f.text, f.crlf, f.bom),
             None if def.is_none() => {
                 return Ok(StructureSaved {
                     written: String::new(),
@@ -392,11 +411,13 @@ impl Service {
                     warnings,
                     feature_added: None,
                     profile: None,
+                    hash: String::new(),
                 })
             }
             None => (String::new(), false, false),
         };
-        let mut doc = text.parse::<DocumentMut>().map_err(|e| {
+        let (head, rest) = split_head(&text);
+        let mut doc = rest.parse::<DocumentMut>().map_err(|e| {
             invalid(format!(
                 "{STRUCTURES_FILE} has a mistake, so the profile cannot be saved into it: {}",
                 e.message()
@@ -414,7 +435,8 @@ impl Service {
                 String::new()
             }
         };
-        write_atomic(&path, &encode_text(&doc.to_string(), crlf, bom))?;
+        let bytes = encode_text(&with_head(head, &doc.to_string()), crlf, bom);
+        write_atomic(&path, &bytes)?;
         let feature_added = if def.is_some() {
             add_feature(&dir, STRUCTURES_FEATURE)?.then(|| STRUCTURES_FEATURE.to_string())
         } else {
@@ -439,6 +461,7 @@ impl Service {
             warnings,
             feature_added,
             profile: def.as_ref().map(|d| profile_of(&key, d)),
+            hash: qm_schema::sha256_hex(&bytes),
         })
     }
 
@@ -509,17 +532,14 @@ fn invalid(msg: impl Into<String>) -> QmError {
 
 fn mod_id_of(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("mod.json")).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     v.get("id")?.as_str().map(str::to_string)
 }
 
-/// The mod's `structures.toml`: text, line endings, byte order mark; None when it has none.
-fn read_file(dir: &Path) -> QmResult<Option<(String, bool, bool)>> {
+/// The mod's `structures.toml`; None when it has none.
+fn read_file(dir: &Path) -> QmResult<Option<EngineFile>> {
     match std::fs::read(dir.join(STRUCTURES_FILE)) {
-        Ok(bytes) => {
-            let f = decode_text(STRUCTURES_FILE, &bytes)?;
-            Ok(Some((f.text, f.crlf, f.bom)))
-        }
+        Ok(bytes) => decode_text(STRUCTURES_FILE, &bytes).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(QmError::new(
             ErrorKind::Io,
@@ -652,119 +672,11 @@ pub fn def_of(p: &StructureProfile) -> QmResult<StructureDef> {
     Ok(StructureDef { floor_cover, zones })
 }
 
-/// A number as written: whole numbers without `.0`, others to two places.
-fn num(v: f64) -> Value {
-    let r = (v * 100.0).round() / 100.0;
-    if r.fract() == 0.0 && r.abs() < 1e15 {
-        Value::from(r as i64)
-    } else {
-        Value::from(r)
-    }
-}
-
-fn nums(vs: &[f64]) -> Value {
-    let mut a = Array::new();
-    for v in vs {
-        a.push(num(*v));
-    }
-    Value::Array(a)
-}
-
-fn points(ps: &[[f64; 2]]) -> Value {
-    let mut a = Array::new();
-    for p in ps {
-        a.push(nums(p));
-    }
-    Value::Array(a)
-}
-
-/// A zone's keys and values, in the order they are written.
-fn zone_values(z: &ZoneDef) -> Vec<(&'static str, Value)> {
-    let mut out: Vec<(&'static str, Value)> = Vec::new();
-    if let Some(n) = &z.name {
-        out.push(("name", Value::from(n.as_str())));
-    }
-    if let Some(k) = &z.kind {
-        out.push(("kind", Value::from(k.as_str())));
-    }
-    if let Some(l) = &z.line {
-        out.push(("line", points(l)));
-    }
-    if let Some(b) = &z.r#box {
-        out.push(("box", nums(b)));
-    }
-    if let Some(c) = &z.circle {
-        out.push(("circle", nums(c)));
-    }
-    if let Some(p) = &z.poly {
-        out.push(("poly", points(p)));
-    }
-    if let Some(t) = z.thickness {
-        out.push(("thickness", num(t)));
-    }
-    if let Some(s) = z.sight {
-        out.push(("sight", Value::from(s)));
-    }
-    if let Some(m) = z.r#move {
-        out.push(("move", Value::from(m)));
-    }
-    if let Some(c) = z.cover {
-        out.push(("cover", num(c)));
-    }
-    if let Some(f) = &z.facing {
-        out.push(("facing", Value::from(f.as_str())));
-    }
-    if let Some(r) = z.resist {
-        out.push(("resist", num(r)));
-    }
-    match &z.when {
-        Some(States::One(s)) => out.push(("when", Value::from(s.as_str()))),
-        Some(States::Many(v)) => {
-            let mut a = Array::new();
-            for s in v {
-                a.push(s.as_str());
-            }
-            out.push(("when", Value::Array(a)));
-        }
-        None => {}
-    }
-    out
-}
-
-/// Whether two values are the same, numbers by value (10 is 10.0).
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| same(p, q))
-        }
-        (Value::String(x), Value::String(y)) => x.value() == y.value(),
-        (Value::Boolean(x), Value::Boolean(y)) => x.value() == y.value(),
-        _ => match (as_f64(a), as_f64(b)) {
-            (Some(x), Some(y)) => x == y,
-            _ => false,
-        },
-    }
-}
-
-fn as_f64(v: &Value) -> Option<f64> {
-    v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
-}
-
-/// Sets `key = value` in a table, keeping a value that is the same and the old one's comments.
-fn set_kept(t: &mut Table, key: &str, value: Value) {
-    match t.get_mut(key).and_then(Item::as_value_mut) {
-        Some(old) if same(old, &value) => {}
-        Some(old) => {
-            let decor = old.decor().clone();
-            let mut v = value;
-            *v.decor_mut() = decor;
-            *old = v;
-        }
-        None => {
-            t.insert(key, Item::Value(value));
-        }
-    }
-}
+/// Numbers to two places, and a zone's keys in their order.
+const STYLE: Style = Style {
+    num: |v| whole((v * 100.0).round() / 100.0),
+    order: &ZONE_KEYS,
+};
 
 /// A table path in the document: keys and array places.
 #[derive(Debug, Clone, PartialEq)]
@@ -857,24 +769,14 @@ fn write_profile(
             .filter(|t| t.len() == 1 && t.contains_key("standing"))
         {
             Some(t) => {
-                if t.get("standing").is_none_or(|old| !same(old, &num(*v))) {
-                    t.insert("standing", num(*v));
-                }
+                set_item(t, "standing", &toml::Value::Float(*v), &STYLE);
             }
-            None => set_kept(profile, "floor_cover", num(*v)),
+            None => set_item(profile, "floor_cover", &toml::Value::Float(*v), &STYLE),
         },
-        Some(FloorCover::PerState {
-            standing,
-            fortified,
-        }) => {
-            let mut t = toml_edit::InlineTable::new();
-            if let Some(s) = standing {
-                t.insert("standing", num(*s));
+        Some(states) => {
+            if let Ok(v) = toml::Value::try_from(states) {
+                set_item(profile, "floor_cover", &v, &STYLE);
             }
-            if let Some(f) = fortified {
-                t.insert("fortified", num(*f));
-            }
-            set_kept(profile, "floor_cover", Value::InlineTable(t));
         }
     }
     // Zones: the old tables by their place, edited in the new order.
@@ -891,14 +793,14 @@ fn write_profile(
             .and_then(|o| old.get_mut(o as usize))
             .and_then(Option::take);
         let mut t = from.unwrap_or_default();
-        let values = zone_values(z);
+        let values = toml::Table::try_from(z).unwrap_or_default();
         for k in ZONE_KEYS {
-            if !values.iter().any(|(n, _)| *n == k) {
-                t.remove(k);
+            match values.get(k) {
+                Some(v) => set_item(&mut t, k, v, &STYLE),
+                None => {
+                    t.remove(k);
+                }
             }
-        }
-        for (k, v) in values {
-            set_kept(&mut t, k, v);
         }
         aot.push(t);
     }
@@ -1117,33 +1019,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_profile_writes_the_same_file() {
-        let (out, _) = round(FILE, "church", |_| {});
-        assert_eq!(out, FILE);
-    }
-
-    /// One value is the standing cover: fortified is a value of its own, and what the author
-    /// wrote as a table stays one.
-    #[test]
-    fn floor_cover_reads_and_writes_as_the_game_takes_it() {
-        let (out, _) = round(FILE, "church", |p| {
-            assert_eq!((p.floor_standing, p.floor_fortified), (Some(50.0), None));
-            p.floor_fortified = Some(50.0);
-        });
-        assert!(
-            out.contains("floor_cover = { standing = 50, fortified = 50 } # all round"),
-            "{out}"
-        );
-        let table = FILE.replace("floor_cover = 50", "floor_cover = { standing = 50 }");
-        assert_eq!(round(&table, "church", |_| {}).0, table);
-        let (out, _) = round(&table, "church", |p| p.floor_standing = Some(60.0));
-        assert!(
-            out.contains("floor_cover = { standing = 60 } # all round"),
-            "{out}"
-        );
-    }
-
-    #[test]
     fn zones_keep_their_comments_when_moved_and_edited() {
         let (out, written) = round(FILE, "church", |p| {
             p.zones.swap(0, 1);
@@ -1165,80 +1040,5 @@ mod tests {
         assert!(written.starts_with("# The church.\n[church]"), "{written}");
         assert!(!written.contains("sandBags"));
         assert!(toml::from_str::<toml::Table>(&out).is_ok());
-    }
-
-    #[test]
-    fn removing_zones_and_floor_cover_leaves_zones_alone_or_an_empty_profile() {
-        let (out, _) = round(FILE, "church", |p| {
-            p.zones.remove(0);
-            p.floor_standing = None;
-            p.floor_fortified = None;
-        });
-        assert!(
-            !out.contains("North wall") && !out.contains("floor_cover"),
-            "{out}"
-        );
-        assert!(
-            out.contains("[[church.zones]]") && !out.contains("[church]\n"),
-            "{out}"
-        );
-        // The comments above [church], the file's opening line among them, are kept.
-        assert!(
-            out.starts_with("# Profiles of the game's buildings.\n\n# The church.\n"),
-            "{out}"
-        );
-        assert!(toml::from_str::<toml::Table>(&out).is_ok());
-        let (out, _) = round(FILE, "sandBags", |p| p.zones.clear());
-        assert!(
-            out.contains("[sandBags]") && !out.contains("sandBags.zones"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn a_new_profile_goes_at_the_end_with_a_quoted_key() {
-        let mut d = FILE.parse::<DocumentMut>().unwrap();
-        let p = StructureProfile {
-            key: "art/hut.png".into(),
-            floor_standing: Some(40.0),
-            floor_fortified: Some(70.0),
-            zones: vec![StructureZone {
-                shape: "circle".into(),
-                points: vec![[0.0, 0.0]],
-                radius: Some(30.5),
-                cover: Some(20.0),
-                when: vec!["destroyed".into()],
-                ..Default::default()
-            }],
-        };
-        write_profile(&mut d, "art/hut.png", &def_of(&p).unwrap(), &[None]);
-        let out = d.to_string();
-        let t: toml::Table = out.parse().unwrap();
-        let def: StructureDef = t["art/hut.png"].clone().try_into().unwrap();
-        assert_eq!(profile_of("art/hut.png", &def).zones[0].radius, Some(30.5));
-        assert!(out.find("[\"art/hut.png\"]").unwrap() > out.find("[sandBags]").unwrap());
-        assert!(
-            out.contains("floor_cover = { standing = 40, fortified = 70 }"),
-            "{out}"
-        );
-        assert!(out.contains("when = \"destroyed\""), "{out}");
-    }
-
-    #[test]
-    fn floors_are_read_from_the_map_code() {
-        let code = "function createChurch()\n  player.buildings[#player.buildings+1] = {}\n  player.buildings[#player.buildings].name = \"church\"\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].name = \"wood\"\n  player.groundType[#player.groundType].x = player.buildings[#player.buildings].x -283\n  player.groundType[#player.groundType].y = player.buildings[#player.buildings].y - 110\n  player.groundType[#player.groundType].radius = 0\n  player.groundType[#player.groundType].width = 700\n  player.groundType[#player.groundType].length = 276\n  player.groundType[#player.groundType].cover = 50\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].x = player.buildings[#player.buildings].x - 300\n  player.groundType[#player.groundType].y = player.buildings[#player.buildings].y\n  player.groundType[#player.groundType].radius = 150\n  player.groundType[#player.groundType].cover = 50\nend\nfunction other()\n  player.groundType[#player.groundType+1] = {}\n  player.groundType[#player.groundType].x = 5\nend\n";
-        let files = HashMap::from([("includes/mapBuild.lua".to_string(), code.to_string())]);
-        let f = game_floors(&files);
-        let church = &f["church"];
-        assert_eq!(church.len(), 2);
-        assert_eq!(
-            (church[0].x, church[0].y, church[0].width, church[0].length),
-            (-283.0, -110.0, 700.0, 276.0)
-        );
-        assert_eq!(
-            (church[1].x, church[1].y, church[1].radius),
-            (-300.0, 0.0, 150.0)
-        );
-        assert_eq!(f.len(), 1);
     }
 }

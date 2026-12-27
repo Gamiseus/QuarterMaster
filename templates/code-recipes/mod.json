@@ -9,7 +9,7 @@
   ],
   "description": "Code recipes for the battle: shorter waits between Classic's waves, a message on a timer, a box and a button drawn on the battle screen, sandbags where you click for tactical points, reinforcements as the waves go on, and the wounded patched up at each wave.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "events",
     "placed_objects",

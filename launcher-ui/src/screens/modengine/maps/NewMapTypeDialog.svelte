@@ -3,6 +3,7 @@
   import { Button, Callout, Checkbox, Dialog, TextField } from "../../../components/ui";
   import { call, errorText } from "../../../lib/api";
   import { commands } from "../../../lib/bindings";
+  import { idFrom } from "../../../lib/engine/newthing";
   import { NAME_RE } from "../../../lib/engine/mapedit";
 
   interface Props {
@@ -18,6 +19,8 @@
 
   let key = $state("");
   let name = $state("");
+  /** The key is made from the name until it is typed. */
+  let ownKey = $state(false);
   let fightOn = $state(false);
   let busy = $state(false);
   let error = $state<string | null>(null);
@@ -27,6 +30,7 @@
     if (!open) return;
     key = "";
     name = "";
+    ownKey = false;
     fightOn = false;
     error = null;
   });
@@ -58,9 +62,9 @@
       void create();
     }}
   >
-    <TextField label={t("modengine.maps_editor.new_key")} placeholder={t("modengine.maps_editor.name_rule")} bind:value={key} aria-invalid={problem !== null} />
+    <TextField label={t("modengine.maps_editor.new_name")} placeholder={t("modengine.maps_editor.new_name_hint")} data-autofocus bind:value={() => name, (v) => ((name = v), !ownKey && (key = idFrom(v)))} />
+    <TextField label={t("modengine.maps_editor.new_key")} placeholder={t("modengine.maps_editor.name_rule")} bind:value={() => key, (v) => ((key = v), (ownKey = v !== ""))} aria-invalid={problem !== null} />
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-    <TextField label={t("modengine.maps_editor.new_name")} placeholder={t("modengine.maps_editor.new_name_hint")} bind:value={name} />
     <Checkbox label={t("modengine.maps_editor.new_fight_on")} bind:checked={fightOn} />
     {#if error}<Callout tone="danger">{error}</Callout>{/if}
     <div class="buttons">

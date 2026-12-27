@@ -1,0 +1,153 @@
+{
+  "action": {
+    "talk": {"description": "Opens this talk of the scene's (talks).", "type": "string"},
+    "panel": {"description": "Opens this panel of the scene's (panels).", "type": "string"},
+    "open": {"description": "Opens another scene on top; back comes back to this one.", "type": "string"},
+    "go": {"description": "Goes to another scene, in place of this one.", "type": "string"},
+    "back": {"description": "Back to the scene below, or out of the scenes from the last one.", "type": "boolean"},
+    "move": {"description": "On a map: the player's character stands there at once: a spot's id, a room's, or [x, y].", "oneOf": [{"type": "string"}, {"description": "", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"}]},
+    "say": {"description": "Words over a head for a few seconds; one of a list by chance.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "set": {"description": "Sets these flags of the mod's, kept in the save.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "clear": {"description": "Takes these flags away.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "price": {"additionalProperties": {"type": "number"}, "description": "What it costs, in the commander's resources: { money = 50 }. Short of it, nothing happens.", "type": "object"},
+    "give": {"additionalProperties": {"type": "number"}, "description": "Hands out the commander's resources.", "type": "object"},
+    "play": {"description": "A sound: a file of the mod's or the name of one of the game's.", "type": "string"},
+    "fight": {"description": "Turns the scene into this fight (fights).", "type": "string"},
+    "battle": {"description": "Leaves for a battle: \"campaign\" (the next one), \"briefing\" (its page), the name of a Lua function that gives a battle, or a table for the mod's game mode. The scenes open again after it, with its result.", "oneOf": [{"type": "string"}, {"const": true}, {"type": "object"}]},
+    "run": {"description": "A Lua function, ExampleMod.hire: fn(scene, what). Returning false refuses, and nothing is paid.", "type": "string"},
+    "when": {"description": "Only there while these hold: a flag, \"!flag\", or a Lua function as \"ExampleMod.ready()\".", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "needs": {"description": "Locked until these hold, as for when.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "locked": {"description": "What it says while it is locked.", "type": "string"}
+  },
+  "spot": {
+    "id": {"description": "A name for move, into and QM.Scenes.spot.", "type": "string"},
+    "name": {"description": "The word shown with the pointer on it.", "type": "string"},
+    "text": {"description": "A line under the name.", "type": "string"},
+    "at": {"description": "Its middle, on the picture or the map.", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "r": {"description": "The size of a round one (40).", "type": "number"},
+    "box": {"description": "A rectangle: x0, y0, x1, y1.", "items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"},
+    "points": {"description": "The corners of any other shape.", "items": {"items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"}, "type": "array"},
+    "label": {"description": "Its name always shows.", "type": "boolean"},
+    "zoom": {"description": "On a picture: a click brings the camera to it.", "type": "boolean"},
+    "into": {"description": "With open, on a picture: the spot of the next scene that is the same thing. The one picture turns into the other round it.", "type": "string"},
+    "stand": {"description": "On a map: where the character stands to use it.", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "reach": {"description": "On a map: how near he has to be (60).", "type": "number"},
+    "blocks": {"description": "On a map: nobody walks through it while it is locked.", "type": "boolean"},
+    "object": {"description": "On a map: one of the game's map objects, put there.", "type": "string"},
+    "image": {"description": "That object's picture, a file of the mod's.", "type": "string"},
+    "size": {"description": "That object's size (10 is its picture's own).", "type": "number"},
+    "rotation": {"description": "That object's turn in degrees.", "type": "number"},
+    "cover": {"description": "That object's cover, as in [map] place."}
+  },
+  "person": {
+    "id": {"description": "A name for talks, with and QM.Scenes.person.", "type": "string"},
+    "name": {"description": "His name, shown with the pointer on him.", "type": "string"},
+    "text": {"description": "A line under his name.", "type": "string"},
+    "at": {"description": "Where he stands, on the map.", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "face": {"description": "The way he faces, in degrees: 0 down, 90 left, 180 up, 270 right.", "type": "number"},
+    "side": {"description": "Whose soldier he is drawn as (allied; a fight's foes: axis).", "enum": ["allied", "axis"]},
+    "unit": {"description": "One of the game's units (sarge, para, officer ...), for his look.", "type": "string"},
+    "class": {"description": "His class (medic, gunner, engy ...).", "type": "string"},
+    "look": {"description": "A look of that unit's from QM.Art.variant, by its id.", "type": "string"},
+    "weapon": {"description": "The weapon he has.", "type": "string"},
+    "armed": {"description": "false: his weapon isn't shown, but in a fight.", "type": "boolean"},
+    "squad": {"description": "One of the player's own soldiers, by his place in the squad. Nobody when there are fewer.", "minimum": 1, "type": "integer"},
+    "health": {"description": "His health.", "type": "number"},
+    "speed": {"description": "Pixels a second he walks (you 120, the rest their own pace; in a fight everyone's own).", "type": "number"},
+    "does": {"description": "What he does there (stand).", "enum": ["stand", "sit", "lie", "work", "walk", "talk"]},
+    "pose": {"description": "One of the game's poses in place of the one for does: observe, brief, call, proneAim ...", "type": "string"},
+    "route": {"description": "Where he walks, from spot to spot.", "items": {"items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"}, "type": "array"},
+    "loop": {"description": "From the last spot to the first (round) or the way back.", "enum": ["round", "back"]},
+    "pause": {"description": "Seconds at each spot of the route (2).", "type": "number"},
+    "with": {"description": "He faces this person, by id, or \"you\".", "type": "string"},
+    "says": {"description": "Said over his head now and then, one by chance.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "reach": {"description": "How near the player's character comes to him (64).", "type": "number"}
+  },
+  "foe": {
+    "count": {"description": "How many.", "minimum": 1, "type": "integer"},
+    "spread": {"description": "How far round at they come in (80 for more than one).", "type": "number"}
+  },
+  "layer": {
+    "image": {"description": "A picture: a file of the mod's or one of the game's by name.", "type": "string"},
+    "depth": {"description": "How much of the camera's move it follows: 1 all (the picture itself), 0 none (far away).", "type": "number"},
+    "at": {"description": "Its top left corner (0, 0).", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "scale": {"description": "Times its own size (1).", "type": "number"},
+    "alpha": {"description": "0 to 1 (1).", "type": "number"},
+    "drift": {"description": "Pixels a second it moves by itself, over and over.", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "when": {"description": "Only drawn while these hold.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]}
+  },
+  "camera": {
+    "at": {"description": "Where it starts (the middle).", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "zoom": {"description": "The zoom it starts at (the whole picture).", "type": "number"},
+    "min": {"description": "The widest view.", "type": "number"},
+    "max": {"description": "The closest view (4).", "type": "number"},
+    "wheel": {"description": "false: the mouse wheel doesn't zoom.", "type": "boolean"},
+    "pan": {"description": "false: no dragging, and no W, A, S and D.", "type": "boolean"}
+  },
+  "room": {
+    "id": {"description": "A name for move.", "type": "string"},
+    "box": {"description": "x0, y0, x1, y1.", "items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"},
+    "at": {"description": "Where move brings the character (the middle).", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "dark": {"description": "What is outside goes dark while he is in it: true, or how dark, 0 to 1.", "oneOf": [{"type": "boolean"}, {"type": "number"}]}
+  },
+  "talk": {
+    "name": {"description": "Who speaks (the person's name).", "type": "string"},
+    "text": {"description": "What he says; a list is read one after another.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "choices": {"description": "The answers. Without any the talk ends, and does its own keys."}
+  },
+  "choice": {
+    "text": {"description": "What the player can say.", "type": "string"},
+    "tip": {"description": "Words beside it.", "type": "string"},
+    "to": {"description": "The talk it leads to.", "type": "string"}
+  },
+  "panel": {
+    "title": {"description": "Its name.", "type": "string"},
+    "text": {"description": "Words at the top.", "type": "string"},
+    "show": {"description": "One of the commander's resources, shown at the top right.", "type": "string"},
+    "items": {"description": "The rows: what can be picked or bought."},
+    "x": {"type": "number", "description": "Its left side on the screen, 1280 by 720 (the middle)."},
+    "y": {"type": "number", "description": "Its top."},
+    "w": {"type": "number", "description": "Its width (620)."},
+    "h": {"type": "number", "description": "Its height (as much as is in it)."}
+  },
+  "item": {
+    "id": {"description": "Its name in the save, for left (its name unless set).", "type": "string"},
+    "name": {"description": "The row's words.", "type": "string"},
+    "text": {"description": "Words beside it.", "type": "string"},
+    "left": {"description": "How many there are; no end of them unless set.", "type": "number"},
+    "sold": {"description": "What the row says when none is left (None left).", "type": "string"},
+    "done": {"description": "The panel closes once it is picked.", "type": "boolean"}
+  },
+  "fight": {
+    "foes": {"description": "Who comes."},
+    "won": {"description": "What it does when no foe is left standing."},
+    "lost": {"description": "What it does when the player's are down."}
+  },
+  "scene": {
+    "title": {"description": "Its name, at the top left.", "type": "string"},
+    "overlay": {"description": "It lies over what is open: another scene or a battle.", "type": "boolean"},
+    "pause": {"description": "false: what is behind the overlay goes on.", "type": "boolean"},
+    "dim": {"description": "How dark the overlay makes what is behind it, 0 to 1 (0.6).", "type": "number"},
+    "back": {"description": "false: no word at the bottom left, and Esc doesn't leave it.", "type": "boolean"},
+    "before": {"description": "Opens where the Campaign's briefing would, before each battle.", "enum": ["briefing"]},
+    "when": {"description": "With before: only while these hold.", "oneOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}]},
+    "music": {"description": "Music, round and round: a file of the mod's or one of the game's sounds.", "type": "string"},
+    "sound": {"description": "A sound of the place, round and round.", "type": "string"},
+    "layers": {"description": "Pictures one over another, the first at the back."},
+    "size": {"description": "The whole picture's size; the first layer's unless set.", "items": {"type": "number"}, "maxItems": 2, "minItems": 2, "type": "array"},
+    "camera": {"description": "Where it starts and how far it goes."},
+    "map": {"description": "A map type ([map_types]): the scene is that map.", "type": "string"},
+    "floor": {"description": "A picture to walk on, a file of the mod's: the scene is a map as large as it, or it lies on the map type's ground.", "type": "string"},
+    "scale": {"description": "The floor's size, times its own (1).", "type": "number"},
+    "seed": {"description": "The map type's seed; by chance unless set, and kept.", "type": "integer"},
+    "you": {"description": "The character the player walks with, or a list for a group. Without one he only looks."},
+    "people": {"description": "Who is there."},
+    "spots": {"description": "What can be clicked on a picture, and used on a map."},
+    "rooms": {"description": "The camera stays in a room while the character is in it."},
+    "walls": {"description": "Boxes nobody walks through; everybody finds the way round.", "items": {"description": "x0, y0, x1, y1.", "items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"}, "type": "array"},
+    "allow": {"description": "What of a battle is on: shooting, and orders (the game's own selecting and ordering).", "items": {"description": "", "enum": ["shooting", "orders"]}, "type": "array"},
+    "talks": {"description": "Talks, by name."},
+    "panels": {"description": "Panels, by name."},
+    "fights": {"description": "Fights the scene can turn into, by name."}
+  }
+}

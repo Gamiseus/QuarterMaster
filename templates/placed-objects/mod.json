@@ -9,12 +9,14 @@
   ],
   "description": "Objects on the battle map: log walls along the front, tank traps at the start line, a farm truck that leaves its own wreck, a condition that wires the front and one that sets farms alight, an ability that builds a wall, and other looks for the map's cars, churches and trees.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3",
+  "game_version": ">=1.0",
   "qm_features": [
     "placed_objects",
     "map_variants",
     "conditions",
     "abilities",
-    "fire"
+    "ability_kinds",
+    "fire",
+    "campaign_where"
   ]
 }

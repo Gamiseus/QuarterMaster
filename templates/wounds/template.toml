@@ -1,0 +1,28 @@
+name = "Wounds"
+page = "Events, saves and the AI"
+order = 9
+section = "Wounds: `QM.Damage`"
+summary = "A vest that halves shots and fragments, and a sniper's poison that takes health for ten seconds, with QM.Damage. A shield on vehicles, and a Tiger with a weak rear. A big sergeant who is easier to hit, with [bodies], and has more health, with [soldiers]."
+open = "wounds.lua"
+aliases = ["damage", "armour", "poison", "size", "bodies", "health", "soldiers", "shield", "vehicle armour"]
+try_next = ["Have the vest wear out: count what it stopped on the soldier, and take exampleVest away at 100.", "Let the vest stop a lethal hit once: when source.lethal is true, return a few points less than soldier.health.", "Kill outright: QM.Damage.kill(soldier, { by = killer, kind = \"example_mod_trap\" })."]
+[[examples]]
+section = "Wounds: `QM.Damage`"
+block = 1
+file = "wounds.lua"
+[[examples]]
+section = "Wounds: `QM.Damage`"
+block = 2
+file = "wounds.lua"
+[[examples]]
+section = "Hits on vehicles: `QM.Damage.on_vehicle`"
+block = 1
+file = "wounds.lua"
+[[examples]]
+section = "A soldier's size: `[bodies]` and `QM.Bodies`"
+block = 1
+file = "qm.toml"
+[[examples]]
+section = "A soldier's numbers: `[soldiers]` and `QM.Soldiers`"
+block = 1
+file = "qm.toml"

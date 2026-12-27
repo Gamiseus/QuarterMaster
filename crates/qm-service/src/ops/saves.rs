@@ -7,6 +7,16 @@ use qm_manager::save_cleanup::{leftovers_of, SaveCleanup};
 use qm_manager::save_fields::LeftoverFields;
 use qm_manager::{SaveBackupEntry, SaveProfile};
 use qm_schema::{compare_saves, SaveComparison, SaveSummary};
+use serde::{Deserialize, Serialize};
+
+/// The last launch ran without the profile's mods: the save can go back to its backup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct SavePutBackOffer {
+    pub profile_id: String,
+    pub run_id: String,
+    pub slot_id: String,
+    pub backup_id: String,
+}
 
 const RESTORE_BACKUP_LABEL: &str = "Auto-backup before restore";
 const MSG_LOST_STAMP: &str = "The save file lost its modded stamp; it stays marked as modded.";
@@ -36,8 +46,9 @@ impl Service {
                 } else if p.tags.modded && !stamped && paths.slot_save_file(&p.id).is_some() {
                     tamper_note = Some(MSG_LOST_STAMP.to_string());
                 }
-                // Only a stamped save is parsed, once per change of the saves.
-                let leftover = stamped.then(|| self.save_leftover(&p.id)).flatten();
+                // Only a stamped save is parsed, once per change of the saves. Classic and
+                // Mazocore have a save and a stamp of their own.
+                let leftover = (!p.builtin).then(|| self.save_leftover(&p.id)).flatten();
                 SaveSlotSummary {
                     is_active: p.id == active,
                     profile: p,
@@ -292,6 +303,44 @@ impl Service {
         let result = self.restore_with_backup(id, backup_id, &snap);
         self.invalidate(Scope::Saves);
         result
+    }
+
+    /// The save backup made before the active profile's last launch, when that launch ran without
+    /// its mods, has ended and the player has not answered yet. Not once another profile has
+    /// played the slot since: its progress would go.
+    pub fn save_put_back_offer(&self) -> Option<SavePutBackOffer> {
+        let paths = self.paths();
+        let profile_id = paths.load_settings().active_profile_id;
+        let run = paths.last_run(&profile_id).filter(|r| !r.is_open())?;
+        let backup = run.save_backup?;
+        let played_since = paths.list_profiles().iter().any(|p| {
+            p.id != profile_id
+                && p.linked_save_profile_id == backup.slot_id
+                && paths
+                    .last_run(&p.id)
+                    .is_some_and(|r| r.started_at > run.started_at)
+        });
+        if played_since {
+            return None;
+        }
+        self.backup_dir(&backup.slot_id, &backup.backup_id).ok()?;
+        Some(SavePutBackOffer {
+            profile_id,
+            run_id: run.run_id,
+            slot_id: backup.slot_id,
+            backup_id: backup.backup_id,
+        })
+    }
+
+    /// The player's answer to `offer`: puts the save back, or keeps it as the game left it. The
+    /// backup stays either way.
+    pub fn save_put_back_answer(&self, offer: &SavePutBackOffer, put_back: bool) -> QmResult<()> {
+        if put_back {
+            self.save_restore(&offer.slot_id, &offer.backup_id)?;
+        }
+        self.paths()
+            .set_run_save_backup(&offer.profile_id, &offer.run_id, None)
+            .or_kind(ErrorKind::Io)
     }
 
     pub fn save_delete_backup(&self, id: &str, backup_id: &str) -> QmResult<()> {

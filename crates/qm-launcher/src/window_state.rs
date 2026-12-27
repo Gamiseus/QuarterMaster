@@ -1,10 +1,18 @@
-//! The main window's place, size and maximized state, kept in QuarterMaster's own data folder
-//! (`window.json`) so nothing about the launcher is left elsewhere.
+//! Each window's place, size and maximized state, kept in QuarterMaster's own data folder
+//! (`window.json`, `engine-window.json`) so nothing about the launcher is left elsewhere.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
-const FILE: &str = "window.json";
+/// The file a window's place is kept in.
+pub fn file_of(label: &str) -> &'static str {
+    if label == crate::windows::ENGINE {
+        "engine-window.json"
+    } else {
+        "window.json"
+    }
+}
+
 /// The smallest size worth restoring; anything below is a damaged file.
 const MIN_SIZE: (u32, u32) = (400, 300);
 /// How much of the window's top edge must be on a screen for its place to be restored.
@@ -23,16 +31,16 @@ pub struct Saved {
 /// A screen's place and size in physical pixels.
 pub type Screen = (i32, i32, u32, u32);
 
-pub fn load(dir: &Path) -> Option<Saved> {
-    let raw = std::fs::read_to_string(dir.join(FILE)).ok()?;
+pub fn load(dir: &Path, file: &str) -> Option<Saved> {
+    let raw = std::fs::read_to_string(dir.join(file)).ok()?;
     let saved: Saved = serde_json::from_str(&raw).ok()?;
     (saved.width >= MIN_SIZE.0 && saved.height >= MIN_SIZE.1).then_some(saved)
 }
 
-pub fn save(dir: &Path, saved: &Saved) {
+pub fn save(dir: &Path, file: &str, saved: &Saved) {
     match serde_json::to_string(saved) {
         Ok(json) => {
-            if let Err(e) = std::fs::write(dir.join(FILE), json) {
+            if let Err(e) = std::fs::write(dir.join(file), json) {
                 log::warn!("could not save the window's place: {e}");
             }
         }
@@ -53,8 +61,8 @@ pub fn on_screen(saved: &Saved, screens: &[Screen]) -> bool {
 }
 
 /// Puts the window where it was. A place that is on no screen any more is not restored.
-pub fn restore(window: &WebviewWindow, dir: &Path) {
-    let Some(saved) = load(dir) else {
+pub fn restore(window: &WebviewWindow, dir: &Path, file: &str) {
+    let Some(saved) = load(dir, file) else {
         return;
     };
     if let Err(e) = window.set_size(PhysicalSize::new(saved.width, saved.height)) {
@@ -87,7 +95,7 @@ pub fn restore(window: &WebviewWindow, dir: &Path) {
 
 /// Notes the window's place as it closes. A maximized window keeps the place and size it had
 /// before, so leaving maximized goes back to them; a minimized one changes nothing.
-pub fn capture(window: &WebviewWindow, dir: &Path) {
+pub fn capture(window: &WebviewWindow, dir: &Path, file: &str) {
     if window.is_minimized().unwrap_or(false) {
         return;
     }
@@ -102,7 +110,7 @@ pub fn capture(window: &WebviewWindow, dir: &Path) {
         }),
         _ => None,
     };
-    let saved = match (maximized, load(dir), now) {
+    let saved = match (maximized, load(dir, file), now) {
         (true, Some(before), _) => Saved {
             maximized: true,
             ..before
@@ -110,5 +118,5 @@ pub fn capture(window: &WebviewWindow, dir: &Path) {
         (_, _, Some(now)) => now,
         _ => return,
     };
-    save(dir, &saved);
+    save(dir, file, &saved);
 }

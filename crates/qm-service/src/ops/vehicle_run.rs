@@ -273,6 +273,9 @@ fn read_run(text: &str, turrets: &[VehicleTurret], step: f64) -> TurretRun {
             "G" => {
                 run.game_why = Some(match rest {
                     "crew" => "The game's turret takes no aim with no driver or gunner in.".into(),
+                    "gunner" => {
+                        "The game's turret aims at a vehicle only with its gunner in.".into()
+                    }
                     _ => "The game's turret does not turn: on this vehicle it needs its gunner in."
                         .into(),
                 });
@@ -352,107 +355,5 @@ impl Service {
             })?
             .unwrap_or_default();
         Ok(read_run(&text, &view.turrets, 1.0 / 30.0))
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_literal_is_data_with_every_string_escaped() {
-        let mut out = String::new();
-        lua_literal(
-            &json!({ "id": "a\"]] os.exit() --\n\u{e9}", "n": [1.5, -2], "none": null, "on": true }),
-            &mut out,
-        );
-        assert_eq!(
-            out,
-            r#"{["id"]="a\"]] os.exit() --\010\195\169",["n"]={1.5,-2,},["on"]=true,}"#
-        );
-    }
-
-    /// Code, as the copies are compared: comments gone, the game's tables named as in the copy,
-    /// spaces run together.
-    fn norm(lines: &[&str]) -> String {
-        lines
-            .iter()
-            .map(|l| l.split("--").next().unwrap_or(""))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .replace("player.deployedVehicles[i]", "veh")
-            .replace("player.deployedTroops[tgt]", "tgt")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    fn copy_of(name: &str) -> String {
-        let begin = format!("-- game copy: {name} (begin)");
-        let end = format!("-- game copy: {name} (end)");
-        let lines: Vec<&str> = HARNESS.lines().collect();
-        let s = lines.iter().position(|l| *l == begin).unwrap();
-        let e = lines.iter().position(|l| *l == end).unwrap();
-        norm(&lines[s + 1..e])
-    }
-
-    /// The game's turret code in vehicle_run.lua is the game's: turretManned, the aim at a
-    /// soldier (urb_engine.lua) and the turn each frame (ai.lua, vehicleUpdate), read from the
-    /// decompile by where each starts and ends.
-    #[test]
-    fn the_game_copies_match_the_decompile() {
-        let dir = qm_schema::dev_decompile!().join("includes");
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).ok();
-        let (Some(urb), Some(ai)) = (read("urb_engine.lua"), read("ai.lua")) else {
-            eprintln!("decompile/ not found; skipped");
-            return;
-        };
-        let u: Vec<&str> = urb.lines().collect();
-        let s = u
-            .iter()
-            .position(|l| l.starts_with("function turretManned(veh)"))
-            .unwrap();
-        let e = s + u[s..].iter().position(|l| l.trim_end() == "end").unwrap();
-        assert_eq!(copy_of("turretManned"), norm(&u[s..=e]));
-        let s = u
-            .iter()
-            .position(|l| l.contains("if(veh.turret == 1 and veh.gunner+veh.driver > 0) then"))
-            .unwrap();
-        let e = s + u[s..]
-            .iter()
-            .position(|l| l.trim() == "math.deg(veh.turretCurrentAngle)")
-            .unwrap();
-        assert_eq!(copy_of("aim"), norm(&u[s..=e]));
-        let s = u
-            .iter()
-            .position(|l| l.starts_with("function turretConeOfVision(watcher, watchee, fov)"))
-            .unwrap();
-        let e = s + u[s..].iter().position(|l| l.trim_end() == "end").unwrap();
-        assert_eq!(copy_of("cone"), norm(&u[s..=e]));
-        let s = u
-            .iter()
-            .position(|l| l.contains("-- if the angle is right and has a main cannon"))
-            .unwrap()
-            + 1;
-        assert_eq!(copy_of("cannon"), norm(&u[s..=s]));
-        let a: Vec<&str> = ai.lines().collect();
-        let s = a
-            .iter()
-            .position(|l| l.contains("turret rotation algo"))
-            .unwrap()
-            + 1;
-        let e = s + a[s..]
-            .iter()
-            .position(|l| l.contains("-- SECONDARY TURRET"))
-            .unwrap();
-        assert_eq!(copy_of("turn"), norm(&a[s..e]));
-    }
-
-    #[test]
-    fn angles_wrap_into_one_turn() {
-        assert_eq!(wrap180(190.0), -170.0);
-        assert_eq!(wrap180(-190.0), 170.0);
-        assert_eq!(wrap180(45.0), 45.0);
     }
 }

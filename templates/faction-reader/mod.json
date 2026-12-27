@@ -9,5 +9,8 @@
   ],
   "description": "A code mod that asks which faction holds each side, and what a faction's weapons and vehicles are called.",
   "category": "Gameplay",
-  "game_version": ">=0.5.3"
+  "game_version": ">=1.0",
+  "qm_features": [
+    "events"
+  ]
 }

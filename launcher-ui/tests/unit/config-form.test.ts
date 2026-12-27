@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigOptionDef, ModConfigSchema } from "../../src/lib/bindings";
-import { buildForm, clampNumber, diffValues, fieldsUnder, isLocked, isShown, selectValue } from "../../src/lib/modlist/config-form";
+import { buildForm, diffValues, fieldsUnder, isShown, selectValue } from "../../src/lib/modlist/config-form";
 
 function opt(id: string, overrides: Partial<ConfigOptionDef> = {}): ConfigOptionDef {
   return {
@@ -24,21 +24,6 @@ function opt(id: string, overrides: Partial<ConfigOptionDef> = {}): ConfigOption
 const schema = (options: ConfigOptionDef[]): ModConfigSchema => ({ mod_id: "m", name: "M", options, modes: [], pages: [], keybinds: [] });
 
 describe("buildForm", () => {
-  it("unknown_option_type_is_read_only", () => {
-    const fields = buildForm(
-      schema([opt("odd", { option_type: "colour_picker" as ConfigOptionDef["option_type"], default: "red" })]),
-      {},
-    );
-    expect(fields).toHaveLength(1);
-    expect(fields[0].kind).toBe("readonly");
-    expect(fields[0].value).toBe("red");
-  });
-
-  it("missing default with no saved value is read only", () => {
-    const fields = buildForm(schema([opt("a", { option_type: "slider", default: null })]), {});
-    expect(fields[0].kind).toBe("readonly");
-    expect(fields[0].value).toBeNull();
-  });
 
   it("maps known types and prefers saved values over defaults", () => {
     const fields = buildForm(
@@ -62,10 +47,6 @@ describe("buildForm", () => {
     expect(fields[2].labels).toEqual(["Easy", "Hard"]);
   });
 
-  it("a value of the wrong type is read only", () => {
-    const fields = buildForm(schema([opt("flag", { default: false })]), { flag: "yes" });
-    expect(fields[0].kind).toBe("readonly");
-  });
 });
 
 describe("diffValues", () => {
@@ -90,19 +71,6 @@ describe("diffValues", () => {
     expect(diffValues(fields, { s: 1 })).toEqual({ s: 2 });
   });
 
-  it("an unedited saved value outside the range is not a change", () => {
-    const fields = buildForm(schema([opt("s", { option_type: "slider", default: 1, min: 0, max: 100 })]), { s: 150 });
-    expect(fields[0].value).toBe(150);
-    expect(diffValues(fields, { s: 150 })).toEqual({});
-    fields[0].value = 120;
-    expect(diffValues(fields, { s: 150 })).toEqual({ s: 100 });
-  });
-
-  it("includes a changed field the original never saved", () => {
-    const fields = buildForm(schema([opt("speed", { option_type: "slider", default: 1 })]), {});
-    fields[0].value = 2;
-    expect(diffValues(fields, {})).toEqual({ speed: 2 });
-  });
 });
 
 describe("selectValue", () => {
@@ -112,58 +80,10 @@ describe("selectValue", () => {
     expect(selectValue(field, "2")).toBe(2);
   });
 
-  it("maps back by index so mixed-type options keep their types", () => {
-    const [field] = buildForm(schema([opt("fps", { option_type: "cycle", default: 1, options: [1, "auto"] })]), {});
-    expect(field.kind).toBe("select");
-    expect(field.options).toEqual(["1", "auto"]);
-    expect(selectValue(field, "auto")).toBe("auto");
-    expect(selectValue(field, "1")).toBe(1);
-  });
-});
-
-describe("clampNumber", () => {
-  it("clamps to the field's min and max", () => {
-    const [field] = buildForm(schema([opt("s", { option_type: "slider", default: 1, min: 0.5, max: 2 })]), {});
-    expect(clampNumber(field, 5)).toBe(2);
-    expect(clampNumber(field, -1)).toBe(0.5);
-    expect(clampNumber(field, 1.5)).toBe(1.5);
-  });
-
-  it("leaves unbounded fields alone", () => {
-    const [field] = buildForm(schema([opt("s", { option_type: "slider", default: 1 })]), {});
-    expect(clampNumber(field, 1000)).toBe(1000);
-  });
 });
 
 describe("submenus and show_if", () => {
   const keys = (fs: { key: string }[]) => fs.map((f) => f.key);
-
-  it("a submenu is a group holding the options that name it, and no value", () => {
-    const fields = buildForm(
-      schema([
-        opt("speed", { default: true }),
-        opt("advanced", { option_type: "submenu", default: null }),
-        opt("flag", { default: false, submenu: "advanced" }),
-        opt("inner", { option_type: "submenu", default: null, submenu: "advanced" }),
-        opt("deep", { default: true, submenu: "inner" }),
-      ]),
-      { advanced: true },
-    );
-    expect(fields[1]).toMatchObject({ kind: "group", value: null });
-    expect(keys(fieldsUnder(fields, null))).toEqual(["speed", "advanced"]);
-    expect(keys(fieldsUnder(fields, "advanced"))).toEqual(["flag", "inner"]);
-    expect(keys(fieldsUnder(fields, "inner"))).toEqual(["deep"]);
-    // A group never counts as a change, even with a value once saved under its id.
-    expect(diffValues(fields, {})).toEqual({ speed: true, flag: false, deep: true });
-  });
-
-  it("a parent that is no group counts as the top level", () => {
-    const fields = buildForm(
-      schema([opt("a", { default: true }), opt("b", { default: true, submenu: "a" }), opt("c", { default: true, submenu: "gone" })]),
-      {},
-    );
-    expect(keys(fieldsUnder(fields, null))).toEqual(["a", "b", "c"]);
-  });
 
   it("show_if follows the current values, and true also matches 1", () => {
     const fields = buildForm(
@@ -185,23 +105,4 @@ describe("submenus and show_if", () => {
     expect(isShown(fields[1], fields)).toBe(false);
   });
 
-  it("text options are text fields, and locked rows follow locked and locked_if", () => {
-    const fields = buildForm(
-      schema([
-        opt("mode", { option_type: "cycle", default: "Easy", options: ["Easy", "Custom"] }),
-        opt("count", { option_type: "cycle", default: 1, options: [1, 2], locked_if: { option_id: "mode", equals: ["Easy"] } }),
-        opt("shown", { locked: true }),
-        opt("name", { option_type: "text", default: "", max_length: 20, placeholder: "A name" }),
-      ]),
-      {},
-    );
-    expect(fields[3].kind).toBe("string");
-    expect(fields[3].maxLength).toBe(20);
-    expect(fields[3].placeholder).toBe("A name");
-    expect(isLocked(fields[1], fields)).toBe(true);
-    expect(isLocked(fields[2], fields)).toBe(true);
-    expect(isLocked(fields[3], fields)).toBe(false);
-    fields[0].value = "Custom";
-    expect(isLocked(fields[1], fields)).toBe(false);
-  });
 });

@@ -466,6 +466,7 @@ function vehicleView(folder: string, tag: string, variant: string | null, edits:
     range: o.range ?? 600,
   }));
   return {
+    hash: "",
     tag,
     side: tag === "puma" ? "axis" : "allied",
     variant: variant || null,
@@ -494,7 +495,7 @@ function vehicleSave(folder: string, tag: string, variant: string | null, edits:
   const now = VEHICLE_DEFS.get(key) ?? { turrets: [], overlays: [] };
   VEHICLE_DEFS.set(key, { turrets: edits.turrets ? edits.turrets.map((t) => t.def) : now.turrets, overlays: edits.overlays ? edits.overlays.map((o) => o.def) : now.overlays });
   const what = [edits.turrets ? "turrets" : null, edits.overlays ? "overlays" : null].filter(Boolean).join(" and the ");
-  return { message: `Saved the ${what} to qm.toml [vehicles.${tag}].`, warnings: notes };
+  return { hash: "", message: `Saved the ${what} to qm.toml [vehicles.${tag}].`, warnings: notes };
 }
 
 /** The turrets' run in the mock: straight turns at each turret's rate toward its marker (or the

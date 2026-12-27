@@ -1,0 +1,7 @@
+# The card on the Operations tab of the game's Mods page that opens the camp.
+[[modes]]
+id = "example_camp"
+title = "The Camp"
+subtitle = "Between battles"
+description = "Supplies, a sergeant to hire, the command post, and a truck to the front."
+on_click = "scene:camp"

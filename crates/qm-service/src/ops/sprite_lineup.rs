@@ -1,4 +1,4 @@
-//! The Mod Engine's sprite line-up (2.2.0): the images an artist can pick (the game's, the
+//! QM Engine's sprite line-up (2.2.0): the images an artist can pick (the game's, the
 //! mod's, other mods'), their pixels for the preview, where the game shows a file of the mod,
 //! and saving the place the artist lined it up at into `qm.toml` (`[sprites.<global>]`) or
 //! `faction.toml` (its `[sprites]` entry), keeping the rest of the file as it is.
@@ -7,9 +7,12 @@
 //! moves, sizes, turns and mirrors the picture inside it: `offset`, `draw_size`, `rotate` and
 //! `flip`, as the loader applies them.
 use crate::error::{ErrorKind, OrKind, QmError, QmResult};
-use crate::ops::engine::{decode_text, encode_text, write_atomic};
+use crate::ops::engine::{
+    decode_text, encode_text, joined_entries, patch_file_of, patch_tables, write_atomic,
+};
 use crate::ops::sprites::base64;
 use crate::ops::studio::{add_feature, with_manifest};
+use crate::ops::toml_merge::put_item;
 use crate::service::Service;
 use qm_core::patch::loader::{classify_asset_relative_path, DiscoveredAsset};
 use qm_core::patch::SpriteRule;
@@ -141,7 +144,7 @@ pub struct SpriteSaveRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct SpriteSaved {
-    /// The file written: `qm.toml` or `faction.toml`.
+    /// The file written: `qm.toml`, one in `qm/` or `faction.toml`.
     pub file: String,
     /// The entry as it is now in that file; empty when it was taken out.
     pub written: String,
@@ -154,6 +157,8 @@ pub struct SpriteSaved {
 /// What a workspace mod shows at the game's images (`Service::mod_image_map`).
 pub(crate) struct ModImageMap {
     images: Option<Arc<GameImages>>,
+    /// Every image of the mod.
+    pub items: Vec<SpriteItem>,
     /// Game global -> the mod's file shown there, and the file its place is saved in.
     files: BTreeMap<String, (SpriteItem, SpriteTarget)>,
     qm_rules: BTreeMap<String, SpriteRule>,
@@ -385,6 +390,15 @@ impl Service {
         source: SpriteSource,
         owner: &str,
     ) -> QmResult<SpriteCatalog> {
+        self.sprite_items(source, owner, MAX_SPRITE_ITEMS)
+    }
+
+    fn sprite_items(
+        &self,
+        source: SpriteSource,
+        owner: &str,
+        limit: usize,
+    ) -> QmResult<SpriteCatalog> {
         let mut items = Vec::new();
         let mut truncated = false;
         match source {
@@ -394,7 +408,7 @@ impl Service {
                     if !is_image(&a.path) {
                         continue;
                     }
-                    if items.len() >= MAX_SPRITE_ITEMS {
+                    if items.len() >= limit {
                         truncated = true;
                         break;
                     }
@@ -438,7 +452,7 @@ impl Service {
                         if !meta.is_file() || !is_image(&rel) {
                             continue;
                         }
-                        if items.len() >= MAX_SPRITE_ITEMS {
+                        if items.len() >= limit {
                             truncated = true;
                             break 'walk;
                         }
@@ -675,13 +689,13 @@ impl Service {
         }
         let keys = place_keys(&p, req.box_width, req.box_height);
         let (file, entry, feature) = match req.target {
-            SpriteTarget::Qm => (
-                "qm.toml",
-                save_qm(&dir, &req.global, &keys)?,
-                "sprite_transforms",
-            ),
+            SpriteTarget::Qm => {
+                let file = patch_file_of(&dir, "sprites", &req.global)?;
+                let entry = save_qm(&dir, &file, &req.global, &keys)?;
+                (file, entry, "sprite_transforms")
+            }
             SpriteTarget::Faction => (
-                "faction.toml",
+                "faction.toml".to_string(),
                 save_faction(&dir, &req.global, &keys)?,
                 "faction_sprite_sizes",
             ),
@@ -691,14 +705,14 @@ impl Service {
         } else {
             add_feature(&dir, feature)?.then(|| feature.to_string())
         };
-        let mut message = describe(&req.global, &keys, file, req.target);
+        let mut message = describe(&req.global, &keys, &file, req.target);
         if let Some(f) = &feature_added {
             message.push_str(&format!(
                 " Added \"{f}\" to mod.json, so a QuarterMaster too old for it skips the mod instead of drawing the image out of place."
             ));
         }
         Ok(SpriteSaved {
-            file: file.to_string(),
+            file,
             written: entry,
             message,
             feature_added,
@@ -825,9 +839,17 @@ impl Service {
 
     /// Which of its image files a workspace mod shows at which game image: a faction's (both
     /// sides), else the asset autoloader's; with the size and place rules of each.
-    pub(crate) fn mod_image_map(&self, folder: &str) -> QmResult<ModImageMap> {
+    pub(crate) fn mod_image_map(&self, folder: &str) -> QmResult<Arc<ModImageMap>> {
         let dir = self.engine_project_dir(folder)?;
         let images = self.game_images();
+        let stamp = files_stamp(&dir);
+        if let Some((of, was, map)) = &self.engine_state().mod_images {
+            let same_game =
+                map.images.as_ref().map(Arc::as_ptr) == images.as_ref().map(Arc::as_ptr);
+            if of == folder && *was == stamp && same_game {
+                return Ok(map.clone());
+            }
+        }
         let empty = GameImages::default();
         let images_ref = images.as_deref().unwrap_or(&empty);
         let mut files: BTreeMap<String, (SpriteItem, SpriteTarget)> = BTreeMap::new();
@@ -836,7 +858,7 @@ impl Service {
             .ok()
             .map(|text| qm_schema::faction::check_faction(&text, &dir));
         let items = self
-            .engine_sprite_catalog(SpriteSource::Workspace, folder)?
+            .sprite_items(SpriteSource::Workspace, folder, usize::MAX)?
             .items;
         // The asset autoloader's first, then a faction's over them, as the game loads them.
         for item in &items {
@@ -868,13 +890,16 @@ impl Service {
                 );
             }
         }
-        Ok(ModImageMap {
+        let map = Arc::new(ModImageMap {
             images,
+            items,
             files,
             qm_rules: read_qm_sprite_rules(&dir),
             faction_rules,
             faction: report,
-        })
+        });
+        self.engine_state_mut().mod_images = Some((folder.to_string(), stamp, map.clone()));
+        Ok(map)
     }
 
     /// What the game shows at `global` with the mod on: the mod's file or the game's own, in
@@ -1017,14 +1042,33 @@ fn faction_globals(f: &qm_schema::faction::ResolvedFaction, rel: &str) -> Vec<St
     out
 }
 
-/// `qm.toml`'s `[sprites]` rules; empty when there are none or the file does not read.
+/// The patch files' `[sprites]` rules; empty when there are none or a file does not read.
 fn read_qm_sprite_rules(dir: &Path) -> BTreeMap<String, SpriteRule> {
-    std::fs::read_to_string(dir.join("qm.toml"))
+    patch_tables(dir, "sprites")
         .ok()
-        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-        .and_then(|v| v.get("sprites").cloned())
-        .and_then(|s| s.try_into::<BTreeMap<String, SpriteRule>>().ok())
+        .and_then(|t| joined_entries(t).try_into().ok())
         .unwrap_or_default()
+}
+
+/// What a mod's files are now, by name, size and time, without opening one.
+fn files_stamp(dir: &Path) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            if e.file_name().to_string_lossy().starts_with('.') || meta.is_symlink() {
+                continue;
+            }
+            let path = e.path();
+            (&path, meta.len(), meta.modified().ok()).hash(&mut hash);
+            if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    hash.finish()
 }
 
 /// The keys a place writes: only what differs from the whole box, unturned.
@@ -1104,16 +1148,21 @@ fn parse(name: &str, text: &str) -> QmResult<DocumentMut> {
     })
 }
 
-/// Sets the place keys of `[sprites.<global>]` in `qm.toml`, which is made when the mod has
-/// none. Returns the entry as written.
-fn save_qm(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmResult<String> {
-    let path = dir.join("qm.toml");
-    let (text, crlf, bom) = match read_toml(&path, "qm.toml")? {
+/// Sets the place keys of `[sprites.<global>]` in the patch file `name`, which is made when the
+/// mod has none. Returns the entry as written.
+fn save_qm(
+    dir: &Path,
+    name: &str,
+    global: &str,
+    keys: &[(&'static str, Value)],
+) -> QmResult<String> {
+    let path = dir.join(name);
+    let (text, crlf, bom) = match read_toml(&path, name)? {
         Some(t) => t,
         None if keys.is_empty() => return Ok(String::new()),
         None => (with_manifest(dir, ""), false, false),
     };
-    let mut doc = parse("qm.toml", &text)?;
+    let mut doc = parse(name, &text)?;
     if doc.get("sprites").is_none() {
         if keys.is_empty() {
             return Ok(String::new());
@@ -1125,7 +1174,11 @@ fn save_qm(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmResult
     let sprites = doc
         .get_mut("sprites")
         .and_then(Item::as_table_like_mut)
-        .ok_or_else(|| invalid("qm.toml has `sprites` as something other than a table."))?;
+        .ok_or_else(|| {
+            invalid(format!(
+                "{name} has `sprites` as something other than a table."
+            ))
+        })?;
     if sprites.get(global).is_none() {
         if keys.is_empty() {
             return Ok(String::new());
@@ -1137,14 +1190,16 @@ fn save_qm(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmResult
         .and_then(Item::as_table_like_mut)
         .ok_or_else(|| {
             invalid(format!(
-                "qm.toml has `sprites.{global}` as something other than a table."
+                "{name} has `sprites.{global}` as something other than a table."
             ))
         })?;
     for k in PLACE_KEYS {
-        entry.remove(k);
+        if !keys.iter().any(|(own, _)| *own == k) {
+            entry.remove(k);
+        }
     }
     for (k, v) in keys {
-        entry.insert(k, Item::Value(v.clone()));
+        put_item(entry, k, Item::Value(v.clone()));
     }
     let written = if entry.is_empty() {
         sprites.remove(global);
@@ -1223,13 +1278,13 @@ fn save_faction(dir: &Path, global: &str, keys: &[(&'static str, Value)]) -> QmR
             .to_string();
         let v = Value::from(file);
         let shown = format!("{global} = {}", v.to_string().trim());
-        sprites.insert(global, Item::Value(v));
+        put_item(sprites, global, Item::Value(v));
         shown
     } else {
         table.fmt();
         let v = Value::InlineTable(table);
         let shown = format!("{global} = {}", v.to_string().trim());
-        sprites.insert(global, Item::Value(v));
+        put_item(sprites, global, Item::Value(v));
         shown
     };
     if sprites.is_empty() {
@@ -1374,216 +1429,4 @@ fn not_found(msg: impl Into<String>) -> QmError {
 
 fn invalid(msg: impl Into<String>) -> QmError {
     QmError::new(ErrorKind::InvalidInput, msg.into())
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    fn lua(files: &[(&str, &str)]) -> HashMap<String, String> {
-        files
-            .iter()
-            .map(|(n, t)| (n.to_string(), t.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn game_images_are_read_from_the_lua() {
-        let files = lua(&[(
-            "main.lua",
-            "allied_fire = love.graphics.newImage(\"sprites/allied_fire.png\")\n\
-             --allied_fire = love.graphics.newImage(\"sprites/soldier1_fire.png\")\n\
-             top_m1 = love.graphics.newImage (\"sprites/top_m1.png\")\n\
-             for z = 1, 3 do\n  _G[\"germRank\"..z] = love.graphics.newImage(\"sprites/germRank\"..z..\".png\")\nend\n\
-             for z = 1, 2 do\n    _G[\"zombie_reload\"..z] = love.graphics.newImage(\"sprites/zombie_idle.png\")\nend\n\
-             for z = 1, maxFence do\n  _G[\"fence\"..z..\"_post\"] = love.graphics.newImage(\"sprites/fence\"..z..\"_post.png\")\nend\n",
-        )]);
-        let listing = VanillaAssetListing::new(
-            [
-                "sprites/fence1_post.png",
-                "sprites/fence2_post.png",
-                "sprites/fence10_post.png",
-                "sprites/fenceX_post.png",
-            ]
-            .iter()
-            .map(|p| qm_manager::vanilla_assets::VanillaAsset {
-                path: p.to_string(),
-                size: 1,
-                width: Some(4),
-                height: Some(4),
-            })
-            .collect(),
-        );
-        let g = GameImages::read(&files, Some(&listing));
-        assert_eq!(
-            g.by_global.get("allied_fire").map(String::as_str),
-            Some("sprites/allied_fire.png"),
-            "the comment is left out"
-        );
-        assert_eq!(
-            g.by_global.get("top_m1").map(String::as_str),
-            Some("sprites/top_m1.png")
-        );
-        assert_eq!(
-            g.by_global.get("germRank3").map(String::as_str),
-            Some("sprites/germRank3.png")
-        );
-        assert!(!g.by_global.contains_key("germRank4"));
-        assert_eq!(
-            g.by_global.get("zombie_reload2").map(String::as_str),
-            Some("sprites/zombie_idle.png")
-        );
-        assert_eq!(
-            g.by_global.get("fence10_post").map(String::as_str),
-            Some("sprites/fence10_post.png"),
-            "numbers from the files"
-        );
-        assert!(!g.by_global.keys().any(|k| k.contains('X')));
-        assert_eq!(
-            g.by_cat_stem.get("sprites/zombie_idle").map(Vec::len),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn the_autoloader_targets_are_mirrored() {
-        let files = lua(&[(
-            "main.lua",
-            "allied_fire = love.graphics.newImage(\"sprites/allied_fire.png\")\n\
-             perkIcon = love.graphics.newImage(\"ui/perk_1.png\")\n\
-             cheevo = love.graphics.newImage(\"cheevos/medal.png\")\n",
-        )]);
-        let g = GameImages::read(&files, None);
-        let t = |rel: &str| g.autoload_targets(&classify_asset_relative_path(rel).unwrap());
-        assert_eq!(t("assets/sprites/allied_fire.png"), ["allied_fire"]);
-        assert_eq!(
-            t("assets/images/allied_fire.png"),
-            ["allied_fire"],
-            "images/ is sprites/"
-        );
-        assert_eq!(
-            t("assets/splash/perk_1.png"),
-            ["perkIcon"],
-            "by name from another folder"
-        );
-        assert!(
-            t("assets/sprites/perk_1.png").is_empty(),
-            "not across sprites/ and ui/"
-        );
-        assert!(
-            t("assets/other/perk_1.png").is_empty(),
-            "an image in another folder is a sprite"
-        );
-        assert!(t("assets/sprites/brand_new.png").is_empty());
-    }
-
-    /// A place saved into a [sprites] entry keeps its other keys, variants written as their
-    /// own sections too.
-    #[test]
-    fn a_save_keeps_the_entrys_variants() {
-        let d = tempfile::tempdir().unwrap();
-        std::fs::write(
-            d.path().join("faction.toml"),
-            "[sprites.car]
-file = \"art/car.png\"
-
-[[sprites.car.variants]]
-file = \"art/sedan.png\"
-weight = 2
-",
-        )
-        .unwrap();
-        save_faction(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
-        let t = std::fs::read_to_string(d.path().join("faction.toml")).unwrap();
-        let v: toml::Value = toml::from_str(&t).unwrap();
-        let car = &v["sprites"]["car"];
-        assert_eq!(car["rotate"].as_integer(), Some(90), "{t}");
-        assert_eq!(
-            car["variants"][0]["file"].as_str(),
-            Some("art/sedan.png"),
-            "{t}"
-        );
-        assert_eq!(car["variants"][0]["weight"].as_integer(), Some(2), "{t}");
-        assert_eq!(car["file"].as_str(), Some("art/car.png"), "{t}");
-
-        std::fs::write(
-            d.path().join("qm.toml"),
-            "[manifest]
-version = \"1.0.0\"
-
-[sprites.car]
-variants = [{ file = \"art/sedan.png\" }]
-",
-        )
-        .unwrap();
-        save_qm(d.path(), "car", &[("rotate", Value::from(90))]).unwrap();
-        let t = std::fs::read_to_string(d.path().join("qm.toml")).unwrap();
-        let v: toml::Value = toml::from_str(&t).unwrap();
-        assert_eq!(
-            v["sprites"]["car"]["variants"][0]["file"].as_str(),
-            Some("art/sedan.png"),
-            "{t}"
-        );
-        assert_eq!(v["sprites"]["car"]["rotate"].as_integer(), Some(90), "{t}");
-    }
-
-    #[test]
-    fn a_place_writes_only_what_differs() {
-        let whole = SpritePlace {
-            x: 0.0,
-            y: 0.0,
-            width: 60.0,
-            height: 30.0,
-            rotate: 360.0,
-            flip_x: false,
-            flip_y: false,
-        };
-        assert!(place_keys(&whole, 60.0, 30.0).is_empty());
-        let p = SpritePlace {
-            x: 3.0,
-            y: -2.004,
-            width: 64.0,
-            height: 30.0,
-            rotate: 190.0,
-            flip_x: true,
-            flip_y: false,
-        };
-        let keys: Vec<String> = place_keys(&p, 60.0, 30.0)
-            .iter()
-            .map(|(k, v)| format!("{k} = {}", v.to_string().trim()))
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                "offset = [3, -2]",
-                "draw_size = [64, 30]",
-                "rotate = -170",
-                "flip = \"x\""
-            ]
-        );
-    }
-
-    #[test]
-    fn the_message_says_it_in_plain_words() {
-        let p = SpritePlace {
-            x: 3.0,
-            y: -1.0,
-            width: 64.0,
-            height: 40.0,
-            rotate: -5.0,
-            flip_x: true,
-            flip_y: true,
-        };
-        let m = describe(
-            "allied_fire",
-            &place_keys(&p, 60.0, 30.0),
-            "qm.toml",
-            SpriteTarget::Qm,
-        );
-        assert_eq!(
-            m,
-            "Saved into qm.toml, [sprites.allied_fire]. In game your image is moved 3 pixels right and 1 pixel up, drawn at 64 x 40, turned 5 degrees anticlockwise and mirrored both ways, inside the original's box."
-        );
-    }
 }

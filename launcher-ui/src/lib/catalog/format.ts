@@ -1,16 +1,12 @@
 import type { CatalogEntry } from "../bindings";
 import { i18n, t } from "../i18n.svelte";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** `Live` (the Nexus row) and unparseable values pass through; dates read like `12 Oct 2026` (UTC). */
+/** `Live` (the Nexus row) and unparseable values pass through; dates read as they do on the other pages (UTC). */
 export function formatUpdated(iso: string): string {
   if (iso === "Live") return t("catalog.live");
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const locale = i18n.formatLocale("");
-  if (locale) return d.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return d.toLocaleDateString(i18n.formatLocale(undefined), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
 export function formatLicense(spdx: string | null): string {

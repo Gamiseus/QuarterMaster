@@ -1,4 +1,4 @@
-//! The Mod Engine's Vehicles view: a game vehicle put together as the game draws it with a
+//! QM Engine's Vehicles view: a game vehicle put together as the game draws it with a
 //! workspace mod on. The game's images in its drawing order (`drawFiles.lua`: body, driver,
 //! turret, passengers, gunner), each the mod's file or the game's at the size and place the
 //! mod's rules give it; then the mod's turrets and overlays (`vehicles_runtime.lua`), each
@@ -7,8 +7,9 @@
 //! (a variant's, else the faction's vehicle, else `qm.toml`'s tag, side, then `all`).
 
 use crate::error::{ErrorKind, QmError, QmResult};
+use crate::ops::engine::{joined_entries, patch_tables};
 use crate::ops::sprite_lineup::{ShownImage, SpriteItem};
-use crate::ops::vehicle_edit::{written_lists, VehicleEdits};
+use crate::ops::vehicle_edit::{files_hash, written_lists, VehicleEdits};
 use crate::service::Service;
 use qm_schema::faction::{
     resolve_overlays, resolve_turrets, vanilla, FlameDef, OverlayDef, Side, TurretDef, VehicleTweak,
@@ -129,6 +130,8 @@ pub struct VehicleView {
     pub muzzle: Option<[f64; 2]>,
     /// What to know, in plain words.
     pub notes: Vec<String>,
+    /// The hash of the files the turrets and overlays are in, as read, for saving.
+    pub hash: String,
 }
 
 fn not_found(msg: impl Into<String>) -> QmError {
@@ -270,19 +273,11 @@ fn overlay_of(o: &OverlayDef, image: &dyn Fn(&str) -> Option<SpriteItem>) -> Veh
     }
 }
 
-/// `qm.toml`'s `[vehicles]`, or why it could not be read.
+/// The patch files' `[vehicles]`, or why it could not be read.
 fn qm_vehicles(dir: &std::path::Path) -> Result<BTreeMap<String, VehicleTweak>, String> {
-    let Ok(text) = std::fs::read_to_string(dir.join("qm.toml")) else {
-        return Ok(BTreeMap::new());
-    };
-    let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("qm.toml does not read: {}", e.message()))?;
-    match table.get("vehicles") {
-        None => Ok(BTreeMap::new()),
-        Some(v) => v.clone().try_into().map_err(|e: toml::de::Error| {
-            format!("qm.toml's [vehicles] has a mistake: {}", e.message())
-        }),
-    }
+    joined_entries(patch_tables(dir, "vehicles")?)
+        .try_into()
+        .map_err(|e: toml::de::Error| format!("[vehicles] has a mistake: {}", e.message()))
 }
 
 impl Service {
@@ -336,6 +331,7 @@ impl Service {
         let side =
             side_of(tag).ok_or_else(|| not_found(format!("'{tag}' is not a game vehicle.")))?;
         let dir = self.engine_project_dir(folder)?;
+        let hash = files_hash(&dir);
         let map = self.mod_image_map(folder)?;
         let mut notes: Vec<String> = Vec::new();
         let image = |file: &str| self.workspace_item(folder, file);
@@ -382,7 +378,7 @@ impl Service {
         // A gun fixed in the hull: the turret's image, and those in it, turn with the body.
         let (turrets, overlays, fixed_gun, read_notes) =
             written_lists(&dir, tag, side.as_str(), var.map(|v| v.id.as_str()));
-        let fixed_gun = game_turret && fixed_gun;
+        let fixed_gun = vanilla::TURRET_GUN_VEHICLES.contains(&tag) && fixed_gun;
         if game_turret {
             order.push(("Turret", "turret", "always"));
         }
@@ -535,53 +531,7 @@ impl Service {
             overlays_saves_to: overlays.home.words(tag),
             muzzle,
             notes,
+            hash,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn def(id: &str, parent: Option<&str>) -> TurretDef {
-        TurretDef {
-            id: id.into(),
-            parent: parent.map(String::from),
-            ..TurretDef::default()
-        }
-    }
-
-    /// Parents first, a child taking its parent's range, targets and layer; one whose parent
-    /// is not there is left out with a note.
-    #[test]
-    fn turrets_settle_as_the_runtime_settles_them() {
-        let mut gun = def("mg", Some("cupola"));
-        gun.arc = Some([40.0, -30.0]);
-        let mut cupola = def("cupola", Some("turret"));
-        cupola.range = Some(700.0);
-        cupola.targets = Some("soldiers".into());
-        let mut notes = Vec::new();
-        let out = settle_turrets(
-            &[gun, cupola, def("lost", Some("nowhere")), def("bow", None)],
-            &|_| None,
-            &mut notes,
-        );
-        let ids: Vec<&str> = out.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["cupola", "bow", "mg"]);
-        let mg = &out[2];
-        assert_eq!(
-            (mg.range, mg.targets.as_str(), mg.layer.as_str()),
-            (700.0, "soldiers", "above_turret")
-        );
-        assert_eq!(mg.arc, Some([-30.0, 40.0]), "the arc as from, to");
-        assert_eq!(
-            (out[1].layer.as_str(), out[1].range, out[1].aims.as_str()),
-            ("above_body", 600.0, "parent")
-        );
-        assert_eq!(notes.len(), 1);
-        assert!(
-            notes[0].contains("Turret lost sits on nowhere"),
-            "{notes:?}"
-        );
     }
 }

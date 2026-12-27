@@ -129,7 +129,7 @@
   }
 
   .line .kind {
-    flex: 0 1 7rem;
+    flex: 0 1 calc(var(--qm-text-13) * 8.6);
   }
 
   .yes {
@@ -158,7 +158,7 @@
   }
 
   .key {
-    min-width: 4rem;
+    min-width: calc(var(--qm-text-13) * 4.9);
     padding-top: 6px;
     font-family: var(--qm-font-mono);
     font-size: var(--qm-text-12);

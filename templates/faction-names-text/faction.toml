@@ -1,6 +1,6 @@
 #:schema https://gamiseus.github.io/schemas/faction.schema.json
 # Example Mod: a faction's names and words.
-# Soldier names from names/*.txt, vehicle call signs, names for the french unit and the grunts,
+# Soldier names from names/*.txt, call signs for the M5 gun and the M10, names for the french unit and the grunts,
 # a game text, the words of the opening, and rank names with the skill each promotion gives.
 # Change first: the names in names/*.txt.
 # Wiki: https://gamiseus.github.io/wiki/faction-mods/#names-names
@@ -14,7 +14,7 @@ replaces = "allied"
 last_file = "names/last.txt"       # one name per line; # starts a comment
 first_file = "names/first.txt"
 format = "full"                    # "Alex Smith"; the default "initial" gives "A. Smith"
-vehicles = ["Old Faithful", "Lucky Seven"]     # vehicle call signs
+vehicles = ["Old Faithful", "Lucky Seven"]     # call signs of the M5 gun and the M10
 french = { last = ["Martin", "Bernard"] }      # names for the french unit
 units = { grunt = { last = ["Hill", "Ward"] } }  # a unit's own: the soldiers a truck drops
 
