@@ -503,6 +503,18 @@ impl QuarterMasterPaths {
         }
     }
 
+    /// The mods in an archive, reading only its manifests and patch files.
+    pub fn archive_manifests(&self, archive: &Path) -> Result<Vec<ArchiveModCandidate>, String> {
+        let temp = tempfile::Builder::new()
+            .prefix("import-inspect-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        extract_zip_within(archive, temp.path(), MAX_ARCHIVE_TOTAL_BYTES, &|name| {
+            name.ends_with(".json") || name.ends_with(".toml")
+        })?;
+        self.inspect_archive_candidates(temp.path(), false)
+    }
+
     /// Imports a mod (or multi-mod pack) from a `.zip` archive or directory into `library/<mod_id>/<version>/`.
     pub fn import_mod_from_path(
         &self,

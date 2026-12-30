@@ -156,6 +156,7 @@ impl Service {
     /// cancellable). The active profile moves to the new version. By default it takes the old
     /// version's place in every profile (a version a profile was set to by hand stays); with
     /// `keep_old_mod_versions` the old version stays installed and other profiles stay on it.
+    /// Mods it requires come along from the same archive (`update_ids`).
     /// The output is the new version.
     pub fn mod_update_install(&self, mod_id: &str) -> QmResult<JobId> {
         if !is_plain_id(mod_id) {
@@ -209,8 +210,15 @@ impl Service {
             }
             ctx.progress(0.6, "Installing");
             let policy = svc.update_policy();
-            let v = community::install_downloaded(svc.paths(), &zip, &url, Some(&mod_id), policy)
-                .map_err(download_error)?;
+            let ids = svc.update_ids(&zip, &mod_id);
+            let v = community::install_downloaded_ids(
+                svc.paths(),
+                &zip,
+                &url,
+                Some(ids.clone()),
+                policy,
+            )
+            .map_err(download_error)?;
             let Some(version) = imported_version(&v, &mod_id) else {
                 return Err(QmError::new(
                     ErrorKind::InvalidInput,
@@ -220,15 +228,23 @@ impl Service {
             ctx.progress(0.9, "Updating profile");
             let _edit = svc.lock_profile_edit();
             let mut active = svc.active_profile()?;
-            let had_pin = active.pinned_versions.remove(&mod_id).is_some();
+            let mut had_pin = false;
+            for id in &ids {
+                had_pin |= active.pinned_versions.remove(id).is_some();
+            }
             if had_pin || active.enabled_mods.contains(&mod_id) {
                 svc.commit_active_profile(active)?;
             }
             // The active profile may have been on an older version by choice; with its pin
             // gone that version is unused too.
             if policy == "upgrade" {
-                let removed = svc.paths().prune_unused_versions(&mod_id, &version);
-                if !removed.is_empty() {
+                let mut removed = false;
+                for id in &ids {
+                    if let Some(keep) = imported_version(&v, id) {
+                        removed |= !svc.paths().prune_unused_versions(id, &keep).is_empty();
+                    }
+                }
+                if removed {
                     svc.paths().prune_file_store();
                 }
             }
@@ -236,6 +252,42 @@ impl Service {
             svc.mark_updated(&mod_id, &version);
             Ok(Some(version))
         }))
+    }
+
+    /// `mod_id`, and the mods its new version requires that `zip` holds newer than installed. One
+    /// with an update of its own is left to that; the others have no other way to be updated.
+    fn update_ids(&self, zip: &Path, mod_id: &str) -> Vec<String> {
+        let mut ids = vec![mod_id.to_string()];
+        // An archive that can't be read is reported by the install.
+        let Ok(found) = self.paths().archive_manifests(zip) else {
+            return ids;
+        };
+        let installed = self.installed_mods();
+        let offered = self.inner.caches.updates.get().unwrap_or_default().mods;
+        let mut next = 0;
+        while let Some(by) = ids.get(next).cloned() {
+            next += 1;
+            let Some(by) = found.iter().find(|c| c.manifest.id == by) else {
+                continue;
+            };
+            for need in by.manifest.relationships.requires.keys() {
+                let Some(c) = found.iter().find(|c| c.manifest.id == *need) else {
+                    continue;
+                };
+                let stays = installed.iter().any(|m| {
+                    m.manifest.id == *need
+                        && (m.is_workspace_linked
+                            || !is_newer(&c.manifest.version, &m.manifest.version))
+                });
+                let own = offered
+                    .iter()
+                    .any(|m| m.mod_id == *need && m.update_available);
+                if !stays && !own && !ids.contains(need) {
+                    ids.push(need.clone());
+                }
+            }
+        }
+        ids
     }
 
     /// Patch the cached report after an update install (no new network check).

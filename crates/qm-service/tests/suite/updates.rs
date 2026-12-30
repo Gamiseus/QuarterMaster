@@ -180,6 +180,82 @@ fn update_install_moves_every_profile_and_removes_the_old_version_by_default() {
     }
 }
 
+/// A zip of `probe`@1.1.0, the two mods it requires and one it doesn't, each in its folder.
+fn bundle_zip() -> Vec<u8> {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut zip = zip::ZipWriter::new(&mut buf);
+    let opts = zip::write::SimpleFileOptions::default();
+    for (id, version, requires) in [
+        (
+            "probe",
+            "1.1.0",
+            serde_json::json!({ "helper": ">=0.2.0", "listed": "*" }),
+        ),
+        ("helper", "0.2.0", serde_json::json!({})),
+        ("listed", "0.2.0", serde_json::json!({})),
+        ("stranger", "0.2.0", serde_json::json!({})),
+    ] {
+        let manifest = serde_json::json!({
+            "id": id, "name": id, "version": version, "relationships": { "requires": requires }
+        });
+        zip.start_file(format!("{id}/mod.json"), opts).unwrap();
+        zip.write_all(manifest.to_string().as_bytes()).unwrap();
+        zip.start_file(format!("{id}/qm.toml"), opts).unwrap();
+        zip.write_all(format!("[manifest]\nversion = \"{version}\"\n").as_bytes())
+            .unwrap();
+    }
+    zip.finish().unwrap();
+    buf.into_inner()
+}
+
+#[test]
+fn an_update_brings_the_newer_mods_it_requires_from_its_own_zip() {
+    let server = Server::start(|_, _| {
+        Some(support::http::http(
+            "200 OK",
+            "application/zip",
+            &bundle_zip(),
+        ))
+    });
+    let u = upd(local_policy(&server.base));
+    for (id, version) in [("probe", "1.0.0"), ("helper", "0.1.0"), ("listed", "0.1.0")] {
+        u.add_mod(id, version);
+    }
+    // The old versions stay installed: the active profile has to move to the new helper too.
+    let mut settings = u.fx.paths.load_settings();
+    settings.keep_old_mod_versions = true;
+    u.fx.paths.save_settings(&settings).unwrap();
+    let offer = |id: &str, installed: &str, latest: &str| ModUpdateInfo {
+        mod_id: id.into(),
+        installed_version: installed.into(),
+        latest_version: latest.into(),
+        update_available: true,
+        download_url: Some(format!("{}/dl/bundle.zip", server.base)),
+        ..Default::default()
+    };
+    seed_updates(
+        &u.svc,
+        UpdatesReport {
+            mods: vec![
+                offer("probe", "1.0.0", "1.1.0"),
+                offer("listed", "0.1.0", "0.2.0"),
+            ],
+            ..Default::default()
+        },
+    );
+    let id = u.svc.mod_update_install("probe").unwrap();
+    let (error, output) = u.finish(id);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(output.as_deref(), Some("1.1.0"));
+    let lib = &u.fx.paths.library_dir;
+    assert!(lib.join("helper/0.2.0").is_dir());
+    assert!(!u.active().pinned_versions.contains_key("helper"));
+    // It has an update of its own, which the player takes or not.
+    assert!(!lib.join("listed/0.2.0").exists());
+    assert!(!lib.join("stranger").exists());
+}
+
 // ---- QuarterMaster's own update ----
 
 const LAUNCHER_ZIP_PATH: &str =
