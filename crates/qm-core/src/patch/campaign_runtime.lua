@@ -371,18 +371,25 @@ do
     end
     _G.__qm_step_check = M.check
 
-    -- A sector's ribbon (the game gives it in steps a to b - 1 of its own Campaign): at the
-    -- game's length as the game does; on another, once the step has reached a, so a sector
-    -- stepped over still gives its ribbon at the next battle won (each is given once).
-    function M.ribbonStep(a, b)
-      local p = rawget(_G, "player")
-      local g = type(p) == "table" and tonumber(p.gainz) or 1
-      if not in_campaign(p) or M.length() == M.VANILLA_LENGTH then
-        return g >= a and g < b
+    -- The steps the game looks through for a sector's ribbon after a battle won, from the one
+    -- after `from` up to `to` (sectors: the first step of each -> the first of its three
+    -- ribbons). At the game's length as the game does. On another, the sector starts reached
+    -- whose ribbon isn't held yet, on the game's scale, so a sector stepped over still gives its
+    -- ribbon at the next battle won (the game gives one a battle).
+    function M.ribbonSteps(from, to, sectors)
+      local steps, i = {}, 0
+      if not in_campaign(rawget(_G, "player")) or M.length() == M.VANILLA_LENGTH then
+        for s = from + 1, to do steps[#steps + 1] = s end
+      else
+        to = M.vanillaStep(to)
+        for s, rib in pairs(sectors) do
+          if s <= to and not (hasRib(rib) or hasRib(rib + 1) or hasRib(rib + 2)) then steps[#steps + 1] = s end
+        end
+        table.sort(steps)
       end
-      return M.vanillaStep(g) >= a
+      return function() i = i + 1 return steps[i] end
     end
-    _G.__qm_ribbon_step = M.ribbonStep
+    _G.__qm_ribbon_steps = M.ribbonSteps
 
     -- The top bar's "n/m" through the sector, counted in this Campaign's steps.
     function M.progress(game, ...)

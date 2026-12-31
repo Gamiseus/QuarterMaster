@@ -6568,7 +6568,7 @@ tag: string;
  */
 husk: SpriteItem; 
 /**
- * The image the game leaves as its wreck (`greyHound_husk` for the m20).
+ * The image the game leaves as its wreck (`sherman_husk` for the churchill).
  */
 left: string; 
 /**

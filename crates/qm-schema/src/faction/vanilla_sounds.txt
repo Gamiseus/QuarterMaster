@@ -122,7 +122,7 @@ coverSave	pool	sounds	5	5	urb_engine.lua:savedByCover,urb_engine.lua:soldierHit,
 cqcHit	pool	sounds	5	5	urb_engine.lua:cqc	cqcHit
 cqcMiss	pool	sounds	6	6	urb_engine.lua:cqc	cqcMiss
 cqcParry	pool	sounds	3	3	urb_engine.lua:cqc	cqcParry
-crack	pool	sounds	14	14	urb_engine.lua:boatRic,urb_engine.lua:smallArmMiss,urb_engine.lua:soldierMissed2,urb_engine.lua:vehicleMissed,urb_engine.lua:vehicleMissed2	crack
+crack	pool	sounds	14	14	urb_engine.lua:boatRic,urb_engine.lua:quadBurstImpact,urb_engine.lua:smallArmMiss,urb_engine.lua:soldierMissed2,urb_engine.lua:vehicleMissed,urb_engine.lua:vehicleMissed2	crack
 crateDestroyed	single	sounds	1		particlesSystem.lua:destruction,trench.lua:cargoCrateOpening,urb_engine.lua:aiSupply,urb_engine.lua:cargoCratezButton,urb_engine.lua:fireUpdate,urb_engine.lua:supplyCratezButton	crateDestroyed
 crateDrop	single	sounds	1		particlesSystem.lua:updateTopParticle	crateDrop
 crateJoke	pool	sounds/vo/allied	3	3	particlesSystem.lua:updateTopParticle	crateJoke
@@ -137,7 +137,7 @@ ddayExploLoop	single	sounds	1		urb_engine.lua:preGameAdmin	ddayExploLoop
 ddaySpeech	single	sounds/vo/allied	1		urb_engine.lua:speeching	ddaySpeech
 dDayTune	single	music	1		urb_engine.lua:preGameAdmin	beachTrack
 deathString	pool	sounds	13	13	urb_engine.lua:death	deathString
-deathTone	single	sounds	1		ai.lua:soldierAI	deathTone
+deathTone	single	sounds	1			deathTone
 debriefAvg	pool	sounds/vo/allied	5	5	drawFiles.lua:runTime1	debriefAvg
 debriefBad	pool	sounds/vo/allied	10	10	drawFiles.lua:runTime1	debriefBad
 debriefGood	pool	sounds/vo/allied	5	5	drawFiles.lua:runTime1	debriefGood
@@ -352,7 +352,7 @@ jam	pool	sounds/vo/allied	35	35	urb_engine.lua:weaponFiring	jam
 jamFix	pool	sounds	4	4	ai.lua:infantryUpdate	jamFix
 jamFixed	single	sounds	1		ai.lua:infantryUpdate	jamFixed
 jamSound	single	sounds	1		ai.lua:weaponFiring2,urb_engine.lua:weaponFiring	weaponJam
-jeepIdle	single	sounds	1		mnb2.lua:preMNB2Admin,urb_engine.lua:preGameAdmin,urb_engine.lua:spawnAmbulance,urb_engine.lua:spawnGreyHound,urb_engine.lua:spawnJeep,urb_engine.lua:spawnKubel,urb_engine.lua:spawnM20,urb_engine.lua:spawnSdkfz222,urb_engine.lua:vehicleCleanup,urb_engine.lua:vehicleSound	jeepIdle
+jeepIdle	single	sounds	1		mnb2.lua:preMNB2Admin,urb_engine.lua:preGameAdmin,urb_engine.lua:spawnAmbulance,urb_engine.lua:spawnGreyHound,urb_engine.lua:spawnJeep,urb_engine.lua:spawnKubel,urb_engine.lua:spawnM20,urb_engine.lua:spawnSdkfz222,urb_engine.lua:vehicleSound	jeepIdle
 jeepLeaving	pool	sounds/vo/allied	3	3	ai.lua:vehicleUpdate	jeepLeave
 jeepNotification	single	sounds/vo/allied	1		urb_engine.lua:skillClick	jeepNotification
 jeepRev	pool	sounds	3	3	ai.lua:vehicleUpdate	truckRev
@@ -373,7 +373,7 @@ lightTankIdle	single	sounds	1		mnb2.lua:preMNB2Admin,urb_engine.lua:preGameAdmin
 lineMove	pool	sounds/vo/allied	9	9	trench.lua:advanceFromTrench	lineMove
 lineRetreat	pool	sounds/vo/allied	4	4	trench.lua:trenchRetreatButton	lineRetreat
 lineStop	pool	sounds/vo/allied	14	14	main.lua:love.keypressed	lineStop
-lobingSound	single	sounds	1		urb_engine.lua:vehicleVsInfantry,urb_engine.lua:vehicleVsVehicle	lobingSound
+lobingSound	single	sounds	1		urb_engine.lua:vehicleVsVehicle	lobingSound
 lone	pool	sounds/vo/allied	30	30	urb_engine.lua:loneVoice	lone
 loot	pool	sounds/vo/allied	3	3	urb_engine.lua:lootDetect	loot
 luftSaveSound	pool	sounds	3	3	urb_engine.lua:soldierHit	luftSaveSound
@@ -498,7 +498,7 @@ reloadingz	single	sounds/vo/allied	1			reloading1
 reloadSound	pool	sounds	3			reloadSound
 repairSound	single	sounds	1		ai.lua:soldierAI,classicRepairs.lua:finish,main.lua:love.mousereleased	repairSound
 resupplySound	single	sounds	1		ai.lua:infantryUpdate,ai.lua:sdkfz2AI,ai.lua:weaselAI,urb_engine.lua:buttonUpdate,urb_engine.lua:depotSpawn	resupplySound
-ribProc	single	sounds	1		ai.lua:soldierAI,bcChecks.lua:bcReplacementTell,bcChecks.lua:classicRibbonReward,bcChecks.lua:ribNoBleed,bcChecks.lua:ribReplacement,mnb2.lua:createMNB2RifleMan,mnb2.lua:giveTp,mnb2.lua:hqTentBonus,mnb2.lua:mnb2BuildCost,mnb2.lua:mnb2CallParaButton,mnb2.lua:mnb2CallReinfButton,mnb2.lua:mnb2FreeArmoryCheck,urb_engine.lua:buttonUpdate,urb_engine.lua:death,urb_engine.lua:gladbach,urb_engine.lua:mobilityCheck,urb_engine.lua:ribSupplies,urb_engine.lua:scroungingStuff,urb_engine.lua:soldierHit,urb_engine.lua:troopClick	ribProc
+ribProc	single	sounds	1		ai.lua:soldierAI,bcChecks.lua:bcReplacementTell,bcChecks.lua:classicRibbonReward,bcChecks.lua:ribNoBleed,bcChecks.lua:ribReplacement,mnb2.lua:createMNB2RifleMan,mnb2.lua:giveTp,mnb2.lua:hqTentBonus,mnb2.lua:mnb2BuildCost,mnb2.lua:mnb2CallParaButton,mnb2.lua:mnb2CallReinfButton,mnb2.lua:mnb2FreeArmoryCheck,particlesSystem.lua:destruction,urb_engine.lua:buttonUpdate,urb_engine.lua:death,urb_engine.lua:gladbach,urb_engine.lua:mobilityCheck,urb_engine.lua:rangerGraveShovel,urb_engine.lua:ribSupplies,urb_engine.lua:scroungingStuff,urb_engine.lua:soldierHit,urb_engine.lua:troopClick,urb_engine.lua:victoryRibTimer	ribProc
 ricochet	pool	sounds	10	10	urb_engine.lua:smallArmMiss,urb_engine.lua:soldierMissed2,urb_engine.lua:vehicleMissed,urb_engine.lua:vehicleMissed2	ricochet
 rifleFrag	single	sounds	1		urb_engine.lua:rifling	rifleFrag
 rifleGrenadeEquip	single	sounds	1		ai.lua:combatDecision,ai.lua:infantryVsVehicle,urb_engine.lua:skillClick	rifleGrenadeEquip
@@ -572,7 +572,7 @@ springfieldSound	pool	sounds	3	3	ai.lua:weaponFiring2,urb_engine.lua:weaponFirin
 squadLost	single	music	1		mnb2.lua:lazarusCheck,urb_engine.lua:buttonUpdate	squadLost
 starBonus	single	sounds	1		trench.lua:trenchRetreatzButton,urb_engine.lua:groupXp,urb_engine.lua:soldierHit	starBonus
 stealthing	single	sounds	1		main.lua:love.mousereleased	stealthing
-steamSound	single	sounds	1		ai.lua:infantryUpdate,particlesSystem.lua:updateParticle,urb_engine.lua:fireUpdate	steam
+steamSound	single	sounds	1		ai.lua:infantryUpdate,ai.lua:soldierAI,particlesSystem.lua:updateParticle,urb_engine.lua:fireUpdate	steam
 sten5Sound	single	sounds	1			sten5Sound
 stenSound	single	sounds	1			stenSound
 stg44Sound	single	sounds	1			stg44Sound
@@ -612,7 +612,7 @@ tensionLoop	single	sounds	1		urb_engine.lua:buttonUpdate	tensionLoop
 testGibSound	single	sounds	1		urb_engine.lua:gib,urb_engine.lua:gibSanta	testGibSound
 testRifleSound	single	sounds	1			testRifle
 testRifleSound2	single	sounds	1			testRifle2
-thump	pool	sounds	8	8	urb_engine.lua:soldierHit,urb_engine.lua:soldierHit2,urb_engine.lua:vehicleHit	thump
+thump	pool	sounds	8	8	urb_engine.lua:burstHitEffects,urb_engine.lua:soldierHit,urb_engine.lua:soldierHit2,urb_engine.lua:vehicleHit	thump
 thunder	pool	sounds	4	4	urb_engine.lua:playThunderSound	thunder
 tigerHitSound	single	sounds	1		urb_engine.lua:createExplosion	tigerHitSound
 tigerRev	pool	sounds	7	7	ai.lua:vehicleUpdate	tigerRev

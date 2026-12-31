@@ -639,7 +639,7 @@ function R.load_vehicles(f)
         R.set_asset(f, global, img, rel)
       end
     end
-    -- Its wreck where the game leaves another vehicle's (the m20 the greyHound's): its own.
+    -- Its wreck where the game leaves another vehicle's (the churchill the sherman's): its own.
     local VQ = _G.QM and _G.QM.Vehicles
     local husk = v.tag .. "_husk"
     if v.parts and v.parts[husk] and VQ and VQ.HUSKS and VQ.HUSKS[v.tag] and rawget(_G, husk) ~= nil then

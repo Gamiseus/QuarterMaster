@@ -35,8 +35,23 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
     (
         "qm_campaign_hardcore_armour",
         "includes/urb_engine.lua",
-        r#"player\.gainz == 1 and player\.hardcoreDDay == 1"#,
-        r#"__qm_beach() and player.hardcoreDDay == 1"#,
+        r#"player\.gainz ~= 1 or player\.hardcoreDDay ~= 1"#,
+        r#"not __qm_beach() or player.hardcoreDDay ~= 1"#,
+        1,
+    ),
+    // The Assault condition's armour: the game leaves it out of the landing alone.
+    (
+        "qm_campaign_assault_armour",
+        "includes/bcChecks.lua",
+        r#"if player\.gainz > 1 then spawnAssaultArmor\(\) end"#,
+        r#"if not __qm_beach() then spawnAssaultArmor() end"#,
+        1,
+    ),
+    (
+        "qm_campaign_assault_armour_again",
+        "includes/urb_engine.lua",
+        r#"if player\.gainz > 1 then spawnAssaultArmor\(\) end"#,
+        r#"if not __qm_beach() then spawnAssaultArmor() end"#,
         1,
     ),
     // The Germans on the bluffs see a flagged soldier coming up the beach.
@@ -103,6 +118,13 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
         r#"if\(player\.gainz == 1\) then(\s*)spawnAxisTroops\(randNbr\(9800"#,
         r#"if(__qm_beach()) then${1}spawnAxisTroops(randNbr(9800"#,
         2,
+    ),
+    (
+        "qm_campaign_beach_zb60",
+        "includes/urb_engine.lua",
+        r#"if\(player\.gainz == 1\) then(\s*player\.deployedVehicles\[#player\.deployedVehicles\]\.x = randNbr\(9000\))"#,
+        r#"if(__qm_beach()) then${1}"#,
+        1,
     ),
     (
         "qm_campaign_beach_boat",
@@ -177,16 +199,16 @@ pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
         r#"player.dayz >= __qm_campaign_days()"#,
         2,
     ),
-    // The ribbons for reaching each sector (postMissionAdmin): the game gives each in its
-    // sector's first two or three steps. On another length a step can stand for more than one
-    // of the game's, so a window could be stepped over: a sector's ribbon comes once the step
-    // has reached the sector, if it isn't held yet (each branch checks hasRib).
+    // The ribbons for reaching each sector (awardSectorRibbon): the game looks through the
+    // steps a won battle went over for one a sector starts at. On another length they are read
+    // on the game's scale, and one battle can go over more than one sector's start: a sector's
+    // ribbon comes once the step has reached the sector, if it isn't held yet.
     (
         "qm_campaign_sector_ribbons",
         "includes/urb_engine.lua",
-        r#"player\.gainz >= (\d+) and player\.gainz < (\d+)( and\s+hasRib\()"#,
-        r#"__qm_ribbon_step(${1}, ${2})${3}"#,
-        16,
+        r#"for map = previousMap \+ 1, player\.gainz do"#,
+        r#"for map in __qm_ribbon_steps(previousMap, player.gainz, sectorRibbons) do"#,
+        1,
     ),
     // The map the game builds goes by the step of the game's Campaign.
     (
@@ -219,15 +241,15 @@ pub const LENGTH_SITES: &[(&str, &str, &str, &str, usize)] = &[
 /// itself outside the Campaign or at the game's length). (target, matches in the game's code.)
 pub const STEP_MAP_FILES: &[(&str, usize)] = &[
     ("includes/ai.lua", 34),
-    ("includes/bcChecks.lua", 34),
+    ("includes/bcChecks.lua", 37),
     ("includes/campaignMemorial.lua", 1),
     ("includes/casualtyScene.lua", 1),
     ("includes/drawFiles.lua", 2),
-    ("includes/mapBuild.lua", 142),
-    ("includes/mnb2.lua", 22),
+    ("includes/mapBuild.lua", 140),
+    ("includes/mnb2.lua", 23),
     ("includes/optionsMenu.lua", 2),
     ("includes/pionier.lua", 1),
-    ("includes/urb_engine.lua", 133),
+    ("includes/urb_engine.lua", 136),
 ];
 
 /// A check of the step against a number.
@@ -387,7 +409,7 @@ mod tests {
         assert!(urb.contains("if (player.gainz == 1 and player.landed == 0) then"));
         // The options (Shuffle Maps, Hardcore D-Day) and an empty check.
         assert_eq!(urb.matches("if(player.gainz == 1) then").count(), 4);
-        assert_eq!(urb.matches("__qm_beach()").count(), 9);
+        assert_eq!(urb.matches("__qm_beach()").count(), 11);
         let draw = files["includes/drawFiles.lua"].to_string();
         assert!(draw.contains(
             "if __qm_opening then __qm_opening() end\r\n  if landingTime then\r\n    Landing.briefing("
@@ -483,11 +505,10 @@ mod tests {
             2
         );
         // The sector ribbons: reached, not stepped over; the game's checks on its scale.
-        assert!(urb.contains("__qm_ribbon_step(330, 333) and hasRib(103)"));
-        assert!(urb.contains("__qm_ribbon_step(4, 7) and hasRib(33)"));
-        assert!(urb.contains(r#"if(__qm_step_check(player.gainz, "==", 2)) then"#));
+        assert!(urb
+            .contains("for map in __qm_ribbon_steps(previousMap, player.gainz, sectorRibbons) do"));
         // Steps counted against days stay the Campaign's own.
-        assert!(urb.contains("if(player.gainz >= player.dayz)then"));
+        assert!(urb.contains("local margin = player.gainz - 1 - player.dayz"));
         assert!(files["includes/mapBuild.lua"]
             .to_string()
             .contains("foo = __qm_vstep()"));

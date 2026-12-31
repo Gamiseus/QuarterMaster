@@ -19,8 +19,8 @@ pub const SITES: &[(&str, &str, &str, &str, usize)] = &[
     (
         "qm_vehicles_deflect",
         "includes/urb_engine.lua",
-        r#"\(veh\.tag ~= "tiger" and veh\.tag ~= "churchill"\) or randNbr\(100\) > 50 or shooterBehind\(veh, (player\.explosions\[#player\.explosions\]\.dad)\)"#,
-        r#"__qm_veh_struck(veh, ${1})"#,
+        r#"\(veh\.tag ~= "tiger" and veh\.tag ~= "churchill"\) or randNbr\(100\) > 50 or shooterBehind\(veh, (player\.explosions\[#player\.explosions\]\.dad), tag\)"#,
+        r#"__qm_veh_struck(veh, ${1}, tag)"#,
         1,
     ),
     // A rifle or machine-gun hit: a vehicle's small_arms_kill is asked first...
@@ -407,7 +407,7 @@ mod tests {
             "the hooks and the dismount hook"
         );
         let expect = [
-            "if(__qm_veh_struck(veh, player.explosions[#player.explosions].dad) or tag == \"howitzerExplosion\"",
+            "if(__qm_veh_struck(veh, player.explosions[#player.explosions].dad, tag) or tag == \"howitzerExplosion\"",
             "function vehicleHitBySmallArms(shooter, vehicle, secondary)\n  if __qm_small_arms_kill(vehicle) then return end",
             "if(__qm_veh_chance(vehicle, \"qmSmallArmsKill\", 25)) then",
             "if(__qm_veh_chance(vehicle, \"qmCrewHit\", 25, shooter.softSkinBonus/10)) then",
@@ -673,7 +673,7 @@ function spawnR35(x, y) new("r35", "axis", {{ x = x, y = y }}) end
 function vehicleCleanup() end
 behind = false
 asked = 0
-function shooterBehind(v, s) asked = asked + 1 return behind end
+function shooterBehind(v, s, tag) asked = asked + 1 return behind and tag ~= "mortarExplosion" and tag ~= "my_rocket" end
 dofile([[{events}]])
 dofile([[{data}]])
 dofile([[{veh}]])
@@ -748,6 +748,11 @@ local gunner = {{ rotation = 0 }}
 check(__qm_veh_struck(s, gunner) == false, "deflect 100")
 behind = true
 check(__qm_veh_struck(s, gunner) == true, "but not from behind")
+check(__qm_veh_struck(s, 1.5, "tigerExplosion") == true, "nor by the angle a shell came at")
+check(__qm_veh_struck(s, gunner, "mortarExplosion") == false, "a mortar's is from the front")
+QM.Explosions = {{ defs = {{ my_rocket = {{}} }} }}
+check(__qm_veh_struck(s, gunner, "my_rocket") == true, "a mod's own rocket, from behind")
+check(__qm_veh_struck(s, 3, "my_rocket") == false, "a mod's barrage: from the front")
 asked = 0
 check(__qm_veh_struck(s, nil) == false and asked == 0, "no shooter (a barrage): from the front, nothing asked")
 V.set("sherman", {{ deflect_behind = 100 }})

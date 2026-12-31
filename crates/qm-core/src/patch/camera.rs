@@ -74,10 +74,18 @@ pub const CAMERA: &[Site] = &[
         "${1}player.screeny + ${2}",
         1,
     ),
+    // Older announcements move up from the newest's height.
+    (
+        "qm_camera_cues_stack",
+        MNB2,
+        r"(local place = )350\b",
+        "${1}player.screeny + 350",
+        1,
+    ),
     (
         "qm_camera_map",
         DRAW,
-        r#"(if selecting and not landingTime then drawSelection\(\) end)"#,
+        r#"(love\.graphics\.translate\(-player\.screenx, -player\.screeny\)\r?\n[ \t]*if landingTime then)"#,
         r#"__qm_draw_map() ${1}"#,
         1,
     ),
@@ -182,8 +190,8 @@ pub const CAMERA: &[Site] = &[
     (
         "qm_camera_pointer",
         ENGINE,
-        r#"local x = love\.mouse\.getX\(\) \+player\.screenx(\r?\n)[ \t]*local y = love\.mouse\.getY\(\) \+player\.screeny(\r?\n[ \t]*if x > buttons\[i\]\.X)"#,
-        r#"local x, y = __qm_point(buttons[i])${1}${2}"#,
+        r#"(for i, button in ipairs\(buttons\) do)(\r?\n[ \t]*if button\.status == "active" and button\.mouseOver)"#,
+        r#"${1} local x, y = __qm_point(button)${2}"#,
         1,
     ),
     (
@@ -247,10 +255,24 @@ pub const TALL: &[Site] = &[
         "${1}${2}__qm_near(${1}.y)",
         2,
     ),
-    ("qm_tall_limits", ENGINE, LIMIT, LIMIT_TO, 34),
-    ("qm_tall_limits_ai", AI, LIMIT, LIMIT_TO, 16),
+    ("qm_tall_limits", ENGINE, LIMIT, LIMIT_TO, 36),
+    ("qm_tall_limits_ai", AI, LIMIT, LIMIT_TO, 17),
     ("qm_tall_limits_bc", BC, LIMIT, LIMIT_TO, 4),
     ("qm_tall_limits_mnb2", MNB2, LIMIT, LIMIT_TO, 2),
+    (
+        "qm_tall_limits_burst",
+        "includes/weapons.lua",
+        LIMIT,
+        LIMIT_TO,
+        1,
+    ),
+    (
+        "qm_tall_shells_edge",
+        ENGINE,
+        r"\bmath\.min\(720, blasty\)",
+        "math.min(__qm_h(), blasty)",
+        2,
+    ),
     (
         "qm_tall_edge_ai",
         AI,
@@ -275,9 +297,9 @@ pub const TALL: &[Site] = &[
     (
         "qm_tall_hazards",
         "includes/infantryHazards.lua",
-        r"\b(cy <= |lo, hi = 10, )710\b",
+        r"\b(cy <= |cy>|lo, hi = 10, )710\b",
         "${1}(__qm_h()-10)",
-        2,
+        3,
     ),
     (
         "qm_tall_traffic",
@@ -439,7 +461,7 @@ pub const TALL: &[Site] = &[
     (
         "qm_tall_trench_comes",
         "includes/trench.lua",
-        r#"\brandNbr\((720|700)\)(\+10)?"#,
+        r#"\brandNbr\((720|700)\)((?:\+10)?)"#,
         r#"__qm_y(${1})${2}"#,
         29,
     ),

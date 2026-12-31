@@ -6062,7 +6062,7 @@
         },
         "husk": {
           "$ref": "#/definitions/path",
-          "description": "Its wreck, shown even where the game leaves another vehicle's (the m20 the greyHound's, the churchill the sherman's, the howitzer, germHowitzer and landMattress the m5's). The goliath leaves none."
+          "description": "Its wreck, shown even where the game leaves another vehicle's (the churchill the sherman's, the howitzer, germHowitzer and landMattress the m5's). The goliath leaves none."
         },
         "icon": {
           "$ref": "#/definitions/path"

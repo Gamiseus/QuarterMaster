@@ -47,7 +47,7 @@ function turretConeOfVision(watcher, watchee, fov)
       curBear =  curBear + 360
     end
     local maluses = 0
-    if(math.abs(curBear - bearToEnemy) < fov) then 
+    if(math.abs((curBear - bearToEnemy + 180) % 360 - 180) < fov) then
       --print("Sees the enemy "..watchee.id.."!!")
       return true
     end
@@ -180,12 +180,11 @@ local out = {}
 local dt = 1 / 30
 for _ = 1, math.max(1, math.floor(RUN.seconds / dt + 0.5)) do
   V.ttime = V.ttime + dt
-  -- The game checks its main gun's lock as it aims, with both angles just put into 0 to 360
-  -- there (its turn leaves the turret's within -180 to 180).
+  -- The game checks its main gun's lock as it aims: within a degree, the short way round.
   local locked = 0
   if veh.turret == 1 and game_marker then
     game_aim(veh, game_marker)
-    if turretManned(veh) and has_cannon(veh) and math.abs(math.deg(veh.turretTargetAngle) - math.deg(veh.turretCurrentAngle)) < 1 then locked = 1 end
+    if turretManned(veh) and has_cannon(veh) and math.abs(wrap_pi(veh.turretTargetAngle - veh.turretCurrentAngle)) < math.rad(1) then locked = 1 end
   end
   if veh.turret == 1 then game_turn(veh, dt) end
   fired = {}

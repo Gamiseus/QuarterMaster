@@ -15,19 +15,26 @@ use qm_schema::faction::vanilla::OBSTACLES_FEATURE;
 const TARGET: &str = "includes/infantryHazards.lua";
 
 /// (id, pattern, payload, times) for each hook.
-pub fn sites() -> [(&'static str, &'static str, &'static str, usize); 7] {
+pub fn sites() -> [(&'static str, &'static str, &'static str, usize); 8] {
     [
         (
             "qm_obstacles_search",
-            r"local function obstacle\(x, y, tx, ty, first, last\)(\r?\n(?s:.*?)\r?\n)(  return nearest, best)",
-            "local function obstacle(x, y, tx, ty, first, last, __qm_wire)${1}  if not __qm_wire and __qm_obstacles_on then nearest, best = __qm_obstacles_near(x, y, tx, ty, nearest, best, crosses, contains) end\n${2}",
+            r"local function obstacle\(x, y, tx, ty, first, last, clearance\)(\r?\n(?s:.*?)\r?\n)(  return nearest, best)",
+            "local function obstacle(x, y, tx, ty, first, last, clearance, __qm_wire)${1}  if not __qm_wire and __qm_obstacles_on then nearest, best = __qm_obstacles_near(x, y, tx, ty, nearest, best, crosses, contains, clearance) end\n${2}",
             1,
         ),
         (
             "qm_obstacles_wire",
-            r"obstacle\(x,y,(aheadX,aheadY|bx,by),fires\+1,count\)",
-            "obstacle(x,y,${1},fires+1,count,true)",
-            2,
+            r"obstacle\(x,y,(aheadX,aheadY|bx,by|leg\.x,leg\.y),fires\+1,count\)",
+            "obstacle(x,y,${1},fires+1,count,nil,true)",
+            3,
+        ),
+        // The game takes a block that is no wire for a fire, which is round.
+        (
+            "qm_obstacles_beside",
+            r"if not block\.wire and (\(tx-block\.x\)\^2)",
+            "if not block.wire and block.radius and ${1}",
+            1,
         ),
         (
             "qm_obstacles_refresh",
@@ -119,17 +126,17 @@ mod tests {
             text = rope.to_string();
         }
         let search = text
-            .find("local function obstacle(x, y, tx, ty, first, last, __qm_wire)")
+            .find("local function obstacle(x, y, tx, ty, first, last, clearance, __qm_wire)")
             .unwrap();
         let near = text
-            .find("__qm_obstacles_near(x, y, tx, ty, nearest, best, crosses, contains)")
+            .find("__qm_obstacles_near(x, y, tx, ty, nearest, best, crosses, contains, clearance)")
             .unwrap();
         let ret = text.find("  return nearest, best").unwrap();
         assert!(
             search < near && near < ret,
             "ours is asked inside obstacle, before it returns"
         );
-        assert_eq!(text.matches(",fires+1,count,true)").count(), 2);
+        assert_eq!(text.matches(",fires+1,count,nil,true)").count(), 3);
         assert!(text.contains("__qm_obstacles_refresh(p)"));
         assert!(text.contains("if (count == 0 and not __qm_obstacles_on) or s.pinned"));
         assert!(build_obstacle_patches(&[ModMeta::default()]).is_empty());

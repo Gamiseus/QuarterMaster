@@ -1245,7 +1245,6 @@ pub fn voice_dirs(side: Side) -> &'static [&'static str] {
 /// leaves)`: every other vehicle leaves `<tag>_husk`. QuarterMaster's own wreck for one of
 /// these (a faction's `husk`, qm.toml's `wreck`) is put in place of the shared one.
 pub const SHARED_WRECKS: &[(&str, &str)] = &[
-    ("m20", "greyHound_husk"),
     ("churchill", "sherman_husk"),
     ("howitzer", "m5_husk"),
     ("germHowitzer", "m5_husk"),

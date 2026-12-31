@@ -328,8 +328,9 @@ pub fn build_guided_patches(mods: &[ModMeta], faction_guided: bool) -> Vec<Patch
 pub const AIR_SITE: (&str, &str, &str, &str, usize) = (
     "qm_ordnance_aircraft",
     "includes/drawFiles.lua",
-    r"(\r?\n)([ \t]*)(--planes\r?\n[ \t]*for i=1, #player\.planes, 1 do)",
-    "${1}${2}if __qm_air_draw then __qm_air_draw() end${1}${2}${3}",
+    // The camera's hooks go before the loop too: the aircraft belong to the map, after them.
+    r"(--planes\r?\n[ \t]*(?:__qm_flat\(false\) )?)(for i=1, #player\.planes, 1 do)",
+    "${1}if __qm_air_draw then __qm_air_draw() end ${2}",
     1,
 );
 
@@ -441,8 +442,9 @@ mod tests {
         let hook = out
             .find("if __qm_air_draw then __qm_air_draw() end")
             .unwrap();
-        let planes = out.find("--planes").unwrap();
-        assert!(hook < planes && out[hook..planes].lines().count() == 2);
+        assert!(out[hook..].starts_with(
+            "if __qm_air_draw then __qm_air_draw() end for i=1, #player.planes, 1 do"
+        ));
     }
 
     /// Each vehicle damage hook matches the game's code as many times as it says.

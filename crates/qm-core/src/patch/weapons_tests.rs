@@ -69,7 +69,7 @@ fn hooks_fit_the_games_code() {
         !urb.contains(r#"player.deployedTroops[idz].weapon.tag == "shotgun") then"#),
         "both close-range checks"
     );
-    assert!(urb.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedTroops[tgt])) then elseif(dicez < baseBonus) then"));
+    assert!(urb.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedTroops[tgt])) then elseif overkill then"));
     assert!(ai.contains("if(__qm_wk_fires(player.deployedTroops[idz], player.deployedVehicles[tgt])) then elseif(randNbr(100) < baseBonus) then"));
     let prone = regex::Regex::new(r#"\.bipod == 1 or [\w.\[\]]+\.primarySwap ~= """#).unwrap();
     assert!(!prone.is_match(&ai), "no prone check left");
