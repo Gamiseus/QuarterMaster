@@ -162,18 +162,20 @@ do
     -- Where the game sends a Classic wave (spawnMNB2Wave's own reckoning, with the wave counted
     -- from 1).
     local function wave_x(wave)
-      local front = type(rawget(_G, "alliedFrontLine")) == "function" and alliedFrontLine() or 1000
+      local line = rawget(_G, "waveFrontLine") or rawget(_G, "alliedFrontLine")
+      local front = type(line) == "function" and line() or 1000
       local done = wave - 1
       local x = done <= 10 and front + 750 or front + 1500 + random(done * 100)
       return math.min(x, 14000)
     end
 
     -- Where the game puts the enemy as a Campaign battle starts: over the map, past the beach's
-    -- water on the first step.
+    -- water on the first step, and further on a map the battle conditions lengthen.
     local function field_spot()
       local p = game_player()
-      if p and tonumber(p.gainz) == 1 then return random(9800) + 3000, height() end
-      return random(10800) + 2000, height()
+      local more = 126 * (p and tonumber(p.bcModfieldIncrease) or 0)
+      if p and tonumber(p.gainz) == 1 then return random(9800 + more) + 3000, height() end
+      return random(10800 + more) + 2000, height()
     end
 
     -- An entry's soldiers and vehicles: up to its counts less those of it still alive when top

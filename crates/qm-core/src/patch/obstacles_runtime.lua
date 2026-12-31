@@ -142,14 +142,14 @@ do
 
     -- The game's obstacle search asks this (infantryHazards.lua): the nearest of ours on the
     -- line, by the game's crosses and contains. One the soldier stands in does not hold him.
-    function __qm_obstacles_near(x, y, tx, ty, nearest, best, cross, contains)
+    function __qm_obstacles_near(x, y, tx, ty, nearest, best, cross, contains, clearance)
       local who = __qm_obstacles_for
       local skip = who and ignoring[who]
       if skip == true then return nearest, best end
       on_line(x, y, tx, ty, function(b)
         local e = b.entry
         if who and (skip and e.owner == skip or e.side and e.side ~= who.faction) then return end
-        if cross(b, x, y, tx, ty) and not contains(b, x, y) then
+        if cross(b, x, y, tx, ty, clearance) and not contains(b, x, y) then
           local d = (x - b.x) ^ 2 + (y - b.y) ^ 2
           if not best or d < best then nearest, best = b, d end
         end

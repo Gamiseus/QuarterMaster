@@ -2250,8 +2250,8 @@ check(progressTell() == "1/1", "the beach")
 -- Classic keeps its own count.
 player.gameType, player.gainz = 1, 8
 check(__qm_vstep() == 8 and progressTell() == "game", "Classic's steps untouched")
-check(M.stepOf(30) == 30 and __qm_step_check(8, "==", 8) and __qm_ribbon_step(4, 7) == false,
-  "Classic's exact checks and ribbon windows untouched")
+check(M.stepOf(30) == 30 and __qm_step_check(8, "==", 8) ,
+  "Classic's exact checks untouched")
 
 -- The game's checks on this Campaign's scale: thresholds by the step it stands for, exact ones
 -- at the first step that stands for the number.
@@ -2261,32 +2261,35 @@ check(__qm_step_check(1, "==", 1) and __qm_step_check(2, "==", 2) and not __qm_s
   "leaving the beach, once")
 check(__qm_step_check(5, "~=", 2), "~=")
 
--- The sector ribbons (postMissionAdmin's chain: the first window that holds and isn't held).
-local windows = { {2, 3}, {4, 7}, {25, 27}, {47, 50}, {62, 64}, {68, 70}, {85, 87}, {105, 107}, {108, 111},
-  {137, 139}, {163, 165}, {185, 188}, {216, 219}, {232, 235}, {262, 265}, {268, 271}, {330, 333} }
+-- The sector ribbons, as the game's awardSectorRibbon goes through them after a battle won.
+local sectors = { [5]=31, [25]=34, [48]=37, [62]=40, [68]=43, [85]=46, [105]=49, [108]=52,
+  [137]=55, [163]=58, [185]=88, [216]=91, [232]=94, [262]=97, [268]=100, [300]=103 }
 local function play(length, jump)
   M.add("short", { length = length }, false)
   local held, given = {}, 0
+  function hasRib(n) return held[n] == true end
   local step = 1
   while step < length do
-    step = math.min(length, step + 1)
+    local from = step
+    step = math.min(length, step + jump)
     player.gainz = step
-    for n, w in ipairs(windows) do
-      local hit
-      if n == 1 then hit = __qm_step_check(step, "==", 2) else hit = __qm_ribbon_step(w[1], w[2]) end
-      if hit and not held[n] then held[n] = true given = given + 1 break end
-      if hit and n == 1 then break end
+    for map in __qm_ribbon_steps(from, step, sectors) do
+      local base = sectors[map]
+      if base then
+        if hasRib(base) then break end
+        held[base], given = true, given + 1
+        break
+      end
     end
-    step = step + jump - 1
   end
-  return given, held
+  return given
 end
-local given, held = play(100, 2)
-check(given == #windows and held[1], "a 100-step war, every battle won first time: every sector's ribbon, once: " .. given)
+local given = play(100, 2)
+check(given == 16, "a 100-step war, every battle won first time: every sector's ribbon, once: " .. given)
 given = play(100, 1)
-check(given == #windows, "a 100-step war won a step at a time: all of them: " .. given)
+check(given == 16, "a 100-step war won a step at a time: all of them: " .. given)
 given = play(333, 2)
-check(given == #windows, "the game's war: as the game gives them: " .. given)
+check(given == 16, "the game's war: as the game gives them: " .. given)
 -- A longer war: no later step reads as the beach.
 M.add("short", { length = 1000 }, false)
 check(M.vanillaStep(2) == 2 and M.vanillaStep(3) == 2 and M.stepOf(2) == 2, "a longer war off the beach")
@@ -2775,7 +2778,7 @@ local sized = {}
 QM = { Sprites = { matchSize = function(img, box) sized[#sized + 1] = { img, box } return true end },
   Data = { image = function(path) if path == "C:/m/wreck.png" then return { "file wreck" } end end } }
 greyHound_husk, m20_husk, sherman_husk, churchill_husk, m20Body = {"gh husk"}, {"m20 husk"}, {"sh husk"}, {"ch husk"}, {"m20 body"}
-local mine, late = {"my m20 wreck"}, {"late m20 wreck"}
+local mine, late = {"my churchill wreck"}, {"late churchill wreck"}
 player = { deployedVehicles = {}, deco = {}, particles = {} }
 function standarize() end
 local function spawner(tag) return function()
@@ -2784,55 +2787,55 @@ local function spawner(tag) return function()
   standarize(v)
   return v
 end end
-spawnM20, spawnGreyHound, spawnChurchill = spawner("m20"), spawner("greyHound"), spawner("churchill")
+spawnM20, spawnSherman, spawnChurchill = spawner("m20"), spawner("sherman"), spawner("churchill")
 local function explo(name) return function(veh) player.deco[#player.deco + 1] = { name = name } end end
-m20Explo, greyHoundExplo, churchillExplo = explo("greyHound_husk"), explo("greyHound_husk"), explo("sherman_husk")
+m20Explo, shermanExplo, churchillExplo = explo("m20_husk"), explo("sherman_husk"), explo("sherman_husk")
 --RUNTIMES--
 local V = QM.Vehicles
 local function last() return player.deco[#player.deco] end
 
 V.set("all", { wreck = mine })
 check(V.wrecks.all == nil, "one vehicle at a time")
-V.set("m20", { wreck = mine })
-check(V.get("m20").wreck == "qmwreck:m20" and rawget(_G, "qmwreck:m20") == mine, "kept as a global")
-local m = spawnM20()
-m20Explo(m)
-check(last().name == "qmwreck:m20" and last().qmBase == "greyHound_husk", "the m20's own wreck: " .. tostring(last().name))
-check(#sized == 1 and sized[1][1] == mine and sized[1][2] == m20_husk, "sized like the game's m20 wreck")
-m20Explo(spawnM20())
+V.set("churchill", { wreck = mine })
+check(V.get("churchill").wreck == "qmwreck:churchill" and rawget(_G, "qmwreck:churchill") == mine, "kept as a global")
+local m = spawnChurchill()
+churchillExplo(m)
+check(last().name == "qmwreck:churchill" and last().qmBase == "sherman_husk", "the churchill's own wreck: " .. tostring(last().name))
+check(#sized == 1 and sized[1][1] == mine and sized[1][2] == churchill_husk, "sized like the game's churchill wreck")
+churchillExplo(spawnChurchill())
 check(#sized == 1, "sized once")
-greyHoundExplo(spawnGreyHound())
-check(last().name == "greyHound_husk" and last().qmBase == nil, "the greyHound keeps the game's")
+shermanExplo(spawnSherman())
+check(last().name == "sherman_husk" and last().qmBase == nil, "the sherman keeps the game's")
 
 -- A variant's own wreck comes first; one without takes the vehicle's.
-V.variant("m20", "late", { weight = 1, images = { _husk = late } })
-V.variant("m20", "plain", { weight = 1 })
+V.variant("churchill", "late", { weight = 1, images = { _husk = late } })
+V.variant("churchill", "plain", { weight = 1 })
 seq = { 0.1 }
-local l = spawnM20()
+local l = spawnChurchill()
 check(l.qmVariant == "late", "the late variant")
-m20Explo(l)
-check(last().name == "qmv_late_husk" and last().qmBase == "greyHound_husk", "the variant's own wreck: " .. tostring(last().name))
+churchillExplo(l)
+check(last().name == "qmv_late_husk" and last().qmBase == "sherman_husk", "the variant's own wreck: " .. tostring(last().name))
 seq = { 0.9 }
-local pl = spawnM20()
+local pl = spawnChurchill()
 check(pl.qmVariant == "plain", "the plain variant")
-m20Explo(pl)
-check(last().name == "qmwreck:m20", "a variant without one: the vehicle's")
+churchillExplo(pl)
+check(last().name == "qmwreck:churchill", "a variant without one: the vehicle's")
 
 -- An image global, and a file from qm.toml.
-V.set("churchill", { wreck = "churchill_husk" })
-churchillExplo(spawnChurchill())
-check(last().name == "churchill_husk" and last().qmBase == "sherman_husk", "by name")
-V.load("example_mod", { greyHound = { wreck_file = "C:/m/wreck.png" } })
-greyHoundExplo(spawnGreyHound())
-check(last().name == "qmwreck:greyHound" and rawget(_G, "qmwreck:greyHound")[1] == "file wreck", "a qm.toml file")
-V.load("example_mod", { churchill = { wreck_file = "C:/m/missing.png" } })
-churchillExplo(spawnChurchill())
-check(last().name == "churchill_husk", "a missing file keeps what was set")
+V.set("m20", { wreck = "m20Body" })
+m20Explo(spawnM20())
+check(last().name == "m20Body" and last().qmBase == "m20_husk", "by name")
+V.load("example_mod", { sherman = { wreck_file = "C:/m/wreck.png" } })
+shermanExplo(spawnSherman())
+check(last().name == "qmwreck:sherman" and rawget(_G, "qmwreck:sherman")[1] == "file wreck", "a qm.toml file")
+V.load("example_mod", { m20 = { wreck_file = "C:/m/missing.png" } })
+m20Explo(spawnM20())
+check(last().name == "m20Body", "a missing file keeps what was set")
 
 -- A save made with the wreck, loaded without the mod.
-_G["qmwreck:m20"] = nil
+_G["qmwreck:churchill"] = nil
 V.tidy()
-check(player.deco[1].name == "greyHound_husk", "tidied")
+check(player.deco[1].name == "sherman_husk", "tidied")
 done()
 "#,
     );
@@ -3121,22 +3124,22 @@ fn faction_vehicle_wreck() {
         r#"
 love = { filesystem = { newFileData = function(bytes, name) return { name = name } end },
   graphics = { newImage = function(fd) return { fd.name } end } }
-greyHound_husk, m20_husk, sherman_husk = {"gh"}, {"m20"}, {"sh"}
+churchill_husk, sherman_husk = {"ch"}, {"sh"}
 --RUNTIMES--
 local p = os.tmpname()
 local f = io.open(p, "wb") f:write("png") f:close()
 local dir, file = p:match("^(.*)[/\\]([^/\\]+)$")
 local R = __qm_factions_runtime
 R.load_vehicles({ id = "red", root = dir, vehicles = {
-  { tag = "m20", parts = { m20_husk = file } },
+  { tag = "churchill", parts = { churchill_husk = file } },
   { tag = "sherman", parts = { sherman_husk = file } },
   { tag = "landMattress", debris = { file, file } } } })
 os.remove(p)
-check(m20_husk[1] == file, "the husk is set")
+check(churchill_husk[1] == file, "the husk is set")
 local own = QM.Vehicles.debris.landMattress
 check(own and #own == 2 and rawget(_G, own[1])[1] == file, "the landMattress's own debris")
 check(rawget(_G, "landMattress_debris1") ~= nil, "named as its pieces")
-check(QM.Vehicles.wrecks.m20 and QM.Vehicles.wrecks.m20.name == "m20_husk", "the m20's wreck is its husk")
+check(QM.Vehicles.wrecks.churchill and QM.Vehicles.wrecks.churchill.name == "churchill_husk", "the churchill's wreck is its husk")
 check(QM.Vehicles.wrecks.sherman == nil, "the sherman's own wreck needs nothing")
 done()
 "#,
@@ -8856,6 +8859,9 @@ local bx, by = steer()
 check(bx and math.abs(by - 300) > 30, "a box in the way: a lane round it")
 check(O.crossing(100, 300, 900, 300) == box and #O.at(250, 300) == 1 and #O.at(100, 300) == 0, "crossing and at")
 check(#O.list("crate") == 1 and #O.list("other") == 0, "list by tag")
+s.targetx = 285
+check(pcall(steer), "an order right beside a box")
+s.targetx = 900
 O.clear()
 check(steer() == nil, "cleared: straight on")
 O.add({ x = 250, y = 340, w = 20, h = 20 })

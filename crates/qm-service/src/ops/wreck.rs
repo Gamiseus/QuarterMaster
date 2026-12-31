@@ -20,7 +20,7 @@ pub struct WreckInfo {
     /// The game's wreck image for it: its own `<tag>_husk` where the game loads one (the box a
     /// wreck of its own is shown in), else the one the game leaves.
     pub husk: SpriteItem,
-    /// The image the game leaves as its wreck (`greyHound_husk` for the m20).
+    /// The image the game leaves as its wreck (`sherman_husk` for the churchill).
     pub left: String,
     /// The vehicle's body and turret, as the game draws them.
     pub body: Option<SpriteItem>,

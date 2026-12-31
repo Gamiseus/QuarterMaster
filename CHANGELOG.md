@@ -2,6 +2,18 @@
 
 Versions are `Major.Minor.Patch`.
 
+## 3.2.1
+
+- for Mud and Blood 1.0b
+- Classic, Trench and Mazocore battles no longer crash in `infantryHazards.lua` with a mod that uses obstacles (`QM.Obstacles`, a map mark's `obstacle`), such as Wayfinder
+- the Maps view no longer closes the launcher
+- mods' corpses, building floors, weapons that `fires` ordnance, `[vehicles]` `deflect`, `QM.Damage` for anti-tank rifles and vehicle guns, zoom, tall maps, and `[campaign]` with its `length` work with the new game again
+- `deflect_behind`: a vehicle's shell counts as from behind by the way it came, as 1.0b has it
+- the game gives the M20 its own wreck now, so replacing `sprites/m20_husk.png` works without `wreck`
+- `[waves]`: entries come where 1.0b sends its own, ahead of the whole squad in Classic and over the length of a longer field in the Campaign
+- abilities: the Victory Ribbon can shorten a mod's ability too
+- aircraft that land (`kind = "lands"`) show again beside a mod that zooms or has tall maps
+
 ## 3.2.0
 
 - `QM.UI` (feature `ui`): mods that change the game's menus work together. `replace` draws a page, `over` adds to one whoever draws it, `part` draws a piece such as the paper of a letter home, and clicks go only to what is on the screen. The mod loaded last shows; when it passes or fails, the next one does, then the game's page

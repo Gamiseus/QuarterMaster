@@ -233,7 +233,10 @@ do
       pay(d)
       local skill = _G.player and player.skill and player.skill[slot]
       if skill then
-        skill.timer = math.max(0, grown(d, "cooldown", tonumber(d.cooldown) or A.COOLDOWN, rarity))
+        local time = math.max(0, grown(d, "cooldown", tonumber(d.cooldown) or A.COOLDOWN, rarity))
+        -- The game's Victory Ribbon can cut a command ability's wait to 2 minutes.
+        local ribbon = rawget(_G, "victoryRibTimer")
+        skill.timer = time > 120 and type(ribbon) == "function" and ribbon(time) or time
       end
       local sound = d.sound and rawget(_G, d.sound) or rawget(_G, "buffSound")
       if sound and sound.clone then sound:clone():play() end

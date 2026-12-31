@@ -39,9 +39,9 @@ pub const SITES: [(&str, &str, &str, &str, usize); 6] = [
     (
         "qm_map_floor",
         "includes/drawFiles.lua",
-        r#"_G\[player\.buildings\[n\]\.name\.\."_floor"\]"#,
-        r#"__qm_map_part(player.buildings[n], "_floor")"#,
-        5,
+        r#"floor or _G\[building\.name\.\."_floor"\]"#,
+        r#"floor or __qm_map_part(building, "_floor")"#,
+        1,
     ),
     (
         "qm_map_roof",
@@ -269,7 +269,7 @@ mod tests {
         assert!(out.contains("or __qm_map_img(deco)"));
         assert!(!out.contains("_G[deco.name]"));
         for left in [
-            r#"_G[player.buildings[n].name.."_floor"]"#,
+            r#"_G[building.name.."_floor"]"#,
             r#"_G[player.buildings[n].name.."_roof"]"#,
             r#"_G["tree"..player.forest[n].type]"#,
         ] {
@@ -278,12 +278,7 @@ mod tests {
         assert!(out.contains(
             "love.graphics.draw( __qm_map_img(player.placeables[n]), player.placeables[n].x+5"
         ));
-        assert!(out.contains(
-            r#"love.graphics.draw( __qm_map_part(player.buildings[n], "_floor"), player.buildings[n].x"#
-        ));
-        assert!(out.contains(
-            r#"love.graphics.draw( _G["fortified_"..player.buildings[n].name.."_floor"]"#
-        ));
+        assert!(out.contains(r#"floor = floor or __qm_map_part(building, "_floor")"#));
         assert!(
             out.contains("love.graphics.draw( __qm_map_tree(player.forest[n]), player.forest[n].x")
         );

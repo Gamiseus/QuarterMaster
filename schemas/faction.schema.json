@@ -799,7 +799,7 @@
         "driver": { "$ref": "#/definitions/path" },
         "gunner": { "$ref": "#/definitions/path" },
         "icon": { "$ref": "#/definitions/path" },
-        "husk": { "$ref": "#/definitions/path", "description": "Its wreck, shown even where the game leaves another vehicle's (the m20 the greyHound's, the churchill the sherman's, the howitzer, germHowitzer and landMattress the m5's). The goliath leaves none." },
+        "husk": { "$ref": "#/definitions/path", "description": "Its wreck, shown even where the game leaves another vehicle's (the churchill the sherman's, the howitzer, germHowitzer and landMattress the m5's). The goliath leaves none." },
         "debris": { "$ref": "#/definitions/path", "description": "Name prefix: vehicles/t34/debris loads debris1.png, ... They also stand in for the other vehicles' pieces the game throws with this one's (the landMattress throws the m5's)." },
         "parts": {
           "type": "object",

@@ -60,10 +60,10 @@ fn ctx() -> (support::Fixture, Service, std::path::PathBuf) {
         asset("sprites/panzer4_debris1.png", 55, 25),
         asset("sprites/m5_debris_1.png", 30, 20),
         asset("sprites/m5_debris_2.png", 31, 21),
-        asset("sprites/greyHound_husk.png", 90, 160),
-        asset("sprites/m20_husk.png", 80, 150),
-        asset("sprites/m20Body.png", 70, 140),
-        asset("sprites/m20Turret.png", 40, 60),
+        asset("sprites/sherman_husk.png", 90, 160),
+        asset("sprites/churchill_husk.png", 80, 150),
+        asset("sprites/churchillBody.png", 70, 140),
+        asset("sprites/churchillTurret.png", 40, 60),
         asset("sprites/tiger_husk.png", 120, 220),
         asset("sprites/crater.png", 201, 192),
     ]);
@@ -75,10 +75,10 @@ panzer4_debris1 = love.graphics.newImage(\"sprites/panzer4_debris1.png\")
 for z=1, 2, 1 do
   _G[\"m5_debris\"..z] = love.graphics.newImage(\"sprites/m5_debris_\"..z..\".png\")
 end
-greyHound_husk = love.graphics.newImage(\"sprites/greyHound_husk.png\")
-m20_husk = love.graphics.newImage(\"sprites/m20_husk.png\")
-m20Body = love.graphics.newImage(\"sprites/m20Body.png\")
-m20Turret = love.graphics.newImage(\"sprites/m20Turret.png\")
+sherman_husk = love.graphics.newImage(\"sprites/sherman_husk.png\")
+churchill_husk = love.graphics.newImage(\"sprites/churchill_husk.png\")
+churchillBody = love.graphics.newImage(\"sprites/churchillBody.png\")
+churchillTurret = love.graphics.newImage(\"sprites/churchillTurret.png\")
 tiger_husk = love.graphics.newImage(\"sprites/tiger_husk.png\")
 crater = love.graphics.newImage(\"sprites/crater.png\")
 ";
@@ -233,20 +233,20 @@ fn the_games_debris_sizes_and_the_pieces_saved() {
 #[test]
 fn the_games_wreck_and_the_wreck_saved() {
     let (_fx, svc, ws) = ctx();
-    let info = svc.engine_wreck_info("m20").unwrap();
-    assert_eq!(info.left, "greyHound_husk");
+    let info = svc.engine_wreck_info("churchill").unwrap();
+    assert_eq!(info.left, "sherman_husk");
     assert_eq!(
         (
             info.husk.sprite.path.as_str(),
             info.husk.width,
             info.husk.height
         ),
-        ("sprites/m20_husk.png", 80, 150),
+        ("sprites/churchill_husk.png", 80, 150),
         "its own husk's box"
     );
     assert_eq!(info.body.as_ref().map(|b| b.width), Some(70));
     assert_eq!(info.turret.as_ref().map(|t| t.height), Some(60));
-    assert_eq!(info.vehicles, vec!["m20", "greyHound", "tiger"]);
+    assert_eq!(info.vehicles, vec!["sherman", "churchill", "tiger"]);
     let tiger = svc.engine_wreck_info("tiger").unwrap();
     assert_eq!((tiger.left.as_str(), tiger.husk.width), ("tiger_husk", 120));
     assert!(tiger.body.is_none() && tiger.turret.is_none());
@@ -259,18 +259,20 @@ fn the_games_wreck_and_the_wreck_saved() {
         .engine_wreck_save(
             "Art",
             WreckSaveRequest {
-                path: "vehicles/m20/wreck".into(),
+                path: "vehicles/churchill/wreck".into(),
                 image: png_b64(80, 150),
-                tag: "m20".into(),
+                tag: "churchill".into(),
             },
         )
         .unwrap();
-    assert_eq!(saved.file, "vehicles/m20/wreck.png");
-    assert!(saved.message.contains("husk = \"vehicles/m20/wreck.png\""));
+    assert_eq!(saved.file, "vehicles/churchill/wreck.png");
     assert!(saved
         .message
-        .contains("[vehicles.m20] wreck = \"vehicles/m20/wreck.png\""));
-    assert!(fs::read(ws.join("Art/vehicles/m20/wreck.png"))
+        .contains("husk = \"vehicles/churchill/wreck.png\""));
+    assert!(saved
+        .message
+        .contains("[vehicles.churchill] wreck = \"vehicles/churchill/wreck.png\""));
+    assert!(fs::read(ws.join("Art/vehicles/churchill/wreck.png"))
         .unwrap()
         .starts_with(b"\x89PNG"));
     // Under assets/: the game's wreck file replaces it, any other name is a new image.
@@ -288,9 +290,9 @@ fn the_games_wreck_and_the_wreck_saved() {
     };
     let game = wreck_as("assets/sprites/tiger_husk.png", "tiger");
     assert!(game.contains("It replaces the game's tiger_husk"), "{game}");
-    let shared = wreck_as("assets/sprites/greyHound_husk.png", "m20");
+    let shared = wreck_as("assets/sprites/sherman_husk.png", "churchill");
     assert!(
-        shared.contains("It replaces the game's greyHound_husk"),
+        shared.contains("It replaces the game's sherman_husk"),
         "{shared}"
     );
     let new = wreck_as("assets/sprites/wreck.png", "tiger");
@@ -306,7 +308,7 @@ fn the_games_wreck_and_the_wreck_saved() {
                 WreckSaveRequest {
                     path: path.into(),
                     image,
-                    tag: "m20".into(),
+                    tag: "churchill".into(),
                 },
             )
             .unwrap_err();

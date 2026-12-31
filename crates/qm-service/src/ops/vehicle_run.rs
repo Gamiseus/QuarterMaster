@@ -444,7 +444,7 @@ mod tests {
             + 1;
         let e = s + a[s..]
             .iter()
-            .position(|l| l.contains("-- SECONDARY TURRET"))
+            .position(|l| l.contains("tankTurretMove"))
             .unwrap();
         assert_eq!(copy_of("turn"), norm(&a[s..e]));
     }

@@ -27,8 +27,8 @@ pub const SITES: [(&str, &str, &str, &str, usize); 2] = [
     (
         "qm_art_corpse",
         "includes/urb_engine.lua",
-        r#"(player\.deco\[#player\.deco\]\.name = dude\.tag\.\."_dead")"#,
-        r#"${1}; __qm_art_deco(player.deco[#player.deco], dude, "_dead")"#,
+        r#"(player\.deco\[#player\.deco\]\.name = outcome == "burn" and "allied_deadBBQ" or dude\.tag\.\."_dead")"#,
+        r#"${1}; if outcome ~= "burn" then __qm_art_deco(player.deco[#player.deco], dude, "_dead") end"#,
         2,
     ),
 ];
@@ -145,7 +145,7 @@ mod tests {
         assert!(draw.contains(r#"frame = frame or __qm_art(soldier, "_"..soldier.state, true)"#));
         let urb = &texts["includes/urb_engine.lua"];
         assert_eq!(
-            urb.matches(r#"name = dude.tag.."_dead"; __qm_art_deco(player.deco[#player.deco], dude, "_dead")"#)
+            urb.matches(r#"dude.tag.."_dead"; if outcome ~= "burn" then __qm_art_deco(player.deco[#player.deco], dude, "_dead") end"#)
                 .count(),
             2
         );

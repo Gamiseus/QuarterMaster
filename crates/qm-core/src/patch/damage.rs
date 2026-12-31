@@ -21,7 +21,7 @@ pub fn sites() -> [(
     &'static str,
     &'static str,
     usize,
-); 17] {
+); 18] {
     [
         (
             "qm_damage_shot",
@@ -33,15 +33,15 @@ pub fn sites() -> [(
         (
             "qm_damage_at_rifle",
             ENGINE,
-            r#"if\((\(randNbr\(100\) <= \(player\.diff \+ 1\) \* 10 and player\.deployedTroops\[tgt\]\.faction == "allied"\) or player\.deployedTroops\[tgt\]\.faction == "axis")\) then"#,
-            r#"if((${1}) and __qm_kill(player.deployedTroops[tgt], "shot", player.deployedTroops[idz])) then"#,
+            r#"if\((\(randNbr\(100\) <= \(player\.diff \+ 1\) \* 10 and victim\.faction == "allied"\) or victim\.faction == "axis")\) then"#,
+            r#"if((${1}) and __qm_kill(victim, "shot", player.deployedTroops[idz])) then"#,
             1,
         ),
         (
             "qm_damage_vehicle_gib",
             ENGINE,
-            r"if\(randNbr\(100\) < damage/20\) then",
-            r#"if(randNbr(100) < damage/20 and __qm_kill(player.deployedTroops[tgt], "vehicle_gun", player.deployedVehicles[idz])) then"#,
+            r#"(if randNbr\(100\) < damage/20 and victim\.dead == 0\s+and not \([^\r\n]*\)) then"#,
+            r#"${1} and __qm_kill(victim, "vehicle_gun", player.deployedVehicles[idz]) then"#,
             1,
         ),
         (
@@ -72,12 +72,20 @@ pub fn sites() -> [(
             r#"exDamage = __qm_hurt(dude, exDamage, "blast", explo) ${1}"#,
             2,
         ),
+        // An air burst, with the attack bonus of the Campaign's ribbons.
         (
             "qm_damage_airburst",
             ENGINE,
-            r"dude\.health = dude\.health - randNbr\((35|15)\)",
-            r#"dude.health = dude.health - __qm_hurt(dude, randNbr(${1}), "blast")"#,
-            2,
+            r"dude\.health = dude\.health - randNbr\(35\) - campaignAttackBonus\(dude\)",
+            r#"dude.health = dude.health - __qm_hurt(dude, randNbr(35) + campaignAttackBonus(dude), "blast")"#,
+            1,
+        ),
+        (
+            "qm_damage_airburst_white",
+            ENGINE,
+            r"dude\.health = dude\.health - randNbr\(15\)",
+            r#"dude.health = dude.health - __qm_hurt(dude, randNbr(15), "blast")"#,
+            1,
         ),
         (
             "qm_damage_betty",

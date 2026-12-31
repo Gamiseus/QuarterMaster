@@ -24,8 +24,8 @@ const VEHICLE_IMAGES: [string, number, number][] = [
   ["sprites/shermanTurret.png", 250, 250],
   ["sprites/sherman_husk.png", 210, 410],
   ["sprites/greyHound_husk.png", 90, 160],
-  ["sprites/m20_husk.png", 80, 150],
-  ["sprites/m20Body.png", 70, 140],
+  ["sprites/churchill_husk.png", 80, 150],
+  ["sprites/churchillBody.png", 70, 140],
 ];
 
 /** The game's building and map object pictures the Structures view reads (not in the lists). */
@@ -323,7 +323,7 @@ function debrisSave(folder: string, req: DebrisSaveRequest): DebrisSaved {
 /** The vehicles with a wreck in the mock: their own husk (if the game loads one) and the one left. */
 const WRECKS: Record<string, { left: string; husk: string; body?: string; turret?: string }> = {
   sherman: { left: "sherman_husk", husk: "sprites/sherman_husk.png", body: "sprites/shermanBody.png", turret: "sprites/shermanTurret.png" },
-  m20: { left: "greyHound_husk", husk: "sprites/m20_husk.png", body: "sprites/m20Body.png" },
+  churchill: { left: "sherman_husk", husk: "sprites/churchill_husk.png", body: "sprites/churchillBody.png" },
   greyHound: { left: "greyHound_husk", husk: "sprites/greyHound_husk.png" },
 };
 

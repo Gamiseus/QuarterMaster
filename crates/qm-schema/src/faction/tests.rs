@@ -2898,8 +2898,8 @@ swap = \"jeep\"
         assert!(msgs.iter().any(|m| m.contains(want)), "{want}: {msgs:?}");
     }
     assert_eq!(
-        vanilla::wreck_left("m20").as_deref(),
-        Some("greyHound_husk")
+        vanilla::wreck_left("churchill").as_deref(),
+        Some("sherman_husk")
     );
     assert_eq!(vanilla::wreck_left("tiger").as_deref(), Some("tiger_husk"));
 }

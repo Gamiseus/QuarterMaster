@@ -616,8 +616,8 @@ do
         Button.new = function(...)
           local b = new(...)
           local click = b.click
-          b.click = function(label)
-            if z == 1 then return click(label) end
+          b.click = function(label, ...)
+            if z == 1 then return click(label, ...) end
             local was = phase
             phase = on_map(b) and "map" or "screen"
             click(label)

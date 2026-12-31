@@ -127,7 +127,7 @@ do
 
     -- The wreck the game leaves for a vehicle whose wreck is not <tag>_husk: another
     -- vehicle's image.
-    V.HUSKS = { m20 = "greyHound_husk", churchill = "sherman_husk", howitzer = "m5_husk",
+    V.HUSKS = { churchill = "sherman_husk", howitzer = "m5_husk",
       germHowitzer = "m5_husk", landMattress = "m5_husk" }
 
     -- 1 to n with the game's dice (randNbr) when it has them; with no n, 0 to 1.
@@ -666,18 +666,24 @@ do
     end
 
     -- The game asks this where it used to check for a Tiger or Churchill: true when the hit
-    -- goes in. Front or behind is the game's own shooterBehind, asked only for a vehicle that
-    -- deflects and a soldier who fired (it prints an error for an explosion with no shooter,
-    -- such as a barrage's, which counts as from the front). A top-attack round's explosion
-    -- always goes in: it hits the top.
-    _G.__qm_veh_struck = function(veh, shooter)
+    -- goes in. Front or behind is the game's own shooterBehind, by who fired or the angle the
+    -- round came at, and the explosion (a barrage's or a grenade's counts as from the front). A
+    -- top-attack round's explosion always goes in: it hits the top.
+    _G.__qm_veh_struck = function(veh, shooter, tag)
       local d, b = V.deflect(veh)
       if d <= 0 and b <= 0 then return true end
       local G = _G.QM and _G.QM.Ordnance
       if G and type(G.topAttackNow) == "function" and G.topAttackNow() then return true end
       local sb = rawget(_G, "shooterBehind")
       local behind = false
-      if type(shooter) == "table" and type(sb) == "function" then behind = sb(veh, shooter) and true or false end
+      if shooter ~= nil and type(sb) == "function" then
+        -- A mod's own explosion is none of the guns and rockets the game knows by name: from
+        -- behind when someone fired it from there.
+        local X = _G.QM and _G.QM.Explosions
+        local own = X and X.defs and X.defs[tag or ""]
+        if not own then behind = sb(veh, shooter, tag) and true or false
+        elseif type(shooter) == "table" then behind = sb(veh, shooter) and true or false end
+      end
       local chance = behind and b or d
       if chance <= 0 then return true end
       if chance >= 100 then return false end

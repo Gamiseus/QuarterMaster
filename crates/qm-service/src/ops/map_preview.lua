@@ -191,7 +191,10 @@ __qm_wrap = function(name, make) _G[name] = make(rawget(_G, name)) end
 
 -- The game ---------------------------------------------------------------------------------------
 package.path = GAME .. "/?.lua;" .. package.path
-package.preload["luasteam"] = function() return lenient({}) end
+-- The game closes itself when Steam does not start. This runs inside the launcher, which a real
+-- os.exit would take down with it.
+package.preload["luasteam"] = function() return lenient({ init = function() return true end }) end
+os.exit = function() error("the game closed itself") end
 -- The shader effects library: anything called or read gives another of its kind.
 local function effects()
   return setmetatable({}, { __index = function() return effects() end, __call = function() return effects() end,

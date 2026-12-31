@@ -77,7 +77,8 @@ fn the_arguments_are_as_the_runtime_reads_them() {
     // soldierHit2: the vehicle's index, then the soldier's.
     let hit2 = body(&game, "function soldierHit2(arg1");
     assert!(hit2.contains("local idz = arg1") && hit2.contains("player.deployedVehicles[idz]"));
-    assert!(hit2.contains("player.deployedTroops[tgt].dead = 1"));
+    assert!(hit2.contains("local victim = player.deployedTroops[tgt]"));
+    assert!(hit2.contains("death(victim)"));
     // The guns' queued hits: (x, y, rotation, shooter). The shooter reaches the explosion as is
     // or through the Campaign memorial's copy (CampaignMemorial.launch); rotation is its dad.
     let list = &RUNTIME[RUNTIME.find("C.HITS = {").unwrap()..];
@@ -100,14 +101,13 @@ fn the_arguments_are_as_the_runtime_reads_them() {
     let main_gun = body(&game, "function vehicleMainGunExplo(veh, tgt, dist)");
     // (or the Campaign memorial's copy of the vehicle, which the runtime finds by id)
     assert!(
-        main_gun.contains(".arg3 = veh.rotation")
+        main_gun.contains("round.arg3 = math.atan2(")
             && main_gun.contains("round.arg4, round.arg5 = veh,")
     );
-    // The explosion keeps its dad, and the game asks whether it is a number.
+    // The explosion keeps its dad: who fired, or the angle the round came at.
     assert!(game.contains("player.explosions[#player.explosions].dad = dad"));
-    assert!(
-        body(&game, "function shooterBehind(veh, shooter)").contains("type(shooter) ~= \"number\"")
-    );
+    assert!(body(&game, "function shooterBehind(veh, shooter, tag)")
+        .contains("type(shooter) == \"table\" and shooter.rotation or shooter"));
     // Explosions do their damage inside createExplosion, crews and passengers too.
     let boom = body(
         &game,
@@ -131,7 +131,7 @@ fn the_deaths_and_marks_are_where_the_runtime_looks() {
     assert!(inf.contains("soldierAI(player.deployedTroops[i], i)"));
     // A burning soldier dies in his own update.
     let ai = body(&game, "function soldierAI(soldier, i)");
-    assert!(ai.contains("soldier.dead = 1"));
+    assert!(ai.contains("death(soldier, nil, \"burn\")"));
     // Crewing a vehicle and leaving at the map's edge put a soldier at (10000, 10000), dead.
     let off = "player.deployedTroops[i].x = 10000\n                player.deployedTroops[i].y = 10000\n                player.deployedTroops[i].dead = 1";
     assert!(game.contains(off), "crewing");
@@ -153,7 +153,7 @@ fn the_deaths_and_marks_are_where_the_runtime_looks() {
     // gib takes a soldier off the field, alive or not, and soldierHit2 can gib a living one.
     let g = body(&game, "function gib(dude)");
     assert!(g.contains("dude.x = 10000") && g.contains("dude.dead = 1"));
-    assert!(body(&game, "function soldierHit2(arg1").contains("gib(player.deployedTroops[tgt])"));
+    assert!(body(&game, "function soldierHit2(arg1").contains("gib(victim)"));
     // A promotion raises the chosen soldier's rank by one.
     let promo = body(&game, "function promoSelectButton()");
     assert!(promo.contains(".rank = player.deployedTroops[convertedId(specID)].rank + 1"));
@@ -165,7 +165,7 @@ fn the_deaths_and_marks_are_where_the_runtime_looks() {
     // The battle's end and the marks each way leaves.
     let ends = game
         .lines()
-        .filter(|l| l.trim() == "postMissionAdmin()")
+        .filter(|l| l.trim().trim_start_matches("return ") == "postMissionAdmin()")
         .count();
     assert_eq!(ends, 4, "four ends");
     assert!(game.contains("if player.ui_squadLostFade > 255 then"));

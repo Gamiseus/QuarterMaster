@@ -1,21 +1,21 @@
 #![recursion_limit = "256"]
 
-/// The game's decompiled sources for tests: `QM_DECOMPILE`, else the workspace's `decompile_1.0a`
-/// (this branch targets Mud and Blood 1.0, its 1.0a alpha). Expands in the calling crate, so no path of this
+/// The game's decompiled sources for tests: `QM_DECOMPILE`, else the workspace's `decompile_1.0b`
+/// (this branch targets Mud and Blood 1.0b). Expands in the calling crate, so no path of this
 /// machine is built into a release.
 #[macro_export]
 macro_rules! dev_decompile {
     () => {
-        $crate::dev_dir("QM_DECOMPILE", env!("CARGO_MANIFEST_DIR"), "decompile_1.0a")
+        $crate::dev_dir("QM_DECOMPILE", env!("CARGO_MANIFEST_DIR"), "decompile_1.0b")
     };
 }
 
 /// The game folder (`lua51.dll` and the rest) for tests: `QM_GAME_DIR`, else the workspace's
-/// `game_1.0a`.
+/// `game_1.0b`.
 #[macro_export]
 macro_rules! dev_game {
     () => {
-        $crate::dev_dir("QM_GAME_DIR", env!("CARGO_MANIFEST_DIR"), "game_1.0a")
+        $crate::dev_dir("QM_GAME_DIR", env!("CARGO_MANIFEST_DIR"), "game_1.0b")
     };
 }
 

@@ -270,12 +270,12 @@ test("the wreck maker draws a wreck the size of a vehicle's and saves it into th
   await expect(wreck).not.toHaveAttribute("src", off ?? "");
   // A vehicle that leaves another's wreck: told so.
   await dialog.getByRole("combobox", { name: "Wreck of" }).click();
-  await page.getByRole("option", { name: "m20" }).click();
-  await expect(dialog.getByRole("note")).toContainText("it leaves greyHound_husk for this vehicle; your wreck is shown in its place");
-  await expect(dialog.getByRole("img", { name: "Wreck of the m20" })).toBeVisible();
-  await dialog.getByRole("textbox", { name: "Wreck file" }).fill("vehicles/m20/wreck.png");
+  await page.getByRole("option", { name: "churchill" }).click();
+  await expect(dialog.getByRole("note")).toContainText("it leaves sherman_husk for this vehicle; your wreck is shown in its place");
+  await expect(dialog.getByRole("img", { name: "Wreck of the churchill" })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Wreck file" }).fill("vehicles/churchill/wreck.png");
   await dialog.getByRole("button", { name: "Save wreck" }).click();
-  await expect(dialog.getByRole("status")).toContainText('[vehicles.m20] wreck = "vehicles/m20/wreck.png"');
+  await expect(dialog.getByRole("status")).toContainText('[vehicles.churchill] wreck = "vehicles/churchill/wreck.png"');
   await dialog.getByRole("button", { name: "Done" }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Files" }).click();
   await expect(page.getByRole("treeitem", { name: "wreck.png" })).toBeVisible();

@@ -6532,5 +6532,19 @@
  "Back to Settings": "返回设置",
  "Back to Operations": "返回行动",
  "Back to Controls": "返回按键",
- "Back to About": "返回关于"
+ "Back to About": "返回关于",
+ "MUD AND BLOOD 1.0b": "《血战泥泞》1.0b",
+ "Try redirecting a squad around fire and wire in Classic.": "在经典模式中，试试指挥小队绕过火焰和铁丝网。",
+ "This update also fixes Sarge promotions and older saves.": "本次更新还修复了中士晋升和旧存档的问题。",
+ "engaging {1}!!": "正在与{1}交战！！",
+ "Ambulance requested!!": "已呼叫救护车！！",
+ "{1#} Axis troops and {2#} Allied troops mobilized at the sound of the alarm.": "警报响起，{1} 名轴心国士兵和 {2} 名盟军士兵赶来增援。",
+ "The Allies have taken control of this gun battery!!": "盟军控制了这座炮台！！",
+ "Our enemies have taken control of this gun battery!!": "敌人控制了这座炮台！！",
+ "The Allies have taken control of this tobruk gun!!": "盟军控制了这座托布鲁克炮塔！！",
+ "Our enemies have taken control of this tobruk gun!!": "敌人控制了这座托布鲁克炮塔！！",
+ "crew suppressed!!": "乘员被压制！！",
+ "Mud and Blood cannot start": "《血战泥泞》无法启动",
+ "Could not connect to Steam. Start Steam, sign in, and launch Mud and Blood from your library.": "无法连接 Steam。请启动并登录 Steam，然后从游戏库中启动《血战泥泞》。",
+ "No trench can be dug in water!!": "水里不能挖战壕！！"
 }
